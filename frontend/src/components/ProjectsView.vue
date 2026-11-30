@@ -236,7 +236,7 @@
             <span
               >{{
                 filteredIssues.length
-                  ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filteredIssues.length)} of ${filteredIssues.length}`
+                  ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filteredIssues.length)} of ${listTotal}`
                   : '0'
               }}
               {{ kind === 'pulls' ? 'pull requests' : 'issues' }}</span
@@ -497,6 +497,14 @@ const filteredIssues = computed(() =>
         (sort.value === 'newest' ? -1 : 1) * (Date.parse(a.created_at) - Date.parse(b.created_at)),
     ),
 )
+// Footer total: GitHub's count for this kind/state when it's known and the list
+// isn't searched, since only the loaded summaries are in filteredIssues.
+const listTotal = computed(() => {
+  const remote = tabCount(kind.value, state.value)
+  return !search.value && typeof remote === 'number' && remote > filteredIssues.value.length
+    ? remote
+    : filteredIssues.value.length
+})
 const pageCount = computed(() => Math.max(1, Math.ceil(filteredIssues.value.length / PAGE_SIZE)))
 // Sub-issues sit right under their parent when both are in the list.
 // ponytail: children can land on the next page; page by top-level rows if that bothers anyone.

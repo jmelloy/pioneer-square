@@ -254,6 +254,15 @@ describe('ProjectsView', () => {
     )
   })
 
+  it('shows the remote total in the footer while only part of the list is loaded', async () => {
+    useGitHubStore().issueCounts['team/factory']!.issues = { open: 500, closed: 0, all: 500 }
+    const wrapper = render()
+    const footer = () => wrapper.find('.project-pagination span').text()
+    expect(footer()).toBe('1–2 of 500 issues')
+    await wrapper.find('[aria-label="Search issues"]').setValue('Issue 1')
+    expect(footer()).toBe('1–1 of 1 issues') // search only covers loaded items
+  })
+
   it('loads further summaries only on demand', async () => {
     const store = useGitHubStore()
     store.issuePages = { 'team/factory': { offset: 50, has_more: true } }
