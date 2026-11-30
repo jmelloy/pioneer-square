@@ -4,11 +4,12 @@
 (wired in ``foreman/runner.py``, alongside ``_sweep_closed_issues`` and
 ``_refresh_stale_github_links``):
 
-1. Auto-archive ``active`` conversations that have had no activity
-   (``updated_at``) for ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS`` and have no
-   live non-terminal tasks.
-2. Auto-close ``archived`` conversations that have sat archived for
-   ``THREAD_AUTO_CLOSE_AFTER_SECONDS``.
+1. Archive bindings only after 30 message-free days and a terminal task,
+   closed/merged PR, or closed issue. GitHub failures leave bindings active.
+2. Auto-archive idle ``active`` conversations when all bindings are archived.
+   Unbound conversations retain ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS``.
+3. Auto-close ``archived`` conversations after ``THREAD_AUTO_CLOSE_AFTER_SECONDS``,
+   provided no live bindings remain.
 
 A summary is logged to Discord via ``discord_notifier.notify`` only when the
 sweep actually changed something — a quiet guild produces no chatter.
@@ -23,14 +24,14 @@ from datetime import UTC, datetime, timedelta
 
 from database import get_db
 from foreman.conversation_service import set_conversation_status
-from models import Conversation, ConversationTask, Task, task_in_conversation
+from models import Conversation, ConversationTask, Task
 from sqlmodel import col, select, update
 from task_lifecycle import TERMINAL_STATES
 
 logger = logging.getLogger(__name__)
 
 # How long an "active" conversation can go without activity before it's
-# auto-archived when no unfinished tasks remain; defaults to 4 hours.
+# auto-archived when no live bindings remain; defaults to 4 hours.
 CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS = float(
     os.environ.get("THREAD_AUTO_ARCHIVE_AFTER_SECONDS", str(4 * 3600))
 )
@@ -145,13 +146,6 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
                     col(Conversation.status) == "active",
                     col(Conversation.updated_at) < archive_cutoff,
                     no_live_bindings,
-                    ~select(Task.id)
-                    .where(
-                        task_in_conversation(col(Conversation.id)),
-                        ~col(Task.state).in_(list(TERMINAL_STATES)),
-                        col(Task.finished_at).is_(None),
-                    )
-                    .exists(),
                 )
             )
         ).all()
