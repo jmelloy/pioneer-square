@@ -1,7 +1,17 @@
 import json as _json
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Index, Text, UniqueConstraint, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Index,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Field, Relationship, SQLModel, col, select
@@ -32,18 +42,36 @@ def task_in_conversation(conversation_id):
     """SQL clause matching tasks linked to *conversation_id* via conversation_tasks."""
     return col(Task.id).in_(
         select(ConversationTask.task_id).where(
-            col(ConversationTask.conversation_id) == conversation_id
+            col(ConversationTask.conversation_id) == conversation_id,
+            col(ConversationTask.task_id).is_not(None),
         )
     )
 
 
 def link_conversation_task(conversation_id: int, task_id: str):
     """Idempotent INSERT linking a task to a conversation (no-op if already linked)."""
+    return link_conversation_entity(conversation_id, task_id=task_id)
+
+
+def link_conversation_entity(
+    conversation_id: int,
+    *,
+    task_id: str | None = None,
+    pr_number: int | None = None,
+    issue_number: int | None = None,
+    repo: str | None = None,
+):
+    """Idempotent INSERT for one entity; database checks enforce the invariant."""
     return (
         pg_insert(ConversationTask)
-        # Python clock like the ORM default: server now() is transaction start and
-        # would sort this link before an ORM-added one in the same transaction.
-        .values(conversation_id=conversation_id, task_id=task_id, created_at=datetime.now(UTC))
+        .values(
+            conversation_id=conversation_id,
+            task_id=task_id,
+            pr_number=pr_number,
+            issue_number=issue_number,
+            repo=repo,
+            created_at=datetime.now(UTC),
+        )
         .on_conflict_do_nothing()
     )
 
@@ -210,18 +238,42 @@ THREAD_STATUSES = ("active", "archived", "closed")
 
 
 class ConversationTask(SQLModel, table=True):
-    """Join table: a task can belong to many conversations and vice versa (#1431).
-
-    The composite primary key enforces unique (conversation_id, task_id) pairs.
-    """
+    """A conversation binding to exactly one task, PR, or issue."""
 
     __tablename__ = "conversation_tasks"  # type: ignore[assignment]
-    __table_args__ = (Index("ix_conversation_tasks_task_id", "task_id"),)
-
-    conversation_id: int = Field(
-        foreign_key="conversations.id", primary_key=True, ondelete="CASCADE"
+    __table_args__ = (
+        CheckConstraint(
+            "(task_id IS NOT NULL)::int + (pr_number IS NOT NULL)::int + "
+            "(issue_number IS NOT NULL)::int = 1",
+            name="ck_conversation_tasks_one_entity",
+        ),
+        CheckConstraint(
+            "(pr_number IS NULL AND issue_number IS NULL) OR "
+            "(repo IS NOT NULL AND btrim(repo) <> '')",
+            name="ck_conversation_tasks_repo",
+        ),
+        UniqueConstraint("conversation_id", "task_id", name="uq_conversation_tasks_task"),
+        UniqueConstraint("conversation_id", "pr_number", "repo", name="uq_conversation_tasks_pr"),
+        UniqueConstraint(
+            "conversation_id", "issue_number", "repo", name="uq_conversation_tasks_issue"
+        ),
+        Index("ix_conversation_tasks_task_id", "task_id"),
+        Index("ix_conversation_tasks_pr_repo", "pr_number", "repo"),
+        Index("ix_conversation_tasks_issue_repo", "issue_number", "repo"),
+        Index("ix_conversation_tasks_archived_at", "archived_at"),
     )
-    task_id: str = Field(foreign_key="tasks.id", primary_key=True, ondelete="CASCADE")
+
+    id: int | None = Field(default=None, primary_key=True)
+    conversation_id: int = Field(foreign_key="conversations.id", ondelete="CASCADE")
+    task_id: str | None = Field(default=None, foreign_key="tasks.id", ondelete="CASCADE")
+    pr_number: int | None = None
+    issue_number: int | None = None
+    repo: str | None = Field(default=None, sa_column=Column(Text))
+    last_message_at: datetime = Field(
+        default_factory=lambda: datetime.now(UTC),
+        sa_column=Column(DateTime(timezone=True), nullable=False, server_default=text("now()")),
+    )
+    archived_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),
         sa_column=Column(DateTime(timezone=True), nullable=False, server_default=text("now()")),

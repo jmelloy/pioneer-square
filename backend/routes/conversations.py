@@ -33,8 +33,8 @@ from foreman.conversation_service import (
 from foreman.runner import reset_foreman_poll
 from message_artifacts import message_payloads
 from message_authors import user_authors
-from models import THREAD_STATUSES, Conversation, Message
-from pydantic import BaseModel
+from models import THREAD_STATUSES, Conversation, Message, Task, link_conversation_entity
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, literal_column
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -74,6 +74,24 @@ class ConversationRename(BaseModel):
     name: str
 
 
+class ConversationBindingCreate(BaseModel):
+    task_id: str | None = Field(default=None, min_length=1)
+    pr_number: int | None = Field(default=None, gt=0)
+    issue_number: int | None = Field(default=None, gt=0)
+    repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+
+    @model_validator(mode="after")
+    def validate_entity(self):
+        if (
+            sum(value is not None for value in (self.task_id, self.pr_number, self.issue_number))
+            != 1
+        ):
+            raise ValueError("Exactly one of task_id, pr_number, issue_number is required")
+        if (self.pr_number is not None or self.issue_number is not None) and not self.repo:
+            raise ValueError("repo is required for PR and issue bindings")
+        return self
+
+
 async def _get_conversation_in_guild(
     db: AsyncSession, guild_id: str, conversation_id: int
 ) -> Conversation:
@@ -89,6 +107,24 @@ async def _get_conversation_in_guild(
     if conversation is None:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return conversation
+
+
+@router.post("/api/guilds/{guild_id}/conversations/{conversation_id}/bindings", status_code=204)
+async def create_conversation_binding(
+    guild_id: str,
+    conversation_id: int,
+    body: ConversationBindingCreate,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Bind one entity to a conversation, without duplicating an existing link."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    if body.task_id is not None:
+        task = await db.get(Task, body.task_id)
+        if task is None or task.guild_id != conversation.guild_id:
+            raise HTTPException(status_code=404, detail="Task not found")
+    await db.execute(link_conversation_entity(conversation_id, **body.model_dump()))
+    await db.commit()
 
 
 @router.patch(
