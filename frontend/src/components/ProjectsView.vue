@@ -4,6 +4,9 @@
       <div class="sidebar-heading">
         <h2><span class="project-gem" aria-hidden="true">◆</span> Projects</h2>
       </div>
+      <button class="pixel-btn manage-repositories" @click="openSettings">
+        Manage repositories
+      </button>
       <input
         v-model="projectSearch"
         class="project-search"

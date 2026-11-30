@@ -6,6 +6,7 @@ import ProjectsView from '../ProjectsView.vue'
 import { useGitHubStore } from '../../stores/github'
 import { useGuildStore } from '../../stores/guild'
 import { useTasksStore } from '../../stores/tasks'
+import { useUiStore } from '../../stores/ui'
 import type { GitHubIssue } from '../../types'
 
 enableAutoUnmount(afterEach)
@@ -58,6 +59,12 @@ describe('ProjectsView', () => {
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
     localStorage.clear()
+  })
+
+  it('opens repository management even when repositories are already selected', async () => {
+    const wrapper = render()
+    await wrapper.find('.manage-repositories').trigger('click')
+    expect(useUiStore().settingsRequest).toBe('projects')
   })
 
   it('defaults to open issues in configured repositories, newest first', () => {
