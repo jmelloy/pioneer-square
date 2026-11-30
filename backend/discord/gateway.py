@@ -185,9 +185,12 @@ async def _query_channel_wired(channel_id: str) -> bool:
     """
     try:
         from database import AsyncSessionLocal  # noqa: PLC0415
+        from discord.bindings import lookup_subject  # noqa: PLC0415
         from models import Conversation, DiscordChannelGuild, DiscordThreadBinding  # noqa: PLC0415
         from sqlmodel import col, select  # noqa: PLC0415
 
+        if await lookup_subject(channel_id):
+            return True
         async with AsyncSessionLocal() as db:
             result = await db.exec(
                 select(DiscordChannelGuild.id).where(
@@ -475,6 +478,9 @@ class GatewayClient:
         if not channel_id or not await _is_channel_wired(channel_id):
             logger.debug("discord gateway: dropping message in unwired channel=%s", channel_id)
             return
+        from discord.bindings import touch_thread  # noqa: PLC0415
+
+        await touch_thread(channel_id)
         await self._queue.put(message)
 
     async def _handle_guild_member_add(self, member: dict) -> None:

@@ -1,7 +1,18 @@
 import json as _json
 from datetime import UTC, datetime
+from uuid import UUID, uuid4
 
-from sqlalchemy import JSON, Boolean, Column, DateTime, Index, Text, UniqueConstraint, text
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    Column,
+    DateTime,
+    Index,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import Field, Relationship, SQLModel, col, select
@@ -1168,6 +1179,40 @@ class PushToken(SQLModel, table=True):
     )  # ios | (future: android)
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     last_seen_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
+class ConversationBinding(SQLModel, table=True):
+    """Discord thread for exactly one task, PR, or issue; Foreman mirrors stay separate."""
+
+    __tablename__ = "conversation_bindings"  # type: ignore[assignment]
+    __table_args__ = (
+        CheckConstraint(
+            "(CASE WHEN task_id IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN pr_number IS NOT NULL THEN 1 ELSE 0 END + "
+            "CASE WHEN issue_number IS NOT NULL THEN 1 ELSE 0 END) = 1",
+            name="ck_conversation_bindings_subject",
+        ),
+        CheckConstraint(
+            "(pr_number IS NULL AND issue_number IS NULL) OR "
+            "(repo IS NOT NULL AND length(trim(repo)) > 0)",
+            name="ck_conversation_bindings_repo",
+        ),
+        Index("uq_conversation_bindings_task", "task_id", unique=True),
+        Index("uq_conversation_bindings_pr_repo", "pr_number", "repo", unique=True),
+        Index("uq_conversation_bindings_issue_repo", "issue_number", "repo", unique=True),
+    )
+
+    id: UUID = Field(default_factory=uuid4, primary_key=True)
+    task_id: str | None = Field(default=None, foreign_key="tasks.id")
+    pr_number: int | None = None
+    issue_number: int | None = None
+    repo: str | None = None
+    discord_thread_id: str = Field(unique=True)
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    archived_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True, index=True)
+    )
+    last_message_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
 class DiscordThreadBinding(SQLModel, table=True):

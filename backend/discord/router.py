@@ -109,6 +109,11 @@ _FOLLOWUP_STATES = frozenset({"awaiting-review", "done", "parked"})
 async def _lookup_binding(thread_id: str) -> tuple[str, str] | None:
     """Return ``(subject_type, subject_key)`` for a bound Discord thread, or None."""
     try:
+        from discord.bindings import lookup_subject  # noqa: PLC0415
+
+        binding = await lookup_subject(thread_id)
+        if binding:
+            return binding
         from database import AsyncSessionLocal  # noqa: PLC0415
         from models import DiscordThreadBinding  # noqa: PLC0415
         from sqlmodel import col, select  # noqa: PLC0415

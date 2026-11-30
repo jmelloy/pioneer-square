@@ -392,9 +392,11 @@ async def lifespan(app: FastAPI):
 
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
+    from discord.bindings import binding_archiver  # noqa: PLC0415
     from discord.gateway import start_gateway  # noqa: PLC0415
     from discord.router import start_router, stop_router  # noqa: PLC0415
 
+    discord_archiver = spawn(binding_archiver(), name="discord-binding-archiver")
     discord_gw_task = start_gateway()
     # Discord router (Phase 5): consumes the Gateway's queue and routes chat
     # to Foreman. Same no-op gating as the Gateway itself.
@@ -405,6 +407,7 @@ async def lifespan(app: FastAPI):
         sweeper.cancel()
         idle_reaper.cancel()
         project_syncer.cancel()
+        discord_archiver.cancel()
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:
@@ -417,6 +420,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await project_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await discord_archiver
         except (asyncio.CancelledError, Exception):
             pass
         if discord_gw_task is not None:

@@ -305,6 +305,10 @@ async def _bot_request_raw(
         headers=headers,
     )
     resp.raise_for_status()
+    if method == "post" and path.startswith("/channels/") and path.endswith("/messages"):
+        from discord.bindings import touch_thread  # noqa: PLC0415
+
+        await touch_thread(path.split("/")[2])
     return resp.json() if resp.content else {}
 
 
@@ -400,6 +404,10 @@ def _issue_subject_key(issue_repo: str, issue_number: int) -> str:
 async def _lookup_thread(subject_type: str, subject_key: str) -> str | None:
     """Return the persisted Discord thread_id bound to *subject_type*/*subject_key*, or None."""
     try:
+        if subject_type in {_SUBJECT_TASK_STREAM, _SUBJECT_ISSUE, "pr"}:
+            from discord.bindings import lookup_thread  # noqa: PLC0415
+
+            return await lookup_thread(subject_type, subject_key)
         from database import AsyncSessionLocal  # noqa: PLC0415 — lazy to avoid circular import
         from models import DiscordThreadBinding  # noqa: PLC0415
         from sqlmodel import col, select  # noqa: PLC0415
@@ -426,6 +434,11 @@ async def _lookup_thread(subject_type: str, subject_key: str) -> str | None:
 async def _save_thread(subject_type: str, subject_key: str, thread_id: str) -> None:
     """Persist a new subject -> Discord thread binding using an atomic upsert (ignore duplicates)."""
     try:
+        if subject_type in {_SUBJECT_TASK_STREAM, _SUBJECT_ISSUE, "pr"}:
+            from discord.bindings import save_thread  # noqa: PLC0415
+
+            await save_thread(subject_type, subject_key, thread_id)
+            return
         from database import AsyncSessionLocal  # noqa: PLC0415
         from models import DiscordThreadBinding  # noqa: PLC0415
         from sqlalchemy.dialects.postgresql import insert  # noqa: PLC0415
@@ -543,7 +556,12 @@ async def _create_thread_in_channel(
 
 
 async def _ensure_thread(
-    issue_repo: str, issue_number: int, thread_name: str, channel: str | None = None
+    issue_repo: str,
+    issue_number: int,
+    thread_name: str,
+    channel: str | None = None,
+    *,
+    kind: str = "issue",
 ) -> str | None:
     """Return the Discord thread_id for a PR/issue, creating it if necessary.
 
@@ -554,7 +572,7 @@ async def _ensure_thread(
     """
     channel = channel or _channel_id()
     return await _get_or_create_thread(
-        _SUBJECT_ISSUE, _issue_subject_key(issue_repo, issue_number), channel, thread_name
+        kind, _issue_subject_key(issue_repo, issue_number), channel, thread_name
     )
 
 
@@ -1091,9 +1109,8 @@ async def notify_event(
     ``/join-channel``) before falling back to the flat ``DISCORD_CHANNEL_ID``
     env var.
 
-    When ``close=True`` the thread is archived after the message is posted
-    (used for PR merge/close events) — unless the message landed in a linked
-    issue's thread, which outlives any single PR closing/merging into it.
+    ``close`` is retained for callers; terminal subjects are archived by the
+    binding sweeper only after 30 days without messages, never immediately.
 
     *flags* is the raw Discord message-flags bitmask (see ``_SILENT_FLAG``),
     passed straight through to whichever destination the message ends up at
@@ -1116,7 +1133,13 @@ async def notify_event(
             else:
                 tn = thread_name or f"#{number}: {title}"
             channel = await _resolve_channel_for_guild(ps_guild_slug)
-            thread_id = await _ensure_thread(repo, number, tn, channel=channel)
+            thread_id = await _ensure_thread(
+                repo,
+                number,
+                tn,
+                channel=channel,
+                **({"kind": "pr"} if kind == "pr" and not resolved_to_issue else {}),
+            )
             if thread_id:
                 await _post_to_thread(
                     thread_id,
@@ -1128,8 +1151,6 @@ async def notify_event(
                     fields=header_fields,
                     flags=flags,
                 )
-                if close and not resolved_to_issue:
-                    await archive_thread(thread_id)
                 return
 
     # Fallback: flat embed to the resolved channel
