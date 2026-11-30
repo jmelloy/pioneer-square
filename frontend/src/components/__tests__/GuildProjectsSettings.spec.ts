@@ -1,11 +1,18 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import GuildProjectsSettings from '../GuildProjectsSettings.vue'
 import { useGitHubStore } from '../../stores/github'
 import { useGuildStore } from '../../stores/guild'
 
+enableAutoUnmount(afterEach)
+
 describe('GuildProjectsSettings', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
   beforeEach(() => {
     setActivePinia(createPinia())
     localStorage.setItem('gh_token', 'tok')
@@ -36,6 +43,69 @@ describe('GuildProjectsSettings', () => {
     await flushPromises()
     expect(fetchMock.mock.calls[0]![0]).toContain('/api/guilds/g1/browse-repos')
     expect(useGitHubStore().selectedRepos).toEqual(['team/factory', 'acme/site'])
+  })
+
+  it('cancels additions and removals without persisting', async () => {
+    const save = vi.spyOn(useGitHubStore(), 'setSelectedRepos')
+    const w = mount(GuildProjectsSettings)
+    await flushPromises()
+    await w.find('[aria-label="Add acme/site"]').trigger('click')
+    await w.find('[aria-label="Remove team/engine"]').trigger('click')
+    await w.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click')
+    expect(w.find('[aria-label="Selected repositories"]').text()).toContain('team/engine')
+    expect(w.find('[aria-label="Selected repositories"]').text()).not.toContain('acme/site')
+    expect(save).not.toHaveBeenCalled()
+    expect(w.findAll('button').find((b) => b.text() === 'Save repositories')!.attributes('disabled')).toBeDefined()
+  })
+
+  it('searches the entire catalog and adds a result with the keyboard', async () => {
+    const store = useGitHubStore()
+    store.repos = Array.from({ length: 160 }, (_, i) => ({ full_name: `team/repo-${i}` }) as never)
+    const w = mount(GuildProjectsSettings)
+    expect(w.findAll('[aria-label="Available repositories"] li')).toHaveLength(50)
+    expect(w.text()).toContain('Showing 50 of 160 matches')
+    const search = w.find('[aria-label="Search GitHub repositories"]')
+    await search.setValue('REPO-159')
+    await search.trigger('keydown.enter')
+    expect(w.find('[aria-label="Remove team/repo-159"]').exists()).toBe(true)
+    expect(store.selectedRepos).not.toContain('team/repo-159')
+  })
+
+  it('shows loading and catalog errors with retry', async () => {
+    const store = useGitHubStore()
+    let finish!: () => void
+    vi.mocked(store.fetchRepos).mockImplementationOnce(() => new Promise((resolve) => {
+      finish = () => {
+        store.error = 'GitHub rate limit exceeded'
+        resolve([])
+      }
+    }))
+    const w = mount(GuildProjectsSettings)
+    expect(w.find('[role="status"]').text()).toBe('Loading repositories…')
+    finish()
+    await flushPromises()
+    expect(w.find('[role="alert"]').text()).toContain('GitHub rate limit exceeded')
+    await w.findAll('button').find((b) => b.text() === 'Retry')!.trigger('click')
+    await flushPromises()
+    expect(w.find('[role="alert"]').exists()).toBe(false)
+    expect(w.find('[aria-label="Add acme/site"]').exists()).toBe(true)
+  })
+
+  it('disables edits during persistence and confirms success', async () => {
+    let finish!: () => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
+      finish = () => resolve(Response.json({ browse_repos: ['team/factory'] }))
+    })))
+    const w = mount(GuildProjectsSettings)
+    await flushPromises()
+    await w.find('[aria-label="Remove team/engine"]').trigger('click')
+    await w.findAll('button').find((b) => b.text() === 'Save repositories')!.trigger('click')
+    expect(w.find('fieldset').attributes('disabled')).toBeDefined()
+    expect(w.text()).toContain('Saving…')
+    finish()
+    await flushPromises()
+    expect(w.find('fieldset').attributes('disabled')).toBeUndefined()
+    expect(w.find('[role="status"]').text()).toBe('Repositories saved.')
   })
 
   it('shows a save error and keeps the stored list', async () => {

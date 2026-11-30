@@ -13,6 +13,7 @@
         The guild's primary repo <strong>{{ primaryRepo }}</strong> is always listed and is the
         default project.
       </p>
+      <fieldset class="repo-controls" :disabled="reposSaving">
       <h4 class="ps-sub">Selected ({{ draft.length }})</h4>
       <ul class="repo-editor-list" aria-label="Selected repositories">
         <li v-for="repo in draft" :key="repo">
@@ -45,12 +46,18 @@
         </li>
         <li v-if="!repoMatches.length" class="workspace-empty">No matching repositories.</li>
       </ul>
+      <p v-if="!reposLoading && !repoError && matchingRepos.length > 50" class="repo-editor-hint">
+        Showing 50 of {{ matchingRepos.length }} matches. Search to find more repositories.
+      </p>
       <p v-if="repoSaveError" class="workspace-empty" role="alert">{{ repoSaveError }}</p>
+      <p v-if="reposSaved && !repoDirty" class="repo-editor-hint" role="status">Repositories saved.</p>
       <div class="ps-footer">
+        <button class="pixel-btn" :disabled="!repoDirty" @click="cancelRepos">Cancel</button>
         <button class="pixel-btn" :disabled="!repoDirty" @click="saveRepos">
-          Save repositories
+          {{ reposSaving ? 'Saving…' : 'Save repositories' }}
         </button>
       </div>
+      </fieldset>
 
       <h3 class="ps-heading">GitHub Projects</h3>
       <p class="repo-editor-hint">
@@ -115,19 +122,20 @@ const repoQuery = ref('')
 const reposLoading = ref(false)
 const repoError = ref('')
 const repoSaveError = ref('')
+const reposSaving = ref(false)
+const reposSaved = ref(false)
 const repoDirty = computed(
   () => JSON.stringify(draft.value) !== JSON.stringify(ghStore.selectedRepos),
 )
-const repoMatches = computed(() =>
+const matchingRepos = computed(() =>
   ghStore.repos
     .map((repo) => repo.full_name)
     .filter(
       (name) =>
         !draft.value.includes(name) && name.toLowerCase().includes(repoQuery.value.toLowerCase()),
-    )
-    // capped render; search narrows the full paginated list
-    .slice(0, 50),
+    ),
 )
+const repoMatches = computed(() => matchingRepos.value.slice(0, 50))
 
 async function loadRepos() {
   // fetchRepos reports failures via the shared store error; read it, then restore the issues error.
@@ -150,12 +158,27 @@ function removeRepo(repo: string) {
   draft.value = draft.value.filter((name) => name !== repo)
 }
 
-async function saveRepos() {
+function cancelRepos() {
+  draft.value = [...ghStore.selectedRepos]
+  repoQuery.value = ''
   repoSaveError.value = ''
+  reposSaved.value = false
+}
+
+async function saveRepos() {
+  if (reposSaving.value) return
+  const guildId = guildStore.currentGuild?.id
+  repoSaveError.value = ''
+  reposSaved.value = false
+  reposSaving.value = true
   try {
-    await ghStore.setSelectedRepos(draft.value)
+    await ghStore.setSelectedRepos([...draft.value])
+    if (guildStore.currentGuild?.id === guildId) reposSaved.value = true
   } catch (e: unknown) {
-    repoSaveError.value = e instanceof Error ? e.message : String(e)
+    if (guildStore.currentGuild?.id === guildId)
+      repoSaveError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    reposSaving.value = false
   }
 }
 
@@ -198,7 +221,7 @@ async function saveProjects() {
 watch(
   () => guildStore.currentGuild?.id,
   () => {
-    draft.value = [...ghStore.selectedRepos]
+    cancelRepos()
     projectDraft.value = [...ghStore.linkedProjects]
   },
 )
@@ -213,6 +236,15 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+.repo-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
 }
 .ps-heading,
 .ps-sub {
