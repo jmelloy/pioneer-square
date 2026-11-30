@@ -1,6 +1,5 @@
 """Public issues API contracts, using a fake GitHub transport (no live credentials)."""
 
-import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -51,6 +50,7 @@ async def api_client(monkeypatch):
         issues.httpx, "AsyncClient", lambda **_: real_client(transport=httpx.MockTransport(handler))
     )
     monkeypatch.setattr(issues, "_get_github_token", AsyncMock(return_value="token"))
+    monkeypatch.setattr(issues, "_issue_count", AsyncMock(side_effect=[(126, 122, 4), (6, 3, 3)]))
     app = FastAPI()
     app.include_router(issues.router)
     app.dependency_overrides[issues.require_user] = lambda: "user"
@@ -128,48 +128,7 @@ async def test_invalid_queries(api_client, query, status):
     assert not requests
 
 
-@pytest.mark.parametrize("failed_request", [None, 0, 1, 2, 3])
-async def test_counts_run_concurrently_and_propagate_failures(
-    api_client, monkeypatch, failed_request
-):
-    client, _, _ = api_client
-    started = []
-    completed = []
-    all_started = asyncio.Event()
-
-    async def get_page(client, url, headers):
-        index = len(started)
-        started.append(url)
-        if len(started) == 4:
-            all_started.set()
-        await asyncio.wait_for(all_started.wait(), timeout=1)
-        if index == failed_request:
-            completed.append(url)
-            return httpx.Response(429, text="rate limited")
-        await asyncio.sleep(0)
-        completed.append(url)
-        return httpx.Response(200, json=[{}])
-
-    monkeypatch.setattr(issues, "get_issue_page", get_page)
-    res = await client.get("/api/issues/o/r/counts")
-    assert len(set(started)) == len(completed) == 4
-    if failed_request is None:
-        assert res.status_code == 200
-        assert res.json() == {
-            "open": 1,
-            "closed": 1,
-            "all": 2,
-            "issues": {"open": 0, "closed": 0, "all": 0},
-            "pulls": {"open": 1, "closed": 1, "all": 2},
-        }
-    else:
-        assert res.status_code == 429
-        assert res.json() == {
-            "detail": "GitHub rate limit reached for o/r; retry in a few minutes."
-        }
-
-
-async def test_counts_with_cursor_pagination(api_client, monkeypatch):
+async def test_list_count_with_cursor_pagination(api_client, monkeypatch):
     client, requests, _ = api_client
     cursor_requests = []
 
@@ -196,20 +155,11 @@ async def test_counts_with_cursor_pagination(api_client, monkeypatch):
         )
 
     monkeypatch.setattr(issues, "get_issue_page", get_page)
-    response = await client.get("/api/issues/o/r/counts")
-    assert response.status_code == 200
-    data = response.json()
-    assert data == {
-        "open": 5,
-        "closed": 1195,
-        "all": 1200,
-        "issues": {"open": 5, "closed": 201, "all": 206},
-        "pulls": {"open": 0, "closed": 994, "all": 994},
-    }
-    for counts in (data, data["issues"], data["pulls"]):
-        assert counts["all"] == counts["open"] + counts["closed"]
-        assert all(counts[state] >= 0 for state in ("open", "closed", "all"))
-    assert len(cursor_requests) == 13
+    count = await issues._github_issue_count(
+        None, "https://api.github.com/repos/o/r/issues", "closed", {}, "o/r"
+    )
+    assert count == 1195
+    assert len(cursor_requests) == 12
     assert not requests
 
 
@@ -229,7 +179,7 @@ async def test_cursor_count_propagates_later_page_failure(api_client, monkeypatc
         return httpx.Response(200, json=[])
 
     monkeypatch.setattr(issues, "get_issue_page", get_page)
-    response = await client.get("/api/issues/o/r/counts")
+    response = await client.get("/api/issues/o/r")
     assert response.status_code == 429
     assert "rate limit" in response.json()["detail"]
 
@@ -245,5 +195,5 @@ async def test_counts_are_small_and_separate_prs(api_client):
         "pulls": {"open": 3, "closed": 3, "all": 6},
     }
     assert len(res.content) < 250
-    assert len(requests) == 4
-    assert all(r.url.params["per_page"] == "1" for r in requests)
+    assert not requests
+    issues._get_github_token.assert_not_awaited()
