@@ -1,93 +1,99 @@
 <template>
   <section class="projects-workspace" aria-label="Projects and issues">
-    <aside class="project-sidebar panel-bg">
-      <div class="sidebar-heading">
-        <h2><span class="project-gem" aria-hidden="true">◆</span> Projects</h2>
-      </div>
-      <button class="pixel-btn manage-repositories" @click="openSettings">
-        Manage repositories
-      </button>
-      <input
-        v-model="projectSearch"
-        class="project-search"
-        type="search"
-        placeholder="Search projects…"
-        aria-label="Search projects"
-      />
-      <div class="project-list">
-        <button
-          class="project-choice"
-          :class="{ selected: !selectedRepo && !selectedBoard }"
-          @click="selectRepo('')"
-        >
-          <span aria-hidden="true">◈</span><span>All projects</span
-          ><span class="count">{{ openIssueCount(repoNames) }}</span>
-        </button>
-        <button
-          v-for="repo in filteredRepos"
-          :key="repo"
-          class="project-choice"
-          :class="{ selected: !selectedBoard && selectedRepo === repo }"
-          @click="selectRepo(repo)"
-        >
-          <span class="project-gem" aria-hidden="true">◆</span
-          ><span :title="repo">{{ repo.split('/').pop() }}</span
-          ><span class="count">{{ openIssueCount([repo]) }}</span>
-        </button>
-        <button
-          v-for="project in boardProjects"
-          :key="project.id"
-          class="project-choice"
-          :class="{ selected: selectedBoard?.id === project.id }"
-          :title="`${project.owner} / ${project.name} (GitHub project)`"
-          @click="boardParam = project.id"
-        >
-          <span aria-hidden="true">▦</span><span>{{ project.name }}</span
-          ><span class="count">{{
-            selectedBoard?.id === project.id
-              ? boardIssues.filter((issue) => issue.state === 'open' && !isPr(issue)).length
-              : ''
-          }}</span>
-        </button>
-        <!-- Classic projects have no item API left; they still link out. -->
-        <a
-          v-for="project in classicProjects"
-          :key="project.id"
-          class="project-choice"
-          :href="project.url"
-          target="_blank"
-          rel="noopener noreferrer"
-          :title="`${project.owner} / ${project.name} (GitHub project)`"
-        >
-          <span aria-hidden="true">▦</span><span>{{ project.name }}</span
-          ><span class="count">↗</span>
-        </a>
-        <div v-if="legacyRepos.length" class="workspace-empty" role="region" aria-label="Import">
-          <p>
-            This browser has {{ legacyRepos.length }} saved
-            {{ legacyRepos.length === 1 ? 'repository' : 'repositories' }}. Import into this guild's
-            shared list?
-          </p>
-          <button class="pixel-btn" @click="importLegacy">Import</button>
-          <button class="pixel-btn" @click="legacyDismissed = true">Not now</button>
-        </div>
-        <div v-if="!repoNames.length" class="workspace-empty">
-          <p>No repositories selected for browsing.</p>
-          <button class="pixel-btn" @click="openSettings">+ Add repositories</button>
-        </div>
-      </div>
-      <div class="project-art" aria-hidden="true"></div>
-      <div class="project-connection" :class="{ connected: guildStore.isConnected }">
-        ● {{ guildStore.isConnected ? 'Connected' : 'Disconnected' }}
-      </div>
-    </aside>
-
-    <div class="project-main panel-bg" :class="{ 'show-detail': showDetail }">
+    <div class="project-main" :class="{ 'show-detail': showDetail }">
       <header class="projects-heading">
-        <h1>
-          <span class="project-gem" aria-hidden="true">◆</span>
-          {{ heading }}
-        </h1>
+        <nav class="project-crumbs" aria-label="Breadcrumb">
+          <span class="crumb-root">Projects</span>
+          <span class="crumb-sep" aria-hidden="true">▸</span>
+          <div
+            class="project-switcher"
+            @focusout="onSwitcherFocusOut"
+            @keydown.esc="switcherOpen = false"
+          >
+            <h1>
+              <button
+                class="project-switcher-btn"
+                aria-haspopup="true"
+                :aria-expanded="switcherOpen"
+                @click="switcherOpen = !switcherOpen"
+              >
+                <span class="project-gem" aria-hidden="true">{{
+                  selectedBoard ? '▦' : selectedRepo ? '◆' : '◈'
+                }}</span>{{ heading }}<span class="crumb-caret" aria-hidden="true">▾</span>
+              </button>
+            </h1>
+            <!-- v-show, not v-if: the list stays mounted so counts keep loading. -->
+            <div v-show="switcherOpen" class="project-switcher-menu">
+              <input
+                v-model="projectSearch"
+                class="project-search"
+                type="search"
+                placeholder="Search projects…"
+                aria-label="Search projects"
+              />
+              <div class="project-list">
+                <button
+                  class="project-choice"
+                  :class="{ selected: !selectedRepo && !selectedBoard }"
+                  @click="selectRepo('')"
+                >
+                  <span aria-hidden="true">◈</span><span>All projects</span
+                  ><span class="count">{{ openIssueCount(repoNames) }}</span>
+                </button>
+                <button
+                  v-for="repo in filteredRepos"
+                  :key="repo"
+                  class="project-choice"
+                  :class="{ selected: !selectedBoard && selectedRepo === repo }"
+                  @click="selectRepo(repo)"
+                >
+                  <span class="project-gem" aria-hidden="true">◆</span
+                  ><span :title="repo">{{ repo.split('/').pop() }}</span
+                  ><span class="count">{{ openIssueCount([repo]) }}</span>
+                </button>
+                <button
+                  v-for="project in boardProjects"
+                  :key="project.id"
+                  class="project-choice"
+                  :class="{ selected: selectedBoard?.id === project.id }"
+                  :title="`${project.owner} / ${project.name} (GitHub project)`"
+                  @click="selectBoard(project.id)"
+                >
+                  <span aria-hidden="true">▦</span><span>{{ project.name }}</span
+                  ><span class="count">{{
+                    selectedBoard?.id === project.id
+                      ? boardIssues.filter((issue) => issue.state === 'open' && !isPr(issue)).length
+                      : ''
+                  }}</span>
+                </button>
+                <!-- Classic projects have no item API left; they still link out. -->
+                <a
+                  v-for="project in classicProjects"
+                  :key="project.id"
+                  class="project-choice"
+                  :href="project.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  :title="`${project.owner} / ${project.name} (GitHub project)`"
+                >
+                  <span aria-hidden="true">▦</span><span>{{ project.name }}</span
+                  ><span class="count">↗</span>
+                </a>
+              </div>
+              <button class="manage-repositories" @click="openSettings">
+                Manage repositories…
+              </button>
+            </div>
+          </div>
+        </nav>
+        <span
+          class="project-connection"
+          :class="{ connected: guildStore.isConnected }"
+          :title="guildStore.isConnected ? 'Connected' : 'Disconnected'"
+          >●<span class="project-connection-label">{{
+            guildStore.isConnected ? ' Connected' : ' Disconnected'
+          }}</span></span
+        >
         <a
           v-if="selectedBoard || selectedRepo"
           class="projects-heading-link"
@@ -97,45 +103,49 @@
           >{{ selectedBoard ? 'Open in GitHub' : selectedRepo }} ↗</a
         >
       </header>
-      <div class="project-kind-tabs" role="tablist" aria-label="Item type">
-        <button
-          v-for="option in kindOptions"
-          :key="option.value"
-          role="tab"
-          class="project-kind-tab"
-          :class="{ active: kind === option.value }"
-          :aria-selected="kind === option.value"
-          @click="kind = option.value"
-        >
-          {{ option.label }}
-          <span class="project-kind-count">{{ tabCount(option.value, 'open') }}</span>
-        </button>
+      <div v-if="legacyRepos.length" class="workspace-empty" role="region" aria-label="Import">
+        <p>
+          This browser has {{ legacyRepos.length }} saved
+          {{ legacyRepos.length === 1 ? 'repository' : 'repositories' }}. Import into this guild's
+          shared list?
+        </p>
+        <button class="pixel-btn" @click="importLegacy">Import</button>
+        <button class="pixel-btn" @click="legacyDismissed = true">Not now</button>
+      </div>
+      <div v-if="!repoNames.length" class="workspace-empty">
+        <p>No repositories selected for browsing.</p>
+        <button class="pixel-btn" @click="openSettings">+ Add repositories</button>
       </div>
       <div class="projects-toolbar">
-        <div class="issue-status-filters" role="group" aria-label="State">
+        <div class="project-kind-tabs" role="tablist" aria-label="Item type">
           <button
-            v-for="option in stateOptions"
+            v-for="option in kindOptions"
             :key="option.value"
-            class="issue-filter"
-            :class="{ selected: state === option.value }"
-            :aria-pressed="state === option.value"
-            @click="state = option.value"
+            role="tab"
+            class="project-kind-tab"
+            :class="{ active: kind === option.value }"
+            :aria-selected="kind === option.value"
+            @click="kind = option.value"
           >
-            <span class="issue-status-dot" :class="option.value" aria-hidden="true"></span
-            >{{ option.label }}
-            <span class="count">{{ tabCount(kind, option.value) }}</span>
+            {{ option.label }}
+            <span class="project-kind-count">{{ tabCount(option.value, 'open') }}</span>
           </button>
         </div>
+        <select v-model="state" class="issue-state-select" aria-label="State">
+          <option v-for="option in stateOptions" :key="option.value" :value="option.value">
+            {{ option.label }} · {{ tabCount(kind, option.value) }}
+          </option>
+        </select>
+        <select v-model="sort" aria-label="Sort">
+          <option value="newest">Newest</option>
+          <option value="oldest">Oldest</option>
+        </select>
         <input
           v-model="search"
           type="search"
           :placeholder="kind === 'pulls' ? 'Search pull requests…' : 'Search issues…'"
           :aria-label="kind === 'pulls' ? 'Search pull requests' : 'Search issues'"
         />
-        <select v-model="sort" aria-label="Sort">
-          <option value="newest">Newest first</option>
-          <option value="oldest">Oldest first</option>
-        </select>
         <button
           class="pixel-btn"
           :disabled="listLoading || !ghStore.isConfigured"
@@ -222,10 +232,6 @@
               }}
             </p>
           </div>
-          <p v-if="hasMore" class="workspace-empty">
-            Search and sort cover loaded items.
-            <button class="pixel-btn" :disabled="listLoading" @click="loadMore">Load more</button>
-          </p>
           <footer class="project-pagination">
             <span
               >{{
@@ -235,6 +241,15 @@
               }}
               {{ kind === 'pulls' ? 'pull requests' : 'issues' }}</span
             >
+            <button
+              v-if="hasMore"
+              class="pixel-btn"
+              title="Search and sort cover loaded items."
+              :disabled="listLoading"
+              @click="loadMore"
+            >
+              Load more
+            </button>
             <button
               class="pixel-btn"
               :disabled="page === 1"
@@ -332,9 +347,9 @@ function statusName(issue: GitHubIssue) {
   return typeof issue.status === 'string' ? issue.status : (issue.status?.name ?? '')
 }
 const stateOptions: Array<{ value: IssueState; label: string }> = [
-  { value: 'all', label: 'All' },
   { value: 'open', label: 'Open' },
   { value: 'closed', label: 'Closed' },
+  { value: 'all', label: 'All' },
 ]
 useQueryRef('project', projectParam, '')
 // ?board=<Projects v2 id> shows that linked board's cached issues instead of a repo.
@@ -445,9 +460,20 @@ const projectIssues = computed(() =>
         (issue) => !selectedRepo.value || issue.repo === selectedRepo.value,
       ),
 )
+const switcherOpen = ref(false)
 function selectRepo(repo: string) {
   boardParam.value = ''
   selectedRepo.value = repo
+  switcherOpen.value = false
+}
+function selectBoard(id: string) {
+  boardParam.value = id
+  switcherOpen.value = false
+}
+// Close the project switcher when focus leaves it (outside click, Tab away).
+function onSwitcherFocusOut(e: FocusEvent) {
+  const box = e.currentTarget as HTMLElement
+  if (!box.contains(e.relatedTarget as Node | null)) switcherOpen.value = false
 }
 const heading = computed(() =>
   selectedBoard.value

@@ -78,6 +78,17 @@ describe('ProjectsView', () => {
     localStorage.clear()
   })
 
+  it('switches projects from the breadcrumb and closes the switcher', async () => {
+    const wrapper = render()
+    const open = () => !wrapper.find('.project-switcher-menu').attributes('style')?.includes('none')
+    expect(open()).toBe(false)
+    await wrapper.find('.project-switcher-btn').trigger('click')
+    expect(open()).toBe(true)
+    await wrapper.findAll('.project-list .project-choice')[2]!.trigger('click')
+    expect(open()).toBe(false)
+    expect(wrapper.find('.project-switcher-btn').text()).toContain('engine')
+  })
+
   it('opens repository management even when repositories are already selected', async () => {
     const wrapper = render()
     await wrapper.find('.manage-repositories').trigger('click')
@@ -98,11 +109,11 @@ describe('ProjectsView', () => {
     const wrapper = render()
     const counts = () => wrapper.findAll('.project-list .count').map((badge) => badge.text())
     expect(counts()).toEqual(['2', '2', '0'])
-    await wrapper.findAll('.issue-status-filters button')[0]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('all')
     expect(wrapper.findAll('.issue-row')).toHaveLength(3)
     expect(counts()).toEqual(['2', '2', '0'])
     await wrapper.findAll('.project-list .project-choice')[2]!.trigger('click')
-    await wrapper.findAll('.issue-status-filters button')[2]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('closed')
     expect(wrapper.findAll('.issue-row')).toHaveLength(1)
     expect(counts()).toEqual(['2', '2', '0'])
     await wrapper.find('[aria-label="Search issues"]').setValue('missing')
@@ -111,7 +122,7 @@ describe('ProjectsView', () => {
 
   it('filters by project, state, and search and clears stale selection', async () => {
     const wrapper = render()
-    await wrapper.findAll('.issue-status-filters button')[0]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('all')
     expect(wrapper.findAll('.issue-row')).toHaveLength(3)
     await wrapper.findAll('.issue-select')[1]!.trigger('click')
     expect(wrapper.find('.viewer-stub').text()).toBe('engine #2')
@@ -120,7 +131,7 @@ describe('ProjectsView', () => {
     expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
     await wrapper.find('[aria-label="Search issues"]').setValue('Issue 1')
     expect(wrapper.findAll('.issue-row')).toHaveLength(1)
-    await wrapper.findAll('.issue-status-filters button')[2]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('closed')
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
     expect(wrapper.find('.viewer-stub').exists()).toBe(false)
   })
@@ -135,7 +146,7 @@ describe('ProjectsView', () => {
     await wrapper.findAll('.project-list .project-choice')[0]!.trigger('click')
     await flushPromises()
     expect(path()).toBe('/g?state=closed')
-    await wrapper.findAll('.issue-status-filters button')[1]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('open')
     await flushPromises()
     expect(path()).toBe('/g') // defaults are dropped from the URL
     expect(rows(wrapper)).toEqual(['3', '1'])
@@ -230,12 +241,12 @@ describe('ProjectsView', () => {
     store.issueCounts['team/factory']!.issues = { open: 500, closed: 200, all: 700 }
     const wrapper = render()
     expect(store.fetchIssueCounts).toHaveBeenCalledWith(['team/factory', 'team/engine'])
-    expect(wrapper.findAll('.issue-status-filters .count').map((count) => count.text())).toEqual([
-      '701',
-      '500',
-      '201',
+    expect(wrapper.findAll('[aria-label="State"] option').map((option) => option.text())).toEqual([
+      'Open · 500',
+      'Closed · 201',
+      'All · 701',
     ])
-    await wrapper.findAll('.issue-status-filters button')[2]!.trigger('click')
+    await wrapper.find('[aria-label="State"]').setValue('closed')
     expect(store.fetchIssues).toHaveBeenLastCalledWith(
       ['team/factory', 'team/engine'],
       false,
@@ -247,7 +258,7 @@ describe('ProjectsView', () => {
     const store = useGitHubStore()
     store.issuePages = { 'team/factory': { offset: 50, has_more: true } }
     const wrapper = render()
-    expect(wrapper.text()).toContain('Search and sort cover loaded items')
+    expect(wrapper.find('[title="Search and sort cover loaded items."]').exists()).toBe(true)
     await wrapper
       .findAll('button')
       .find((button) => button.text() === 'Load more')!
@@ -328,7 +339,7 @@ describe('ProjectsView', () => {
       expect(wrapper.text()).not.toContain('Import into')
     })
 
-    it('lists linked GitHub projects in the sidebar', () => {
+    it('lists linked GitHub projects in the project switcher', () => {
       useGuildStore().currentGuild!.browse_projects = [
         {
           id: 'p1',
@@ -368,16 +379,16 @@ describe('ProjectsView', () => {
       await board.trigger('click')
       await flushPromises()
       expect(board.find('.count').text()).toBe('1')
-      await wrapper.findAll('.issue-status-filters button')[0]!.trigger('click')
+      await wrapper.find('[aria-label="State"]').setValue('all')
       expect(wrapper.findAll('.issue-row')).toHaveLength(2)
       expect(board.find('.count').text()).toBe('1')
-      await wrapper.findAll('.issue-status-filters button')[1]!.trigger('click')
+      await wrapper.find('[aria-label="State"]').setValue('open')
       expect(fetchBoard).toHaveBeenCalledWith('PVT_1', false)
       expect(router.currentRoute.value.query.board).toBe('PVT_1')
       expect(wrapper.findAll('.issue-row').map((r) => r.find('.issue-num').text())).toEqual(['9'])
       expect(wrapper.find('.board-status').text()).toBe('In Progress')
       expect(wrapper.find('.viewer-stub').text()).toBe('engine #9')
-      expect(wrapper.find('.projects-heading a').attributes('href')).toContain('/projects/2')
+      expect(wrapper.find('.projects-heading-link').attributes('href')).toContain('/projects/2')
       await wrapper.find('[aria-label="Sync"]').trigger('click')
       expect(fetchBoard).toHaveBeenLastCalledWith('PVT_1', true)
       await wrapper.findAll('.project-list .project-choice')[0]!.trigger('click')
