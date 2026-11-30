@@ -197,6 +197,30 @@ describe('LogLine Pi tools', () => {
   })
 })
 
+describe('LogLine Pi extension notifications', () => {
+  it.each([
+    ['info', 'log-meta'],
+    ['warning', 'log-warning'],
+    ['error', 'log-error'],
+  ])('renders %s notifications safely and keeps the raw payload', (notifyType, className) => {
+    const event = {
+      type: 'extension_ui_request',
+      method: 'notify',
+      notifyType,
+      message: '\x1b[32m<img src=x> **notice**\x1b[0m',
+    }
+    const log = makeLog({ detail: { toolType: 'pi_json', event } })
+    const wrapper = mount(LogLine, { props: { log, expanded: true } })
+    expect(wrapper.find('.log-text').text()).toBe(
+      `Notification (${notifyType}) · <img src=x> **notice**`,
+    )
+    expect(wrapper.find('.log-text').classes()).toContain(className)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.find('strong').exists()).toBe(false)
+    expect(JSON.parse(wrapper.find('.log-detail-body').text())).toEqual(event)
+  })
+})
+
 describe('LogLine prose and raw output', () => {
   it('uses shared prose styles for assistant markdown', () => {
     const log = makeLog({ level: 'claude', line: '# Summary\n\nReadable text.' })

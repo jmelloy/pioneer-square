@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
@@ -148,6 +148,153 @@ describe('LogList turn grouping', () => {
     expect(wrapper.text()).toContain('after')
     expect(wrapper.text()).not.toContain('system:thinking_tokens')
     expect(wrapper.findAll('.log-line')).toHaveLength(2)
+  })
+})
+
+function piUiLog(event: Record<string, unknown>): LogEntry {
+  return {
+    line: '[pi-json] extension_ui_request',
+    timestamp: '2026-01-01T00:00:00Z',
+    detail: { toolType: 'pi_json', event: { type: 'extension_ui_request', ...event } },
+  }
+}
+
+describe('LogList Pi extension status', () => {
+  it('replaces statuses by key, strips ANSI, and retains the latest raw payload', async () => {
+    const first = piUiLog({ method: 'setStatus', statusKey: 'ponytail', statusText: 'idle' })
+    const wrapper = mount(LogList, { props: { logs: [first] } })
+    const latest = piUiLog({
+      method: 'setStatus',
+      statusKey: 'ponytail',
+      statusText: '\x1b[32mworking\x1b[39m',
+    })
+    await wrapper.setProps({
+      logs: [
+        first,
+        latest,
+        piUiLog({
+          method: 'setStatus',
+          statusKey: 'other',
+          statusText: '<img src=x> ready',
+        }),
+      ],
+    })
+    expect(wrapper.findAll('.pi-status')).toHaveLength(2)
+    expect(wrapper.find('.pi-status summary').text()).toBe('working')
+    expect(wrapper.find('.pi-status pre').text()).toContain('\\u001b[32m')
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(wrapper.findAll('.log-line')).toHaveLength(0)
+    expect(wrapper.find('.logs-empty').exists()).toBe(true)
+  })
+
+  it('clears omitted and empty statuses without affecting other keys', async () => {
+    const logs = [
+      piUiLog({ method: 'setStatus', statusKey: 'a', statusText: 'A' }),
+      piUiLog({ method: 'setStatus', statusKey: 'b', statusText: 'B' }),
+    ]
+    const wrapper = mount(LogList, { props: { logs } })
+    await wrapper.setProps({ logs: [...logs, piUiLog({ method: 'setStatus', statusKey: 'a' })] })
+    expect(wrapper.findAll('.pi-status')).toHaveLength(1)
+    expect(wrapper.find('.pi-status summary').text()).toBe('B')
+    await wrapper.setProps({
+      logs: [
+        ...logs,
+        piUiLog({ method: 'setStatus', statusKey: 'a', statusText: '' }),
+        piUiLog({ method: 'setStatus', statusKey: 'b', statusText: '' }),
+      ],
+    })
+    expect(wrapper.find('.pi-status-bar').exists()).toBe(false)
+  })
+
+  it('resets on a new subprocess before processing startup extension status', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          piUiLog({ method: 'setStatus', statusKey: 'old', statusText: 'old status' }),
+          textLog('[pi] Starting: next task'),
+          piUiLog({ method: 'setStatus', statusKey: 'new', statusText: 'new status' }),
+          textLog('[pi] agent started'),
+        ],
+      },
+    })
+    expect(wrapper.find('.pi-status-bar').text()).not.toContain('old status')
+    expect(wrapper.find('.pi-status summary').text()).toBe('new status')
+  })
+
+  it('keeps worker-wide status events inline instead of merging different agents', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        groupPiStatuses: false,
+        logs: [
+          piUiLog({ method: 'setStatus', statusKey: 'same', statusText: 'agent one' }),
+          piUiLog({ method: 'setStatus', statusKey: 'same', statusText: 'agent two' }),
+        ],
+      },
+    })
+    expect(wrapper.find('.pi-status-bar').exists()).toBe(false)
+    expect(wrapper.findAll('.log-line')).toHaveLength(2)
+    expect(wrapper.text()).toContain('agent one')
+    expect(wrapper.text()).toContain('agent two')
+  })
+
+  it('leaves unknown and malformed requests inspectable', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          piUiLog({ method: 'future_method' }),
+          piUiLog({ method: 'setStatus', statusKey: 'bad', statusText: 42 }),
+        ],
+      },
+    })
+    expect(wrapper.find('.pi-status-bar').exists()).toBe(false)
+    expect(wrapper.findAll('.log-line--expandable')).toHaveLength(2)
+  })
+
+  it('does not carry badges across log scopes', async () => {
+    const wrapper = mount(LogList, {
+      props: { logs: [piUiLog({ method: 'setStatus', statusKey: 'a', statusText: 'old task' })] },
+    })
+    await wrapper.setProps({ logs: [textLog('new task')] })
+    expect(wrapper.find('.pi-status-bar').exists()).toBe(false)
+  })
+})
+
+describe('LogList Pi dialogs', () => {
+  it('keeps historical views read-only and removes resolved requests for all viewers', async () => {
+    const request = piUiLog({ id: 'req', method: 'confirm', title: 'Allow?' })
+    const wrapper = mount(LogList, { props: { logs: [request] } })
+    expect(wrapper.find('.pi-dialog').exists()).toBe(false)
+    const respondToPiUi = vi.fn().mockResolvedValue(undefined)
+    await wrapper.setProps({ respondToPiUi })
+    expect(wrapper.find('.pi-dialog').exists()).toBe(true)
+    const resolved: LogEntry = {
+      line: '[pi] Dialog answered',
+      timestamp: '',
+      detail: {
+        toolType: 'pi_json',
+        event: { type: 'extension_ui_resolved', id: 'req', status: 'answered' },
+      },
+    }
+    await wrapper.setProps({ logs: [request, resolved] })
+    expect(wrapper.find('.pi-dialog').exists()).toBe(false)
+    expect(respondToPiUi).not.toHaveBeenCalled()
+  })
+
+  it('discards requests from previous processes and disables interaction when the run stops', async () => {
+    const wrapper = mount(LogList, {
+      props: {
+        respondToPiUi: vi.fn().mockResolvedValue(undefined),
+        logs: [
+          piUiLog({ id: 'old', method: 'input', title: 'Old?' }),
+          textLog('[pi] Starting: next run'),
+          piUiLog({ id: 'new', method: 'confirm', title: 'New?' }),
+        ],
+      },
+    })
+    expect(wrapper.findAll('.pi-dialog')).toHaveLength(1)
+    expect(wrapper.find('.pi-dialog').text()).toContain('New?')
+    await wrapper.setProps({ respondToPiUi: undefined })
+    expect(wrapper.find('.pi-dialog').exists()).toBe(false)
   })
 })
 

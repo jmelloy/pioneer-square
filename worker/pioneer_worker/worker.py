@@ -922,6 +922,22 @@ class Worker:
                 "Failed to inject message into %s (stdin closed?)", target.current_task_id
             )
 
+    async def _reply_pi_ui(self, task_id: str, response: dict) -> None:
+        target = next((s for s in self.agents if s.current_task_id == task_id), None)
+        if target is None or not isinstance(target.current_claude, pi_runner.PiProcess):
+            return
+        delivered = await target.current_claude.reply_ui(response)
+        # Acknowledge without persisting potentially sensitive dialog input.
+        event = {
+            "type": "extension_ui_resolved",
+            "id": response.get("id"),
+            "status": "answered" if delivered else "unavailable",
+        }
+        await self._task_emit(task_id, target)(
+            "[pi] Dialog answered" if delivered else "[pi] Dialog unavailable or expired",
+            {"toolType": "pi_json", "event": event},
+        )
+
     async def _emit_agent_state(self, slot: Agent) -> None:
         """Broadcast the slot's full identity + runtime state.
 
@@ -1364,6 +1380,12 @@ class Worker:
                         continue
                     self._known_task_ids.add(task_id)
                     await self.task_queue.put(task)
+
+                elif mtype == "pi-ui-response":
+                    if msg.get("workerId") == self.cfg.worker_id and msg.get("taskId"):
+                        response = msg.get("response")
+                        if isinstance(response, dict):
+                            await self._reply_pi_ui(msg["taskId"], response)
 
                 elif mtype == "worker-message":
                     if msg.get("workerId") != self.cfg.worker_id:

@@ -76,8 +76,8 @@ import { vArtifacts } from '../../utils/artifacts'
 import { formatClock } from '../../utils/format'
 import { claudeEventSummary } from '../../utils/claudeEventSummary'
 import { piEventSummary } from '../../utils/piEventSummary'
+import { piExtensionUi } from '../../utils/piExtensionUi'
 import type { LogEntry } from '../../types'
-
 
 const props = defineProps<{ log: LogEntry; expanded: boolean }>()
 
@@ -169,6 +169,12 @@ const lineClass = computed(() => {
   const log = props.log
   const line = log.line
   if (!line) return ''
+  const uiEvent = piExtensionUi(log.detail)
+  if (uiEvent?.method === 'notify') {
+    if (uiEvent.notifyType === 'error') return 'log-error'
+    if (uiEvent.notifyType === 'warning') return 'log-warning'
+    return 'log-meta'
+  }
   if (log.detail?.is_error === true) return 'log-error'
   // Tool glyphs carry intrinsic success/error/tool semantics from Claude's
   // own output formatting, so they win regardless of level.
@@ -287,6 +293,9 @@ const lineClass = computed(() => {
 }
 .log-text.log-error {
   color: var(--color-red);
+}
+.log-text.log-warning {
+  color: var(--color-amber);
 }
 .log-text.log-tool {
   color: var(--color-amber);

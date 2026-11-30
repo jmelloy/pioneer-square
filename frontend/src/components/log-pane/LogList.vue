@@ -1,5 +1,20 @@
 <template>
+  <div v-if="piStatuses.size" class="pi-status-bar" aria-label="Pi extension status">
+    <details v-for="[key, event] in piStatuses" :key="key" class="pi-status">
+      <summary :title="piUiText(key)">{{ piUiText(event.statusText) }}</summary>
+      <pre>{{ JSON.stringify(event, null, 2) }}</pre>
+    </details>
+  </div>
   <div class="pane-body" ref="bodyEl">
+    <template v-if="respondToPiUi">
+      <PiDialog
+        v-for="[id, dialog] in piDialogs"
+        :key="id"
+        :request="dialog.request"
+        :timestamp="dialog.timestamp"
+        :respond="respondToPiUi"
+      />
+    </template>
     <div v-if="visibleLogs.length === 0" class="logs-empty">
       <span class="cursor-blink">_</span> Waiting for output…
     </div>
@@ -71,11 +86,62 @@
 <script setup lang="ts">
 import { ref, computed, watch, nextTick } from 'vue'
 import LogLine from './LogLine.vue'
+import PiDialog from './PiDialog.vue'
 import type { LogEntry } from '../../types'
 import { isVisibleLogEntry } from '../../utils/logs'
+import {
+  piDialogEvent,
+  piStatusEvent,
+  piUiText,
+  type PiDialogRequest,
+  type PiUiReply,
+} from '../../utils/piExtensionUi'
 import { compactClaudeLogs, type ClaudeLogGroup } from '../../utils/compactClaudeLogs'
 
-const props = defineProps<{ logs: LogEntry[] }>()
+const props = withDefaults(
+  defineProps<{
+    logs: LogEntry[]
+    groupPiStatuses?: boolean
+    respondToPiUi?: (reply: PiUiReply) => Promise<void>
+  }>(),
+  {
+    groupPiStatuses: true,
+    respondToPiUi: undefined,
+  },
+)
+
+const piDialogs = computed(() => {
+  const dialogs = new Map<string, { request: PiDialogRequest; timestamp: string }>()
+  if (!props.respondToPiUi) return dialogs
+  for (const log of props.logs) {
+    if (!log.detail && log.line.startsWith('[pi] Starting:')) dialogs.clear()
+    const request = piDialogEvent(log.detail)
+    if (request) dialogs.set(request.id, { request, timestamp: log.timestamp })
+    const event =
+      log.detail?.toolType === 'pi_json'
+        ? (log.detail.event as Record<string, unknown> | undefined)
+        : undefined
+    if (event?.type === 'extension_ui_resolved' && typeof event.id === 'string')
+      dialogs.delete(event.id)
+  }
+  return dialogs
+})
+
+// shortcut: badges reflect loaded logs; persist keyed state if log truncation becomes a problem.
+const piStatuses = computed(() => {
+  const statuses = new Map<string, Record<string, unknown>>()
+  if (!props.groupPiStatuses) return statuses
+  for (const log of props.logs) {
+    // The runner emits this before startup extensions, unlike agent_start.
+    if (!log.detail && log.line.startsWith('[pi] Starting:')) statuses.clear()
+    const event = piStatusEvent(log.detail)
+    if (!event) continue
+    const key = event.statusKey as string
+    if (piUiText(event.statusText)) statuses.set(key, event)
+    else statuses.delete(key)
+  }
+  return statuses
+})
 
 const bodyEl = ref<HTMLElement | null>(null)
 // Separate expansion state for top-level lines vs. lines nested inside a turn
@@ -121,7 +187,11 @@ function isToolLine(log: LogEntry): boolean {
 // (assistant text, status) pass through individually and break the current
 // turn.
 const visibleLogs = computed(() =>
-  props.logs.map((log, index) => ({ log, index })).filter(({ log }) => isVisibleLogEntry(log)),
+  props.logs
+    .map((log, index) => ({ log, index }))
+    .filter(
+      ({ log }) => isVisibleLogEntry(log) && !(props.groupPiStatuses && piStatusEvent(log.detail)),
+    ),
 )
 
 const groupedLogs = computed<(LineItem | TurnItem | ClaudeLogGroup)[]>(() => {
@@ -236,6 +306,35 @@ watch(
 </script>
 
 <style scoped>
+.pi-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--color-brass-dark);
+  max-height: 25%;
+  overflow-y: auto;
+  flex-shrink: 0;
+}
+
+.pi-status {
+  min-width: 0;
+  color: var(--color-text-dim);
+  font: var(--text-small) / var(--leading-body) var(--font-ui);
+  overflow-wrap: anywhere;
+}
+
+.pi-status summary {
+  cursor: pointer;
+  padding: 2px 6px;
+  border: 1px solid var(--color-brass-dark);
+}
+
+.pi-status pre {
+  white-space: pre-wrap;
+  font-family: var(--font-mono);
+}
+
 .pane-body {
   flex: 1;
   min-height: 0;

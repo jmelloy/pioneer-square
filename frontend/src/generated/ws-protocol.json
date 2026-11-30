@@ -223,6 +223,11 @@
       "taskId",
       "workerId"
     ],
+    "pi-ui-response": [
+      "response",
+      "taskId",
+      "workerId"
+    ],
     "pong": [
       "timestamp"
     ],
