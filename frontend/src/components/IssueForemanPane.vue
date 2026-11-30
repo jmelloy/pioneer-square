@@ -1,10 +1,13 @@
 <template>
   <div class="ifp">
-    <div class="ifp-head">
+    <button type="button" class="ifp-head" :aria-expanded="expanded" @click="expanded = !expanded">
       <span class="ifp-title">⚙ Foreman</span>
-    </div>
+      <span v-if="target" class="ifp-status">● {{ target.status }}</span>
+      <span class="ifp-last">{{ expanded ? '' : (recent.at(-1)?.content ?? '') }}</span>
+      <span class="ifp-caret">{{ expanded ? '▾ hide' : `▸ ${recent.length || ''}` }}</span>
+    </button>
 
-    <ul v-if="linked.length" class="ifp-convs">
+    <ul v-if="expanded && linked.length" class="ifp-convs">
       <li
         v-for="c in linked"
         :key="c.id"
@@ -18,7 +21,7 @@
       </li>
     </ul>
 
-    <div v-if="recent.length" class="ifp-activity">
+    <div v-if="expanded && recent.length" class="ifp-activity">
       <div v-for="(m, i) in recent" :key="i" class="ifp-msg" :class="'from-' + sender(m)">
         <span class="ifp-msg-from">{{ sender(m) === 'user' ? 'You' : sender(m) }}</span>
         <span class="ifp-msg-text">{{ m.content }}</span>
@@ -29,7 +32,7 @@
       <textarea
         v-model="text"
         class="ifp-input"
-        rows="2"
+        rows="1"
         placeholder="Ask the foreman…"
         @keydown.enter.exact.prevent="send"
       ></textarea>
@@ -61,6 +64,8 @@ const uiStore = useUiStore()
 const issueRef = computed(() => `[${props.owner}/${props.repo}#${props.issueNumber}]`)
 
 const text = ref(DEFAULT_TEXT)
+// Collapsed to one line by default so the issue body keeps the room.
+const expanded = ref(false)
 const sending = ref(false)
 const error = ref('')
 const searched = ref<Conversation[]>([])
@@ -167,7 +172,7 @@ async function send() {
 
 <style scoped>
 .ifp {
-  border-top: 2px solid var(--color-brass-dark);
+  border-top: 3px double var(--color-brass-dark);
   background: var(--color-bg-secondary);
   padding: 8px 12px;
   display: flex;
@@ -178,14 +183,37 @@ async function send() {
 .ifp-head {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 10px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font: var(--text-small) / var(--leading-heading) var(--font-ui);
+  text-align: left;
+  cursor: pointer;
 }
 .ifp-title {
-  font-family: var(--font-pixel);
-  font-size: 9px;
-  color: var(--color-brass-light);
-  letter-spacing: 1px;
+  font-weight: 600;
+  color: var(--color-teal);
+  flex-shrink: 0;
+}
+.ifp-status {
+  color: var(--color-green);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+.ifp-last {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ifp-caret {
+  color: var(--color-brass);
+  white-space: nowrap;
 }
 .ifp-convs {
   list-style: none;
@@ -271,8 +299,11 @@ async function send() {
 }
 
 @media (max-width: 768px) {
-  .ifp-compose {
-    flex-direction: column;
+  /* IssueViewer scrolls as one surface here; keep the Foreman docked at its bottom. */
+  .ifp {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
   }
 
   .ifp-input {
