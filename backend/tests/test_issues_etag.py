@@ -175,7 +175,7 @@ async def test_count_without_pagination_links(items):
     async with httpx.AsyncClient(
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json=items))
     ) as client:
-        count = await issues._issue_count(
+        count = await issues._github_issue_count(
             client,
             "https://api.github.com/repos/o/r/issues",
             "open",
