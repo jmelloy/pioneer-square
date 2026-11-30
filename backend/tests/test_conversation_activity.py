@@ -151,6 +151,10 @@ def test_successful_check_is_persisted_once_for_conversation(client):
     _set_webhook_secret(db_url, slug, "secret")
     payload = {
         "action": "completed",
+        "sender": {
+            "login": "ci-bot[bot]",
+            "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
+        },
         "repository": {"full_name": "org/repo"},
         "check_run": {
             "name": "pytest",
@@ -162,11 +166,22 @@ def test_successful_check_is_persisted_once_for_conversation(client):
     }
     body = json.dumps(payload).encode()
     headers = _signed_headers("secret", body, event="check_run", delivery="feed-check-delivery")
-    for _ in range(2):
-        assert (
-            test_client.post(f"/webhooks/github/{slug}", content=body, headers=headers).status_code
-            == 202
-        )
+    with (
+        patch("conversation_activity.broadcast_msg", new_callable=AsyncMock) as broadcast,
+        patch.object(discord_notifier, "notify_conversation_activity", AsyncMock()) as mirror,
+    ):
+        for _ in range(2):
+            assert (
+                test_client.post(
+                    f"/webhooks/github/{slug}", content=body, headers=headers
+                ).status_code
+                == 202
+            )
+        broadcast.assert_awaited_once()
+        assert broadcast.call_args.args[1].authorName == "ci-bot[bot]"
+        assert broadcast.call_args.args[1].authorAvatar == payload["sender"]["avatar_url"]
+        mirror.assert_awaited_once()
+        assert mirror.call_args.kwargs["sender_avatar_url"] == payload["sender"]["avatar_url"]
     response = test_client.get(
         f"/api/guilds/{slug}/conversations/{conv_id}/messages",
         headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
@@ -174,6 +189,8 @@ def test_successful_check_is_persisted_once_for_conversation(client):
     messages = response.json()
     assert len(messages) == 1
     assert messages[0]["source"] == "github"
+    assert messages[0]["authorName"] == "ci-bot[bot]"
+    assert messages[0]["authorAvatar"] == payload["sender"]["avatar_url"]
     assert messages[0]["taskId"] == "t-feed-check"
     assert "42 tests passed" in messages[0]["content"]
 
@@ -271,3 +288,25 @@ async def test_discord_activity_chunks_without_mentions_or_fallback(monkeypatch)
         post.reset_mock()
         await discord_notifier.notify_conversation_activity("guild", 42, "secret report")
         post.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "avatar", ["https://avatars.githubusercontent.com/u/1", None, "http://bad"]
+)
+async def test_discord_activity_sender_avatar(monkeypatch, avatar):
+    monkeypatch.setenv("DISCORD_BOT_TOKEN", "test-token")
+    with (
+        patch.object(
+            discord_notifier, "_lookup_foreman_thread_for_user", AsyncMock(return_value="thread-ci")
+        ),
+        patch.object(discord_notifier, "_bot_request", AsyncMock()) as post,
+    ):
+        await discord_notifier.notify_conversation_activity(
+            "guild", 42, "CI passed", sender_name="octocat", sender_avatar_url=avatar
+        )
+        message = post.call_args.args[2]
+        assert message["allowed_mentions"] == {"parse": []}
+        if avatar and avatar.startswith("https://"):
+            assert message["embeds"] == [{"author": {"name": "octocat", "icon_url": avatar}}]
+        else:
+            assert "embeds" not in message

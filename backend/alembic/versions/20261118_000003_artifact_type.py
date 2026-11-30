@@ -10,8 +10,12 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column("artifacts", sa.Column("type", sa.Text(), nullable=False, server_default="image"))
+    columns = {c["name"] for c in sa.inspect(op.get_bind()).get_columns("artifacts")}
+    if "type" not in columns:
+        op.add_column("artifacts", sa.Column("type", sa.Text(), nullable=False, server_default="image"))
 
 
 def downgrade() -> None:
-    op.drop_column("artifacts", "type")
+    columns = {c["name"] for c in sa.inspect(op.get_bind()).get_columns("artifacts")}
+    if "type" in columns:
+        op.drop_column("artifacts", "type")

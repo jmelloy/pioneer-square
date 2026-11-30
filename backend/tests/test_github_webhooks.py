@@ -8,6 +8,8 @@ import json
 import os
 import sys
 
+import pytest
+
 sys.path.insert(0, os.path.dirname(__file__))
 from helpers import (
     _sync_session,
@@ -181,7 +183,16 @@ def test_webhook_accepts_ping(client):
     assert count == 0
 
 
-def test_webhook_persists_event_and_links_task(client):
+@pytest.mark.parametrize(
+    "sender",
+    [
+        {"login": "octocat", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4"},
+        {"login": "octocat"},
+        None,
+        "not-an-object",
+    ],
+)
+def test_webhook_persists_event_and_links_task(client, sender):
     test_client, db_url = client
     insert_guild(db_url, "g5")
     _set_webhook_secret(db_url, "g5", "s5")
@@ -194,6 +205,7 @@ def test_webhook_persists_event_and_links_task(client):
         pr_repo="owner/repo",
     )
     payload = _pr_payload(action="opened", repo="owner/repo", number=42)
+    payload["sender"] = sender
     body = json.dumps(payload).encode()
     headers = _signed_headers("s5", body, event="pull_request", delivery="d-evt-1")
     resp = test_client.post("/webhooks/github/g5", content=body, headers=headers)
@@ -211,7 +223,8 @@ def test_webhook_persists_event_and_links_task(client):
     assert row.repo == "owner/repo"
     assert row.pr_number == 42
     assert row.pr_url == "https://github.com/owner/repo/pull/42"
-    assert row.sender_login == "octocat"
+    assert row.sender_login == (sender.get("login") if isinstance(sender, dict) else None)
+    assert row.sender_avatar_url == (sender.get("avatar_url") if isinstance(sender, dict) else None)
 
 
 def test_webhook_stamps_conversation_id_on_event_and_pr_cache(client):

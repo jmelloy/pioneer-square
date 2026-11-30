@@ -790,6 +790,7 @@ async def github_webhook(
     pr_number, pr_url, repo = _extract_pr_info(payload)
     sender = payload.get("sender") or {}
     sender_login = sender.get("login") if isinstance(sender, dict) else None
+    sender_avatar_url = sender.get("avatar_url") if isinstance(sender, dict) else None
 
     issue_payload = payload.get("issue") or {}
     issue_number = issue_payload.get("number") if isinstance(issue_payload, dict) else None
@@ -917,6 +918,7 @@ async def github_webhook(
             pr_number=pr_number,
             pr_url=pr_url,
             sender_login=sender_login,
+            sender_avatar_url=sender_avatar_url,
             payload_json=body_text,
             created_at=created_at,
         )
@@ -1097,6 +1099,8 @@ async def github_webhook(
             conversation_id=task_conversation_id,
             task_id=task_id,
             sender="github",
+            sender_name=sender_login,
+            sender_avatar_url=sender_avatar_url,
             content=activity,
             source="github",
             created_at=created_at,

@@ -814,7 +814,14 @@ async def _post_foreman_chat_line(thread_id: str, content: str) -> None:
         await _bot_request("post", f"/channels/{thread_id}/messages", {"content": chunk})
 
 
-async def notify_conversation_activity(guild_id: str, conversation_id: int, content: str) -> None:
+async def notify_conversation_activity(
+    guild_id: str,
+    conversation_id: int,
+    content: str,
+    *,
+    sender_name: str | None = None,
+    sender_avatar_url: str | None = None,
+) -> None:
     """Mirror untrusted activity only to its conversation, without mentions."""
     if not bot_token() or not content.strip():
         return
@@ -824,11 +831,12 @@ async def notify_conversation_activity(guild_id: str, conversation_id: int, cont
     if not thread_id:
         return
     for chunk in _chunk_content(content, _MAX_MESSAGE_LENGTH):
-        await _bot_request(
-            "post",
-            f"/channels/{thread_id}/messages",
-            {"content": chunk, "flags": _SILENT_FLAG, "allowed_mentions": {"parse": []}},
-        )
+        message = {"content": chunk, "flags": _SILENT_FLAG, "allowed_mentions": {"parse": []}}
+        if sender_avatar_url and sender_avatar_url.startswith("https://"):
+            message["embeds"] = [
+                {"author": {"name": sender_name or "GitHub", "icon_url": sender_avatar_url}}
+            ]
+        await _bot_request("post", f"/channels/{thread_id}/messages", message)
 
 
 async def notify_foreman_chat(
