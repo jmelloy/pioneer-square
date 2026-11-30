@@ -31,7 +31,12 @@
       </div>
     </template>
 
-    <LogList ref="logListRef" :logs="logs" />
+    <LogList
+      ref="logListRef"
+      :logs="logs"
+      :group-pi-statuses="kind !== 'worker'"
+      :respond-to-pi-ui="piDialogTaskId ? replyPiUi : undefined"
+    />
 
     <EntityActions
       :kind="kind"
@@ -51,6 +56,8 @@ import { useAgentsStore } from '../stores/agents'
 import { useTasksStore } from '../stores/tasks'
 import { useGuildStore } from '../stores/guild'
 import type { LogEntry, Task } from '../types'
+import type { PiUiReply } from '../utils/piExtensionUi'
+import { api } from '../utils/api'
 import PaneHeader from './log-pane/PaneHeader.vue'
 import LogList from './log-pane/LogList.vue'
 import EntityActions from './log-pane/EntityActions.vue'
@@ -118,6 +125,23 @@ const agentTask = computed(() => {
   if (props.kind !== 'agent' || !agent.value?.taskId) return null
   return tasksStore.tasks.find((t) => t.id === agent.value!.taskId) ?? null
 })
+
+const piDialogTaskId = computed(() => {
+  if (props.kind === 'worker') return undefined
+  const current = props.kind === 'task' ? task.value : agentTask.value
+  if (current?.state !== 'working') return undefined
+  const running = agentsStore.agents.find(
+    (a) => a.taskId === current.id && ['working', 'thinking', 'busy'].includes(a.state),
+  )
+  return running ? current.id : undefined
+})
+
+async function replyPiUi(reply: PiUiReply) {
+  const guildId = guildStore.currentGuild?.id
+  const taskId = piDialogTaskId.value
+  if (!guildId || !taskId) throw new Error('Pi task is no longer running')
+  await api(`/guilds/${guildId}/tasks/${taskId}/pi-ui-response`, { method: 'POST', json: reply })
+}
 
 const entityIdBadge = computed(() => {
   if (props.kind !== 'worker') return undefined

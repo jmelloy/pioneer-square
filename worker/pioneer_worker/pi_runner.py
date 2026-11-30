@@ -150,6 +150,57 @@ class PiProcess:
     def __init__(self, proc: asyncio.subprocess.Process) -> None:
         self.proc = proc
         self.session_id: str | None = None
+        self.ui_requests: dict[str, tuple[dict, float | None]] = {}
+
+    def register_ui_request(self, event: dict) -> None:
+        if event.get("method") not in {"select", "confirm", "input", "editor"}:
+            return
+        request_id = event.get("id")
+        if not isinstance(request_id, str):
+            return
+        timeout = event.get("timeout")
+        deadline = (
+            asyncio.get_running_loop().time() + timeout / 1000
+            if isinstance(timeout, (int, float))
+            else None
+        )
+        self.ui_requests[request_id] = (event, deadline)
+
+    async def reply_ui(self, response: dict) -> bool:
+        request_id = response.get("id")
+        if not isinstance(request_id, str) or request_id not in self.ui_requests:
+            return False
+        event, deadline = self.ui_requests[request_id]
+        if deadline is not None and asyncio.get_running_loop().time() >= deadline:
+            self.ui_requests.pop(request_id)
+            return False
+        reply: dict = {"type": "extension_ui_response", "id": request_id}
+        if response.get("cancelled") is True:
+            reply["cancelled"] = True
+        elif event["method"] == "confirm" and isinstance(response.get("confirmed"), bool):
+            reply["confirmed"] = response["confirmed"]
+        elif event["method"] in {"select", "input", "editor"} and isinstance(
+            response.get("value"), str
+        ):
+            if event["method"] == "select" and response["value"] not in event.get("options", []):
+                return False
+            reply["value"] = response["value"]
+        else:
+            return False
+        if (
+            self.proc.returncode is not None
+            or self.proc.stdin is None
+            or self.proc.stdin.is_closing()
+        ):
+            return False
+        # Claim before yielding so duplicate browser submissions cannot both reach Pi.
+        self.ui_requests.pop(request_id)
+        try:
+            self.proc.stdin.write((json.dumps(reply) + "\n").encode())
+            await self.proc.stdin.drain()
+            return True
+        except (BrokenPipeError, ConnectionError, OSError):
+            return False
 
     async def send_message(self, text: str) -> bool:
         if self.proc.stdin is None or self.proc.stdin.is_closing():
@@ -477,8 +528,9 @@ async def _run_pi_once(
         logger.info("pi subprocess started pid=%s", proc.pid)
         # Hand the worker a live handle so its cancel/redirect/message paths
         # (which look at Agent.current_claude) can reach this pi process.
+        handle = PiProcess(proc)
         if on_proc is not None:
-            on_proc(PiProcess(proc))
+            on_proc(handle)
 
         rpc_msg = json.dumps({"type": "prompt", "message": description}) + "\n"
         proc.stdin.write(rpc_msg.encode())  # type: ignore[union-attr]
@@ -549,6 +601,8 @@ async def _run_pi_once(
                 await emit(line_str)
                 continue
             etype = event.get("type")
+            if etype == "extension_ui_request":
+                handle.register_ui_request(event)
 
             # Extract session_id from agent_start or a dedicated session event.
             if etype in ("agent_start", "session"):

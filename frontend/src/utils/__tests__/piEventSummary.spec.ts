@@ -1,5 +1,26 @@
 import { describe, expect, it } from 'vitest'
 import { piEventSummary } from '../piEventSummary'
+import { piDialogEvent, piUiText } from '../piExtensionUi'
+
+describe('Pi extension UI payloads', () => {
+  it('strips terminal styles and hyperlink commands without interpreting content', () => {
+    expect(piUiText('\x1b[32mgreen\x1b[0m')).toBe('green')
+    expect(piUiText('\x1b]8;;https://example.com\x1b\\label\x1b]8;;\x1b\\')).toBe('label')
+    expect(piUiText({ text: 'not a string' })).toBe('')
+  })
+
+  it('rejects malformed dialogs and unsupported methods', () => {
+    for (const event of [
+      { id: 'req', method: 'select', options: [42] },
+      { id: 'req', method: 'confirm', timeout: 'soon' },
+      { method: 'input' },
+      { id: 'req', method: 'custom' },
+    ])
+      expect(
+        piDialogEvent({ toolType: 'pi_json', event: { type: 'extension_ui_request', ...event } }),
+      ).toBeUndefined()
+  })
+})
 
 describe('piEventSummary', () => {
   it.each([
@@ -18,6 +39,19 @@ describe('piEventSummary', () => {
       { type: 'extension_error', event: 'tool_call', error: 'failed' },
       'Extension error · tool_call · failed',
     ],
+    [
+      { type: 'extension_ui_request', method: 'notify', message: 'loaded' },
+      'Notification (info) · loaded',
+    ],
+    [
+      { type: 'extension_ui_request', method: 'setStatus', statusKey: 'test' },
+      'Status (test) · cleared',
+    ],
+    [
+      { type: 'extension_ui_request', method: 'select', title: 'Choose' },
+      'Pi dialog (select) · Choose',
+    ],
+    [{ type: 'extension_ui_request', method: 'notify', message: 42 }, undefined],
     [{ type: 'future_event' }, undefined],
   ])('formats %j', (event, expected) => {
     expect(piEventSummary({ toolType: 'pi_json', event })).toBe(expected)

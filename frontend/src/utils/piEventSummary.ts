@@ -1,4 +1,5 @@
 import type { LogDetail } from '../types'
+import { piUiText } from './piExtensionUi'
 
 export function piEventSummary(detail?: LogDetail | null): string | undefined {
   if (detail?.toolType !== 'pi_json' || !detail.event || typeof detail.event !== 'object')
@@ -7,6 +8,22 @@ export function piEventSummary(detail?: LogDetail | null): string | undefined {
   const text = (value: unknown) => (typeof value === 'string' ? value : '')
   const join = (...parts: string[]) => parts.filter(Boolean).join(' · ')
   switch (event.type) {
+    case 'extension_ui_request':
+      if (event.method === 'notify' && typeof event.message === 'string') {
+        const severity =
+          event.notifyType === 'warning' || event.notifyType === 'error' ? event.notifyType : 'info'
+        return join(`Notification (${severity})`, piUiText(event.message))
+      }
+      if (event.method === 'setStatus' && typeof event.statusKey === 'string')
+        return join(
+          `Status (${piUiText(event.statusKey)})`,
+          piUiText(event.statusText) || 'cleared',
+        )
+      if (['select', 'confirm', 'input', 'editor'].includes(String(event.method)))
+        return join(`Pi dialog (${event.method})`, piUiText(event.title))
+      return undefined
+    case 'extension_ui_resolved':
+      return event.status === 'answered' ? 'Pi dialog answered' : 'Pi dialog unavailable or expired'
     case 'tool_execution_update':
       return join(`${text(event.toolName) || 'Tool'} running`, detail.output?.slice(0, 160) ?? '')
     case 'auto_retry_start':

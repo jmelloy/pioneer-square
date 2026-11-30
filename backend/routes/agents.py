@@ -14,17 +14,78 @@ from datetime import UTC, datetime
 from agent_runner import RunAgentRequest
 from auth_deps import get_guild_pk, require_member
 from database import get_db_dep
-from events import broadcast_msg
-from fastapi import APIRouter, Depends, HTTPException
+from events import agent_owners, broadcast_msg, send_ws_message
+from fastapi import APIRouter, Depends, HTTPException, WebSocketDisconnect
 from foreman.conversation_service import resolve_conversation_id
 from guild_settings import get_guild_pre_agents_prompt
 from models import Agent, ConversationTask, Task
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_validator
 from sqlalchemy import update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from ws_types import TaskAssignedMsg, TaskCancelMsg, TaskUpdateMsg
+from ws_types import PiUiResponseMsg, TaskAssignedMsg, TaskCancelMsg, TaskUpdateMsg
 
 router = APIRouter()
+
+
+class PiUiResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=256)
+    value: StrictStr | None = Field(default=None, max_length=1_000_000)
+    confirmed: StrictBool | None = None
+    cancelled: StrictBool | None = None
+
+    @model_validator(mode="after")
+    def validate_response(self):
+        if sum(v is not None for v in (self.value, self.confirmed, self.cancelled)) != 1:
+            raise ValueError("Supply exactly one of value, confirmed, or cancelled")
+        if self.cancelled is False:
+            raise ValueError("Cancellation must be true")
+        return self
+
+
+@router.post("/guilds/{guild_id}/tasks/{task_id}/pi-ui-response")
+async def reply_pi_ui(
+    guild_id: str,
+    task_id: str,
+    req: PiUiResponse,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild_pk = await get_guild_pk(db, guild_id)
+    task = (
+        await db.exec(select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk))
+    ).one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    if task.tool != "pi" or task.state != "working":
+        raise HTTPException(status_code=409, detail="No running Pi task")
+    agent = (
+        await db.exec(
+            select(Agent).where(
+                col(Agent.current_task_id) == task_id,
+                col(Agent.guild_id) == guild_pk,
+                col(Agent.worker_id) == task.worker_id,
+            )
+        )
+    ).first()
+    ws = agent_owners.get(agent.id) if agent else None
+    if ws is None:
+        raise HTTPException(status_code=409, detail="Pi worker is disconnected")
+    try:
+        # Dialog input can be sensitive: send only to the owning worker, never broadcast/log it.
+        await send_ws_message(
+            ws,
+            PiUiResponseMsg(
+                workerId=task.worker_id,
+                taskId=task_id,
+                response=req.model_dump(exclude_none=True),
+            ),
+        )
+    except (WebSocketDisconnect, RuntimeError, OSError) as exc:
+        raise HTTPException(status_code=409, detail="Pi worker is disconnected") from exc
+    return {"status": "queued"}
 
 
 @router.post("/guilds/{guild_id}/agents/{agent_id}/run")

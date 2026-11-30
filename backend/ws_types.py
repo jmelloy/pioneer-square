@@ -319,6 +319,13 @@ class WorkerMessageMsg(_WS):
     taskId: str | None = None
 
 
+class PiUiResponseMsg(_WS):
+    type: Literal["pi-ui-response"] = "pi-ui-response"
+    workerId: str
+    taskId: str
+    response: dict[str, Any]
+
+
 class WorkerShutdownMsg(_WS):
     type: Literal["worker-shutdown"] = "worker-shutdown"
     workerId: str
@@ -525,6 +532,7 @@ OutboundWSMessage = Annotated[
     | TaskRedirectMsg
     | NeedsInputMsg
     | WorkerMessageMsg
+    | PiUiResponseMsg
     | WorkerShutdownMsg
     | WorkerOutdatedMsg
     | WorkerStateMsg
