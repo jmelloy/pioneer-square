@@ -10,7 +10,8 @@ import database
 import httpx
 from db import github_cache
 from foreman.tools import _PR_URL_RE, _guild_github_token
-from models import Guild, Task
+from models import GithubRepositorySync, Guild, Task
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -63,9 +64,17 @@ async def sync_repo(
             break
 
 
-async def sync_all_repos_once(checkpoints: dict[str, datetime]) -> None:
-    """Sync every primary, browse and task-linked repository, deduplicated across guilds."""
+async def sync_all_repos_once() -> None:
+    """Reconcile due repositories using durable, per-repository success checkpoints."""
     async with database.AsyncSessionLocal() as db:
+        checkpoints = dict(
+            (
+                await db.exec(
+                    select(GithubRepositorySync.repo, GithubRepositorySync.last_synced_at)
+                )
+            ).all()
+        )
+        due_before = datetime.now(UTC) - timedelta(seconds=SYNC_INTERVAL_SECONDS)
         guilds = (
             await db.exec(
                 select(
@@ -89,7 +98,11 @@ async def sync_all_repos_once(checkpoints: dict[str, datetime]) -> None:
                 repos.update(repo for repo in (issue_repo, pr_repo) if repo)
                 if pr_url and (match := _PR_URL_RE.match(pr_url.rstrip("/"))):
                     repos.add(match.group(1))
-            repos -= synced
+            repos = {
+                repo
+                for repo in repos - synced
+                if checkpoints.get(repo) is None or checkpoints[repo] <= due_before
+            }
             if not repos:
                 continue
             try:
@@ -108,6 +121,16 @@ async def sync_all_repos_once(checkpoints: dict[str, datetime]) -> None:
                         started_at = datetime.now(UTC)
                         try:
                             await sync_repo(db, client, repo, since=checkpoints.get(repo))
+                            stmt = pg_insert(GithubRepositorySync).values(
+                                repo=repo, last_synced_at=started_at
+                            )
+                            await db.exec(
+                                stmt.on_conflict_do_update(
+                                    index_elements=["repo"],
+                                    set_={"last_synced_at": stmt.excluded.last_synced_at},
+                                )
+                            )
+                            await db.commit()
                         except Exception:
                             await db.rollback()
                             logger.warning(
@@ -123,13 +146,11 @@ async def sync_all_repos_once(checkpoints: dict[str, datetime]) -> None:
 
 
 async def repository_sync_sweeper() -> None:
-    # shortcut: checkpoints are process-local; persist them if restart backfills become costly.
-    checkpoints: dict[str, datetime] = {}
     while True:
         try:
-            await asyncio.sleep(SYNC_INTERVAL_SECONDS)
-            await sync_all_repos_once(checkpoints)
+            await sync_all_repos_once()
         except asyncio.CancelledError:
             raise
         except Exception:
             logger.exception("Repository sync sweeper iteration failed")
+        await asyncio.sleep(60)

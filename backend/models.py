@@ -926,6 +926,17 @@ class GithubProjectItem(SQLModel, table=True):
     )
 
 
+class GithubRepositorySync(SQLModel, table=True):
+    """Start of each repository's last successful reconciliation, retained across restarts."""
+
+    __tablename__ = "github_repository_syncs"  # type: ignore[assignment]
+
+    repo: str = Field(primary_key=True)
+    last_synced_at: datetime | None = Field(
+        default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
+    )
+
+
 class GithubPullRequest(SQLModel, table=True):
     """Local cache of a GitHub pull request's state, upserted from webhooks and backfill.
 

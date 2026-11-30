@@ -9,7 +9,8 @@ import github_sync
 import httpx
 import pytest
 from db import github_cache
-from models import Guild, Task
+from models import GithubRepositorySync, Guild, Task
+from sqlmodel import select, update
 
 
 def payload(number, state="open", **extra):
@@ -124,8 +125,20 @@ async def test_sweep_covers_primary_browse_and_finished_task_repos(client, monke
     monkeypatch.setattr(github_sync, "_guild_github_token", token)
     sync = AsyncMock()
     monkeypatch.setattr(github_sync, "sync_repo", sync)
-    checkpoints = {}
-    await github_sync.sync_all_repos_once(checkpoints)
+    # A NULL checkpoint is due immediately, just like a missing row.
+    async with database.AsyncSessionLocal() as db:
+        db.add(GithubRepositorySync(repo="sync/primary"))
+        await db.commit()
+
+    await github_sync.sync_all_repos_once()
+    async with database.AsyncSessionLocal() as db:
+        checkpoints = dict(
+            (
+                await db.exec(
+                    select(GithubRepositorySync.repo, GithubRepositorySync.last_synced_at)
+                )
+            ).all()
+        )
     assert set(checkpoints) == {
         "sync/primary",
         "sync/browse",
@@ -134,15 +147,34 @@ async def test_sweep_covers_primary_browse_and_finished_task_repos(client, monke
         "sync/legacy-pr",
     }
     assert sync.await_count == 5
-    await github_sync.sync_all_repos_once(checkpoints)
-    assert all(call.kwargs["since"] is not None for call in sync.await_args_list[5:])
+    assert all(call.kwargs["since"] is None for call in sync.await_args_list)
+    assert all(value is not None for value in checkpoints.values())
 
-    previous = dict(checkpoints)
+    # A new invocation/session (as after a restart) reads the persisted checkpoint and skips.
     sync.reset_mock()
+    await github_sync.sync_all_repos_once()
+    sync.assert_not_awaited()
+
+    previous = datetime.now(UTC) - timedelta(hours=7)
+    async with database.AsyncSessionLocal() as db:
+        await db.exec(update(GithubRepositorySync).values(last_synced_at=previous))
+        await db.commit()
+
     sync.side_effect = httpx.HTTPError("GitHub unavailable")
-    await github_sync.sync_all_repos_once(checkpoints)
-    assert checkpoints == previous
+    await github_sync.sync_all_repos_once()
     assert sync.await_count == 5  # one failed repo does not prevent attempts on the others
+    async with database.AsyncSessionLocal() as db:
+        assert set((await db.exec(select(GithubRepositorySync.last_synced_at))).all()) == {previous}
+
+    sync.reset_mock(side_effect=True)
+    await github_sync.sync_all_repos_once()
+    assert sync.await_count == 5
+    assert all(call.kwargs["since"] == previous for call in sync.await_args_list)
+    async with database.AsyncSessionLocal() as db:
+        assert all(
+            value > previous
+            for value in (await db.exec(select(GithubRepositorySync.last_synced_at))).all()
+        )
 
 
 async def test_sweeper_repeats_and_cancels(monkeypatch):
@@ -150,6 +182,7 @@ async def test_sweeper_repeats_and_cancels(monkeypatch):
     sleeps = []
 
     async def sleep(seconds):
+        assert sync.await_count == len(sleeps) + 1  # first pass precedes the first sleep
         sleeps.append(seconds)
         if len(sleeps) == 3:
             raise asyncio.CancelledError
@@ -158,9 +191,9 @@ async def test_sweeper_repeats_and_cancels(monkeypatch):
     monkeypatch.setattr(github_sync, "sync_all_repos_once", sync)
     with pytest.raises(asyncio.CancelledError):
         await github_sync.repository_sync_sweeper()
-    assert sleeps == [21600, 21600, 21600]
-    assert sync.await_count == 2
-    assert sync.await_args_list[0].args[0] is sync.await_args_list[1].args[0]
+    assert github_sync.SYNC_INTERVAL_SECONDS == 21600
+    assert sleeps == [60, 60, 60]
+    assert sync.await_count == 3
 
 
 async def test_sync_propagates_http_failure(monkeypatch):
