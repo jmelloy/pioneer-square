@@ -99,12 +99,23 @@ async def _issue_page(client, url, headers, repo_name):
 
 
 async def _issue_count(client, base_url, state, headers, repo_name):
-    # With one item per page, GitHub's last page number is the exact count (no search cap).
+    # Numbered pagination exposes the exact count with one item per page.
     res = await _issue_page(
         client, f"{base_url}?state={state}&per_page=1&page=1", headers, repo_name
     )
     last = res.links.get("last")
-    return int(parse_qs(urlparse(last["url"]).query)["page"][0]) if last else len(res.json())
+    if last:
+        return int(parse_qs(urlparse(last["url"]).query)["page"][0])
+    if "next" not in res.links:
+        return len(res.json())
+    # Cursor pagination has no last page; count full pages rather than undercounting as one.
+    url = f"{base_url}?state={state}&per_page=100&page=1"
+    total = 0
+    while url:
+        res = await _issue_page(client, url, headers, repo_name)
+        total += len(res.json())
+        url = res.links.get("next", {}).get("url")
+    return total
 
 
 @router.get("/api/issues/{owner}/{repo}/counts")
