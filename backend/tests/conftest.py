@@ -29,6 +29,7 @@ from _test_config import TEST_DATABASE_URL  # noqa: E402
 os.environ.setdefault("DATABASE_URL", TEST_DATABASE_URL)
 
 import database as database_module  # noqa: E402
+import github_sync as github_sync_module  # noqa: E402
 import main as main_module  # noqa: E402
 import util.models_dev as models_dev_module  # noqa: E402
 from helpers import create_db as _create_db  # noqa: E402
@@ -83,6 +84,16 @@ def client(monkeypatch, _setup_schema):
 
     monkeypatch.setattr(
         models_dev_module, "refresh_model_catalog_if_stale", _stubbed_refresh_catalog
+    )
+
+    # Reconciliation runs immediately at startup; tests must never call live GitHub.
+    async def _stubbed_repository_sync_sweeper() -> None:
+        import asyncio
+
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(
+        github_sync_module, "repository_sync_sweeper", _stubbed_repository_sync_sweeper
     )
 
     with TestClient(main_module.app) as c:

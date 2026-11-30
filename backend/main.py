@@ -390,6 +390,10 @@ async def lifespan(app: FastAPI):
 
     project_syncer = spawn(project_sync_sweeper(), name="project-sync-sweeper")
 
+    from github_sync import repository_sync_sweeper  # noqa: PLC0415
+
+    repository_syncer = spawn(repository_sync_sweeper(), name="repository-sync-sweeper")
+
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
     from discord.gateway import start_gateway  # noqa: PLC0415
@@ -405,6 +409,7 @@ async def lifespan(app: FastAPI):
         sweeper.cancel()
         idle_reaper.cancel()
         project_syncer.cancel()
+        repository_syncer.cancel()
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:
@@ -417,6 +422,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await project_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await repository_syncer
         except (asyncio.CancelledError, Exception):
             pass
         if discord_gw_task is not None:

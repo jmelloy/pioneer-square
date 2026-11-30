@@ -1,0 +1,206 @@
+"""Repository reconciliation repairs missed webhooks without task links."""
+
+import asyncio
+from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
+
+import database
+import github_sync
+import httpx
+import pytest
+from db import github_cache
+from models import GithubRepositorySync, Guild, Task
+from sqlmodel import select, update
+
+
+def payload(number, state="open", **extra):
+    return {
+        "number": number,
+        "title": f"Item {number}",
+        "state": state,
+        "created_at": "2026-01-01T00:00:00Z",
+        "updated_at": "2026-02-01T00:00:00Z",
+        **extra,
+    }
+
+
+async def test_reconcile_repairs_counts_and_discovers_unlinked_items(client, monkeypatch):
+    from models import GithubIssue, GithubPullRequest
+    from routes.issues import _issue_count
+
+    repo = "sync/repair"
+    async with database.AsyncSessionLocal() as db:
+        await github_cache.upsert_pr(db, repo, payload(1))
+        await github_cache.upsert_issue(db, repo, payload(3, "closed"))
+
+        calls = []
+
+        async def get(self, url, params):
+            calls.append((url, params))
+            if url.endswith("/issues"):
+                items = [payload(3), payload(1, pull_request={})]
+            elif params["page"] == 1:
+                items = [payload(1, "closed", merged_at="2026-02-01T00:00:00Z")]
+            else:
+                items = [payload(2)]
+            headers = {}
+            if url.endswith("/pulls") and params["page"] == 1:
+                headers["Link"] = f'<{url}?page=2>; rel="next"'
+            return httpx.Response(
+                200, json=items, headers=headers, request=httpx.Request("GET", url)
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+        async with httpx.AsyncClient() as http:
+            await github_sync.sync_repo(db, http, repo)
+
+        assert await _issue_count(db, repo, GithubPullRequest) == (2, 1, 1)
+        assert await _issue_count(db, repo, GithubIssue) == (1, 1, 0)
+        assert (await github_cache.get_pr(db, repo, 1)).state == "merged"
+        assert all(params["state"] == "all" for _, params in calls)
+
+
+async def test_incremental_sync_stops_after_overlap(monkeypatch):
+    since = datetime(2026, 2, 2, tzinfo=UTC)
+    upsert_issue = AsyncMock()
+    upsert_pr = AsyncMock()
+    monkeypatch.setattr(github_cache, "upsert_issue", upsert_issue)
+    monkeypatch.setattr(github_cache, "upsert_pr", upsert_pr)
+    calls = []
+
+    async def get(self, url, params):
+        calls.append(params)
+        items = [
+            payload(1, updated_at=(since + timedelta(seconds=1)).isoformat()),
+            payload(2, updated_at=(since - timedelta(seconds=30)).isoformat()),
+            payload(3),
+        ]
+        return httpx.Response(
+            200,
+            json=items,
+            headers={"Link": f'<{url}?page=2>; rel="next"'},
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    async with httpx.AsyncClient() as http:
+        await github_sync.sync_repo(None, http, "sync/incremental", since=since)
+    assert len(calls) == 2
+    assert upsert_issue.await_count == upsert_pr.await_count == 2
+
+
+async def test_sweep_covers_primary_browse_and_finished_task_repos(client, monkeypatch):
+    async with database.AsyncSessionLocal() as db:
+        guild = Guild(
+            slug="sync-scope",
+            name="Sync",
+            created_at=datetime.now(UTC),
+            primary_repo="sync/primary",
+            browse_repos=["sync/browse"],
+        )
+        db.add(guild)
+        await db.commit()
+        await db.refresh(guild)
+        db.add(
+            Task(
+                id="t-sync-finished",
+                guild_id=guild.id,
+                name="Finished",
+                description="Finished task",
+                created_at=datetime.now(UTC),
+                state="done",
+                finished_at=datetime.now(UTC),
+                issue_repo="sync/task",
+                issue_number=1,
+                pr_repo="sync/pr",
+                pr_number=2,
+                pr_url="https://github.com/sync/legacy-pr/pull/2",
+            )
+        )
+        await db.commit()
+
+    async def token(slug):
+        return ("token", "user") if slug == "sync-scope" else None
+
+    monkeypatch.setattr(github_sync, "_guild_github_token", token)
+    sync = AsyncMock()
+    monkeypatch.setattr(github_sync, "sync_repo", sync)
+    # A NULL checkpoint is due immediately, just like a missing row.
+    async with database.AsyncSessionLocal() as db:
+        db.add(GithubRepositorySync(repo="sync/primary"))
+        await db.commit()
+
+    await github_sync.sync_all_repos_once()
+    async with database.AsyncSessionLocal() as db:
+        checkpoints = dict(
+            (
+                await db.exec(
+                    select(GithubRepositorySync.repo, GithubRepositorySync.last_synced_at)
+                )
+            ).all()
+        )
+    assert set(checkpoints) == {
+        "sync/primary",
+        "sync/browse",
+        "sync/task",
+        "sync/pr",
+        "sync/legacy-pr",
+    }
+    assert sync.await_count == 5
+    assert all(call.kwargs["since"] is None for call in sync.await_args_list)
+    assert all(value is not None for value in checkpoints.values())
+
+    # A new invocation/session (as after a restart) reads the persisted checkpoint and skips.
+    sync.reset_mock()
+    await github_sync.sync_all_repos_once()
+    sync.assert_not_awaited()
+
+    previous = datetime.now(UTC) - timedelta(hours=7)
+    async with database.AsyncSessionLocal() as db:
+        await db.exec(update(GithubRepositorySync).values(last_synced_at=previous))
+        await db.commit()
+
+    sync.side_effect = httpx.HTTPError("GitHub unavailable")
+    await github_sync.sync_all_repos_once()
+    assert sync.await_count == 5  # one failed repo does not prevent attempts on the others
+    async with database.AsyncSessionLocal() as db:
+        assert set((await db.exec(select(GithubRepositorySync.last_synced_at))).all()) == {previous}
+
+    sync.reset_mock(side_effect=True)
+    await github_sync.sync_all_repos_once()
+    assert sync.await_count == 5
+    assert all(call.kwargs["since"] == previous for call in sync.await_args_list)
+    async with database.AsyncSessionLocal() as db:
+        assert all(
+            value > previous
+            for value in (await db.exec(select(GithubRepositorySync.last_synced_at))).all()
+        )
+
+
+async def test_sweeper_repeats_and_cancels(monkeypatch):
+    sync = AsyncMock()
+    sleeps = []
+
+    async def sleep(seconds):
+        assert sync.await_count == len(sleeps) + 1  # first pass precedes the first sleep
+        sleeps.append(seconds)
+        if len(sleeps) == 3:
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(github_sync.asyncio, "sleep", sleep)
+    monkeypatch.setattr(github_sync, "sync_all_repos_once", sync)
+    with pytest.raises(asyncio.CancelledError):
+        await github_sync.repository_sync_sweeper()
+    assert github_sync.SYNC_INTERVAL_SECONDS == 21600
+    assert sleeps == [60, 60, 60]
+    assert sync.await_count == 3
+
+
+async def test_sync_propagates_http_failure(monkeypatch):
+    async def get(self, url, params):
+        return httpx.Response(403, request=httpx.Request("GET", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    async with httpx.AsyncClient() as http:
+        with pytest.raises(httpx.HTTPStatusError):
+            await github_sync.sync_repo(None, http, "sync/denied")
