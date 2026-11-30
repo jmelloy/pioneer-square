@@ -13,7 +13,6 @@ Routes:
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlparse
 
@@ -21,8 +20,9 @@ import httpx
 from auth_deps import require_user
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Query
-from models import GithubToken
+from models import GithubIssue, GithubPullRequest, GithubToken
 from pydantic import BaseModel
+from sqlalchemy import func, or_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from util.github_etag import get_issue_page
@@ -98,7 +98,40 @@ async def _issue_page(client, url, headers, repo_name):
     return res
 
 
-async def _issue_count(client, base_url, state, headers, repo_name):
+async def _issue_count(
+    db: AsyncSession, repo_name: str, model: type[GithubIssue] | type[GithubPullRequest]
+) -> tuple[int, int, int]:
+    closed = col(model.state) == "closed"
+    if model is GithubPullRequest:
+        closed = or_(
+            col(GithubPullRequest.state).in_(("closed", "merged")),
+            col(GithubPullRequest.merged).is_(True),
+        )
+    result = await db.exec(
+        select(
+            func.count(),
+            func.count().filter(col(model.state) == "open"),
+            func.count().filter(closed),
+        )
+        .select_from(model)
+        .where(col(model.repo) == repo_name)
+    )
+    return tuple(result.one())
+
+
+_COUNT_QUERY = """
+query($owner: String!, $repo: String!) {
+  repository(owner: $owner, name: $repo) {
+    openIssues: issues(states: OPEN) { totalCount }
+    closedIssues: issues(states: CLOSED) { totalCount }
+    openPulls: pullRequests(states: OPEN) { totalCount }
+    closedPulls: pullRequests(states: [CLOSED, MERGED]) { totalCount }
+  }
+}
+"""
+
+
+async def _github_issue_count(client, base_url, state, headers, repo_name):
     # Numbered pagination exposes the exact count with one item per page.
     res = await _issue_page(
         client, f"{base_url}?state={state}&per_page=1&page=1", headers, repo_name
@@ -125,28 +158,34 @@ async def issue_counts(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Counts include PRs, like the list; separate breakdowns support the UI's kind tabs."""
-    token = await _get_github_token(github_user_id, db)
-    headers = _gh_headers(token)
-    base = f"{GH_API}/repos/{owner}/{repo}"
-    async with httpx.AsyncClient(timeout=15) as client:
-        results = await asyncio.gather(
-            *(
-                _issue_count(client, f"{base}/{kind}", state, headers, f"{owner}/{repo}")
-                for kind in ("issues", "pulls")
-                for state in ("open", "closed")
-            ),
-            return_exceptions=True,
-        )
-        # Wait for every request before closing the shared client, even on failure.
-        for result in results:
-            if isinstance(result, BaseException):
-                raise result
-    counts = dict(zip(("open", "closed"), results[:2], strict=True))
-    pulls = dict(zip(("open", "closed"), results[2:], strict=True))
+    """Use local counts when populated; query GitHub aggregates only for cold repos."""
+    issue_rows, issue_open, issue_closed = await _issue_count(db, f"{owner}/{repo}", GithubIssue)
+    pull_rows, pull_open, pull_closed = await _issue_count(db, f"{owner}/{repo}", GithubPullRequest)
+    if issue_rows + pull_rows == 0:
+        token = await _get_github_token(github_user_id, db)
+        async with httpx.AsyncClient(timeout=15) as client:
+            res = await client.post(
+                f"{GH_API}/graphql",
+                headers=_gh_headers(token),
+                json={"query": _COUNT_QUERY, "variables": {"owner": owner, "repo": repo}},
+            )
+        if not res.is_success:
+            raise HTTPException(status_code=res.status_code, detail="GitHub count request failed")
+        body = res.json()
+        if body.get("errors"):
+            raise HTTPException(status_code=502, detail="GitHub could not return repository counts")
+        repository = (body.get("data") or {}).get("repository")
+        if repository is None:
+            raise HTTPException(status_code=404, detail="Repository not found or not accessible")
+        issue_open = repository["openIssues"]["totalCount"]
+        issue_closed = repository["closedIssues"]["totalCount"]
+        pull_open = repository["openPulls"]["totalCount"]
+        pull_closed = repository["closedPulls"]["totalCount"]
+    counts = {"open": issue_open, "closed": issue_closed}
+    pulls = {"open": pull_open, "closed": pull_closed}
     counts["all"] = counts["open"] + counts["closed"]
     pulls["all"] = pulls["open"] + pulls["closed"]
-    return {**counts, "issues": {k: v - pulls[k] for k, v in counts.items()}, "pulls": pulls}
+    return {**{k: v + pulls[k] for k, v in counts.items()}, "issues": counts, "pulls": pulls}
 
 
 @router.get("/api/issues/{owner}/{repo}")
@@ -169,7 +208,7 @@ async def list_issues(
     issues = []
     base = f"{GH_API}/repos/{owner}/{repo}/issues"
     async with httpx.AsyncClient(timeout=15) as client:
-        total = await _issue_count(client, base, state, headers, f"{owner}/{repo}")
+        total = await _github_issue_count(client, base, state, headers, f"{owner}/{repo}")
         end = min(offset + limit, total)
         for page in range(offset // 100 + 1, (end - 1) // 100 + 2) if offset < end else []:
             url = f"{base}?state={state}&per_page=100&sort=created&direction=desc&page={page}"

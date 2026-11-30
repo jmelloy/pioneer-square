@@ -862,7 +862,10 @@ class GithubIssue(SQLModel, table=True):
     """
 
     __tablename__ = "github_issues"  # type: ignore[assignment]
-    __table_args__ = (Index("uq_github_issues_repo_number", "repo", "number", unique=True),)
+    __table_args__ = (
+        Index("uq_github_issues_repo_number", "repo", "number", unique=True),
+        Index("ix_github_issues_repo_state", "repo", "state"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     # Owning Conversation (#1271/#1277), stamped from the linked task's
@@ -932,7 +935,10 @@ class GithubPullRequest(SQLModel, table=True):
     """
 
     __tablename__ = "github_pull_requests"  # type: ignore[assignment]
-    __table_args__ = (Index("uq_github_pull_requests_repo_number", "repo", "number", unique=True),)
+    __table_args__ = (
+        Index("uq_github_pull_requests_repo_number", "repo", "number", unique=True),
+        Index("ix_github_pull_requests_repo_state", "repo", "state"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     # Owning Conversation (#1271/#1277), stamped from the linked task's
