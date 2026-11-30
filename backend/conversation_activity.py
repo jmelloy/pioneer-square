@@ -12,7 +12,7 @@ from ws_types import ChatMsg
 
 
 def github_activity(event_type: str, action: str | None, payload: dict) -> str | None:
-    """Human-facing PR activity, independent of the Foreman's trigger policy."""
+    """Format PR activity text; publish_activity carries the sender's avatar separately."""
     node = payload.get(event_type) or {}
     if event_type in {"check_run", "check_suite"}:
         if node.get("status") != "completed":
@@ -67,6 +67,8 @@ async def publish_activity(
     mirror: bool = True,
     detail: dict | None = None,
     level: str | None = None,
+    sender_name: str | None = None,
+    sender_avatar_url: str | None = None,
 ) -> None:
     """Persist before broadcasting; callers supply a guild-validated conversation."""
     if conversation_id is None or not content.strip():
@@ -83,7 +85,14 @@ async def publish_activity(
             message_type="activity",
             source=source,
             created_at=created_at,
-            meta=json.dumps({"detail": detail, "level": level}),
+            meta=json.dumps(
+                {
+                    "detail": detail,
+                    "level": level,
+                    "authorName": sender_name,
+                    "authorAvatar": sender_avatar_url,
+                }
+            ),
         )
     )
     await db.commit()
@@ -99,6 +108,8 @@ async def publish_activity(
             createdAt=created_at.isoformat(),
             detail=detail,
             level=level,
+            authorName=sender_name,
+            authorAvatar=sender_avatar_url,
         ),
     )
     if mirror:
@@ -107,6 +118,8 @@ async def publish_activity(
                 guild_id,
                 conversation_id,
                 f"**{sender}**" + (f" · `{task_id}`" if task_id else "") + f"\n{content}",
+                sender_name=sender_name,
+                sender_avatar_url=sender_avatar_url,
             ),
             name=f"discord.conversation-activity:{conversation_id}",
         )

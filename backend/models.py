@@ -796,6 +796,7 @@ class GithubEvent(SQLModel, table=True):
     pr_number: int | None = None
     pr_url: str | None = None
     sender_login: str | None = None
+    sender_avatar_url: str | None = None
     payload_json: str
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
