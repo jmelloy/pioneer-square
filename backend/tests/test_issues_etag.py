@@ -9,6 +9,17 @@ from routes import issues
 from util import github_etag
 
 
+def summary(number):
+    return {
+        "id": number,
+        "number": number,
+        "title": f"Issue {number}",
+        "state": "open",
+        "created_at": "2026-01-01",
+        "labels": [],
+    }
+
+
 @pytest.fixture(autouse=True)
 def clear_cache():
     github_etag._cache.clear()
@@ -127,10 +138,14 @@ async def test_list_endpoint_revalidates_every_page(monkeypatch):
         assert request.url.params["state"] == "closed"
         if request.headers.get("if-none-match"):
             return httpx.Response(304)
-        headers = {"ETag": f'"page-{page}"'}
-        if page == "1":
-            headers["Link"] = '<https://api.github.com/repos/o/r/issues?page=2>; rel="next"'
-        return httpx.Response(200, json=[{"number": int(page)}], headers=headers)
+        per_page = request.url.params["per_page"]
+        headers = {"ETag": f'"page-{per_page}-{page}"'}
+        if per_page == "1":
+            headers["Link"] = '<https://api.github.com/repos/o/r/issues?page=101>; rel="last"'
+            numbers = [1]
+        else:
+            numbers = range(1, 101) if page == "1" else [101]
+        return httpx.Response(200, json=[summary(n) for n in numbers], headers=headers)
 
     client_class = httpx.AsyncClient
     monkeypatch.setattr(
@@ -140,12 +155,34 @@ async def test_list_endpoint_revalidates_every_page(monkeypatch):
     )
     token = AsyncMock(return_value="t")
     monkeypatch.setattr(issues, "_get_github_token", token)
-    first = await issues.list_issues("o", "r", "closed", "user", None)
-    second = await issues.list_issues("o", "r", "closed", "user", None)
-    assert first == second == [{"number": 1}, {"number": 2}]
-    assert len(requests) == 4
-    assert [r.headers.get("if-none-match") for r in requests[2:]] == ['"page-1"', '"page-2"']
+    first = await issues.list_issues("o", "r", "closed", "user", None, limit=100, offset=1)
+    second = await issues.list_issues("o", "r", "closed", "user", None, limit=100, offset=1)
+    assert first == second
+    assert [i["number"] for i in first["issues"]] == list(range(2, 102))
+    assert first["total_count"] == 101
+    assert first["has_more"] is False
+    assert len(requests) == 6
+    assert [r.headers.get("if-none-match") for r in requests[3:]] == [
+        '"page-1-1"',
+        '"page-100-1"',
+        '"page-100-2"',
+    ]
     assert token.await_count == 2
+
+
+@pytest.mark.parametrize("items", [[], [{"number": 1}]])
+async def test_count_without_pagination_links(items):
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=items))
+    ) as client:
+        count = await issues._issue_count(
+            client,
+            "https://api.github.com/repos/o/r/issues",
+            "open",
+            issues._gh_headers("t"),
+            "o/r",
+        )
+    assert count == len(items)
 
 
 async def test_list_endpoint_propagates_errors(monkeypatch):

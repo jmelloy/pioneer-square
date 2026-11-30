@@ -54,6 +54,23 @@ describe('ProjectsView', () => {
       issue(4, 'other/private'),
     ]
     vi.spyOn(store, 'fetchIssues').mockResolvedValue([])
+    vi.spyOn(store, 'fetchIssueCounts').mockResolvedValue()
+    store.issueCounts = {
+      'team/factory': {
+        open: 2,
+        closed: 0,
+        all: 2,
+        issues: { open: 2, closed: 0, all: 2 },
+        pulls: { open: 0, closed: 0, all: 0 },
+      },
+      'team/engine': {
+        open: 0,
+        closed: 1,
+        all: 1,
+        issues: { open: 0, closed: 1, all: 1 },
+        pulls: { open: 0, closed: 0, all: 0 },
+      },
+    }
   })
   afterEach(() => {
     vi.restoreAllMocks()
@@ -206,6 +223,41 @@ describe('ProjectsView', () => {
     await wrapper.find('[aria-label="Search issues"]').setValue('Issue 23')
     expect(wrapper.findAll('.issue-row')).toHaveLength(1)
     expect(wrapper.find('[aria-label="Previous page"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('requests the selected state and uses remote counts, not loaded rows', async () => {
+    const store = useGitHubStore()
+    store.issueCounts['team/factory']!.issues = { open: 500, closed: 200, all: 700 }
+    const wrapper = render()
+    expect(store.fetchIssueCounts).toHaveBeenCalledWith(['team/factory', 'team/engine'])
+    expect(wrapper.findAll('.issue-status-filters .count').map((count) => count.text())).toEqual([
+      '701',
+      '500',
+      '201',
+    ])
+    await wrapper.findAll('.issue-status-filters button')[2]!.trigger('click')
+    expect(store.fetchIssues).toHaveBeenLastCalledWith(
+      ['team/factory', 'team/engine'],
+      false,
+      'closed',
+    )
+  })
+
+  it('loads further summaries only on demand', async () => {
+    const store = useGitHubStore()
+    store.issuePages = { 'team/factory': { offset: 50, has_more: true } }
+    const wrapper = render()
+    expect(wrapper.text()).toContain('Search and sort cover loaded items')
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Load more')!
+      .trigger('click')
+    expect(store.fetchIssues).toHaveBeenLastCalledWith(
+      ['team/factory', 'team/engine'],
+      false,
+      'open',
+      true,
+    )
   })
 
   it('offers a list/detail back action for narrow screens', async () => {

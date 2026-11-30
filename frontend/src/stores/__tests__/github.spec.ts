@@ -34,6 +34,13 @@ describe('useGitHubStore', () => {
       labels: [],
       created_at: '2026-01-01',
     })
+    const page = (id: number, has_more = false, offset = 0) => ({
+      issues: [gh(id)],
+      total_count: has_more ? 100 : offset + 1,
+      has_more,
+      offset,
+      limit: 50,
+    })
     function deferred() {
       let resolve!: (r: Response) => void
       return { promise: new Promise<Response>((r) => (resolve = r)), resolve }
@@ -44,13 +51,13 @@ describe('useGitHubStore', () => {
       const fetchMock = vi
         .fn()
         .mockReturnValueOnce(slow.promise)
-        .mockResolvedValueOnce(Response.json([gh(2)]))
+        .mockResolvedValueOnce(Response.json(page(2)))
       vi.stubGlobal('fetch', fetchMock)
       const store = useGitHubStore()
       store.token = 't'
       const old = store.fetchIssues(['team/old'])
       await store.fetchIssues(['team/new'])
-      slow.resolve(Response.json([gh(1)]))
+      slow.resolve(Response.json(page(1)))
       expect(await old).toEqual([])
       expect(store.issues.map((i) => i.repo)).toEqual(['team/new'])
       expect(store.loading).toBe(false)
@@ -65,23 +72,60 @@ describe('useGitHubStore', () => {
       const pending = store.fetchIssues(['team/x'])
       await store.fetchIssues([])
       expect(store.issues).toEqual([])
-      slow.resolve(Response.json([gh(1)]))
+      slow.resolve(Response.json(page(1)))
       await pending
       expect(store.issues).toEqual([])
     })
 
     it('uses the backend list endpoint instead of calling GitHub', async () => {
-      const fetchMock = vi.fn().mockResolvedValue(Response.json([gh(1)]))
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(page(1)))
       vi.stubGlobal('fetch', fetchMock)
       const store = useGitHubStore()
       store.token = 't'
       useAuthStore().loginToken = 'backend-session'
       await store.fetchIssues(['team/a'], false, 'closed')
       expect(fetchMock).toHaveBeenCalledOnce()
-      expect(fetchMock).toHaveBeenCalledWith('/api/issues/team/a?state=closed', {
+      expect(fetchMock).toHaveBeenCalledWith('/api/issues/team/a?state=closed&limit=50&offset=0', {
         headers: { Authorization: 'Bearer backend-session' },
       })
       expect(store.issues[0]?.repo).toBe('team/a')
+    })
+
+    it('defaults to open and loads another bounded page only when asked', async () => {
+      const fetchMock = vi
+        .fn()
+        .mockResolvedValueOnce(Response.json(page(1, true)))
+        .mockResolvedValueOnce(Response.json(page(2, false, 1)))
+      vi.stubGlobal('fetch', fetchMock)
+      const store = useGitHubStore()
+      store.token = 't'
+      await store.fetchIssues(['team/a'])
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/issues/team/a?state=open&limit=50&offset=0')
+      expect(store.issuePages['team/a']).toEqual({ offset: 1, has_more: true })
+      await store.fetchIssues(['team/a'], false, 'open', true)
+      expect(fetchMock.mock.calls[1]![0]).toBe('/api/issues/team/a?state=open&limit=50&offset=1')
+      expect(store.issues.map((issue) => issue.id)).toEqual([1, 2])
+      expect(store.issuePages['team/a']?.has_more).toBe(false)
+    })
+
+    it('loads counts without fetching full lists', async () => {
+      const counts = {
+        open: 4,
+        closed: 6,
+        all: 10,
+        issues: { open: 3, closed: 5, all: 8 },
+        pulls: { open: 1, closed: 1, all: 2 },
+      }
+      const fetchMock = vi.fn().mockResolvedValue(Response.json(counts))
+      vi.stubGlobal('fetch', fetchMock)
+      const store = useGitHubStore()
+      store.token = 't'
+      await store.fetchIssueCounts(['team/a'])
+      expect(fetchMock).toHaveBeenCalledOnce()
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/issues/team/a/counts')
+      expect(store.issueCounts['team/a']).toEqual(counts)
+      expect(store.issues).toEqual([])
     })
 
     it.each([
@@ -94,7 +138,7 @@ describe('useGitHubStore', () => {
         vi.fn(async (url: string) =>
           url.includes('team/a')
             ? Response.json({ detail: message }, { status })
-            : Response.json([gh(1)]),
+            : Response.json(page(1)),
         ),
       )
       const store = useGitHubStore()

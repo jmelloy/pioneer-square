@@ -13,12 +13,14 @@ Routes:
 
 from __future__ import annotations
 
-from typing import Literal
+import asyncio
+from typing import Annotated, Literal
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from auth_deps import require_user
 from database import get_db_dep
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from models import GithubToken
 from pydantic import BaseModel
 from sqlmodel import col, select
@@ -59,46 +61,130 @@ class IssueUpdate(BaseModel):
     body: str | None = None
 
 
+class IssueSummary(BaseModel):
+    id: int
+    number: int
+    title: str
+    state: str
+    labels: list[dict] = []
+    created_at: str
+    updated_at: str | None = None
+    url: str | None = None
+    html_url: str | None = None
+    pull_request: dict | None = None
+    draft: bool = False
+    sub_issues_summary: dict | None = None
+    parent_issue_url: str | None = None
+    body: str | None = None
+    description: str | None = None
+    comments: int | None = None
+
+
+async def _issue_page(client, url, headers, repo_name):
+    res = await get_issue_page(client, url, headers)
+    if not res.is_success:
+        limited = res.status_code == 429 or (
+            res.status_code == 403 and res.headers.get("x-ratelimit-remaining") == "0"
+        )
+        if limited:
+            detail = f"GitHub rate limit reached for {repo_name}; retry in a few minutes."
+        elif res.status_code == 403:
+            detail = f"GitHub denied access to {repo_name} (403)."
+        elif res.status_code == 404:
+            detail = f"{repo_name} was not found or is not accessible (404)."
+        else:
+            detail = f"GitHub error: {res.text[:200]}"
+        raise HTTPException(status_code=res.status_code, detail=detail)
+    return res
+
+
+async def _issue_count(client, base_url, state, headers, repo_name):
+    # With one item per page, GitHub's last page number is the exact count (no search cap).
+    res = await _issue_page(
+        client, f"{base_url}?state={state}&per_page=1&page=1", headers, repo_name
+    )
+    last = res.links.get("last")
+    return int(parse_qs(urlparse(last["url"]).query)["page"][0]) if last else len(res.json())
+
+
+@router.get("/api/issues/{owner}/{repo}/counts")
+async def issue_counts(
+    owner: str,
+    repo: str,
+    github_user_id: str = Depends(require_user),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Counts include PRs, like the list; separate breakdowns support the UI's kind tabs."""
+    token = await _get_github_token(github_user_id, db)
+    headers = _gh_headers(token)
+    base = f"{GH_API}/repos/{owner}/{repo}"
+    async with httpx.AsyncClient(timeout=15) as client:
+        results = await asyncio.gather(
+            *(
+                _issue_count(client, f"{base}/{kind}", state, headers, f"{owner}/{repo}")
+                for kind in ("issues", "pulls")
+                for state in ("open", "closed")
+            ),
+            return_exceptions=True,
+        )
+        # Wait for every request before closing the shared client, even on failure.
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+    counts = dict(zip(("open", "closed"), results[:2], strict=True))
+    pulls = dict(zip(("open", "closed"), results[2:], strict=True))
+    counts["all"] = counts["open"] + counts["closed"]
+    pulls["all"] = pulls["open"] + pulls["closed"]
+    return {**counts, "issues": {k: v - pulls[k] for k, v in counts.items()}, "pulls": pulls}
+
+
 @router.get("/api/issues/{owner}/{repo}")
 async def list_issues(
     owner: str,
     repo: str,
-    state: Literal["open", "closed", "all"] = "all",
+    state: Literal["open", "closed", "all"] = "open",
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    include: str = "",
 ):
-    """List all issue/PR pages, revalidating each cached page with GitHub."""
+    """Return a bounded page of summaries; opt into large fields explicitly."""
+    fields = {field.strip() for field in include.split(",") if field.strip()}
+    if fields - IssueSummary.model_fields.keys():
+        raise HTTPException(status_code=400, detail="Unknown include field")
     token = await _get_github_token(github_user_id, db)
     headers = _gh_headers(token)
     issues = []
-    page = 1
+    base = f"{GH_API}/repos/{owner}/{repo}/issues"
     async with httpx.AsyncClient(timeout=15) as client:
-        while True:
-            url = (
-                f"{GH_API}/repos/{owner}/{repo}/issues?state={state}"
-                f"&per_page=100&sort=created&direction=desc&page={page}"
-            )
-            res = await get_issue_page(client, url, headers)
-            if not res.is_success:
-                limited = res.status_code == 429 or (
-                    res.status_code == 403 and res.headers.get("x-ratelimit-remaining") == "0"
-                )
-                if limited:
-                    detail = (
-                        f"GitHub rate limit reached for {owner}/{repo}; retry in a few minutes."
-                    )
-                elif res.status_code == 403:
-                    detail = f"GitHub denied access to {owner}/{repo} (403)."
-                elif res.status_code == 404:
-                    detail = f"{owner}/{repo} was not found or is not accessible (404)."
-                else:
-                    detail = f"GitHub error: {res.text[:200]}"
-                raise HTTPException(status_code=res.status_code, detail=detail)
-            issues.extend(res.json())
-            if "next" not in res.links:
-                break
-            page += 1
-    return issues
+        total = await _issue_count(client, base, state, headers, f"{owner}/{repo}")
+        end = min(offset + limit, total)
+        for page in range(offset // 100 + 1, (end - 1) // 100 + 2) if offset < end else []:
+            url = f"{base}?state={state}&per_page=100&sort=created&direction=desc&page={page}"
+            res = await _issue_page(client, url, headers, f"{owner}/{repo}")
+            start = max(offset - (page - 1) * 100, 0)
+            stop = min(end - (page - 1) * 100, 100)
+            for issue in res.json()[start:stop]:
+                data = {
+                    k: v for k, v in issue.items() if k not in {"body", "description", "comments"}
+                }
+                # 'description' aliases GitHub's 'body' for API compatibility (#1545).
+                for field in fields & {"body", "description", "comments"}:
+                    data[field] = issue.get("body" if field == "description" else field)
+                # Labels' descriptions can also contain large text; the list needs only these keys.
+                data["labels"] = [
+                    {k: label[k] for k in ("id", "name", "color") if k in label}
+                    for label in issue.get("labels", [])
+                ]
+                issues.append(IssueSummary.model_validate(data).model_dump(exclude_unset=True))
+    return {
+        "issues": issues,
+        "total_count": total,
+        "has_more": offset + len(issues) < total,
+        "limit": limit,
+        "offset": offset,
+    }
 
 
 @router.get("/api/issues/{owner}/{repo}/{issue_number}")

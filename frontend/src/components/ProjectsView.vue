@@ -21,7 +21,7 @@
           @click="selectRepo('')"
         >
           <span aria-hidden="true">◈</span><span>All projects</span
-          ><span class="count">{{ activeIssues.length }}</span>
+          ><span class="count">{{ openIssueCount(repoNames) }}</span>
         </button>
         <button
           v-for="repo in filteredRepos"
@@ -32,7 +32,7 @@
         >
           <span class="project-gem" aria-hidden="true">◆</span
           ><span :title="repo">{{ repo.split('/').pop() }}</span
-          ><span class="count">{{ activeIssues.filter((i) => i.repo === repo).length }}</span>
+          ><span class="count">{{ openIssueCount([repo]) }}</span>
         </button>
         <button
           v-for="project in boardProjects"
@@ -108,11 +108,7 @@
           @click="kind = option.value"
         >
           {{ option.label }}
-          <span class="project-kind-count">{{
-            projectIssues.filter(
-              (i) => isPr(i) === (option.value === 'pulls') && i.state === 'open',
-            ).length
-          }}</span>
+          <span class="project-kind-count">{{ tabCount(option.value, 'open') }}</span>
         </button>
       </div>
       <div class="projects-toolbar">
@@ -127,9 +123,7 @@
           >
             <span class="issue-status-dot" :class="option.value" aria-hidden="true"></span
             >{{ option.label }}
-            <span class="count">{{
-              kindIssues.filter((i) => option.value === 'all' || i.state === option.value).length
-            }}</span>
+            <span class="count">{{ tabCount(kind, option.value) }}</span>
           </button>
         </div>
         <input
@@ -228,6 +222,10 @@
               }}
             </p>
           </div>
+          <p v-if="hasMore" class="workspace-empty">
+            Search and sort cover loaded items.
+            <button class="pixel-btn" :disabled="listLoading" @click="loadMore">Load more</button>
+          </p>
           <footer class="project-pagination">
             <span
               >{{
@@ -278,7 +276,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { readLegacyRepos, useGitHubStore } from '../stores/github'
+import { readLegacyRepos, useGitHubStore, type IssueState } from '../stores/github'
 import { useGuildStore } from '../stores/guild'
 import { useUiStore } from '../stores/ui'
 import { useTasksStore } from '../stores/tasks'
@@ -308,7 +306,7 @@ const search = ref('')
 const projectParam = ref('')
 const selectedId = ref<number | null>(null)
 const showDetail = ref(false)
-const state = ref('open')
+const state = ref<IssueState>('open')
 const sort = ref('newest')
 const page = ref(1)
 const PAGE_SIZE = 20
@@ -333,7 +331,7 @@ function itemState(issue: GitHubIssue) {
 function statusName(issue: GitHubIssue) {
   return typeof issue.status === 'string' ? issue.status : (issue.status?.name ?? '')
 }
-const stateOptions = [
+const stateOptions: Array<{ value: IssueState; label: string }> = [
   { value: 'all', label: 'All' },
   { value: 'open', label: 'Open' },
   { value: 'closed', label: 'Closed' },
@@ -349,7 +347,9 @@ const boardIssues = ref<GitHubIssue[]>([])
 const boardLoading = ref(false)
 const boardError = ref('')
 const listLoading = computed(() => (selectedBoard.value ? boardLoading.value : ghStore.loading))
-const listError = computed(() => (selectedBoard.value ? boardError.value : ghStore.error))
+const listError = computed(() =>
+  selectedBoard.value ? boardError.value : ghStore.error || ghStore.countsError,
+)
 let boardGeneration = 0
 async function loadBoard(sync = false) {
   const board = selectedBoard.value
@@ -402,9 +402,42 @@ const filteredRepos = computed(() =>
 const scopedIssues = computed(() =>
   ghStore.issues.filter((issue) => repoNames.value.includes(issue.repo)),
 )
-const activeIssues = computed(() =>
-  scopedIssues.value.filter((issue) => issue.state === 'open' && !isPr(issue)),
+function openIssueCount(repos: string[]) {
+  return repos.every((repo) => ghStore.issueCounts[repo])
+    ? repos.reduce((sum, repo) => sum + ghStore.issueCounts[repo]!.issues.open, 0)
+    : '…'
+}
+function tabCount(itemKind: string, itemState: IssueState) {
+  if (selectedBoard.value)
+    return projectIssues.value.filter(
+      (issue) =>
+        isPr(issue) === (itemKind === 'pulls') &&
+        (itemState === 'all' || issue.state === itemState),
+    ).length
+  const repos = selectedRepo.value ? [selectedRepo.value] : repoNames.value
+  return repos.every((repo) => ghStore.issueCounts[repo])
+    ? repos.reduce(
+        (sum, repo) =>
+          sum + ghStore.issueCounts[repo]![itemKind === 'pulls' ? 'pulls' : 'issues'][itemState],
+        0,
+      )
+    : '…'
+}
+const hasMore = computed(
+  () =>
+    !selectedBoard.value &&
+    (selectedRepo.value ? [selectedRepo.value] : repoNames.value).some(
+      (repo) => ghStore.issuePages[repo]?.has_more,
+    ),
 )
+function loadMore() {
+  return ghStore.fetchIssues(
+    selectedRepo.value ? [selectedRepo.value] : repoNames.value,
+    false,
+    state.value,
+    true,
+  )
+}
 const projectIssues = computed(() =>
   selectedBoard.value
     ? boardIssues.value
@@ -484,15 +517,32 @@ function selectIssue(id: number) {
   showDetail.value = true
 }
 
+function loadIssues(silent = false) {
+  if (silent || state.value !== 'open')
+    return ghStore.fetchIssues(repoNames.value, silent, state.value)
+  return ghStore.fetchIssues(repoNames.value)
+}
 function refresh() {
-  return selectedBoard.value ? loadBoard(true) : ghStore.fetchIssues(repoNames.value)
+  if (selectedBoard.value) return loadBoard(true)
+  void ghStore.fetchIssueCounts(repoNames.value)
+  return loadIssues()
 }
 function openSettings() {
   useUiStore().settingsRequest = 'projects'
 }
 
 // Any scope change (edit, guild primary repo loading) refetches immediately.
-watch(scopeKey, () => ghStore.fetchIssues(repoNames.value), { immediate: true })
+watch(scopeKey, () => ghStore.fetchIssueCounts(repoNames.value), { immediate: true })
+watch(
+  [scopeKey, state],
+  () => {
+    if (!selectedBoard.value) void loadIssues()
+  },
+  { immediate: true },
+)
+watch(selectedBoard, (board) => {
+  if (!board) void loadIssues()
+})
 
 // One-time, confirmed import of the pre-#1453 browser-global list into a guild
 // that has never saved a shared list (browse_repos null).
@@ -512,7 +562,12 @@ async function importLegacy() {
 
 let refreshTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
-  refreshTimer = setInterval(() => ghStore.fetchIssues(repoNames.value, true), 180_000)
+  refreshTimer = setInterval(() => {
+    if (!selectedBoard.value) {
+      void loadIssues(true)
+      void ghStore.fetchIssueCounts(repoNames.value)
+    }
+  }, 180_000)
 })
 onUnmounted(() => clearInterval(refreshTimer))
 </script>
