@@ -1,0 +1,146 @@
+"""Invariants, API creation, and activity tracking for conversation entity bindings."""
+
+from datetime import UTC, datetime, timedelta
+
+import pytest
+from helpers import (
+    _sync_session,
+    insert_conversation,
+    insert_guild,
+    insert_task,
+    make_auth_token,
+    truncate_all,
+)
+from models import ConversationTask, Message, link_conversation_entity
+from sqlalchemy import insert, text
+from sqlalchemy.exc import IntegrityError
+from sqlmodel import select
+
+
+@pytest.fixture(autouse=True)
+def isolate_bindings(client):
+    _, url = client
+    truncate_all(url)
+    yield
+    truncate_all(url)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"pr_number": 1},
+        {"issue_number": 1, "repo": " "},
+        {"pr_number": 1, "issue_number": 2, "repo": "acme/widgets"},
+        {"task_id": "t-bind", "pr_number": 1, "repo": "acme/widgets"},
+    ],
+)
+def test_database_rejects_invalid_bindings(client, values):
+    _, url = client
+    insert_guild(url, "g-bind")
+    conv = insert_conversation(url, "g-bind")
+    insert_task(url, "g-bind", "t-bind")
+    with _sync_session(url) as db, pytest.raises(IntegrityError):
+        db.execute(insert(ConversationTask).values(conversation_id=conv, **values))
+
+
+def test_bindings_are_idempotent_and_repo_scoped(client):
+    _, url = client
+    insert_guild(url, "g-bind")
+    conv = insert_conversation(url, "g-bind")
+    with _sync_session(url) as db:
+        for repo in ("acme/widgets", "acme/widgets", "acme/other"):
+            db.execute(link_conversation_entity(conv, pr_number=1, repo=repo))
+        db.execute(link_conversation_entity(conv, issue_number=1, repo="acme/widgets"))
+        db.commit()
+        assert len(db.scalars(select(ConversationTask)).all()) == 3
+
+
+def test_messages_refresh_and_reactivate_all_bindings(client):
+    _, url = client
+    insert_guild(url, "g-bind")
+    conv = insert_conversation(url, "g-bind")
+    insert_task(url, "g-bind", "t-bind", conversation_id=conv)
+    old = datetime.now(UTC) - timedelta(days=40)
+    with _sync_session(url) as db:
+        db.execute(link_conversation_entity(conv, pr_number=1, repo="acme/widgets"))
+        db.execute(
+            text("UPDATE conversation_tasks SET last_message_at=:old, archived_at=:old"),
+            {"old": old},
+        )
+        guild_pk = db.scalar(text("SELECT guild_id FROM conversations WHERE id=:id"), {"id": conv})
+        now = datetime.now(UTC)
+        db.add(
+            Message(
+                guild_id=guild_pk,
+                conversation_id=conv,
+                from_agent="user",
+                to_agent="foreman",
+                content="More work",
+                message_type="chat",
+                created_at=now,
+            )
+        )
+        db.commit()
+        rows = db.scalars(select(ConversationTask)).all()
+        assert len(rows) == 2
+        assert all(row.last_message_at == now and row.archived_at is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"pr_number": 42, "repo": "acme/widgets"},
+        {"issue_number": 42, "repo": "acme/widgets"},
+        {"task_id": "t-bind"},
+    ],
+)
+def test_create_binding_endpoint(client, values):
+    http, url = client
+    insert_guild(url, "g-bind")
+    token = make_auth_token(url)
+    conv = insert_conversation(url, "g-bind", "gh-user-test")
+    insert_task(url, "g-bind", "t-bind")
+    endpoint = f"/api/guilds/g-bind/conversations/{conv}/bindings"
+    for _ in range(2):
+        response = http.post(endpoint, json=values, headers={"Authorization": f"Bearer {token}"})
+        assert response.status_code == 204, response.text
+    with _sync_session(url) as db:
+        assert len(db.scalars(select(ConversationTask)).all()) == 1
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {},
+        {"pr_number": 1},
+        {"pr_number": 0, "repo": "acme/widgets"},
+        {"pr_number": 1, "issue_number": 1, "repo": "acme/widgets"},
+    ],
+)
+def test_create_binding_rejects_invalid_payload(client, values):
+    http, url = client
+    insert_guild(url, "g-bind")
+    token = make_auth_token(url)
+    conv = insert_conversation(url, "g-bind")
+    response = http.post(
+        f"/api/guilds/g-bind/conversations/{conv}/bindings",
+        json=values,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 422
+
+
+def test_binding_cannot_reference_task_from_another_guild(client):
+    http, url = client
+    insert_guild(url, "g-bind")
+    insert_guild(url, "g-other")
+    token = make_auth_token(url)
+    conv = insert_conversation(url, "g-bind")
+    insert_task(url, "g-other", "t-other")
+    response = http.post(
+        f"/api/guilds/g-bind/conversations/{conv}/bindings",
+        json={"task_id": "t-other"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 404
