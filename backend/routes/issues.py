@@ -13,6 +13,7 @@ Routes:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Annotated, Literal
 from urllib.parse import parse_qs, urlparse
 
@@ -117,16 +118,21 @@ async def issue_counts(
     token = await _get_github_token(github_user_id, db)
     headers = _gh_headers(token)
     base = f"{GH_API}/repos/{owner}/{repo}"
-    counts = {}
-    pulls = {}
     async with httpx.AsyncClient(timeout=15) as client:
-        for state in ("open", "closed"):
-            counts[state] = await _issue_count(
-                client, f"{base}/issues", state, headers, f"{owner}/{repo}"
-            )
-            pulls[state] = await _issue_count(
-                client, f"{base}/pulls", state, headers, f"{owner}/{repo}"
-            )
+        results = await asyncio.gather(
+            *(
+                _issue_count(client, f"{base}/{kind}", state, headers, f"{owner}/{repo}")
+                for kind in ("issues", "pulls")
+                for state in ("open", "closed")
+            ),
+            return_exceptions=True,
+        )
+        # Wait for every request before closing the shared client, even on failure.
+        for result in results:
+            if isinstance(result, BaseException):
+                raise result
+    counts = dict(zip(("open", "closed"), results[:2], strict=True))
+    pulls = dict(zip(("open", "closed"), results[2:], strict=True))
     counts["all"] = counts["open"] + counts["closed"]
     pulls["all"] = pulls["open"] + pulls["closed"]
     return {**counts, "issues": {k: v - pulls[k] for k, v in counts.items()}, "pulls": pulls}
@@ -163,6 +169,7 @@ async def list_issues(
                 data = {
                     k: v for k, v in issue.items() if k not in {"body", "description", "comments"}
                 }
+                # 'description' aliases GitHub's 'body' for API compatibility (#1545).
                 for field in fields & {"body", "description", "comments"}:
                     data[field] = issue.get("body" if field == "description" else field)
                 # Labels' descriptions can also contain large text; the list needs only these keys.

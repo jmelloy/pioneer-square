@@ -1,5 +1,6 @@
 """Public issues API contracts, using a fake GitHub transport (no live credentials)."""
 
+import asyncio
 import json
 from unittest.mock import AsyncMock
 
@@ -125,6 +126,47 @@ async def test_invalid_queries(api_client, query, status):
     client, requests, _ = api_client
     assert (await client.get(f"/api/issues/o/r?{query}")).status_code == status
     assert not requests
+
+
+@pytest.mark.parametrize("failed_request", [None, 0, 1, 2, 3])
+async def test_counts_run_concurrently_and_propagate_failures(
+    api_client, monkeypatch, failed_request
+):
+    client, _, _ = api_client
+    started = []
+    completed = []
+    all_started = asyncio.Event()
+
+    async def get_page(client, url, headers):
+        index = len(started)
+        started.append(url)
+        if len(started) == 4:
+            all_started.set()
+        await asyncio.wait_for(all_started.wait(), timeout=1)
+        if index == failed_request:
+            completed.append(url)
+            return httpx.Response(429, text="rate limited")
+        await asyncio.sleep(0)
+        completed.append(url)
+        return httpx.Response(200, json=[{}])
+
+    monkeypatch.setattr(issues, "get_issue_page", get_page)
+    res = await client.get("/api/issues/o/r/counts")
+    assert len(set(started)) == len(completed) == 4
+    if failed_request is None:
+        assert res.status_code == 200
+        assert res.json() == {
+            "open": 1,
+            "closed": 1,
+            "all": 2,
+            "issues": {"open": 0, "closed": 0, "all": 0},
+            "pulls": {"open": 1, "closed": 1, "all": 2},
+        }
+    else:
+        assert res.status_code == 429
+        assert res.json() == {
+            "detail": "GitHub rate limit reached for o/r; retry in a few minutes."
+        }
 
 
 async def test_counts_are_small_and_separate_prs(api_client):
