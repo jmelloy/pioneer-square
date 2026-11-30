@@ -1,7 +1,7 @@
 """Unit tests for inbound Discord message routing (#885).
 
-Exercises ``discord.router.resolve_session`` against a real DB — the single
-``discord_thread_bindings`` table plus ``discord_channel_guilds`` — for every
+Exercises ``discord.router.resolve_session`` against a real DB — typed and
+legacy thread bindings plus ``discord_channel_guilds`` — for every
 subject type it dispatches on, including the regression case: a message
 posted in a task's live-stream thread (``"task_stream"`` binding) used to have
 nowhere to route to and was silently dropped.

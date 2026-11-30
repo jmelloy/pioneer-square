@@ -4,9 +4,9 @@ message belongs to, forwards it, and lets the existing Foreman chat mirror
 (``discord_notifier.notify_foreman_chat``) post the reply back into the same
 thread.
 
-Thread routing model (#885 — unified via the single ``discord_thread_bindings``
-table, keyed on ``(subject_type, subject_key)``; made Conversation-first by
-#1288):
+Thread routing model (Conversation-first since #1288): task/GitHub subjects
+use ``conversation_bindings``; legacy Foreman subjects use
+``discord_thread_bindings``.
     - a message in a Discord thread bound directly to a ``Conversation``
       (``Conversation.discord_thread_id`` — see
       ``_resolve_conversation_by_discord_thread``) is that conversation's
@@ -348,7 +348,7 @@ async def resolve_session(channel_id: str) -> tuple[str, str | None] | None:
        (``_resolve_conversation_by_discord_thread``) — the primary path for
        every ad-hoc Foreman conversation thread, with no
        ``discord_thread_bindings``/``Thread`` involvement at all.
-    2. The single ``discord_thread_bindings`` row for *channel_id*, dispatched
+    2. The typed or legacy binding row for *channel_id*, dispatched
        on its ``subject_type`` — see the routing model in the module
        docstring. Its ``"conversation"`` rows are a compatibility fallback
        only (legacy or superseded threads) by this point, since (1) already
