@@ -171,26 +171,22 @@ async def test_counts_run_concurrently_and_propagate_failures(
 
 async def test_counts_with_cursor_pagination(api_client, monkeypatch):
     client, requests, _ = api_client
+    cursor_requests = []
 
     async def get_page(client, url, headers):
         parsed = httpx.URL(url)
-        if parsed.path == "/search/issues":
-            query = parsed.params["q"]
-            assert "repo:o/r" in query
-            assert parsed.params["per_page"] == "1"
-            return httpx.Response(
-                200,
-                json={
-                    "total_count": 5 if "state:open" in query else 1195,
-                    "incomplete_results": False,
-                },
-            )
         if parsed.path.endswith("/issues"):
-            return httpx.Response(
-                200,
-                json=[{}],
-                headers={"Link": f'<{url}&after=cursor>; rel="next"'},
-            )
+            count = 5 if parsed.params["state"] == "open" else 1195
+            per_page = int(parsed.params["per_page"])
+            start = int(parsed.params.get("after", "0"))
+            end = min(start + per_page, count)
+            links = {}
+            if end < count:
+                next_url = parsed.copy_set_param("after", str(end))
+                links["Link"] = f'<{next_url}>; rel="next"'
+            if per_page == 100:
+                cursor_requests.append(url)
+            return httpx.Response(200, json=[{}] * (end - start), headers=links)
         if parsed.params["state"] == "open":
             return httpx.Response(200, json=[])
         return httpx.Response(
@@ -213,7 +209,29 @@ async def test_counts_with_cursor_pagination(api_client, monkeypatch):
     for counts in (data, data["issues"], data["pulls"]):
         assert counts["all"] == counts["open"] + counts["closed"]
         assert all(counts[state] >= 0 for state in ("open", "closed", "all"))
+    assert len(cursor_requests) == 13
     assert not requests
+
+
+async def test_cursor_count_propagates_later_page_failure(api_client, monkeypatch):
+    client, _, _ = api_client
+
+    async def get_page(client, url, headers):
+        parsed = httpx.URL(url)
+        if "after" in parsed.params:
+            return httpx.Response(429, text="rate limited")
+        if parsed.path.endswith("/issues"):
+            return httpx.Response(
+                200,
+                json=[{}],
+                headers={"Link": f'<{url}&after=cursor>; rel="next"'},
+            )
+        return httpx.Response(200, json=[])
+
+    monkeypatch.setattr(issues, "get_issue_page", get_page)
+    response = await client.get("/api/issues/o/r/counts")
+    assert response.status_code == 429
+    assert "rate limit" in response.json()["detail"]
 
 
 async def test_counts_are_small_and_separate_prs(api_client):
