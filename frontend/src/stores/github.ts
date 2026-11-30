@@ -289,13 +289,15 @@ export const useGitHubStore = defineStore('github', () => {
     if (!append) issuePages.value = {}
     try {
       const results = await Promise.allSettled(
-        reposToFetch.filter((repo) => !append || issuePages.value[repo]?.has_more).map(async (repoName) => {
-          const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
-          const data = await api<IssuePage>(
-            `/api/issues/${repoName}?state=${state}&limit=50&offset=${offset}`,
-          )
-          return { repoName, data }
-        }),
+        reposToFetch
+          .filter((repo) => !append || issuePages.value[repo]?.has_more)
+          .map(async (repoName) => {
+            const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
+            const data = await api<IssuePage>(
+              `/api/issues/${repoName}?state=${state}&limit=50&offset=${offset}`,
+            )
+            return { repoName, data }
+          }),
       )
       if (generation !== issuesGeneration) return []
       // Failed repos are reported, not shown as empty; successful repos still load.
@@ -316,26 +318,26 @@ export const useGitHubStore = defineStore('github', () => {
         [...(append ? issues.value : []), ...fetched].map((issue) => [issue.id, issue]),
       )
       issues.value = [...combined.values()].sort((a, b) => {
-          const priorityLabels = [
-            'priority: high',
-            'high priority',
-            'priority:high',
-            'p0',
-            'p1',
-            'urgent',
-            'critical',
-          ]
-          const aPriority = a.labels.some((l) => priorityLabels.includes(l.name.toLowerCase()))
-            ? 0
-            : 1
-          const bPriority = b.labels.some((l) => priorityLabels.includes(l.name.toLowerCase()))
-            ? 0
-            : 1
-          return (
-            aPriority - bPriority ||
-            new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
-          )
-        })
+        const priorityLabels = [
+          'priority: high',
+          'high priority',
+          'priority:high',
+          'p0',
+          'p1',
+          'urgent',
+          'critical',
+        ]
+        const aPriority = a.labels.some((l) => priorityLabels.includes(l.name.toLowerCase()))
+          ? 0
+          : 1
+        const bPriority = b.labels.some((l) => priorityLabels.includes(l.name.toLowerCase()))
+          ? 0
+          : 1
+        return (
+          aPriority - bPriority ||
+          new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+        )
+      })
       return issues.value
     } catch (e: unknown) {
       if (generation === issuesGeneration) error.value = e instanceof Error ? e.message : String(e)
@@ -350,14 +352,15 @@ export const useGitHubStore = defineStore('github', () => {
     issueCounts.value = {}
     countsError.value = ''
     if (!token.value) return
-    const results = await Promise.allSettled(repos.map(async (repo) => {
-      const counts = await api<IssueCounts>(`/api/issues/${repo}/counts`)
-      return { repo, counts }
-    }))
+    const results = await Promise.allSettled(
+      repos.map(async (repo) => {
+        const counts = await api<IssueCounts>(`/api/issues/${repo}/counts`)
+        return { repo, counts }
+      }),
+    )
     if (generation !== countsGeneration) return
     for (const result of results) {
-      if (result.status === 'fulfilled')
-        issueCounts.value[result.value.repo] = result.value.counts
+      if (result.status === 'fulfilled') issueCounts.value[result.value.repo] = result.value.counts
       else countsError.value += `${String(result.reason?.message ?? result.reason)} `
     }
   }

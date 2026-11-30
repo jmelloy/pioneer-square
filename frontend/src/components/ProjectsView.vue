@@ -108,9 +108,7 @@
           @click="kind = option.value"
         >
           {{ option.label }}
-          <span class="project-kind-count">{{
-            tabCount(option.value, 'open')
-          }}</span>
+          <span class="project-kind-count">{{ tabCount(option.value, 'open') }}</span>
         </button>
       </div>
       <div class="projects-toolbar">
@@ -125,9 +123,7 @@
           >
             <span class="issue-status-dot" :class="option.value" aria-hidden="true"></span
             >{{ option.label }}
-            <span class="count">{{
-              tabCount(kind, option.value)
-            }}</span>
+            <span class="count">{{ tabCount(kind, option.value) }}</span>
           </button>
         </div>
         <input
@@ -351,7 +347,9 @@ const boardIssues = ref<GitHubIssue[]>([])
 const boardLoading = ref(false)
 const boardError = ref('')
 const listLoading = computed(() => (selectedBoard.value ? boardLoading.value : ghStore.loading))
-const listError = computed(() => (selectedBoard.value ? boardError.value : ghStore.error || ghStore.countsError))
+const listError = computed(() =>
+  selectedBoard.value ? boardError.value : ghStore.error || ghStore.countsError,
+)
 let boardGeneration = 0
 async function loadBoard(sync = false) {
   const board = selectedBoard.value
@@ -411,19 +409,34 @@ function openIssueCount(repos: string[]) {
 }
 function tabCount(itemKind: string, itemState: IssueState) {
   if (selectedBoard.value)
-    return projectIssues.value.filter((issue) =>
-      isPr(issue) === (itemKind === 'pulls') && (itemState === 'all' || issue.state === itemState),
+    return projectIssues.value.filter(
+      (issue) =>
+        isPr(issue) === (itemKind === 'pulls') &&
+        (itemState === 'all' || issue.state === itemState),
     ).length
   const repos = selectedRepo.value ? [selectedRepo.value] : repoNames.value
   return repos.every((repo) => ghStore.issueCounts[repo])
-    ? repos.reduce((sum, repo) => sum + ghStore.issueCounts[repo]![itemKind === 'pulls' ? 'pulls' : 'issues'][itemState], 0)
+    ? repos.reduce(
+        (sum, repo) =>
+          sum + ghStore.issueCounts[repo]![itemKind === 'pulls' ? 'pulls' : 'issues'][itemState],
+        0,
+      )
     : '…'
 }
-const hasMore = computed(() => !selectedBoard.value &&
-  (selectedRepo.value ? [selectedRepo.value] : repoNames.value).some((repo) => ghStore.issuePages[repo]?.has_more),
+const hasMore = computed(
+  () =>
+    !selectedBoard.value &&
+    (selectedRepo.value ? [selectedRepo.value] : repoNames.value).some(
+      (repo) => ghStore.issuePages[repo]?.has_more,
+    ),
 )
 function loadMore() {
-  return ghStore.fetchIssues(selectedRepo.value ? [selectedRepo.value] : repoNames.value, false, state.value, true)
+  return ghStore.fetchIssues(
+    selectedRepo.value ? [selectedRepo.value] : repoNames.value,
+    false,
+    state.value,
+    true,
+  )
 }
 const projectIssues = computed(() =>
   selectedBoard.value
@@ -520,8 +533,16 @@ function openSettings() {
 
 // Any scope change (edit, guild primary repo loading) refetches immediately.
 watch(scopeKey, () => ghStore.fetchIssueCounts(repoNames.value), { immediate: true })
-watch([scopeKey, state], () => { if (!selectedBoard.value) void loadIssues() }, { immediate: true })
-watch(selectedBoard, (board) => { if (!board) void loadIssues() })
+watch(
+  [scopeKey, state],
+  () => {
+    if (!selectedBoard.value) void loadIssues()
+  },
+  { immediate: true },
+)
+watch(selectedBoard, (board) => {
+  if (!board) void loadIssues()
+})
 
 // One-time, confirmed import of the pre-#1453 browser-global list into a guild
 // that has never saved a shared list (browse_repos null).
