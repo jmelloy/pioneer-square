@@ -24,14 +24,18 @@ async def api_client(monkeypatch):
             "user": {"login": "person", "lots_of_metadata": "x" * 1000},
             "labels": [{"id": 1, "name": "bug", "color": "ffffff", "description": "x" * 500}],
         }
-        for n in range(1, 126)
+        for n in range(1, 133)
     ]
 
     def handler(request):
         requests.append(request)
         params = request.url.params
         state = params["state"]
-        count = (125 if state == "open" else 7) if request.url.path.endswith("issues") else 3
+        count = (
+            {"open": 125, "closed": 7, "all": 132}[state]
+            if request.url.path.endswith("issues")
+            else 3
+        )
         per_page = int(params["per_page"])
         page = int(params["page"])
         data = items[:count][(page - 1) * per_page : page * per_page]
@@ -80,10 +84,20 @@ async def test_include_and_all_state(api_client):
     res = await client.get(
         "/api/issues/jmelloy/pioneer-square?state=all&include=description,body,comments"
     )
+    assert res.json()["total_count"] == 132
+    assert len(res.json()["issues"]) == 50
     issue = res.json()["issues"][0]
     assert issue["description"] == issue["body"] == items[0]["body"]
     assert issue["comments"] == 20
     assert all(r.url.params["state"] == "all" for r in requests)
+
+
+async def test_description_alone_does_not_include_body_or_comments(api_client):
+    client, _, items = api_client
+    data = (await client.get("/api/issues/o/r?include=description&limit=1")).json()
+    assert len(data["issues"]) == 1
+    assert data["issues"][0]["description"] == items[0]["body"]
+    assert not {"body", "comments"} & data["issues"][0].keys()
 
 
 @pytest.mark.parametrize(

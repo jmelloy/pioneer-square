@@ -170,6 +170,21 @@ async def test_list_endpoint_revalidates_every_page(monkeypatch):
     assert token.await_count == 2
 
 
+@pytest.mark.parametrize("items", [[], [{"number": 1}]])
+async def test_count_without_pagination_links(items):
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=items))
+    ) as client:
+        count = await issues._issue_count(
+            client,
+            "https://api.github.com/repos/o/r/issues",
+            "open",
+            issues._gh_headers("t"),
+            "o/r",
+        )
+    assert count == len(items)
+
+
 async def test_list_endpoint_propagates_errors(monkeypatch):
     client_class = httpx.AsyncClient
     transport = httpx.MockTransport(
