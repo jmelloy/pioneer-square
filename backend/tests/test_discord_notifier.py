@@ -463,8 +463,8 @@ async def test_notify_event_posts_header_fields_as_embed_fields(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_notify_event_archives_thread_on_close(monkeypatch):
-    """notify_event archives the thread when close=True."""
+async def test_notify_event_defers_archive_on_close(monkeypatch):
+    """A close event is activity: the inactivity sweeper handles archival later."""
     monkeypatch.setenv("DISCORD_BOT_TOKEN", BOT_TOKEN)
     monkeypatch.setenv("DISCORD_CHANNEL_ID", CHANNEL_ID)
 
@@ -483,13 +483,8 @@ async def test_notify_event_archives_thread_on_close(monkeypatch):
             close=True,
         )
 
-    # Two calls: POST message + PATCH archive
     assert mock_client.post.call_count == 1
-    assert mock_client.patch.call_count == 1
-    patch_url = mock_client.patch.call_args[0][0]
-    assert f"/channels/{THREAD_ID}" in patch_url
-    patch_body = mock_client.patch.call_args[1]["json"]
-    assert patch_body["archived"] is True
+    mock_client.patch.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -651,9 +646,8 @@ async def test_notify_event_ignores_close_when_routed_to_linked_issue_thread(mon
 
 
 @pytest.mark.asyncio
-async def test_notify_event_archives_pr_thread_on_close(monkeypatch):
-    """close=True archives the thread when the subject IS the canonical key
-    (a PR with no linked issue owns its thread)."""
+async def test_notify_event_defers_pr_thread_archive_on_close(monkeypatch):
+    """Even a standalone PR thread must remain available for 30 quiet days."""
     monkeypatch.setenv("DISCORD_BOT_TOKEN", BOT_TOKEN)
     monkeypatch.setenv("DISCORD_CHANNEL_ID", CHANNEL_ID)
 
@@ -677,7 +671,7 @@ async def test_notify_event_archives_pr_thread_on_close(monkeypatch):
         )
 
     mock_client.post.assert_called_once()
-    mock_client.patch.assert_called_once()
+    mock_client.patch.assert_not_called()
 
 
 @pytest.mark.asyncio

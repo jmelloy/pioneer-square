@@ -126,14 +126,33 @@ Discord thread per `(issue_repo, issue_number)` pair instead of a flat channel. 
 1. **Lazy creation** — the first thread-aware event for a given PR/issue posts a starter
    message in `DISCORD_CHANNEL_ID`, then creates a public thread off that message named
    `#<number>: <title>` (truncated to 100 chars).
-2. **Persistence** — the mapping is stored in `discord_thread_bindings`, keyed
-   `subject_type="issue"`, `subject_key="<issue_repo>#<issue_number>"`, unique on
-   `(subject_type, subject_key)`. This table is shared with the other thread-aware features
-   below via one lookup/create path, so a backend restart always reuses the existing thread.
+2. **Persistence** — the mapping is stored in `conversation_bindings`, keyed by
+   `(repo, issue_number)` or `(repo, pr_number)`. It shares one lookup/create path with
+   task streams, so a backend restart reuses the existing thread.
 3. **Reuse** — every subsequent event for the same PR/issue (CI results, task-complete) is
    posted as an embed inside the existing thread.
-4. **Archive** — on `pr-merged` or `pr-closed`, a closing summary is posted and the thread is
-   archived (`PATCH` with `archived: true`).
+4. **Archive** — closing summaries do not immediately archive threads. An hourly sweep
+   archives bindings with no messages for over 30 days, only if the task is terminal
+   (`TERMINAL_STATES`) or GitHub confirms the PR is merged/closed or issue is closed.
+   GitHub and Discord failures leave bindings retryable. Successful posts and inbound
+   Gateway messages update `last_message_at`; new activity clears `archived_at`.
+   The sweep also reads the latest Discord message (requires **Read Message History**)
+   to catch activity missed during Gateway downtime. If history cannot be read, it
+   does not archive the thread. Discord's own native auto-archive timer is independent
+   of this application policy.
+
+Migration `20261126_000000` moves all task and GitHub subjects from
+`discord_thread_bindings`; legacy Foreman subjects stay there, and modern conversation
+mirrors still use `Conversation.discord_thread_id`. Existing task IDs are text (`t-…`),
+so the task FK is text; binding IDs are UUIDs. Exactly one subject is allowed and GitHub
+subjects require a nonblank repo. Existing ambiguous GitHub keys are classified using
+cached PRs/task PR coordinates; unknown keys remain issues (GitHub's issue endpoint also
+reports PR closure). Since historical activity is unknown, migrated bindings start a
+fresh 30-day inactivity window. Migration does not change Discord's current archive state.
+
+Stop the old backend before upgrading Alembic and restart on the new code; an old
+backend would otherwise recreate bindings in the old table. Downgrading restores task
+and GitHub keys to the old table but drops the new activity/archive timestamps.
 
 Thread routing only kicks in when the event carries `issue_repo`/`issue_number`; when it
 doesn't, or thread creation fails (missing channel, Discord API error, DB error), the event
@@ -211,8 +230,8 @@ For tasks **without a conversation**, set `DISCORD_STREAM_TASKS` (plus `DISCORD_
 configured channel) to enable the legacy stream below. This remains off by default:
 
 - **Per-task thread** — created lazily off a starter message, currently named
-  `⚙ <task-id>: <description>`, persisted in `discord_thread_bindings`
-  (`subject_type="task_stream"`, keyed by task ID). Kept deliberately separate from the
+  `⚙ <task-id>: <description>`, persisted in `conversation_bindings`
+  (keyed by `task_id`). Kept deliberately separate from the
   PR/issue thread: this is the verbose working feed, while that one holds the tidy summary.
 - **What's mirrored** — only actual agent/Claude output (`info`/`thinking`-level frames); worker
   lifecycle, auth, and runner framing lines are filtered out.
@@ -317,4 +336,4 @@ DB error during lookup just degrades to the plain-text fallback.
 | Foreman ignores an @-mention with `mention from unlinked discord_user=...` in the logs | Same cause, other direction: that Discord account has no `discord_account_links` row. Run `/connect-account`. Only affects mentions in *unbound* channels and DMs — a bound channel routes by channel and needs no link. |
 | @-mentioning the bot does nothing, and nothing appears in the logs | `DISCORD_APPLICATION_ID` is unset, so the bot can't recognise mentions of itself (see "Inbound @-mentions"). Confirm the Gateway is running too — look for `discord gateway: READY` at startup. With both set, a queued mention logs `discord gateway: queueing @-mention channel=...`. |
 | @-mention from a DM is ignored | `DISCORD_ALLOWED_ROLE_IDS` is set: DMs carry no member/role data, so they are always denied once that allowlist is configured. |
-| Duplicate threads for the same PR/issue | Shouldn't happen — `discord_thread_bindings` has a unique index on `(subject_type, subject_key)`. If seen, confirm all Discord-related Alembic migrations have actually been applied. |
+| Duplicate threads for the same PR/issue | `conversation_bindings` has unique subject indexes. Confirm all Discord-related Alembic migrations have been applied and no old backend process is still writing legacy bindings. |

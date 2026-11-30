@@ -5,8 +5,8 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
+import database
 import httpx
-from database import AsyncSessionLocal
 from models import ConversationBinding, Task
 from sqlalchemy import or_, update
 from sqlalchemy.dialects.postgresql import insert
@@ -38,7 +38,7 @@ def subject_filter(subject_type: str, subject_key: str):
 
 
 async def lookup_thread(subject_type: str, subject_key: str) -> str | None:
-    async with AsyncSessionLocal() as db:
+    async with database.AsyncSessionLocal() as db:
         row = (
             await db.exec(
                 select(ConversationBinding).where(subject_filter(subject_type, subject_key))
@@ -49,7 +49,7 @@ async def lookup_thread(subject_type: str, subject_key: str) -> str | None:
 
 async def save_thread(subject_type: str, subject_key: str, thread_id: str) -> None:
     now = datetime.now(UTC)
-    async with AsyncSessionLocal() as db:
+    async with database.AsyncSessionLocal() as db:
         await db.execute(
             insert(ConversationBinding)
             .values(
@@ -67,7 +67,7 @@ async def save_thread(subject_type: str, subject_key: str, thread_id: str) -> No
 async def touch_thread(thread_id: str) -> None:
     """Record successful outbound posts and inbound messages, including reactivation."""
     try:
-        async with AsyncSessionLocal() as db:
+        async with database.AsyncSessionLocal() as db:
             await db.execute(
                 update(ConversationBinding)
                 .where(col(ConversationBinding.discord_thread_id) == thread_id)
@@ -79,7 +79,7 @@ async def touch_thread(thread_id: str) -> None:
 
 
 async def lookup_subject(thread_id: str) -> tuple[str, str] | None:
-    async with AsyncSessionLocal() as db:
+    async with database.AsyncSessionLocal() as db:
         row = (
             await db.exec(
                 select(ConversationBinding).where(
@@ -121,17 +121,40 @@ async def archive_inactive_bindings() -> int:
         return 0
     cutoff = datetime.now(UTC) - timedelta(days=30)
     count = 0
-    async with AsyncSessionLocal() as db:
-        bindings = (
+    async with database.AsyncSessionLocal() as db:
+        binding_ids = (
             await db.exec(
-                select(ConversationBinding).where(
+                select(ConversationBinding.id).where(
                     col(ConversationBinding.archived_at).is_(None),
                     col(ConversationBinding.last_message_at) < cutoff,
                 )
             )
         ).all()
-        for binding in bindings:
+        for binding_id in binding_ids:
             try:
+                binding = await db.get(ConversationBinding, binding_id)
+                if binding is None:
+                    continue
+                # Gateway delivery can be disabled or interrupted. Confirm actual
+                # Discord inactivity before archiving, not just observed activity.
+                messages = await _bot_request(
+                    "get", f"/channels/{binding.discord_thread_id}/messages?limit=1"
+                )
+                if not isinstance(messages, list):
+                    continue
+                if messages:
+                    message_at = datetime.fromisoformat(messages[0]["timestamp"])
+                    await db.execute(
+                        update(ConversationBinding)
+                        .where(
+                            ConversationBinding.id == binding_id,
+                            col(ConversationBinding.last_message_at) < message_at,
+                        )
+                        .values(last_message_at=message_at)
+                    )
+                    await db.commit()
+                    if message_at >= cutoff:
+                        continue
                 if binding.task_id:
                     task = await db.get(Task, binding.task_id)
                     closed = task is not None and task.state in TERMINAL_STATES
@@ -145,7 +168,7 @@ async def archive_inactive_bindings() -> int:
                     await db.exec(
                         select(ConversationBinding)
                         .where(
-                            ConversationBinding.id == binding.id,
+                            ConversationBinding.id == binding_id,
                             col(ConversationBinding.archived_at).is_(None),
                             col(ConversationBinding.last_message_at) < cutoff,
                         )
@@ -164,7 +187,7 @@ async def archive_inactive_bindings() -> int:
                 await db.commit()
             except Exception:
                 await db.rollback()
-                logger.warning("discord: archive failed binding=%s", binding.id, exc_info=True)
+                logger.warning("discord: archive failed", exc_info=True)
     return count
 
 

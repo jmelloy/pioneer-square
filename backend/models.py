@@ -1216,23 +1216,12 @@ class ConversationBinding(SQLModel, table=True):
 
 
 class DiscordThreadBinding(SQLModel, table=True):
-    """Persisted mapping from a Pioneer Square subject to a Discord thread channel ID.
+    """Legacy Foreman thread bindings, retained for inbound replies.
 
-    Unifies what used to be three separate tables — ``discord_threads``
-    (per-PR/issue), ``discord_task_threads`` (per-task live-stream), and
-    ``discord_foreman_threads`` (legacy per-guild-per-day Foreman chat) — into
-    one lookup/create path, keyed on ``(subject_type, subject_key)``:
-
-    - ``"issue"``         ``"owner/repo#123"``       one thread per GitHub issue/PR
-    - ``"task_stream"``   a bare ``task_id``          one thread per task's live output stream
-    - ``"conversation"``  ``"<guild-slug>:<user_id>"`` one thread per user's ad-hoc Foreman
-      conversation in a guild (#1161; thread-per-conversation)
-    - ``"foreman_daily"``  ``"<guild-slug>:<date>"``  legacy per-guild-per-day Foreman chat (read-only; no longer created)
-
-    ``thread_id`` is also unique: a Discord thread ID Pioneer Square created or
-    read always resolves to exactly one subject, which lets inbound routing
-    (``discord/router.py``, ``discord/gateway.py``) do a single lookup by
-    thread ID regardless of what kind of subject it is bound to.
+    ``conversation`` keys are ``<guild-slug>:<user_id>``; ``foreman_daily``
+    keys are ``<guild-slug>:<date>``. Task and GitHub subjects now live in
+    ``ConversationBinding``. Modern Foreman mirrors use
+    ``Conversation.discord_thread_id`` instead of either binding table.
     """
 
     __tablename__ = "discord_thread_bindings"  # type: ignore[assignment]

@@ -4,11 +4,10 @@ task-stream mirroring.
 
 Everything requires the bot. Set ``DISCORD_BOT_TOKEN`` **and** ``DISCORD_CHANNEL_ID``
 to post embeds to the configured channel and to create/reuse one Discord thread per
-GitHub PR or issue. Every thread this module creates or reads is a row in the single
-``discord_thread_bindings`` table (see ``models.DiscordThreadBinding``), keyed on
-``(subject_type, subject_key)`` — ``"issue"`` for PR/issue threads, ``"task_stream"``
-for per-task live-output threads (Phase 4 below) — so restarts never duplicate
-threads and both kinds share one lookup/create path (``_get_or_create_thread``).
+GitHub PR or issue. Task and GitHub threads live in ``conversation_bindings``
+(see ``models.ConversationBinding``). Legacy Foreman bindings remain in
+``discord_thread_bindings``. Both use the same lookup/create entry point
+(``_get_or_create_thread``), so restarts never duplicate threads.
 
     When a thread-aware call has no ``(issue_repo, issue_number)`` — or thread
     creation fails — it falls back to a flat embed posted to the resolved channel
@@ -40,8 +39,8 @@ Phase 4 — live task-stream mirroring
     mentions parsed) so a firehose of build output never pings anyone — a
     genuinely low-priority feed. Opt-in via ``DISCORD_STREAM_TASKS`` (requires a
     bot token, since the feed always routes into a thread — never a flat channel
-    post). The per-task thread binding is a ``"task_stream"`` row in
-    ``discord_thread_bindings``, deliberately separate from that task's
+    post). The per-task thread binding is a ``task_id`` row in
+    ``conversation_bindings``, deliberately separate from that task's
     ``"issue"`` thread (if any) — the stream is a verbose working feed, the
     issue/PR thread holds the tidy embed summary — but both are now routable
     inbound (``discord/gateway.py``, ``discord/router.py``) through the same
@@ -1100,7 +1099,7 @@ async def notify_event(
     the *canonical* thread key resolved by ``_canonical_coords``: the linked
     GitHub issue when one can be determined (task linkage, branch suffix, or
     ``Closes #N``), the PR itself otherwise. The thread is lazily created on
-    first use and its ID cached in the ``discord_threads`` table; when a PR
+    first use and its ID saved in ``conversation_bindings``; when a PR
     event has to create its linked issue's thread, the thread is named after
     the issue (``github_issues`` cache) rather than this event's title.
 

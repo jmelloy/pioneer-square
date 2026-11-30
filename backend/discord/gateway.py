@@ -458,6 +458,10 @@ class GatewayClient:
     async def _handle_message_create(self, message: dict) -> None:
         author = message.get("author") or {}
         channel_id = message.get("channel_id")
+        if channel_id:
+            from discord.bindings import touch_thread  # noqa: PLC0415
+
+            await touch_thread(channel_id)
         if author.get("bot") and _is_own_bot_or_unconfigured(author.get("id")):
             return
         if mentions_foreman_role(message) or mentions_bot_user(message):
@@ -478,9 +482,6 @@ class GatewayClient:
         if not channel_id or not await _is_channel_wired(channel_id):
             logger.debug("discord gateway: dropping message in unwired channel=%s", channel_id)
             return
-        from discord.bindings import touch_thread  # noqa: PLC0415
-
-        await touch_thread(channel_id)
         await self._queue.put(message)
 
     async def _handle_guild_member_add(self, member: dict) -> None:

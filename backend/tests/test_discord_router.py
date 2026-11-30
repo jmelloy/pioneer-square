@@ -20,21 +20,37 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from discord import router  # noqa: E402
+from discord.bindings import subject_values  # noqa: E402
 from helpers import _sync_session, insert_guild, insert_task  # noqa: E402
-from models import DiscordChannelGuild, DiscordThreadBinding, User  # noqa: E402
+from models import (  # noqa: E402
+    ConversationBinding,
+    DiscordChannelGuild,
+    DiscordThreadBinding,
+    User,
+)
 from sqlmodel import col, select  # noqa: E402
 
 
 def _insert_binding(db_url: str, subject_type: str, subject_key: str, thread_id: str) -> None:
     with _sync_session(db_url) as session:
-        session.add(
-            DiscordThreadBinding(
-                subject_type=subject_type,
-                subject_key=subject_key,
-                thread_id=thread_id,
-                created_at=datetime.now(UTC),
+        if subject_type in {"task_stream", "issue", "pr"}:
+            session.add(
+                ConversationBinding(
+                    **subject_values(subject_type, subject_key),
+                    discord_thread_id=thread_id,
+                    created_at=datetime.now(UTC),
+                    last_message_at=datetime.now(UTC),
+                )
             )
-        )
+        else:
+            session.add(
+                DiscordThreadBinding(
+                    subject_type=subject_type,
+                    subject_key=subject_key,
+                    thread_id=thread_id,
+                    created_at=datetime.now(UTC),
+                )
+            )
         session.commit()
 
 
