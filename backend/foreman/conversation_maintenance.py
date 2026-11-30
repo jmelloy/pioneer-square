@@ -4,11 +4,12 @@
 (wired in ``foreman/runner.py``, alongside ``_sweep_closed_issues`` and
 ``_refresh_stale_github_links``):
 
-1. Auto-archive ``active`` conversations that have had no activity
-   (``updated_at``) for ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS`` and have no
-   live non-terminal tasks.
-2. Auto-close ``archived`` conversations that have sat archived for
-   ``THREAD_AUTO_CLOSE_AFTER_SECONDS``.
+1. Archive bindings only after 30 message-free days and a terminal task,
+   closed/merged PR, or closed issue. GitHub failures leave bindings active.
+2. Auto-archive idle ``active`` conversations when all bindings are archived.
+   Unbound conversations retain ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS``.
+3. Auto-close ``archived`` conversations after ``THREAD_AUTO_CLOSE_AFTER_SECONDS``,
+   provided no live bindings remain.
 
 A summary is logged to Discord via ``discord_notifier.notify`` only when the
 sweep actually changed something — a quiet guild produces no chatter.
@@ -16,20 +17,21 @@ sweep actually changed something — a quiet guild produces no chatter.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from datetime import UTC, datetime, timedelta
 
 from database import get_db
 from foreman.conversation_service import set_conversation_status
-from models import Conversation, Task, task_in_conversation
-from sqlmodel import col, select
+from models import Conversation, ConversationTask, Task
+from sqlmodel import col, select, update
 from task_lifecycle import TERMINAL_STATES
 
 logger = logging.getLogger(__name__)
 
 # How long an "active" conversation can go without activity before it's
-# auto-archived when no unfinished tasks remain; defaults to 4 hours.
+# auto-archived when no live bindings remain; defaults to 4 hours.
 CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS = float(
     os.environ.get("THREAD_AUTO_ARCHIVE_AFTER_SECONDS", str(4 * 3600))
 )
@@ -58,6 +60,62 @@ async def sweep_conversations(guild_id: str) -> dict[str, int]:
     return summary
 
 
+async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetime) -> None:
+    """Only archive settled entities after thirty days without conversation messages.
+
+    Missing credentials, deleted resources, and GitHub failures leave bindings active.
+    """
+    from foreman.tools import _gh_api, _guild_github_token  # noqa: PLC0415
+
+    cutoff = now - timedelta(days=30)
+    bindings = (
+        await db.exec(
+            select(ConversationTask)
+            .join(Conversation, Conversation.id == ConversationTask.conversation_id)
+            .where(
+                col(Conversation.guild_id) == guild_pk,
+                col(ConversationTask.archived_at).is_(None),
+                col(ConversationTask.last_message_at) < cutoff,
+            )
+        )
+    ).all()
+    token_info = None
+    for binding in bindings:
+        try:
+            if binding.task_id is not None:
+                task = await db.get(Task, binding.task_id)
+                settled = task is not None and task.state in TERMINAL_STATES
+            else:
+                if token_info is None:
+                    token_info = await _guild_github_token(guild_id)
+                if not token_info:
+                    continue
+                kind = "pulls" if binding.pr_number is not None else "issues"
+                number = (
+                    binding.pr_number if binding.pr_number is not None else binding.issue_number
+                )
+                entity = await asyncio.to_thread(
+                    _gh_api, f"/repos/{binding.repo}/{kind}/{number}", token_info[0]
+                )
+                settled = entity.get("state") == "closed" or (
+                    kind == "pulls" and entity.get("merged") is True
+                )
+            if settled:
+                # Recheck inactivity after the network call: a new message may have arrived.
+                await db.execute(
+                    update(ConversationTask)
+                    .where(
+                        col(ConversationTask.id) == binding.id,
+                        col(ConversationTask.last_message_at) < cutoff,
+                        col(ConversationTask.archived_at).is_(None),
+                    )
+                    .values(archived_at=now)
+                )
+        except Exception:
+            logger.exception("Could not check conversation binding %s", binding.id)
+    await db.commit()
+
+
 async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
     from auth_deps import get_guild_pk  # noqa: PLC0415 — avoid import cycle at module load
 
@@ -71,19 +129,23 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
         if guild_pk is None:
             return {"archived": 0, "closed": 0}
 
+        await _archive_stale_bindings(db, guild_id, guild_pk, now)
+        no_live_bindings = (
+            ~select(ConversationTask.id)
+            .where(
+                col(ConversationTask.conversation_id) == col(Conversation.id),
+                col(ConversationTask.archived_at).is_(None),
+            )
+            .exists()
+        )
+
         stale_active = (
             await db.exec(
                 select(Conversation).where(
                     col(Conversation.guild_id) == guild_pk,
                     col(Conversation.status) == "active",
                     col(Conversation.updated_at) < archive_cutoff,
-                    ~select(Task.id)
-                    .where(
-                        task_in_conversation(col(Conversation.id)),
-                        ~col(Task.state).in_(list(TERMINAL_STATES)),
-                        col(Task.finished_at).is_(None),
-                    )
-                    .exists(),
+                    no_live_bindings,
                 )
             )
         ).all()
@@ -93,6 +155,7 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
                     col(Conversation.guild_id) == guild_pk,
                     col(Conversation.status) == "archived",
                     col(Conversation.updated_at) < close_cutoff,
+                    no_live_bindings,
                 )
             )
         ).all()

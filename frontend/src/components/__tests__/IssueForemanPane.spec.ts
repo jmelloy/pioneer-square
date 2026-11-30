@@ -58,6 +58,8 @@ describe('IssueForemanPane', () => {
     await flushPromises()
 
     expect(search).toHaveBeenCalledWith('g1', '[o/r#15]')
+    expect(w.find('.ifp-convs').exists()).toBe(false) // collapsed by default
+    await w.find('.ifp-head').trigger('click')
     expect(w.findAll('.ifp-conv-name').map((e) => e.text())).toEqual([
       '[o/r#15] fresh',
       'task conv',
