@@ -51,11 +51,19 @@ describe('GuildProjectsSettings', () => {
     await flushPromises()
     await w.find('[aria-label="Add acme/site"]').trigger('click')
     await w.find('[aria-label="Remove team/engine"]').trigger('click')
-    await w.findAll('button').find((b) => b.text() === 'Cancel')!.trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Cancel')!
+      .trigger('click')
     expect(w.find('[aria-label="Selected repositories"]').text()).toContain('team/engine')
     expect(w.find('[aria-label="Selected repositories"]').text()).not.toContain('acme/site')
     expect(save).not.toHaveBeenCalled()
-    expect(w.findAll('button').find((b) => b.text() === 'Save repositories')!.attributes('disabled')).toBeDefined()
+    expect(
+      w
+        .findAll('button')
+        .find((b) => b.text() === 'Save repositories')!
+        .attributes('disabled'),
+    ).toBeDefined()
   })
 
   it('searches the entire catalog and adds a result with the keyboard', async () => {
@@ -74,18 +82,25 @@ describe('GuildProjectsSettings', () => {
   it('shows loading and catalog errors with retry', async () => {
     const store = useGitHubStore()
     let finish!: () => void
-    vi.mocked(store.fetchRepos).mockImplementationOnce(() => new Promise((resolve) => {
-      finish = () => {
-        store.error = 'GitHub rate limit exceeded'
-        resolve([])
-      }
-    }))
+    vi.mocked(store.fetchRepos).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = () => {
+            store.error = 'GitHub rate limit exceeded'
+            resolve([])
+          }
+        }),
+    )
     const w = mount(GuildProjectsSettings)
+    await flushPromises()
     expect(w.find('[role="status"]').text()).toBe('Loading repositories…')
     finish()
     await flushPromises()
     expect(w.find('[role="alert"]').text()).toContain('GitHub rate limit exceeded')
-    await w.findAll('button').find((b) => b.text() === 'Retry')!.trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Retry')!
+      .trigger('click')
     await flushPromises()
     expect(w.find('[role="alert"]').exists()).toBe(false)
     expect(w.find('[aria-label="Add acme/site"]').exists()).toBe(true)
@@ -93,19 +108,51 @@ describe('GuildProjectsSettings', () => {
 
   it('disables edits during persistence and confirms success', async () => {
     let finish!: () => void
-    vi.stubGlobal('fetch', vi.fn(() => new Promise((resolve) => {
-      finish = () => resolve(Response.json({ browse_repos: ['team/factory'] }))
-    })))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise((resolve) => {
+            finish = () => resolve(Response.json({ browse_repos: ['team/factory'] }))
+          }),
+      ),
+    )
     const w = mount(GuildProjectsSettings)
     await flushPromises()
     await w.find('[aria-label="Remove team/engine"]').trigger('click')
-    await w.findAll('button').find((b) => b.text() === 'Save repositories')!.trigger('click')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Save repositories')!
+      .trigger('click')
     expect(w.find('fieldset').attributes('disabled')).toBeDefined()
     expect(w.text()).toContain('Saving…')
     finish()
     await flushPromises()
     expect(w.find('fieldset').attributes('disabled')).toBeUndefined()
     expect(w.find('[role="status"]').text()).toBe('Repositories saved.')
+  })
+
+  it('saves an empty browsing list without changing the primary repo', async () => {
+    useGuildStore().currentGuild!.primary_repo = 'team/factory'
+    const fetchMock = vi.fn(async () => Response.json({ browse_repos: [] }))
+    vi.stubGlobal('fetch', fetchMock)
+    const w = mount(GuildProjectsSettings)
+    await flushPromises()
+    await w.find('[aria-label="Remove team/factory"]').trigger('click')
+    await w.find('[aria-label="Remove team/engine"]').trigger('click')
+    expect(w.find('[aria-label="Selected repositories"]').text()).toContain('search below')
+    expect(w.find('.primary-override').text()).toContain('always listed')
+    await w
+      .findAll('button')
+      .find((b) => b.text() === 'Save repositories')!
+      .trigger('click')
+    await flushPromises()
+    expect(useGitHubStore().selectedRepos).toEqual([])
+    expect(useGuildStore().currentGuild!.primary_repo).toBe('team/factory')
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/api/guilds/g1/browse-repos'),
+      expect.objectContaining({ body: JSON.stringify({ repos: [] }) }),
+    )
   })
 
   it('shows a save error and keeps the stored list', async () => {

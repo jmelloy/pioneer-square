@@ -13,50 +13,52 @@
         The guild's primary repo <strong>{{ primaryRepo }}</strong> is always listed and is the
         default project.
       </p>
-      <fieldset class="repo-controls" :disabled="reposSaving">
-      <h4 class="ps-sub">Selected ({{ draft.length }})</h4>
-      <ul class="repo-editor-list" aria-label="Selected repositories">
-        <li v-for="repo in draft" :key="repo">
-          <span :title="repo">{{ repo }}</span>
-          <button class="pixel-btn" :aria-label="`Remove ${repo}`" @click="removeRepo(repo)">
-            ✕
+      <fieldset class="repo-controls" aria-label="Repository selection" :disabled="reposSaving">
+        <h4 class="ps-sub">Selected ({{ draft.length }})</h4>
+        <ul class="repo-editor-list" aria-label="Selected repositories">
+          <li v-for="repo in draft" :key="repo">
+            <span :title="repo">{{ repo }}</span>
+            <button class="pixel-btn" :aria-label="`Remove ${repo}`" @click="removeRepo(repo)">
+              ✕
+            </button>
+          </li>
+          <li v-if="!draft.length" class="workspace-empty">
+            Nothing selected yet — search below to add repositories.
+          </li>
+        </ul>
+        <input
+          v-model="repoQuery"
+          class="settings-input"
+          type="search"
+          placeholder="Search your GitHub repositories…"
+          aria-label="Search GitHub repositories"
+          @keydown.enter.prevent="repoMatches[0] && addRepo(repoMatches[0])"
+        />
+        <p v-if="reposLoading" class="workspace-empty" role="status">Loading repositories…</p>
+        <div v-else-if="repoError" class="workspace-empty" role="alert">
+          {{ repoError }}
+          <button class="pixel-btn" @click="loadRepos">Retry</button>
+        </div>
+        <ul v-else class="repo-editor-list" aria-label="Available repositories">
+          <li v-for="repo in repoMatches" :key="repo">
+            <span :title="repo">{{ repo }}</span>
+            <button class="pixel-btn" :aria-label="`Add ${repo}`" @click="addRepo(repo)">+</button>
+          </li>
+          <li v-if="!repoMatches.length" class="workspace-empty">No matching repositories.</li>
+        </ul>
+        <p v-if="!reposLoading && !repoError && matchingRepos.length > 50" class="repo-editor-hint">
+          Showing 50 of {{ matchingRepos.length }} matches. Search to find more repositories.
+        </p>
+        <p v-if="repoSaveError" class="workspace-empty" role="alert">{{ repoSaveError }}</p>
+        <p v-if="reposSaved && !repoDirty" class="repo-editor-hint" role="status">
+          Repositories saved.
+        </p>
+        <div class="ps-footer">
+          <button class="pixel-btn" :disabled="!repoDirty" @click="cancelRepos">Cancel</button>
+          <button class="pixel-btn" :disabled="!repoDirty" @click="saveRepos">
+            {{ reposSaving ? 'Saving…' : 'Save repositories' }}
           </button>
-        </li>
-        <li v-if="!draft.length" class="workspace-empty">
-          Nothing selected yet — search below to add repositories.
-        </li>
-      </ul>
-      <input
-        v-model="repoQuery"
-        class="settings-input"
-        type="search"
-        placeholder="Search your GitHub repositories…"
-        aria-label="Search GitHub repositories"
-        @keydown.enter.prevent="repoMatches[0] && addRepo(repoMatches[0])"
-      />
-      <p v-if="reposLoading" class="workspace-empty" role="status">Loading repositories…</p>
-      <div v-else-if="repoError" class="workspace-empty" role="alert">
-        {{ repoError }}
-        <button class="pixel-btn" @click="loadRepos">Retry</button>
-      </div>
-      <ul v-else class="repo-editor-list" aria-label="Available repositories">
-        <li v-for="repo in repoMatches" :key="repo">
-          <span :title="repo">{{ repo }}</span>
-          <button class="pixel-btn" :aria-label="`Add ${repo}`" @click="addRepo(repo)">+</button>
-        </li>
-        <li v-if="!repoMatches.length" class="workspace-empty">No matching repositories.</li>
-      </ul>
-      <p v-if="!reposLoading && !repoError && matchingRepos.length > 50" class="repo-editor-hint">
-        Showing 50 of {{ matchingRepos.length }} matches. Search to find more repositories.
-      </p>
-      <p v-if="repoSaveError" class="workspace-empty" role="alert">{{ repoSaveError }}</p>
-      <p v-if="reposSaved && !repoDirty" class="repo-editor-hint" role="status">Repositories saved.</p>
-      <div class="ps-footer">
-        <button class="pixel-btn" :disabled="!repoDirty" @click="cancelRepos">Cancel</button>
-        <button class="pixel-btn" :disabled="!repoDirty" @click="saveRepos">
-          {{ reposSaving ? 'Saving…' : 'Save repositories' }}
-        </button>
-      </div>
+        </div>
       </fieldset>
 
       <h3 class="ps-heading">GitHub Projects</h3>
