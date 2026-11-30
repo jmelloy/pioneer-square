@@ -36,6 +36,20 @@ async function ghError(res: Response, what: string): Promise<Error> {
   return new Error(`GitHub error ${res.status} for ${what}.`)
 }
 
+export type IssueState = 'open' | 'closed' | 'all'
+type StateCounts = Record<IssueState, number>
+export interface IssueCounts extends StateCounts {
+  issues: StateCounts
+  pulls: StateCounts
+}
+interface IssuePage {
+  issues: GitHubIssue[]
+  total_count: number
+  has_more: boolean
+  limit: number
+  offset: number
+}
+
 export interface GitHubComment {
   id: number
   body: string
@@ -87,6 +101,10 @@ export const useGitHubStore = defineStore('github', () => {
   const error = ref('')
   const openedIssueKeys = ref<string[]>([])
   let issuesGeneration = 0
+  let countsGeneration = 0
+  const issueCounts = ref<Record<string, IssueCounts>>({})
+  const issuePages = ref<Record<string, { offset: number; has_more: boolean }>>({})
+  const countsError = ref('')
 
   const isConfigured = computed(() => !!token.value)
 
@@ -253,7 +271,8 @@ export const useGitHubStore = defineStore('github', () => {
   async function fetchIssues(
     repos?: string[],
     silent = false,
-    state: 'open' | 'closed' | 'all' = 'all',
+    state: IssueState = 'open',
+    append = false,
   ) {
     const reposToFetch = repos ?? selectedRepos.value
     if (!token.value) return []
@@ -261,19 +280,21 @@ export const useGitHubStore = defineStore('github', () => {
     const generation = ++issuesGeneration
     if (reposToFetch.length === 0) {
       issues.value = []
+      issuePages.value = {}
       loading.value = false
       error.value = ''
       return []
     }
     if (!silent) loading.value = true
+    if (!append) issuePages.value = {}
     try {
       const results = await Promise.allSettled(
-        reposToFetch.map(async (repoName) => {
-          const data = await api<Array<Record<string, unknown>>>(
-            `/api/issues/${repoName}?state=${state}`,
+        reposToFetch.filter((repo) => !append || issuePages.value[repo]?.has_more).map(async (repoName) => {
+          const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
+          const data = await api<IssuePage>(
+            `/api/issues/${repoName}?state=${state}&limit=50&offset=${offset}`,
           )
-          // PRs are kept: ProjectsView shows them under its Pull requests tab.
-          return data.map((i) => ({ ...i, repo: repoName })) as GitHubIssue[]
+          return { repoName, data }
         }),
       )
       if (generation !== issuesGeneration) return []
@@ -281,9 +302,20 @@ export const useGitHubStore = defineStore('github', () => {
       error.value = results
         .flatMap((r) => (r.status === 'rejected' ? [String(r.reason?.message ?? r.reason)] : []))
         .join(' ')
-      issues.value = results
-        .flatMap((r) => (r.status === 'fulfilled' ? r.value : []))
-        .sort((a, b) => {
+      const fetched: GitHubIssue[] = []
+      for (const result of results) {
+        if (result.status !== 'fulfilled') continue
+        const { repoName, data } = result.value
+        issuePages.value[repoName] = {
+          offset: data.offset + data.issues.length,
+          has_more: data.has_more,
+        }
+        fetched.push(...data.issues.map((issue) => ({ ...issue, repo: repoName })))
+      }
+      const combined = new Map(
+        [...(append ? issues.value : []), ...fetched].map((issue) => [issue.id, issue]),
+      )
+      issues.value = [...combined.values()].sort((a, b) => {
           const priorityLabels = [
             'priority: high',
             'high priority',
@@ -313,8 +345,29 @@ export const useGitHubStore = defineStore('github', () => {
     }
   }
 
+  async function fetchIssueCounts(repos: string[]) {
+    const generation = ++countsGeneration
+    issueCounts.value = {}
+    countsError.value = ''
+    if (!token.value) return
+    const results = await Promise.allSettled(repos.map(async (repo) => {
+      const counts = await api<IssueCounts>(`/api/issues/${repo}/counts`)
+      return { repo, counts }
+    }))
+    if (generation !== countsGeneration) return
+    for (const result of results) {
+      if (result.status === 'fulfilled')
+        issueCounts.value[result.value.repo] = result.value.counts
+      else countsError.value += `${String(result.reason?.message ?? result.reason)} `
+    }
+  }
+
   function clearIssues() {
     issuesGeneration++
+    countsGeneration++
+    issueCounts.value = {}
+    issuePages.value = {}
+    countsError.value = ''
     issues.value = []
     openedIssueKeys.value = []
     loading.value = false
@@ -403,6 +456,10 @@ export const useGitHubStore = defineStore('github', () => {
     setLinkedProjects,
     fetchAvailableProjects,
     fetchIssues,
+    fetchIssueCounts,
+    issueCounts,
+    issuePages,
+    countsError,
     clearIssues,
     fetchIssueDetail,
     fetchProjectIssues,
