@@ -184,22 +184,27 @@ def test_webhook_accepts_ping(client):
 
 
 @pytest.mark.parametrize(
-    "sender",
-    [
-        {"login": "octocat", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4"},
-        {"login": "octocat"},
-        None,
-        "not-an-object",
-    ],
+    "case,sender",
+    enumerate(
+        [
+            {"login": "octocat", "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4"},
+            {"login": "octocat"},
+            None,
+            "not-an-object",
+        ]
+    ),
 )
-def test_webhook_persists_event_and_links_task(client, sender):
+def test_webhook_persists_event_and_links_task(client, case, sender):
     test_client, db_url = client
-    insert_guild(db_url, "g5")
-    _set_webhook_secret(db_url, "g5", "s5")
+    guild_id = f"g5-{case}"
+    task_id = f"t-1-{case}"
+    delivery_id = f"d-evt-1-{case}"
+    insert_guild(db_url, guild_id)
+    _set_webhook_secret(db_url, guild_id, "s5")
     _insert_task_with_worker(
         db_url,
-        task_id="t-1",
-        guild_id="g5",
+        task_id=task_id,
+        guild_id=guild_id,
         pr_url="https://github.com/owner/repo/pull/42",
         pr_number=42,
         pr_repo="owner/repo",
@@ -207,17 +212,17 @@ def test_webhook_persists_event_and_links_task(client, sender):
     payload = _pr_payload(action="opened", repo="owner/repo", number=42)
     payload["sender"] = sender
     body = json.dumps(payload).encode()
-    headers = _signed_headers("s5", body, event="pull_request", delivery="d-evt-1")
-    resp = test_client.post("/webhooks/github/g5", content=body, headers=headers)
+    headers = _signed_headers("s5", body, event="pull_request", delivery=delivery_id)
+    resp = test_client.post(f"/webhooks/github/{guild_id}", content=body, headers=headers)
     assert resp.status_code == 202
 
     with _sync_session(db_url) as session:
         row = session.execute(
-            select(GithubEvent).where(col(GithubEvent.delivery_id) == "d-evt-1")
+            select(GithubEvent).where(col(GithubEvent.delivery_id) == delivery_id)
         ).scalar_one_or_none()
     assert row is not None
-    assert row.task_id == "t-1"
-    assert row.delivery_id == "d-evt-1"
+    assert row.task_id == task_id
+    assert row.delivery_id == delivery_id
     assert row.event_type == "pull_request"
     assert row.action == "opened"
     assert row.repo == "owner/repo"
