@@ -27,7 +27,8 @@ from _test_config import TEST_DATABASE_URL
 from auth_deps import get_guild_pk
 from foreman.conversation_service import get_or_create_active_conversation
 from helpers import create_db, insert_guild, insert_task, truncate_all
-from models import Conversation
+from models import Conversation, ConversationTask
+from sqlmodel import col, select, update
 
 
 @pytest.fixture()
@@ -112,6 +113,14 @@ class TestSweepConversations:
         conv_id = await _new_conversation("g-sweep-tasks")
         await _backdate(conv_id, datetime.now(UTC) - timedelta(hours=5))
         insert_task(db_session, "g-sweep-tasks", "t-sweep", state=state, conversation_id=conv_id)
+
+        async with database_module.AsyncSessionLocal() as db:
+            await db.execute(
+                update(ConversationTask).values(
+                    last_message_at=datetime.now(UTC) - timedelta(days=31)
+                )
+            )
+            await db.commit()
 
         with patch("discord_notifier.is_configured", return_value=False):
             summary = await conversation_maintenance.sweep_conversations("g-sweep-tasks")
@@ -201,3 +210,79 @@ class TestSweepConversations:
         summary = await conversation_maintenance.sweep_conversations("g-anything")
 
         assert summary == ZERO
+
+    @pytest.mark.parametrize("kind", ["pr", "issue"])
+    @pytest.mark.parametrize(
+        "age_days,entity,expected",
+        [
+            (29, {"state": "closed"}, False),
+            (31, {"state": "open"}, False),
+            (31, {"state": "closed"}, True),
+            (31, RuntimeError("GitHub unavailable"), False),
+        ],
+    )
+    async def test_entity_binding_archive_rules(self, db_session, kind, age_days, entity, expected):
+        insert_guild(db_session, "g-bind")
+        conv_id = await _new_conversation("g-bind")
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(days=40))
+        async with database_module.AsyncSessionLocal() as db:
+            binding = ConversationTask(
+                conversation_id=conv_id,
+                repo="acme/widgets",
+                pr_number=42 if kind == "pr" else None,
+                issue_number=42 if kind == "issue" else None,
+                last_message_at=datetime.now(UTC) - timedelta(days=age_days),
+            )
+            db.add(binding)
+            await db.commit()
+
+        with (
+            patch("foreman.tools._guild_github_token", AsyncMock(return_value=("token", "user"))),
+            patch(
+                "foreman.tools._gh_api",
+                side_effect=entity if isinstance(entity, Exception) else None,
+                return_value=entity,
+            ) as api,
+            patch("discord_notifier.is_configured", return_value=False),
+        ):
+            result = await conversation_maintenance.sweep_conversations("g-bind")
+        assert result == {"archived": int(expected), "closed": 0}
+        assert await _status(conv_id) == ("archived" if expected else "active")
+        if age_days < 30:
+            api.assert_not_called()
+        else:
+            endpoint = "pulls" if kind == "pr" else "issues"
+            api.assert_called_once_with(f"/repos/acme/widgets/{endpoint}/42", "token")
+        async with database_module.AsyncSessionLocal() as db:
+            row = (
+                await db.exec(
+                    select(ConversationTask).where(col(ConversationTask.conversation_id) == conv_id)
+                )
+            ).one()
+            assert (row.archived_at is not None) == expected
+
+    async def test_recent_terminal_task_binding_stays_active(self, db_session):
+        insert_guild(db_session, "g-recent-bind")
+        conv_id = await _new_conversation("g-recent-bind")
+        insert_task(
+            db_session, "g-recent-bind", "t-recent-bind", state="done", conversation_id=conv_id
+        )
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(days=40))
+        assert await conversation_maintenance.sweep_conversations("g-recent-bind") == ZERO
+
+    async def test_missing_credentials_keep_binding_active(self, db_session):
+        insert_guild(db_session, "g-no-token")
+        conv_id = await _new_conversation("g-no-token")
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(days=40))
+        async with database_module.AsyncSessionLocal() as db:
+            db.add(
+                ConversationTask(
+                    conversation_id=conv_id,
+                    pr_number=1,
+                    repo="acme/widgets",
+                    last_message_at=datetime.now(UTC) - timedelta(days=31),
+                )
+            )
+            await db.commit()
+        with patch("foreman.tools._guild_github_token", AsyncMock(return_value=None)):
+            assert await conversation_maintenance.sweep_conversations("g-no-token") == ZERO
