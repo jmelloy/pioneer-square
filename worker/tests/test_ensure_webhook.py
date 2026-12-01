@@ -150,8 +150,16 @@ async def test_ensure_webhook_creates_when_no_existing_hook():
     assert create_body["config"]["url"] == "https://example/webhooks/github/g"
     assert create_body["config"]["secret"] == "supersecret"
     assert create_body["config"]["content_type"] == "json"
-    assert "pull_request" in create_body["events"]
-    assert "check_run" in create_body["events"]
+    assert set(create_body["events"]) == {
+        "pull_request",
+        "pull_request_review",
+        "pull_request_review_comment",
+        "issue_comment",
+        "check_run",
+        "check_suite",
+        "status",
+        "issues",
+    }
     assert create_body["active"] is True
 
 

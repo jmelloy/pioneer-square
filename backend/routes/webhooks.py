@@ -795,6 +795,14 @@ async def process_github_delivery(
     payload: dict,
 ) -> Response:
     """Process an authenticated delivery from either webhook transport."""
+    # Serialize concurrent redeliveries before any conversation-creation side effects.
+    await db.exec(
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtextextended(f"github-delivery:{guild_pk}:{delivery_id}", 0)
+            )
+        )
+    )
     # Avoid conversation-creation side effects on already accepted redeliveries.
     if (
         await db.exec(

@@ -30,6 +30,18 @@ def bind(db_url, slug, installation="42", repo="org/repo"):
         db.commit()
 
 
+def test_installation_token_invalidation_is_scoped(monkeypatch):
+    import github_app_auth as auth
+
+    monkeypatch.setattr(auth, "_token_cache", {"42": {"token": "old"}, "99": {"token": "other"}})
+    monkeypatch.setattr(
+        auth, "_publish_token_cache", {("42", "org/repo"): {}, ("99", "other/repo"): {}}
+    )
+    auth.invalidate_installation_tokens("42")
+    assert set(auth._token_cache) == {"99"}
+    assert set(auth._publish_token_cache) == {("99", "other/repo")}
+
+
 def test_app_authentication(client, monkeypatch):
     http, _ = client
     assert post(http, {}).status_code == 503
@@ -122,6 +134,21 @@ def test_installation_inventory_and_suspension(client, monkeypatch):
             },
             "installation_repositories",
             delivery="remove-repo",
+        ).status_code
+        == 202
+    )
+    with _sync_session(url) as db:
+        assert db.get(GithubAppInstallation, "42").repositories == []
+    # A delayed redelivery of creation must not restore a removed repository.
+    assert (
+        post(
+            http,
+            {
+                "installation": installation,
+                "action": "created",
+                "repositories": [{"full_name": "org/repo"}],
+            },
+            "installation",
         ).status_code
         == 202
     )

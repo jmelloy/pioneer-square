@@ -10,6 +10,10 @@ Implementation for [#1559](https://github.com/jmelloy/pioneer-square/issues/1559
    that new constraint. Stop old replicas for this migration, then start new ones.
 2. Set `GITHUB_APP_WEBHOOK_SECRET` to the App's webhook secret. Configure the App
    callback as `https://<public-host>/webhooks/github-app` (JSON, HTTPS).
+   Docker Compose forwards this variable. Terraform provisions an unguessable
+   default in SSM at `/<project>/<environment>/github_app_webhook_secret` and injects
+   it into the backend ECS task; configure that same value in the App settings.
+   No Terraform apply or App settings change is performed by this PR.
 3. Subscribe to **pull_request, pull_request_review, pull_request_review_comment,
    issue_comment, check_run, status, issues, check_suite**. Installation and
    installation_repositories events are delivered automatically by GitHub.
