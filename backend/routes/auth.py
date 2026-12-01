@@ -29,6 +29,7 @@ from github_app_auth import (
     get_app_installation_token,
     get_app_publish_credentials,
     get_app_slug,
+    get_repo_installation_id,
 )
 from models import (
     GithubToken,
@@ -187,14 +188,15 @@ async def get_publish_token(
         raise HTTPException(status_code=403, detail="Repository is not available to this task")
     if repo.split("/")[1] in (".", ".."):
         raise HTTPException(status_code=422, detail="Invalid repository")
-    if not guild.github_app_installation_id:
+    if not guild.app_installation_ids:
         raise HTTPException(
             status_code=503, detail="Configure this guild's GitHub App installation"
         )
     try:
-        return await asyncio.to_thread(
-            get_app_publish_credentials, repo, guild.github_app_installation_id
+        installation_id = await asyncio.to_thread(
+            get_repo_installation_id, repo, guild.app_installation_ids
         )
+        return await asyncio.to_thread(get_app_publish_credentials, repo, installation_id)
     except (ValueError, httpx.HTTPError) as exc:
         raise HTTPException(
             status_code=503,

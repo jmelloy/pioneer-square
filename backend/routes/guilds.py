@@ -567,8 +567,41 @@ async def set_github_app_installation(
     if not guild:
         raise HTTPException(status_code=404, detail="Guild not found")
     guild.github_app_installation_id = body.installation_id or None
+    guild.github_app_installation_ids = [body.installation_id] if body.installation_id else []
     await db.commit()
     return {"slug": guild_id, "github_app_installation_id": guild.github_app_installation_id}
+
+
+class GithubAppInstallations(BaseModel):
+    installation_ids: list[str] = Field(max_length=100)
+
+    @field_validator("installation_ids")
+    @classmethod
+    def valid_installation_ids(cls, values: list[str]) -> list[str]:
+        if any(not re.fullmatch(r"[0-9]+", value) for value in values):
+            raise ValueError("Installation IDs must contain only digits")
+        return list(dict.fromkeys(values))
+
+
+@router.put("/guilds/{guild_id}/github-app-installations")
+async def set_github_app_installations(
+    guild_id: str,
+    body: GithubAppInstallations,
+    github_user_id: str = Depends(require_member("owner")),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Replace explicit installation bindings; the first is the repo-less default."""
+    guild = (await db.exec(select(Guild).where(col(Guild.slug) == guild_id))).one_or_none()
+    if not guild:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    guild.github_app_installation_ids = body.installation_ids
+    guild.github_app_installation_id = next(iter(body.installation_ids), None)
+    await db.commit()
+    return {
+        "slug": guild_id,
+        "github_app_installation_id": guild.github_app_installation_id,
+        "github_app_installation_ids": guild.app_installation_ids,
+    }
 
 
 @router.get("/api/guilds/{guild_id}/foreman-config")

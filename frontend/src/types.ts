@@ -136,6 +136,7 @@ export interface Guild {
   // GitHub Projects linked to this guild (shown in the Projects tab).
   browse_projects?: GitHubProject[] | null
   github_app_installation_id?: string | null
+  github_app_installation_ids?: string[] | null
   agents?: Array<{
     id: string
     name: string

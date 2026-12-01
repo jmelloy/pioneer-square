@@ -143,6 +143,10 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     # every guild; only the installation id varies. NULL = fall back to the
     # process-wide GITHUB_APP_INSTALLATION_ID env var (single-tenant deploys).
     github_app_installation_id: str | None = None
+    # Explicit bindings; the singular field remains the default for repo-less clients.
+    github_app_installation_ids: list[str] | None = Field(
+        default=None, sa_column=Column(JSON, nullable=True)
+    )
     # A2A AgentCard fields — used to populate /.well-known/agent.json
     description: str | None = None
     url: str | None = None
@@ -155,6 +159,15 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     pre_agents_prompt_updated_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
+
+    @property
+    def app_installation_ids(self) -> list[str]:
+        return list(
+            dict.fromkeys(
+                ([self.github_app_installation_id] if self.github_app_installation_id else [])
+                + (self.github_app_installation_ids or [])
+            )
+        )
 
 
 class Agent(SQLModel, table=True):

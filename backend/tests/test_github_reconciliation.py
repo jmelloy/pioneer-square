@@ -1,14 +1,15 @@
 """Durable checkpoints, installation isolation and guarded task repairs."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from github_graphql import GraphQLError
 from github_reconciliation import reconcile_watched_once, retry_time
 from helpers import _sync_session, insert_task
-from models import GithubAppPollState, GithubReconciliation, Task
+from models import GithubAppPollState, GithubReconciliation, Guild, Task
+from sqlalchemy import update
 from test_github_app_webhooks import bind
 from test_github_graphql import base_node
 
@@ -53,6 +54,39 @@ async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, 
             assert task.issue_state == "closed"
         observation = db.get(GithubReconciliation, (installation, "org/repo", kind, 7))
         assert observation.snapshot["state"] == "CLOSED"
+
+
+async def test_reconciliation_uses_repository_installation(client, monkeypatch):
+    _, url = client
+    bind(url, "gql-multiple", "42")
+    with _sync_session(url) as db:
+        db.execute(
+            update(Guild)
+            .where(Guild.slug == "gql-multiple")
+            .values(github_app_installation_ids=["42", "99"])
+        )
+        db.commit()
+    insert_task(
+        url, "gql-multiple", "t-gql-multiple", state="working", pr_repo="second/repo", pr_number=17
+    )
+    resolver = Mock(return_value="99")
+    monkeypatch.setattr("github_reconciliation.get_repo_installation_id", resolver)
+    token_ids = []
+
+    def token(installation_id):
+        token_ids.append(installation_id)
+        return "second-installation-token"
+
+    monkeypatch.setattr("github_reconciliation.get_app_installation_token", token)
+    fetch = AsyncMock(return_value=base_node(labels=[], assignees=[]))
+    monkeypatch.setattr("github_reconciliation.fetch_observation", fetch)
+    await reconcile_watched_once()
+    resolver.assert_called_with("second/repo", ["42", "99"])
+    assert "99" in token_ids
+    assert any(
+        call.args[0].headers["Authorization"] == "Bearer second-installation-token"
+        for call in fetch.await_args_list
+    )
 
 
 def test_retry_after_honors_seconds_and_date():

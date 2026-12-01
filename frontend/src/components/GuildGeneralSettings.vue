@@ -36,22 +36,22 @@
   </div>
 
   <div class="settings-field">
-    <label class="settings-label">GitHub App Installation ID</label>
+    <label class="settings-label">GitHub App Installation IDs</label>
     <p class="settings-hint">
       <a
         href="https://github.com/apps/pioneer-square/installations/new"
         target="_blank"
         rel="noopener noreferrer"
         >Install Pioneer Square</a
-      >, then copy the ID from github.com/settings/installations/&lt;id&gt;. If App signing is
-      unavailable, agents log a warning and publish unsigned commits.
+      >, then copy IDs from github.com/settings/installations/&lt;id&gt;, separated by commas. The
+      first ID is the default for requests without a repository. If App signing is unavailable,
+      agents log a warning and publish unsigned commits.
     </p>
     <div class="settings-row">
       <input
         v-model="githubAppInstallationId"
         type="text"
-        inputmode="numeric"
-        placeholder="Optional installation ID"
+        placeholder="Installation IDs, separated by commas"
         class="settings-input"
         @keydown.enter="saveGithubAppInstallation"
       />
@@ -143,16 +143,23 @@ async function saveGithubAppInstallation() {
   appInstallStatus.value = ''
   try {
     const res = await fetch(
-      `${API_BASE}/guilds/${encodeURIComponent(currentGuild.value.id)}/github-app-installation`,
+      `${API_BASE}/guilds/${encodeURIComponent(currentGuild.value.id)}/github-app-installations`,
       {
         method: 'PUT',
         headers: { ...authStore.authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ installation_id: githubAppInstallationId.value.trim() }),
+        body: JSON.stringify({
+          installation_ids: githubAppInstallationId.value
+            .split(',')
+            .map((id) => id.trim())
+            .filter(Boolean),
+        }),
       },
     )
     if (res.ok) {
       const saved = await res.json()
-      githubAppInstallationId.value = saved.github_app_installation_id ?? ''
+      currentGuild.value.github_app_installation_id = saved.github_app_installation_id
+      currentGuild.value.github_app_installation_ids = saved.github_app_installation_ids
+      githubAppInstallationId.value = saved.github_app_installation_ids.join(', ')
       savedInstallId.value = githubAppInstallationId.value
       appInstallStatus.value = 'saved'
     } else {
@@ -172,7 +179,12 @@ async function saveGithubAppInstallation() {
 onMounted(async () => {
   renameValue.value = currentGuild.value?.name ?? ''
   primaryRepoValue.value = currentGuild.value?.primary_repo ?? ''
-  githubAppInstallationId.value = currentGuild.value?.github_app_installation_id ?? ''
+  githubAppInstallationId.value = (
+    currentGuild.value?.github_app_installation_ids ??
+    (currentGuild.value?.github_app_installation_id
+      ? [currentGuild.value.github_app_installation_id]
+      : [])
+  ).join(', ')
   savedInstallId.value = githubAppInstallationId.value
   if (ghStore.repos.length === 0 && ghStore.token) {
     await ghStore.fetchRepos()

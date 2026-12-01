@@ -137,6 +137,20 @@ def test_publication_requires_explicit_guild_installation(publication):
     mint.assert_not_called()
 
 
+def test_publication_selects_bound_repository_installation(publication, monkeypatch):
+    _, db_url, _, mint = publication
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-publish"))
+        guild.github_app_installation_ids = ["123", "456"]
+        db.add(guild)
+        db.commit()
+    resolver = Mock(return_value="456")
+    monkeypatch.setattr(auth, "get_repo_installation_id", resolver)
+    assert request(publication).status_code == 200
+    resolver.assert_called_once_with("owner/repo", ["123", "456"])
+    mint.assert_called_once_with("owner/repo", "456")
+
+
 def test_publication_never_falls_back_to_personal_token(publication):
     publication[3].side_effect = ValueError("App is not configured")
     response = request(publication)
