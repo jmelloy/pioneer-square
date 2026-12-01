@@ -1090,12 +1090,6 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
     # shows indefinitely-stale status just because its tasks finished.
     await _refresh_stale_github_links(guild_id)
 
-    # Conversation health sweep (#1160/#1163): auto-archive idle
-    # conversations and auto-close idle-archived ones. Best effort — never raises.
-    from foreman.conversation_maintenance import sweep_conversations
-
-    await sweep_conversations(guild_id)
-
     if active_tasks:
         task_summary = "; ".join(f"{t['id']} ({t['state']})" for t in active_tasks)
         pr_tasks = [t for t in active_tasks if t.get("pr_url")]
