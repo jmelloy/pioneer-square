@@ -42,7 +42,7 @@
         @click="onTabClick($event, task.id)"
       >
         <span class="task-dot" :class="'task-dot-' + task.state.replace(/[^a-z]/g, '-')"></span>
-        <span class="tab-label">{{ task.name || task.id }}</span>
+        <span class="tab-label" :title="String(task.name || task.id)">{{ task.name || task.id }}</span>
         <span class="tab-close">×</span>
       </button>
       <!-- Conversation tabs — only shown when explicitly opened -->
@@ -54,7 +54,7 @@
         @click="onConversationTabClick($event, conversation.id)"
       >
         <span class="conversation-dot" :class="'conversation-dot-' + conversation.status"></span>
-        <span class="tab-label">{{ conversation.name || conversation.id }}</span>
+        <span class="tab-label" :title="String(conversation.name || conversation.id)">{{ conversation.name || conversation.id }}</span>
         <span class="tab-close">×</span>
       </button>
       <!-- Issue tabs -->
@@ -252,6 +252,9 @@ function onIssueTabClick(event: MouseEvent, key: string) {
 }
 .tab-label {
   font: 600 var(--text-small) / var(--leading-heading) var(--font-ui);
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .state-dot {
