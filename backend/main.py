@@ -516,7 +516,10 @@ app.include_router(_tasks_routes.router)
 app.include_router(_conversations_routes.router)
 app.include_router(_usage_routes.router)
 app.include_router(_foreman_routes.router)
+from routes.github_app import router as _github_app_router  # noqa: E402
+
 app.include_router(_webhooks_routes.router)
+app.include_router(_github_app_router)
 app.include_router(_push_routes.router)
 app.include_router(_ws_routes.router)
 app.include_router(_debug_routes.router)

@@ -38,6 +38,8 @@ _WEBHOOK_EVENTS = [
     "pull_request_review_comment",
     "issue_comment",
     "check_run",
+    "check_suite",
+    "issues",
     "status",
 ]
 

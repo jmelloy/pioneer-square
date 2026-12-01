@@ -780,9 +780,28 @@ async def github_webhook(
         )
         raise HTTPException(status_code=400, detail="Payload must be a JSON object")
 
+    return await process_github_delivery(
+        db, guild_id, guild_pk, delivery_id, event_type, body, payload
+    )
+
+
+async def process_github_delivery(
+    db: AsyncSession,
+    guild_id: str,
+    guild_pk: int,
+    delivery_id: str,
+    event_type: str,
+    body: bytes,
+    payload: dict,
+) -> Response:
+    """Process an authenticated delivery from either webhook transport."""
     # Avoid conversation-creation side effects on already accepted redeliveries.
     if (
-        await db.exec(select(GithubEvent.id).where(col(GithubEvent.delivery_id) == delivery_id))
+        await db.exec(
+            select(GithubEvent.id).where(
+                GithubEvent.guild_id == guild_pk, GithubEvent.delivery_id == delivery_id
+            )
+        )
     ).first():
         return Response(status_code=202)
 
@@ -922,7 +941,7 @@ async def github_webhook(
             payload_json=body_text,
             created_at=created_at,
         )
-        .on_conflict_do_nothing(index_elements=["delivery_id"])
+        .on_conflict_do_nothing(index_elements=["guild_id", "delivery_id"])
     )
     try:
         result = await db.exec(stmt)
