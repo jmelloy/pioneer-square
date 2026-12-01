@@ -14,9 +14,9 @@
           >
             {{ conversation.name || conversation.id }}
           </button>
-          <code v-show="!headerCollapsed" class="entity-id-chip">{{ conversation.id }}</code>
         </div>
         <div v-show="!headerCollapsed" class="pane-meta">
+          <code class="entity-id-chip">{{ conversation.id }}</code>
           <span class="status-pill" :class="'status-' + conversation.status">
             {{ conversationsStore.statusLabel(conversation.status) }}
           </span>
@@ -556,11 +556,11 @@ watch(
 }
 
 .pane-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px;
+  /* ponytail: grid pins the toggle top-right; meta sits under the title */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 8px;
   padding: 8px 16px;
   background: #0f0a02;
   border-bottom: 2px solid #2a1a05;
@@ -569,18 +569,16 @@ watch(
 
 .pane-title {
   display: flex;
-  align-items: center;
-  flex: 1 1 auto;
+  align-items: flex-start;
   min-width: 0;
   gap: 8px;
 }
 
 .pane-meta {
+  grid-column: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-shrink: 0;
-  margin-left: 12px;
 }
 
 .header-collapsed .pane-subheader,
@@ -589,8 +587,8 @@ watch(
 }
 
 .header-toggle {
-  flex-shrink: 0;
-  margin-left: 8px;
+  grid-column: 2;
+  grid-row: 1;
   background: none;
   border: none;
   cursor: pointer;
@@ -624,17 +622,18 @@ watch(
   text-align: left;
   cursor: pointer;
   font: 400 var(--text-page-title) / var(--leading-heading) var(--font-display);
-  white-space: nowrap;
+  overflow-wrap: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
   flex: 0 1 auto;
   color: var(--color-brass-light);
 }
 
 .title-text.title-expanded {
-  white-space: normal;
-  overflow-wrap: anywhere;
+  -webkit-line-clamp: unset;
 }
 
 .entity-id-chip {
