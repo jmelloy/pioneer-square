@@ -684,7 +684,10 @@ async def _dispatch_author_scoped(message: dict, content: str, reply_channel_id:
     )
     if not ps_user_id:
         logger.info(
-            "discord router: mention from unlinked discord_user=%s — ignoring",
+            "discord inbound: stage=ignored message=%s channel=%s reason=unlinked_author "
+            "discord_user=%s",
+            message.get("id"),
+            reply_channel_id,
             author.get("id"),
         )
         return
@@ -692,7 +695,10 @@ async def _dispatch_author_scoped(message: dict, content: str, reply_channel_id:
     guild_slugs = await _resolve_user_guild_slugs(ps_user_id)
     if not guild_slugs:
         logger.info(
-            "discord router: mention from user=%s with no accessible projects — ignoring",
+            "discord inbound: stage=ignored message=%s channel=%s reason=no_accessible_projects "
+            "user=%s",
+            message.get("id"),
+            reply_channel_id,
             ps_user_id,
         )
         return
@@ -727,6 +733,7 @@ async def _dispatch_author_scoped(message: dict, content: str, reply_channel_id:
         reply_channel_id=reply_channel_id,
         author=author,
         task_name=f"foreman.discord-mention:{guild_slug}",
+        discord_message_id=message.get("id"),
     )
 
 
@@ -768,6 +775,7 @@ async def _dispatch_channel_scoped(
         reply_channel_id=reply_channel_id,
         author=author,
         task_name=f"foreman.discord-chat:{guild_slug}",
+        discord_message_id=message.get("id"),
     )
 
 
@@ -781,6 +789,7 @@ async def _forward_to_foreman(
     reply_channel_id: str,
     task_name: str,
     author: dict | None = None,
+    discord_message_id: str | None = None,
 ) -> None:
     """Persist the inbound message, then trigger the Foreman for *guild_slug*.
 
@@ -803,6 +812,13 @@ async def _forward_to_foreman(
     pins its own already-known ``conversation_id`` for exactly this reason.
     """
     conversation_id: int | None = None
+    logger.info(
+        "discord inbound: stage=persisting message=%s channel=%s guild=%s task=%s",
+        discord_message_id,
+        reply_channel_id,
+        guild_slug,
+        task_id,
+    )
     try:
         conversation_id = await _persist_inbound_message(
             guild_slug,
@@ -812,16 +828,31 @@ async def _forward_to_foreman(
             discord_thread_id=reply_channel_id,
             author=author,
         )
+        logger.info(
+            "discord inbound: stage=persistence_complete message=%s channel=%s conversation=%s",
+            discord_message_id,
+            reply_channel_id,
+            conversation_id,
+        )
     except Exception:
         logger.warning(
-            "discord router: failed to persist inbound message guild=%s — forwarding to "
-            "Foreman anyway",
+            "discord inbound: stage=persistence_failed message=%s channel=%s guild=%s — "
+            "forwarding to Foreman anyway",
+            discord_message_id,
+            reply_channel_id,
             guild_slug,
             exc_info=True,
         )
 
     if task_id:
         if await _auto_route_task_reply(guild_slug, task_id, content, user_id=ps_user_id):
+            logger.info(
+                "discord inbound: stage=task_routed message=%s channel=%s task=%s conversation=%s",
+                discord_message_id,
+                reply_channel_id,
+                task_id,
+                conversation_id,
+            )
             return
         human_message += (
             "\n[Direct task routing did not complete. Inspect the task/worker state before "
@@ -840,6 +871,13 @@ async def _forward_to_foreman(
         task_name=task_name,
         reply_channel_id=reply_channel_id,
     )
+    logger.info(
+        "discord inbound: stage=foreman_triggered message=%s channel=%s guild=%s conversation=%s",
+        discord_message_id,
+        reply_channel_id,
+        guild_slug,
+        conversation_id,
+    )
     reset_foreman_poll(guild_slug)
 
 
@@ -850,20 +888,35 @@ async def route_inbound_message(message: dict) -> bool:
     propagate errors to. Returns True on success, False if routing failed
     (already logged), so the consumer loop can back off.
     """
+    logger.info(
+        "discord inbound: stage=routing message=%s channel=%s",
+        message.get("id"),
+        message.get("channel_id"),
+    )
     try:
         await _route_inbound_message(message)
         return True
     except Exception:
-        logger.warning("discord router: failed to route inbound message", exc_info=True)
+        logger.warning(
+            "discord inbound: stage=failed message=%s channel=%s",
+            message.get("id"),
+            message.get("channel_id"),
+            exc_info=True,
+        )
         return False
 
 
 async def _route_inbound_message(message: dict) -> None:
-    content = (message.get("content") or "").strip()
-    if not content:
-        return
+    message_id = message.get("id")
     channel_id = message.get("channel_id")
-    if not channel_id:
+    content = (message.get("content") or "").strip()
+    if not content or not channel_id:
+        logger.info(
+            "discord inbound: stage=ignored message=%s channel=%s reason=%s",
+            message_id,
+            channel_id,
+            "empty_content" if not content else "missing_channel",
+        )
         return
 
     # An @-mention of the bot user or the foreman role always gets a response;
@@ -872,11 +925,18 @@ async def _route_inbound_message(message: dict) -> None:
     if mentioned:
         content = strip_bot_user_mention(strip_foreman_role_mention(content))
         if not content:
+            logger.info(
+                "discord inbound: stage=ignored message=%s channel=%s reason=empty_mention",
+                message_id,
+                channel_id,
+            )
             return
 
     if not _is_authorized(message):
         logger.info(
-            "discord router: unauthorized author — ignoring message in channel=%s", channel_id
+            "discord inbound: stage=ignored message=%s channel=%s reason=unauthorized",
+            message_id,
+            channel_id,
         )
         return
 
@@ -886,11 +946,26 @@ async def _route_inbound_message(message: dict) -> None:
     # and only for an explicit mention.
     session = await resolve_session(channel_id)
     if session is not None:
+        logger.info(
+            "discord inbound: stage=resolved message=%s channel=%s guild=%s task=%s",
+            message_id,
+            channel_id,
+            *session,
+        )
         await _dispatch_channel_scoped(message, content, session, channel_id)
     elif mentioned:
+        logger.info(
+            "discord inbound: stage=author_scoped message=%s channel=%s",
+            message_id,
+            channel_id,
+        )
         await _dispatch_author_scoped(message, content, channel_id)
     else:
-        logger.debug("discord router: no resolvable session for channel=%s — ignoring", channel_id)
+        logger.info(
+            "discord inbound: stage=ignored message=%s channel=%s reason=unresolved_channel",
+            message_id,
+            channel_id,
+        )
 
 
 async def _persist_inbound_message(
@@ -1038,8 +1113,15 @@ async def _consume_forever(queue: asyncio.Queue) -> None:
     routing failure so a fast-failing broken message can't spin in a tight
     loop and starve other tasks.
     """
+    logger.info("discord inbound: stage=consumer_started queue_size=%s", queue.qsize())
     while True:
         message = await queue.get()
+        logger.info(
+            "discord inbound: stage=dequeued message=%s channel=%s queue_size=%s",
+            message.get("id"),
+            message.get("channel_id"),
+            queue.qsize(),
+        )
         ok = await route_inbound_message(message)
         await asyncio.sleep(0 if ok else 1)
 
