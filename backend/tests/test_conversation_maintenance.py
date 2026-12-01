@@ -117,7 +117,7 @@ class TestSweepConversations:
         async with database_module.AsyncSessionLocal() as db:
             await db.execute(
                 update(ConversationTask).values(
-                    last_message_at=datetime.now(UTC) - timedelta(days=31)
+                    last_message_at=datetime.now(UTC) - timedelta(hours=5)
                 )
             )
             await db.commit()
@@ -213,15 +213,24 @@ class TestSweepConversations:
 
     @pytest.mark.parametrize("kind", ["pr", "issue"])
     @pytest.mark.parametrize(
-        "age_days,entity,expected",
+        "age_hours,archive_hours,entity,expected",
         [
-            (29, {"state": "closed"}, False),
-            (31, {"state": "open"}, False),
-            (31, {"state": "closed"}, True),
-            (31, RuntimeError("GitHub unavailable"), False),
+            (3, 4, {"state": "closed"}, False),
+            (5, 4, {"state": "open"}, False),
+            (5, 4, {"state": "closed"}, True),
+            (5, 4, RuntimeError("GitHub unavailable"), False),
+            (5, 8, {"state": "closed"}, False),
+            (9, 8, {"state": "closed"}, True),
         ],
     )
-    async def test_entity_binding_archive_rules(self, db_session, kind, age_days, entity, expected):
+    async def test_entity_binding_archive_rules(
+        self, db_session, monkeypatch, kind, age_hours, archive_hours, entity, expected
+    ):
+        monkeypatch.setattr(
+            conversation_maintenance,
+            "CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS",
+            archive_hours * 3600,
+        )
         insert_guild(db_session, "g-bind")
         conv_id = await _new_conversation("g-bind")
         await _backdate(conv_id, datetime.now(UTC) - timedelta(days=40))
@@ -231,7 +240,7 @@ class TestSweepConversations:
                 repo="acme/widgets",
                 pr_number=42 if kind == "pr" else None,
                 issue_number=42 if kind == "issue" else None,
-                last_message_at=datetime.now(UTC) - timedelta(days=age_days),
+                last_message_at=datetime.now(UTC) - timedelta(hours=age_hours),
             )
             db.add(binding)
             await db.commit()
@@ -248,7 +257,7 @@ class TestSweepConversations:
             result = await conversation_maintenance.sweep_conversations("g-bind")
         assert result == {"archived": int(expected), "closed": 0}
         assert await _status(conv_id) == ("archived" if expected else "active")
-        if age_days < 30:
+        if age_hours < archive_hours:
             api.assert_not_called()
         else:
             endpoint = "pulls" if kind == "pr" else "issues"
