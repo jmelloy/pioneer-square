@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from events import broadcast_msg
+from github_task_links import sync_task_links
 from lock_service import LockService
 from models import Task, TaskEvent, should_keep_until_issue_closed
 from sqlalchemy import delete, literal, update
@@ -125,8 +126,8 @@ async def finalize_task(
     The SELECT is only there to read worker/issue/phase for the decisions below.
 
     Callers own their own side effects (Discord pings, GitHub comments) — this
-    function only touches the database and the WebSocket broadcast, so no caller
-    inherits another's notifications.
+    function also removes GitHub task backlinks, but no caller inherits another's
+    notifications.
     """
     result = await db.exec(
         select(Task)
@@ -169,6 +170,10 @@ async def finalize_task(
         await mark_terminal_tasks_finished(db, descendants, finished_at or datetime.now(UTC))
 
     await db.commit()
+    await sync_task_links(task, guild_id, remove=True)
+    for descendant in descendants:
+        if descendant.state in TERMINAL_STATES:
+            await sync_task_links(descendant, guild_id, remove=True)
 
     await broadcast_msg(
         guild_id,

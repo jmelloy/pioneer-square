@@ -26,6 +26,7 @@ import discord_notifier
 from conversation_activity import github_activity, publish_activity
 from database import get_db_dep
 from db import github_cache
+from db.github_events import link_task_context
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from foreman.conversation_service import ensure_conversation
@@ -43,6 +44,7 @@ from models import (
     GuildMember,
     Message,
     Task,
+    link_conversation_entity,
     link_conversation_task,
 )
 from models import task_conversation_id as primary_conversation_id
@@ -815,6 +817,11 @@ async def github_webhook(
     related_conversations: _ConversationTargets = ()
     if repo and lookup_number is not None:
         associations = [
+            select(ConversationTask.conversation_id).where(
+                ConversationTask.repo == repo,
+                (ConversationTask.issue_number if is_issue else ConversationTask.pr_number)
+                == lookup_number,
+            ),
             select(ConversationTask.conversation_id)
             .join(Task, Task.id == ConversationTask.task_id)
             .where(
@@ -898,6 +905,19 @@ async def github_webhook(
 
     if task_id and task_conversation_id is not None:
         await db.exec(link_conversation_task(task_conversation_id, task_id))
+    if repo and lookup_number is not None:
+        targets = {target[0] for target in related_conversations}
+        if task_conversation_id is not None:
+            targets.add(task_conversation_id)
+        for conversation_id in targets:
+            await db.exec(
+                link_conversation_entity(
+                    conversation_id,
+                    repo=repo,
+                    issue_number=lookup_number if is_issue else None,
+                    pr_number=None if is_issue else lookup_number,
+                )
+            )
 
     # Trim the persisted payload so a runaway diff hunk can't balloon the DB.
     body_text = body.decode("utf-8", errors="replace")
@@ -974,6 +994,7 @@ async def github_webhook(
             .where(col(Task.id) == task_id, col(Task.pr_url).is_(None))
             .values(pr_url=pr_url)
         )
+        await link_task_context(db, task_id)
         await db.commit()
 
     # Back-fill pr_url onto tasks matched by branch name rather than (repo,
@@ -1003,6 +1024,8 @@ async def github_webhook(
                     )
                     .values(pr_url=pr_url)
                 )
+                for matched_id in branch_matched_task_ids:
+                    await link_task_context(db, matched_id)
                 await db.commit()
                 logger.info(
                     "github webhook branch-matched pr_url backfill guild=%s branch=%s "

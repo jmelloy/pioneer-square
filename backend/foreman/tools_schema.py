@@ -54,6 +54,10 @@ FOREMAN_TOOLS = [
                     "type": "string",
                     "description": "owner/repo for pr_number.",
                 },
+                "pr_url": {
+                    "type": "string",
+                    "description": "GitHub PR URL; also resolves pr_number and pr_repo.",
+                },
             },
             "required": ["name", "description"],
         },

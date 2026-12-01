@@ -1596,6 +1596,7 @@ async def _handle_create_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
             issue_repo=inp.get("issue_repo"),
             pr_number=inp.get("pr_number"),
             pr_repo=inp.get("pr_repo"),
+            pr_url=inp.get("pr_url"),
             created_at=created_at,
             user_id=user_id,
         )
