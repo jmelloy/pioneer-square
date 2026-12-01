@@ -85,8 +85,10 @@ stop that installation for the pass; no broader credentials are tried.
 
 ## Migration and explicit boundaries
 
-- Existing guild-secret repository hooks remain supported; worker registration
-  now includes the previously omitted `issues` and `check_suite` events.
+- Existing guild-secret repository hooks remain supported. Workers no longer
+  create or refresh repository hooks when opening or finding a PR. Configure
+  App webhooks as described above, or manage legacy repository hooks manually;
+  deploying this change does not delete existing hooks.
 - This is **state reconciliation**, not event replay. Initial enrollment does not
   replay historical comments/reviews or create notification/task storms. Polled
   comments, reviews and CI are persisted observations; this tier does not itself
@@ -98,8 +100,9 @@ stop that installation for the pass; no broader credentials are tried.
   deliveries. Do not enable App **and** repository hooks for the same scope expecting
   comment/activity notifications to deduplicate across transports. Existing guarded
   finalization and review cooldown remain idempotent, but not every notification.
-  Disable only confirmed Pioneer-managed repository hooks during a deliberate cutover;
-  workers can recreate them until registration is separately disabled for that scope.
+  Disable only confirmed Pioneer-managed repository hooks during a deliberate cutover,
+  after verifying App coverage. Updated workers will not recreate them; upgrade any
+  older workers before removing legacy hooks.
 - Existing webhook check-event first-PR correlation and status SHA-to-PR lookup
   limitations remain; direct GraphQL current-head reads repair watched-object state
   without relying on those webhook correlations.

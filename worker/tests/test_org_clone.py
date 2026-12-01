@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from pioneer_worker.config import Config
 from pioneer_worker.git_ops import pull_repos
+from pioneer_worker.repo_setup import SetupConfig
+from pioneer_worker.runner_types import RunResult, StopReason
 from pioneer_worker.worker import Worker
 
 
@@ -52,8 +54,9 @@ def _task(task_id: str, issue_repo: str | None = None, tool: str = "claude") -> 
 
 
 @pytest.mark.asyncio
-async def test_org_repo_cloned_on_first_task(tmp_path):
-    """When a task targets an org repo not yet on disk, ensure_repo is called."""
+@pytest.mark.parametrize("existing_pr", [None, "https://github.com/myorg/newrepo/pull/1"])
+async def test_org_repo_cloned_on_first_task(tmp_path, existing_pr):
+    """Clone and publish without configuring hooks, for new and existing PRs."""
     worker = Worker(
         _make_cfg(
             org="myorg",
@@ -67,6 +70,12 @@ async def test_org_repo_cloned_on_first_task(tmp_path):
 
     slot = worker.agents[0]
     task = _task("t-org001", issue_repo="myorg/newrepo")
+    task["create_pr"] = True
+    worker._task_github_token = AsyncMock(return_value="task-token")
+    worker._task_commit_identity = AsyncMock(return_value=(None, None))
+    worker._runners["claude"].run = AsyncMock(
+        return_value=RunResult(True, StopReason.SUCCESS, "done")
+    )
 
     cloned: list[str] = []
 
@@ -86,17 +95,30 @@ async def test_org_repo_cloned_on_first_task(tmp_path):
         patch("pioneer_worker.worker.github_pr.push_branch", new=AsyncMock(return_value="pushed")),
         patch(
             "pioneer_worker.worker.github_pr.find_existing_pr",
-            new=AsyncMock(return_value=None),
+            new=AsyncMock(return_value=existing_pr),
         ),
         patch(
             "pioneer_worker.worker.github_pr.open_pr",
             new=AsyncMock(return_value="https://github.com/myorg/newrepo/pull/1"),
+        ) as open_pr,
+        patch("pioneer_worker.worker.github_pr.ensure_webhook", new=AsyncMock()) as webhook,
+        patch("pioneer_worker.worker.publish.check_access", new=AsyncMock()),
+        patch("pioneer_worker.worker.repo_setup.install_mise", new=AsyncMock(return_value=True)),
+        patch("pioneer_worker.worker.repo_setup.toolchain_env", new=AsyncMock(return_value={})),
+        patch(
+            "pioneer_worker.worker.repo_setup.fetch_setup_config",
+            new=AsyncMock(return_value=SetupConfig()),
         ),
-        patch("pioneer_worker.worker.github_pr.ensure_webhook", new=AsyncMock()),
     ):
         await worker._execute_task(task, slot)
 
     assert "myorg/newrepo" in cloned, "ensure_repo must be called for the org repo"
+    webhook.assert_not_awaited()
+    assert open_pr.await_count == (0 if existing_pr else 1)
+    assert any(
+        call.kwargs.get("prUrl") == "https://github.com/myorg/newrepo/pull/1"
+        for call in worker._task_update.await_args_list
+    )
 
 
 # ---------------------------------------------------------------------------
