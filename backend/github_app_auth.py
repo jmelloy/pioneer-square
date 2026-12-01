@@ -191,6 +191,31 @@ def get_app_installation_token(installation_id: str | None = None) -> str | None
         return data["token"]
 
 
+def get_repo_installation_id(repo: str, installation_ids: list[str]) -> str:
+    """Resolve a repository's installation without expanding the guild's grants."""
+    if not installation_ids:
+        raise ValueError("No GitHub App installation is bound to this guild")
+    if len(installation_ids) == 1:
+        return installation_ids[0]
+    creds = _app_key_credentials()
+    if creds is None:
+        raise ValueError("GitHub App is not configured")
+    app_id, private_key = creds
+    response = httpx.get(
+        f"https://api.github.com/repos/{repo}/installation",
+        headers={
+            "Authorization": f"Bearer {generate_jwt(app_id, private_key)}",
+            "Accept": "application/vnd.github+json",
+        },
+        timeout=15,
+    )
+    response.raise_for_status()
+    installation_id = str(response.json()["id"])
+    if installation_id not in installation_ids:
+        raise ValueError("Repository installation is not bound to this guild")
+    return installation_id
+
+
 def get_app_publish_credentials(repo: str, installation_id: str) -> dict[str, str]:
     """Mint repository-scoped publication credentials; never fall back to a user token."""
     creds = _app_key_credentials()

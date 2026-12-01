@@ -18,7 +18,11 @@ import database
 import httpx
 from db import github_cache
 from foreman.tools import _PR_URL_RE
-from github_app_auth import get_app_installation_token, invalidate_installation_tokens
+from github_app_auth import (
+    get_app_installation_token,
+    get_repo_installation_id,
+    invalidate_installation_tokens,
+)
 from github_graphql import GraphQLRateLimited, cache_payload, fetch_observation
 from lock_service import LockService
 from models import GithubAppInstallation, GithubAppPollState, GithubReconciliation, Guild, Task
@@ -118,12 +122,15 @@ async def reconcile_watched_once() -> None:
                 .where(
                     col(Task.finished_at).is_(None),
                     col(Guild.deleted_at).is_(None),
-                    col(Guild.github_app_installation_id).is_not(None),
                 )
             )
         ).all()
         watched: dict[tuple, set] = {}
+        resolved: dict[tuple, str | None] = {}
         for task, guild in rows:
+            installation_ids = guild.app_installation_ids
+            if not installation_ids:
+                continue
             pr_repo, pr_number = task.pr_repo, task.pr_number
             if (not pr_repo or not pr_number) and task.pr_url:
                 match = _PR_URL_RE.match(task.pr_url.rstrip("/"))
@@ -134,8 +141,19 @@ async def reconcile_watched_once() -> None:
                 (pr_repo, pr_number, "pullRequest"),
             ):
                 if repo and number:
-                    key = (guild.github_app_installation_id, repo, kind, number)
-                    watched.setdefault(key, set()).add((guild.id, guild.slug))
+                    resolution_key = (tuple(installation_ids), repo)
+                    if resolution_key not in resolved:
+                        try:
+                            resolved[resolution_key] = await asyncio.to_thread(
+                                get_repo_installation_id, repo, installation_ids
+                            )
+                        except (ValueError, httpx.HTTPError):
+                            logger.warning("Cannot resolve bound installation for %s", repo)
+                            resolved[resolution_key] = None
+                    installation_id = resolved[resolution_key]
+                    if installation_id:
+                        key = (installation_id, repo, kind, number)
+                        watched.setdefault(key, set()).add((guild.id, guild.slug))
         # Sequential calls bound concurrency; one installation credential per pass.
         blocked = set()
         tokens = {}

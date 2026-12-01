@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import os
+from datetime import UTC, datetime, timedelta
 
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from github_app_auth import invalidate_installation_tokens
 from models import GithubAppInstallation, GithubAppLifecycleDelivery, Guild, Task
 from routes.webhooks import _MAX_PAYLOAD_BYTES, _verify_signature, process_github_delivery
+from sqlalchemy import cast
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -128,7 +131,9 @@ async def github_app_webhook(request: Request, db: AsyncSession = Depends(get_db
     guilds = (
         await db.exec(
             select(Guild).where(
-                Guild.github_app_installation_id == installation_id, col(Guild.deleted_at).is_(None)
+                (Guild.github_app_installation_id == installation_id)
+                | cast(Guild.github_app_installation_ids, JSONB).contains([installation_id]),
+                col(Guild.deleted_at).is_(None),
             )
         )
     ).all()
@@ -142,6 +147,8 @@ async def github_app_webhook(request: Request, db: AsyncSession = Depends(get_db
                     .where(
                         Task.guild_id == guild.id,
                         (Task.pr_repo == repo) | (Task.issue_repo == repo),
+                        col(Task.finished_at).is_(None)
+                        | (Task.finished_at >= datetime.now(UTC) - timedelta(days=7)),
                     )
                     .limit(1)
                 )

@@ -21,12 +21,23 @@ Implementation for [#1559](https://github.com/jmelloy/pioneer-square/issues/1559
    Existing automation write permissions remain separate requirements.
 5. Configure `GITHUB_APP_ID` and `GITHUB_APP_PRIVATE_KEY` (or
    `GITHUB_APP_PRIVATE_KEY_PATH`). Set each guild's existing
-   `github_app_installation_id` explicitly; receiving an installation event never
-   creates a guild or authorizes one. The ingress route deliberately does not
-   use the deployment's default installation ID as a tenant binding.
+   installation IDs explicitly in Guild Settings → General (comma-separated), or
+   `PUT /guilds/{guild_id}/github-app-installations` with
+   `{"installation_ids": ["149025654", "182639452"]}` (owner only).
+   The first ID remains `github_app_installation_id`, the default for requests
+   without a repository; existing singular bindings and clients remain supported.
+   The legacy singular setter replaces the entire list with one ID (or clears it).
+   Receiving an installation event never creates a guild or authorizes one.
+   The ingress route never uses the deployment's default ID as a tenant binding.
 6. Configure the guild's `primary_repo`/`browse_repos`, or link a task using
-   `issue_repo`/`pr_repo`. An installation grant alone does not expose every
-   repository to every guild using that installation.
+   `issue_repo`/`pr_repo`. Task references qualify only while `finished_at IS NULL`
+   or within seven days after `finished_at`; old finished tasks no longer keep a
+   repo watched indefinitely. Explicit primary/browse repos do not expire.
+   An installation grant alone does not expose every repository to every guild.
+   For multiple bindings, GraphQL and publication resolve the repo's installation
+   using the App API and reject installations outside the guild's list.
+   Repo-less token consumers still use the first binding; they do not receive a
+   combined token spanning multiple installations.
 
 Incoming deliveries use raw-body HMAC-SHA256, **not JWT**. Outbound authentication
 reuses `github_app_auth.py`: RS256 App JWTs mint short-lived installation tokens,
