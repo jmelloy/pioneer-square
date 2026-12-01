@@ -1,17 +1,17 @@
 """Tests for the periodic conversation-health sweep (issues #1167, #1299).
 
-``sweep_conversations`` is the Foreman-side periodic mechanism that ages
-conversations along their lifecycle (active -> archived -> closed). It is
-driven entirely by the Foreman's own periodic-check cycle — it never reacts
-to Discord events.
+``sweep_conversations`` ages conversations along their lifecycle
+(active -> archived -> closed). A fixed five-minute timer drives maintenance
+independently of Foreman LLM polling and Discord events.
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -27,7 +27,7 @@ from _test_config import TEST_DATABASE_URL
 from auth_deps import get_guild_pk
 from foreman.conversation_service import get_or_create_active_conversation
 from helpers import create_db, insert_guild, insert_task, truncate_all
-from models import Conversation, ConversationTask
+from models import Conversation, ConversationTask, Guild
 from sqlmodel import col, select, update
 
 
@@ -87,6 +87,43 @@ ZERO = {"archived": 0, "closed": 0}
 
 
 class TestSweepConversations:
+    async def test_fixed_timer_sweeps_live_guilds_and_retries_after_db_error(self, db_session):
+        insert_guild(db_session, "g-maintenance")
+        insert_guild(db_session, "g-maintenance-idle")
+        insert_guild(db_session, "g-maintenance-deleted")
+        async with database_module.AsyncSessionLocal() as db:
+            await db.exec(
+                update(Guild)
+                .where(Guild.slug == "g-maintenance-deleted")
+                .values(deleted_at=datetime.now(UTC))
+            )
+            await db.commit()
+
+        get_db = conversation_maintenance.get_db
+        attempts = 0
+
+        async def flaky_get_db():
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise RuntimeError("temporary DB failure")
+            return await get_db()
+
+        with (
+            patch("foreman.conversation_maintenance.asyncio") as clock,
+            patch("foreman.conversation_maintenance.get_db", side_effect=flaky_get_db),
+            patch("foreman.conversation_maintenance.sweep_conversations", AsyncMock()) as sweep,
+        ):
+            clock.sleep = AsyncMock(side_effect=[None, None, asyncio.CancelledError])
+            with pytest.raises(asyncio.CancelledError):
+                await conversation_maintenance.conversation_maintenance_sweeper()
+
+        assert clock.sleep.await_args_list == [call(300), call(300), call(300)]
+        assert sorted(args.args[0] for args in sweep.await_args_list) == [
+            "g-maintenance",
+            "g-maintenance-idle",
+        ]
+
     async def test_leaves_fresh_active_conversation_untouched(self, db_session):
         insert_guild(db_session, "g-sweep-fresh")
         conv_id = await _new_conversation("g-sweep-fresh")

@@ -1,8 +1,7 @@
 """Periodic conversation health sweep (#1160/#1163, Conversation-first since #1299).
 
-``sweep_conversations`` runs once per guild on every foreman periodic-check cycle
-(wired in ``foreman/runner.py``, alongside ``_sweep_closed_issues`` and
-``_refresh_stale_github_links``):
+``conversation_maintenance_sweeper`` runs every five minutes for all non-deleted
+guilds, independently of Foreman LLM polling:
 
 1. Archive bindings after ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS`` without messages
    and a terminal task, closed/merged PR, or closed issue. GitHub failures leave
@@ -25,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 
 from database import get_db
 from foreman.conversation_service import set_conversation_status
-from models import Conversation, ConversationTask, Task
+from models import Conversation, ConversationTask, Guild, Task
 from sqlmodel import col, select, update
 from task_lifecycle import TERMINAL_STATES
 
@@ -41,6 +40,24 @@ CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS = float(
 CONVERSATION_AUTO_CLOSE_AFTER_SECONDS = float(
     os.environ.get("THREAD_AUTO_CLOSE_AFTER_SECONDS", str(14 * 24 * 3600))
 )
+
+
+async def conversation_maintenance_sweeper() -> None:
+    """Run lifecycle maintenance on a fixed timer without invoking the Foreman AI."""
+    while True:
+        await asyncio.sleep(300)
+        try:
+            db = await get_db()
+            try:
+                guild_ids = (
+                    await db.exec(select(Guild.slug).where(col(Guild.deleted_at).is_(None)))
+                ).all()
+            finally:
+                await db.close()
+            for guild_id in guild_ids:
+                await sweep_conversations(guild_id)
+        except Exception:
+            logger.exception("Conversation maintenance iteration failed")
 
 
 async def sweep_conversations(guild_id: str) -> dict[str, int]:

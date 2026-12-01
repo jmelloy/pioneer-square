@@ -398,6 +398,12 @@ async def lifespan(app: FastAPI):
 
     graphql_syncer = spawn(graphql_reconciliation_sweeper(), name="github-graphql-reconciliation")
 
+    from foreman.conversation_maintenance import conversation_maintenance_sweeper  # noqa: PLC0415
+
+    conversation_sweeper = spawn(
+        conversation_maintenance_sweeper(), name="conversation-maintenance-sweeper"
+    )
+
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
     from discord.gateway import start_gateway  # noqa: PLC0415
@@ -415,6 +421,7 @@ async def lifespan(app: FastAPI):
         project_syncer.cancel()
         repository_syncer.cancel()
         graphql_syncer.cancel()
+        conversation_sweeper.cancel()
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:
@@ -435,6 +442,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await graphql_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await conversation_sweeper
         except (asyncio.CancelledError, Exception):
             pass
         if discord_gw_task is not None:
