@@ -14,22 +14,28 @@ locals {
   ssm_path_prefix = "/${var.project_name}/${var.environment}"
 
   ssm_secrets = {
-    db_password              = var.db_password
-    github_client_id         = var.github_client_id
-    github_client_secret     = var.github_client_secret
-    github_token             = var.github_token
-    github_app_private_key   = var.github_app_private_key
-    anthropic_api_key        = var.anthropic_api_key
-    claude_code_oauth_token  = var.claude_code_oauth_token
-    openai_api_key           = var.openai_api_key
-    pioneer_foreman_key      = var.pioneer_foreman_key
-    pioneer_ci_key           = var.pioneer_ci_key
-    discord_bot_token        = var.discord_bot_token
-    aws_bearer_token_bedrock = var.aws_bearer_token_bedrock
+    db_password               = var.db_password
+    github_client_id          = var.github_client_id
+    github_client_secret      = var.github_client_secret
+    github_token              = var.github_token
+    github_app_private_key    = var.github_app_private_key
+    github_app_webhook_secret = coalesce(var.github_app_webhook_secret, random_password.github_app_webhook_secret.result)
+    anthropic_api_key         = var.anthropic_api_key
+    claude_code_oauth_token   = var.claude_code_oauth_token
+    openai_api_key            = var.openai_api_key
+    pioneer_foreman_key       = var.pioneer_foreman_key
+    pioneer_ci_key            = var.pioneer_ci_key
+    discord_bot_token         = var.discord_bot_token
+    aws_bearer_token_bedrock  = var.aws_bearer_token_bedrock
     # Falls back to an unguessable value, not the shared placeholder — see the
     # variable "debug_token" comment for why this secret must fail closed.
     debug_token = coalesce(var.debug_token, random_password.debug_token.result)
   }
+}
+
+resource "random_password" "github_app_webhook_secret" {
+  length  = 48
+  special = false
 }
 
 resource "random_password" "debug_token" {

@@ -394,6 +394,10 @@ async def lifespan(app: FastAPI):
 
     repository_syncer = spawn(repository_sync_sweeper(), name="repository-sync-sweeper")
 
+    from github_reconciliation import graphql_reconciliation_sweeper  # noqa: PLC0415
+
+    graphql_syncer = spawn(graphql_reconciliation_sweeper(), name="github-graphql-reconciliation")
+
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
     from discord.gateway import start_gateway  # noqa: PLC0415
@@ -410,6 +414,7 @@ async def lifespan(app: FastAPI):
         idle_reaper.cancel()
         project_syncer.cancel()
         repository_syncer.cancel()
+        graphql_syncer.cancel()
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:
@@ -426,6 +431,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await repository_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await graphql_syncer
         except (asyncio.CancelledError, Exception):
             pass
         if discord_gw_task is not None:
@@ -516,7 +525,10 @@ app.include_router(_tasks_routes.router)
 app.include_router(_conversations_routes.router)
 app.include_router(_usage_routes.router)
 app.include_router(_foreman_routes.router)
+from routes.github_app import router as _github_app_router  # noqa: E402
+
 app.include_router(_webhooks_routes.router)
+app.include_router(_github_app_router)
 app.include_router(_push_routes.router)
 app.include_router(_ws_routes.router)
 app.include_router(_debug_routes.router)

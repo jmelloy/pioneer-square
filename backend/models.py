@@ -824,10 +824,49 @@ class ForemanTurn(SQLModel, table=True):
     )
 
 
+class GithubAppLifecycleDelivery(SQLModel, table=True):
+    __tablename__ = "github_app_lifecycle_deliveries"
+
+    delivery_id: str = Field(primary_key=True)
+
+
+class GithubAppPollState(SQLModel, table=True):
+    __tablename__ = "github_app_poll_states"
+
+    installation_id: str = Field(primary_key=True)
+    retry_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
+class GithubReconciliation(SQLModel, table=True):
+    """Last complete observation, partitioned by installation rather than guild."""
+
+    __tablename__ = "github_reconciliations"
+
+    installation_id: str = Field(primary_key=True)
+    repo: str = Field(primary_key=True)
+    kind: str = Field(primary_key=True)
+    number: int = Field(primary_key=True)
+    snapshot: dict = Field(sa_column=Column(JSONB, nullable=False))
+    last_synced_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
+class GithubAppInstallation(SQLModel, table=True):
+    """Authenticated App inventory; never creates or binds guilds automatically."""
+
+    __tablename__ = "github_app_installations"
+
+    installation_id: str = Field(primary_key=True)
+    account: str
+    repository_selection: str
+    repositories: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
+    active: bool = True
+
+
 class GithubEvent(SQLModel, table=True):
     __tablename__ = "github_events"  # type: ignore[assignment]
     __table_args__ = (
         Index("ix_github_events_guild_repo_pr_id", "guild_id", "repo", "pr_number", "id"),
+        Index("uq_github_events_guild_delivery", "guild_id", "delivery_id", unique=True),
     )
 
     id: int | None = Field(default=None, primary_key=True)
@@ -840,8 +879,8 @@ class GithubEvent(SQLModel, table=True):
     # conversation_id at webhook-ingest time. NULL whenever task_id is NULL
     # or the task predates the conversation_id backfill.
     conversation_id: int | None = Field(default=None, foreign_key="conversations.id", index=True)
-    # X-GitHub-Delivery header value; UNIQUE so GitHub redelivery is a no-op.
-    delivery_id: str = Field(unique=True)
+    # One App delivery may fan out to several guilds; unique within each guild.
+    delivery_id: str
     event_type: str
     action: str | None = None
     repo: str  # owner/repo

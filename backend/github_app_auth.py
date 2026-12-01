@@ -138,6 +138,15 @@ def _app_key_credentials() -> tuple[str, str] | None:
     return None
 
 
+def invalidate_installation_tokens(installation_id: str) -> None:
+    """Discard cached credentials after suspension or repository/permission changes."""
+    with _cache_lock:
+        _token_cache.pop(installation_id, None)
+        for key in list(_publish_token_cache):
+            if key[0] == installation_id:
+                del _publish_token_cache[key]
+
+
 def get_app_slug() -> str:
     """Return the bot username to attribute App-authenticated actions to.
 

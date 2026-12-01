@@ -782,9 +782,36 @@ async def github_webhook(
         )
         raise HTTPException(status_code=400, detail="Payload must be a JSON object")
 
+    return await process_github_delivery(
+        db, guild_id, guild_pk, delivery_id, event_type, body, payload
+    )
+
+
+async def process_github_delivery(
+    db: AsyncSession,
+    guild_id: str,
+    guild_pk: int,
+    delivery_id: str,
+    event_type: str,
+    body: bytes,
+    payload: dict,
+) -> Response:
+    """Process an authenticated delivery from either webhook transport."""
+    # Serialize concurrent redeliveries before any conversation-creation side effects.
+    await db.exec(
+        select(
+            func.pg_advisory_xact_lock(
+                func.hashtextextended(f"github-delivery:{guild_pk}:{delivery_id}", 0)
+            )
+        )
+    )
     # Avoid conversation-creation side effects on already accepted redeliveries.
     if (
-        await db.exec(select(GithubEvent.id).where(col(GithubEvent.delivery_id) == delivery_id))
+        await db.exec(
+            select(GithubEvent.id).where(
+                GithubEvent.guild_id == guild_pk, GithubEvent.delivery_id == delivery_id
+            )
+        )
     ).first():
         return Response(status_code=202)
 
@@ -942,7 +969,7 @@ async def github_webhook(
             payload_json=body_text,
             created_at=created_at,
         )
-        .on_conflict_do_nothing(index_elements=["delivery_id"])
+        .on_conflict_do_nothing(index_elements=["guild_id", "delivery_id"])
     )
     try:
         result = await db.exec(stmt)
@@ -1042,7 +1069,7 @@ async def github_webhook(
         issue_obj = payload.get("issue") or {}
         issue_num = issue_obj.get("number")
         if issue_num:
-            new_issue_state = "closed" if action == "closed" else "open"
+            new_issue_state = issue_obj.get("state") or ("closed" if action == "closed" else "open")
             new_issue_title: str | None = issue_obj.get("title") or None
             update_values: dict = {"issue_state": new_issue_state}
             if new_issue_title:
@@ -1071,7 +1098,7 @@ async def github_webhook(
             # that matters here. The periodic sweep in
             # foreman.runner._sweep_closed_issues is a safety net for missed
             # deliveries; this is the primary (near-instant) path.
-            if action == "closed":
+            if new_issue_state == "closed":
                 finalized_ids = await finalize_closed_issue(db, guild_pk, guild_id, repo, issue_num)
                 if finalized_ids:
                     logger.info(
