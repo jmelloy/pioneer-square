@@ -304,6 +304,33 @@ DB error during lookup just degrades to the plain-text fallback.
 
 ## Troubleshooting
 
+### Tracing an inbound message
+
+After deploying, send a new message in the linked Discord thread and copy its message ID
+(Discord Developer Mode → right-click → Copy Message ID). Search backend logs for
+`discord inbound:` and `message=<ID>`. At INFO level the normal Gateway path is:
+
+```text
+received → queued → dequeued → routing → resolved → persisting
+         → persistence_complete → foreman_triggered (or task_routed)
+```
+
+`dropped` / `ignored` includes a reason; failures include the message/channel IDs.
+`queued` and `dequeued` include queue depth, and `consumer_started` confirms the router
+started. `persistence_complete` means the persistence/broadcast call returned; its
+`conversation` ID identifies the UI destination (a null ID does not confirm attachment to a
+conversation). `foreman_triggered` confirms dispatch, not completion of the AI run.
+Messages routed by an unbound-channel/DM mention use `author_scoped` instead of `resolved`.
+The new trace logs contain IDs and routing metadata, not message text, usernames, or tokens.
+Our own bot's echoes are excluded to avoid logging the outbound worker stream again.
+
+No `received` entry means the event did not reach the Gateway's non-self-bot message handler;
+check Gateway READY/reconnect logs and Discord permissions/intents. A `queued` entry with no
+`dequeued` points to the consumer/queue; later incomplete stages identify the routing boundary
+to investigate. These traces do not recover messages missed before deployment.
+
+### Common symptoms
+
 | Symptom | Likely cause |
 |---|---|
 | No Discord messages at all, no errors | `DISCORD_BOT_TOKEN` is not set — this is a silent no-op by design. Check `docker compose config` to confirm the vars actually reach the `backend` container. |
@@ -314,7 +341,7 @@ DB error during lookup just degrades to the plain-text fallback.
 | "You are not authorized to use Pioneer Square commands" | `DISCORD_ALLOWED_ROLE_IDS` is set and the invoking user has none of the listed roles. Note DMs are always denied once this restriction is configured. |
 | `/ps` commands reply "Pioneer guild `` not found" | `DISCORD_PIONEER_GUILD_SLUG` is unset or doesn't match an existing Pioneer Square guild slug. |
 | @-mentions show as plain `@login` instead of a real mention | That user hasn't linked a Discord account — they need to run `/connect-account` in Discord and redeem the link. Also check `users.github_login` is populated for them; the join goes through it. |
-| Foreman ignores an @-mention with `mention from unlinked discord_user=...` in the logs | Same cause, other direction: that Discord account has no `discord_account_links` row. Run `/connect-account`. Only affects mentions in *unbound* channels and DMs — a bound channel routes by channel and needs no link. |
+| Foreman ignores an @-mention with `reason=unlinked_author` in the logs | Same cause, other direction: that Discord account has no `discord_account_links` row. Run `/connect-account`. Only affects mentions in *unbound* channels and DMs — a bound channel routes by channel and needs no link. |
 | @-mentioning the bot does nothing, and nothing appears in the logs | `DISCORD_APPLICATION_ID` is unset, so the bot can't recognise mentions of itself (see "Inbound @-mentions"). Confirm the Gateway is running too — look for `discord gateway: READY` at startup. With both set, a queued mention logs `discord gateway: queueing @-mention channel=...`. |
 | @-mention from a DM is ignored | `DISCORD_ALLOWED_ROLE_IDS` is set: DMs carry no member/role data, so they are always denied once that allowlist is configured. |
 | Duplicate threads for the same PR/issue | Shouldn't happen — `discord_thread_bindings` has a unique index on `(subject_type, subject_key)`. If seen, confirm all Discord-related Alembic migrations have actually been applied. |

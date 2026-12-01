@@ -457,6 +457,15 @@ class GatewayClient:
         channel_id = message.get("channel_id")
         if author.get("bot") and _is_own_bot_or_unconfigured(author.get("id")):
             return
+        message_id = message.get("id")
+        logger.info(
+            "discord inbound: stage=received message=%s channel=%s guild=%s author=%s bot=%s",
+            message_id,
+            channel_id,
+            message.get("guild_id"),
+            author.get("id"),
+            bool(author.get("bot")),
+        )
         if mentions_foreman_role(message) or mentions_bot_user(message):
             # Mention-scoped, not channel-scoped — bypass the DM/wiring filters
             # below entirely; the router decides how to handle it from here.
@@ -467,15 +476,35 @@ class GatewayClient:
                 author.get("id"),
             )
             await self._queue.put(message)
+            logger.info(
+                "discord inbound: stage=queued message=%s channel=%s reason=mention queue_size=%s",
+                message_id,
+                channel_id,
+                self._queue.qsize(),
+            )
             return
         if not message.get("guild_id"):
             # DM (no guild_id) that didn't @-mention us — nothing to route to.
-            logger.debug("discord gateway: dropping non-mention DM author=%s", author.get("id"))
+            logger.info(
+                "discord inbound: stage=dropped message=%s channel=%s reason=non_mention_dm",
+                message_id,
+                channel_id,
+            )
             return
         if not channel_id or not await _is_channel_wired(channel_id):
-            logger.debug("discord gateway: dropping message in unwired channel=%s", channel_id)
+            logger.info(
+                "discord inbound: stage=dropped message=%s channel=%s reason=unwired",
+                message_id,
+                channel_id,
+            )
             return
         await self._queue.put(message)
+        logger.info(
+            "discord inbound: stage=queued message=%s channel=%s reason=wired queue_size=%s",
+            message_id,
+            channel_id,
+            self._queue.qsize(),
+        )
 
     async def _handle_guild_member_add(self, member: dict) -> None:
         """DM a newly-joined guild member onboarding instructions.
