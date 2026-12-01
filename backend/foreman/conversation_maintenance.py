@@ -23,6 +23,7 @@ import os
 from datetime import UTC, datetime, timedelta
 
 from database import get_db
+from db import github_cache
 from foreman.conversation_service import set_conversation_status
 from models import Conversation, ConversationTask, Guild, Task
 from sqlmodel import col, select, update
@@ -81,7 +82,8 @@ async def sweep_conversations(guild_id: str) -> dict[str, int]:
 async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetime) -> None:
     """Only archive settled entities after the configured message-free archive timeout.
 
-    Missing credentials, deleted resources, and GitHub failures leave bindings active.
+    Use the five-minute GitHub cache first; release transactions before network calls.
+    Missing credentials, deleted resources, and GitHub failures leave stale bindings active.
     """
     from foreman.tools import _gh_api, _guild_github_token  # noqa: PLC0415
 
@@ -97,6 +99,10 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
             )
         )
     ).all()
+    # A failed binding's rollback must not expire the remaining candidate snapshots.
+    for binding in bindings:
+        db.expunge(binding)
+    await db.commit()
     token_info = None
     for binding in bindings:
         try:
@@ -104,20 +110,34 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
                 task = await db.get(Task, binding.task_id)
                 settled = task is not None and task.state in TERMINAL_STATES
             else:
-                if token_info is None:
-                    token_info = await _guild_github_token(guild_id)
-                if not token_info:
-                    continue
-                kind = "pulls" if binding.pr_number is not None else "issues"
-                number = (
-                    binding.pr_number if binding.pr_number is not None else binding.issue_number
+                is_pr = binding.pr_number is not None
+                number = binding.pr_number if is_pr else binding.issue_number
+                cached = await (
+                    github_cache.get_pr(db, binding.repo, number)
+                    if is_pr
+                    else github_cache.get_issue(db, binding.repo, number)
                 )
-                entity = await asyncio.to_thread(
-                    _gh_api, f"/repos/{binding.repo}/{kind}/{number}", token_info[0]
+                fresh = cached is not None and cached.last_refreshed_at > now - timedelta(minutes=5)
+                settled = cached is not None and (
+                    cached.state == "closed" or (is_pr and cached.merged)
                 )
-                settled = entity.get("state") == "closed" or (
-                    kind == "pulls" and entity.get("merged") is True
-                )
+                await db.commit()
+                if not fresh:
+                    if token_info is None:
+                        token_info = await _guild_github_token(guild_id)
+                    if not token_info:
+                        continue
+                    kind = "pulls" if is_pr else "issues"
+                    entity = await asyncio.to_thread(
+                        _gh_api, f"/repos/{binding.repo}/{kind}/{number}", token_info[0]
+                    )
+                    settled = entity.get("state") == "closed" or (
+                        is_pr and entity.get("merged") is True
+                    )
+                    if is_pr:
+                        await github_cache.upsert_pr(db, binding.repo, entity)
+                    else:
+                        await github_cache.upsert_issue(db, binding.repo, entity)
             if settled:
                 # Recheck inactivity after the network call: a new message may have arrived.
                 await db.execute(
@@ -129,9 +149,10 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
                     )
                     .values(archived_at=now)
                 )
+            await db.commit()
         except Exception:
+            await db.rollback()
             logger.exception("Could not check conversation binding %s", binding.id)
-    await db.commit()
 
 
 async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
@@ -177,6 +198,8 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
                 )
             )
         ).all()
+
+        await db.commit()
 
         # Each transition commits, broadcasts ``conversation-updated`` and
         # mirrors to Discord (archive) — see set_conversation_status.

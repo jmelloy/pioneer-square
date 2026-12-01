@@ -27,7 +27,7 @@ from _test_config import TEST_DATABASE_URL
 from auth_deps import get_guild_pk
 from foreman.conversation_service import get_or_create_active_conversation
 from helpers import create_db, insert_guild, insert_task, truncate_all
-from models import Conversation, ConversationTask, Guild
+from models import Conversation, ConversationTask, GithubIssue, GithubPullRequest, Guild
 from sqlmodel import col, select, update
 
 
@@ -52,6 +52,20 @@ def db_session(monkeypatch):
     monkeypatch.setattr(database_module, "AsyncSessionLocal", session_factory)
 
     yield TEST_DATABASE_URL
+
+
+@pytest.fixture()
+def tracked_sessions(db_session, monkeypatch):
+    sessions = []
+    factory = database_module.AsyncSessionLocal
+
+    def tracked_factory():
+        session = factory()
+        sessions.append(session)
+        return session
+
+    monkeypatch.setattr(database_module, "AsyncSessionLocal", tracked_factory)
+    return sessions
 
 
 async def _guild_pk(guild_id: str) -> int:
@@ -185,7 +199,7 @@ class TestSweepConversations:
         assert summary == {"archived": 0, "closed": 1}
         assert await _status(conv_id) == "closed"
 
-    async def test_archive_mirrors_to_discord_and_broadcasts(self, db_session):
+    async def test_archive_mirrors_to_discord_and_broadcasts(self, db_session, tracked_sessions):
         insert_guild(db_session, "g-sweep-mirror")
         conv_id = await _new_conversation("g-sweep-mirror")
         async with database_module.AsyncSessionLocal() as db:
@@ -195,14 +209,28 @@ class TestSweepConversations:
             await db.commit()
         await _backdate(conv_id, datetime.now(UTC) - timedelta(days=4))
 
+        network_transactions = []
+
+        async def assert_no_transaction(*args, **kwargs):
+            network_transactions.append(
+                any(session.in_transaction() for session in tracked_sessions)
+            )
+
         with (
             patch("discord_notifier.is_configured", return_value=False),
-            patch("discord.thread_mirror.on_thread_updated", new_callable=AsyncMock) as mock_mirror,
             patch(
-                "foreman.conversation_service.broadcast", new_callable=AsyncMock
+                "discord.thread_mirror.on_thread_updated",
+                AsyncMock(side_effect=assert_no_transaction),
+            ) as mock_mirror,
+            patch(
+                "foreman.conversation_service.broadcast",
+                AsyncMock(side_effect=assert_no_transaction),
             ) as mock_broadcast,
         ):
             await conversation_maintenance.sweep_conversations("g-sweep-mirror")
+
+        assert network_transactions == [False, False]
+        assert not any(session.in_transaction() for session in tracked_sessions)
 
         mock_mirror.assert_awaited_once_with("discord-sweep-1", status="archived")
         assert mock_broadcast.await_args.args[1]["type"] == "conversation-updated"
@@ -261,7 +289,15 @@ class TestSweepConversations:
         ],
     )
     async def test_entity_binding_archive_rules(
-        self, db_session, monkeypatch, kind, age_hours, archive_hours, entity, expected
+        self,
+        db_session,
+        tracked_sessions,
+        monkeypatch,
+        kind,
+        age_hours,
+        archive_hours,
+        entity,
+        expected,
     ):
         monkeypatch.setattr(
             conversation_maintenance,
@@ -282,13 +318,19 @@ class TestSweepConversations:
             db.add(binding)
             await db.commit()
 
+        async def token_lookup(*args):
+            assert not any(session.in_transaction() for session in tracked_sessions)
+            return ("token", "user")
+
+        def github_lookup(*args):
+            assert not any(session.in_transaction() for session in tracked_sessions)
+            if isinstance(entity, Exception):
+                raise entity
+            return {"number": 42, **entity}
+
         with (
-            patch("foreman.tools._guild_github_token", AsyncMock(return_value=("token", "user"))),
-            patch(
-                "foreman.tools._gh_api",
-                side_effect=entity if isinstance(entity, Exception) else None,
-                return_value=entity,
-            ) as api,
+            patch("foreman.tools._guild_github_token", AsyncMock(side_effect=token_lookup)),
+            patch("foreman.tools._gh_api", side_effect=github_lookup) as api,
             patch("discord_notifier.is_configured", return_value=False),
         ):
             result = await conversation_maintenance.sweep_conversations("g-bind")
@@ -306,6 +348,100 @@ class TestSweepConversations:
                 )
             ).one()
             assert (row.archived_at is not None) == expected
+
+    @pytest.mark.parametrize("kind", ["pr", "issue"])
+    @pytest.mark.parametrize(
+        "state,cache_age_minutes,github_error,expected,fetch",
+        [
+            ("closed", 1, False, True, False),
+            ("open", 1, False, False, False),
+            ("closed", 10, False, False, True),
+            ("open", 10, False, False, True),
+            ("closed", 10, True, False, True),
+        ],
+    )
+    async def test_uses_fresh_database_cache_before_github(
+        self, db_session, kind, state, cache_age_minutes, github_error, expected, fetch
+    ):
+        insert_guild(db_session, "g-cache")
+        conv_id = await _new_conversation("g-cache")
+        now = datetime.now(UTC)
+        await _backdate(conv_id, now - timedelta(hours=5))
+        model = GithubPullRequest if kind == "pr" else GithubIssue
+        async with database_module.AsyncSessionLocal() as db:
+            db.add(
+                ConversationTask(
+                    conversation_id=conv_id,
+                    repo="acme/widgets",
+                    pr_number=42 if kind == "pr" else None,
+                    issue_number=42 if kind == "issue" else None,
+                    last_message_at=now - timedelta(hours=5),
+                )
+            )
+            db.add(
+                model(
+                    repo="acme/widgets",
+                    number=42,
+                    title="Cached entity",
+                    state=state,
+                    created_at=now,
+                    updated_at=now,
+                    last_refreshed_at=now - timedelta(minutes=cache_age_minutes),
+                )
+            )
+            await db.commit()
+        with (
+            patch(
+                "foreman.tools._guild_github_token", AsyncMock(return_value=("token", "user"))
+            ) as token,
+            patch(
+                "foreman.tools._gh_api",
+                return_value={"number": 42, "state": "open"},
+                side_effect=RuntimeError("GitHub unavailable") if github_error else None,
+            ) as api,
+            patch("discord_notifier.is_configured", return_value=False),
+        ):
+            result = await conversation_maintenance.sweep_conversations("g-cache")
+        assert result == {"archived": int(expected), "closed": 0}
+        assert api.call_count == int(fetch)
+        assert token.await_count == int(fetch)
+        assert await _status(conv_id) == ("archived" if expected else "active")
+        if fetch and not github_error:
+            async with database_module.AsyncSessionLocal() as db:
+                row = (await db.exec(select(model).where(model.number == 42))).one()
+                assert row.state == "open"
+                assert row.last_refreshed_at > now
+
+    async def test_message_during_github_lookup_prevents_archiving(self, db_session):
+        insert_guild(db_session, "g-race")
+        conv_id = await _new_conversation("g-race")
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(hours=5))
+        async with database_module.AsyncSessionLocal() as db:
+            db.add(
+                ConversationTask(
+                    conversation_id=conv_id,
+                    repo="acme/widgets",
+                    pr_number=42,
+                    last_message_at=datetime.now(UTC) - timedelta(hours=5),
+                )
+            )
+            await db.commit()
+
+        async def reply_during_lookup(*args, **kwargs):
+            async with database_module.AsyncSessionLocal() as db:
+                await db.exec(update(ConversationTask).values(last_message_at=datetime.now(UTC)))
+                await db.commit()
+            return {"number": 42, "state": "closed"}
+
+        with (
+            patch("foreman.tools._guild_github_token", AsyncMock(return_value=("token", "user"))),
+            patch(
+                "foreman.conversation_maintenance.asyncio.to_thread",
+                side_effect=reply_during_lookup,
+            ),
+        ):
+            assert await conversation_maintenance.sweep_conversations("g-race") == ZERO
+        assert await _status(conv_id) == "active"
 
     async def test_recent_terminal_task_binding_stays_active(self, db_session):
         insert_guild(db_session, "g-recent-bind")

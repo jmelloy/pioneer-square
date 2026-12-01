@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -15,6 +17,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import database as database_module
 from _test_config import TEST_DATABASE_URL  # noqa: E402
+from foreman import tools
 from foreman.tools import _guild_github_token
 from helpers import create_db, insert_guild, insert_member, make_auth_token, truncate_all
 
@@ -65,6 +68,25 @@ async def test_user_id_without_token_falls_back_to_owner(db_session):
     creds = await _guild_github_token("g1", user_id="member-no-token")
 
     assert creds == ("gh_tok_fake", "owner-login")
+
+
+@pytest.mark.asyncio
+async def test_app_token_refresh_releases_connection_and_runs_off_event_loop(
+    db_session, monkeypatch
+):
+    insert_guild(db_session, "g1")
+    session = database_module.AsyncSessionLocal()
+    main_thread = threading.get_ident()
+
+    def refresh_token(installation_id):
+        assert not session.in_transaction()
+        assert threading.get_ident() != main_thread
+        return "app-token"
+
+    monkeypatch.setattr(tools, "get_db", AsyncMock(return_value=session))
+    monkeypatch.setattr(tools, "get_app_installation_token", refresh_token)
+    monkeypatch.setattr(tools, "get_app_slug", lambda: "pioneer")
+    assert await _guild_github_token("g1") == ("app-token", "pioneer")
 
 
 @pytest.mark.asyncio
