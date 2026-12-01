@@ -7,12 +7,16 @@ module reads the append-only per-delivery ``GithubEvent`` rows written by
 
 from __future__ import annotations
 
+from foreman.github_url_parser import parse_github_urls
+from github_task_links import sync_task_links
 from models import (
     Conversation,
     GithubEvent,
     GithubIssue,
     GithubPullRequest,
+    Guild,
     Task,
+    link_conversation_entity,
     link_conversation_task,
     task_conversation_id,
     task_in_conversation,
@@ -54,14 +58,36 @@ async def link_task_context(db: AsyncSession, task_id: str) -> None:
             )
         )
     ).first()
-    if row is None or row[1] is None:
+    if row is None:
         return
     task, conversation_id = row
+    if task.pr_url and (task.pr_number is None or not task.pr_repo):
+        refs = [ref for ref in parse_github_urls(task.pr_url) if ref.ref_type == "pull"]
+        if refs:
+            task.pr_repo, task.pr_number = refs[0].slug, refs[0].number
+            db.add(task)
+            await db.flush()
+    from task_lifecycle import TERMINAL_STATES
+
+    if task.state not in TERMINAL_STATES:
+        guild_id = (await db.exec(select(Guild.slug).where(Guild.id == task.guild_id))).first()
+        if guild_id:
+            await sync_task_links(task, guild_id)
+    if conversation_id is None:
+        return
     for model, repo, number in (
         (GithubIssue, task.issue_repo, task.issue_number),
         (GithubPullRequest, task.pr_repo, task.pr_number),
     ):
         if repo and number is not None:
+            await db.exec(
+                link_conversation_entity(
+                    conversation_id,
+                    repo=repo,
+                    issue_number=number if model is GithubIssue else None,
+                    pr_number=number if model is GithubPullRequest else None,
+                )
+            )
             await db.exec(
                 update(model)
                 .where(

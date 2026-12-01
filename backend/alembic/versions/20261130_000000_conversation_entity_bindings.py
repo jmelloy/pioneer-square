@@ -14,11 +14,17 @@ depends_on = None
 
 
 def upgrade():
-    op.add_column(
-        "conversation_tasks", sa.Column("id", sa.Integer(), sa.Identity(), nullable=False)
-    )
-    op.drop_constraint("pk_conversation_tasks", "conversation_tasks", type_="primary")
-    op.create_primary_key("pk_conversation_tasks", "conversation_tasks", ["id"])
+    inspector = sa.inspect(op.get_bind())
+    columns = {column["name"] for column in inspector.get_columns("conversation_tasks")}
+    if "id" not in columns:
+        op.add_column(
+            "conversation_tasks", sa.Column("id", sa.Integer(), sa.Identity(), nullable=False)
+        )
+    primary_key = inspector.get_pk_constraint("conversation_tasks")
+    if primary_key["constrained_columns"] != ["id"]:
+        if primary_key["name"]:
+            op.drop_constraint(primary_key["name"], "conversation_tasks", type_="primary")
+        op.create_primary_key("pk_conversation_tasks", "conversation_tasks", ["id"])
     op.alter_column("conversation_tasks", "task_id", nullable=True)
     for name in ("pr_number", "issue_number"):
         op.add_column("conversation_tasks", sa.Column(name, sa.Integer(), nullable=True))
