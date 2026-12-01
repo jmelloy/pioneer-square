@@ -2,7 +2,14 @@
 
 import httpx
 import pytest
-from github_graphql import GraphQLError, cache_payload, connection, fetch_observation, query
+from github_graphql import (
+    GraphQLError,
+    GraphQLRateLimited,
+    cache_payload,
+    connection,
+    fetch_observation,
+    query,
+)
 
 
 def base_node(**extra):
@@ -64,6 +71,18 @@ async def test_connection_pages_beyond_100():
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         assert len(await connection(client, "PR1", "PullRequest", "comments", "id")) == 101
     assert calls == [None, "cursor"]
+
+
+async def test_exhausted_budget_defers_even_with_http_200():
+    result = {
+        "data": {"node": {}, "rateLimit": {"remaining": 0, "resetAt": "2026-12-01T12:00:00Z"}}
+    }
+    async with httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=result))
+    ) as client:
+        with pytest.raises(GraphQLRateLimited) as caught:
+            await query(client, "query { viewer { login } }")
+    assert caught.value.retry_at.isoformat() == "2026-12-01T12:00:00+00:00"
 
 
 async def test_nonadvancing_cursor_rejected():

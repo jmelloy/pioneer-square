@@ -1,12 +1,14 @@
 """Durable checkpoints, installation isolation and guarded task repairs."""
 
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from github_graphql import GraphQLError
-from github_reconciliation import reconcile_watched_once
+from github_reconciliation import reconcile_watched_once, retry_time
 from helpers import _sync_session, insert_task
-from models import GithubReconciliation, Task
+from models import GithubAppPollState, GithubReconciliation, Task
 from test_github_app_webhooks import bind
 from test_github_graphql import base_node
 
@@ -51,6 +53,45 @@ async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, 
             assert task.issue_state == "closed"
         observation = db.get(GithubReconciliation, (installation, "org/repo", kind, 7))
         assert observation.snapshot["state"] == "CLOSED"
+
+
+def test_retry_after_honors_seconds_and_date():
+    now = datetime.now(UTC)
+    assert retry_time(httpx.Response(429, headers={"Retry-After": "7200"})) >= now + timedelta(
+        hours=2
+    )
+    future = now + timedelta(hours=3)
+    response = httpx.Response(
+        403, headers={"Retry-After": future.strftime("%a, %d %b %Y %H:%M:%S GMT")}
+    )
+    assert retry_time(response) >= future
+
+
+async def test_rate_limit_persisted_for_entire_installation(client, monkeypatch):
+    _, url = client
+    bind(url, "gql-rate", "rate-installation")
+    insert_task(
+        url, "gql-rate", "t-gql-rate", state="working", pr_url="https://github.com/org/repo/pull/9"
+    )
+    monkeypatch.setattr(
+        "github_reconciliation.get_app_installation_token", lambda _: "installation-token"
+    )
+    request = httpx.Request("POST", "https://api.github.com/graphql")
+    response = httpx.Response(429, request=request, headers={"Retry-After": "7200"})
+    fetch = AsyncMock(
+        side_effect=httpx.HTTPStatusError("rate limit", request=request, response=response)
+    )
+    monkeypatch.setattr("github_reconciliation.fetch_observation", fetch)
+    await reconcile_watched_once()
+    await reconcile_watched_once()
+    assert fetch.await_count == 1
+    with _sync_session(url) as db:
+        state = db.get(GithubAppPollState, "rate-installation")
+        assert state.retry_at > datetime.now(UTC) + timedelta(hours=1)
+        assert (
+            db.get(GithubReconciliation, ("rate-installation", "org/repo", "pullRequest", 9))
+            is None
+        )
 
 
 async def test_partial_query_never_advances_checkpoint_or_finalizes(client, monkeypatch):

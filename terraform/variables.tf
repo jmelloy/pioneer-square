@@ -438,6 +438,13 @@ variable "github_app_installation_id" {
   default     = "149025614"
 }
 
+variable "github_app_webhook_secret" {
+  description = "GitHub App incoming webhook HMAC secret. Defaults to a random value stored in SSM; configure the same value on the App."
+  type        = string
+  sensitive   = true
+  default     = null
+}
+
 variable "github_app_private_key" {
   description = "GitHub App private key (PEM). Stored in SSM; empty leaves the App disabled and falls back to GITHUB_TOKEN."
   type        = string

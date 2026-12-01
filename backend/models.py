@@ -830,6 +830,13 @@ class GithubAppLifecycleDelivery(SQLModel, table=True):
     delivery_id: str = Field(primary_key=True)
 
 
+class GithubAppPollState(SQLModel, table=True):
+    __tablename__ = "github_app_poll_states"
+
+    installation_id: str = Field(primary_key=True)
+    retry_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class GithubReconciliation(SQLModel, table=True):
     """Last complete observation, partitioned by installation rather than guild."""
 

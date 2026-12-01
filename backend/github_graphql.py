@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 import httpx
 
 PAGE_INFO = "pageInfo { hasNextPage endCursor }"
@@ -21,7 +23,15 @@ class GraphQLError(RuntimeError):
     """Incomplete/unauthorized observations must not advance reconciliation state."""
 
 
+class GraphQLRateLimited(GraphQLError):
+    def __init__(self, retry_at: datetime):
+        super().__init__("GitHub GraphQL rate limit exhausted")
+        self.retry_at = retry_at
+
+
 async def query(client: httpx.AsyncClient, document: str, **variables) -> dict:
+    # Ask for the installation budget on every page, not just the initial object.
+    document = document.rsplit("}", 1)[0] + " rateLimit { remaining resetAt cost } }"
     response = await client.post(
         "https://api.github.com/graphql",
         json={
@@ -31,6 +41,12 @@ async def query(client: httpx.AsyncClient, document: str, **variables) -> dict:
     )
     response.raise_for_status()
     result = response.json()
+    data = result.get("data") or {}
+    budget = data.get("rateLimit") or {}
+    if budget.get("remaining") == 0:
+        raise GraphQLRateLimited(datetime.fromisoformat(budget["resetAt"].replace("Z", "+00:00")))
+    if any(error.get("type") == "RATE_LIMITED" for error in result.get("errors", [])):
+        raise GraphQLRateLimited(datetime.now(UTC) + timedelta(hours=1))
     if result.get("errors") or not isinstance(result.get("data"), dict):
         # Do not log bodies, tokens or partial private data from GitHub errors.
         raise GraphQLError("GitHub returned an incomplete GraphQL response")

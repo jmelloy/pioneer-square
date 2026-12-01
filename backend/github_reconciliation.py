@@ -12,21 +12,55 @@ import logging
 import os
 import random
 from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 
 import database
 import httpx
 from db import github_cache
+from foreman.tools import _PR_URL_RE
 from github_app_auth import get_app_installation_token, invalidate_installation_tokens
-from github_graphql import cache_payload, fetch_observation
+from github_graphql import GraphQLRateLimited, cache_payload, fetch_observation
 from lock_service import LockService
-from models import GithubAppInstallation, GithubReconciliation, Guild, Task
-from sqlalchemy import update
+from models import GithubAppInstallation, GithubAppPollState, GithubReconciliation, Guild, Task
+from sqlalchemy import func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from task_lifecycle import finalize_closed_issue, finalize_task
 
 logger = logging.getLogger(__name__)
 INTERVAL_SECONDS = 300
+
+
+def retry_time(response: httpx.Response) -> datetime:
+    now = datetime.now(UTC)
+    candidates = [now + timedelta(seconds=INTERVAL_SECONDS)]
+    retry_after = response.headers.get("Retry-After")
+    if retry_after:
+        try:
+            candidates.append(now + timedelta(seconds=float(retry_after)))
+        except ValueError:
+            try:
+                candidates.append(parsedate_to_datetime(retry_after).astimezone(UTC))
+            except (ValueError, TypeError):
+                pass
+    reset = response.headers.get("x-ratelimit-reset")
+    if reset:
+        try:
+            candidates.append(datetime.fromtimestamp(float(reset), UTC))
+        except (ValueError, OverflowError):
+            pass
+    return max(candidates) + timedelta(seconds=30)
+
+
+async def defer_installation(db, installation_id: str, retry_at: datetime) -> None:
+    stmt = pg_insert(GithubAppPollState).values(installation_id=installation_id, retry_at=retry_at)
+    await db.exec(
+        stmt.on_conflict_do_update(
+            index_elements=["installation_id"],
+            set_={"retry_at": func.greatest(GithubAppPollState.retry_at, stmt.excluded.retry_at)},
+        )
+    )
+    await db.commit()
 
 
 async def apply_observation(db, repo: str, kind: str, node: dict, targets: list[tuple]) -> None:
@@ -53,8 +87,13 @@ async def apply_observation(db, repo: str, kind: str, node: dict, targets: list[
                 await db.exec(
                     select(Task.id).where(
                         Task.guild_id == guild_pk,
-                        Task.pr_repo == repo,
-                        Task.pr_number == node["number"],
+                        ((Task.pr_repo == repo) & (Task.pr_number == node["number"]))
+                        | col(Task.pr_url).in_(
+                            [
+                                f"https://github.com/{repo}/pull/{node['number']}",
+                                f"https://github.com/{repo}/pull/{node['number']}/",
+                            ]
+                        ),
                     )
                 )
             ).all()
@@ -85,9 +124,14 @@ async def reconcile_watched_once() -> None:
         ).all()
         watched: dict[tuple, set] = {}
         for task, guild in rows:
+            pr_repo, pr_number = task.pr_repo, task.pr_number
+            if (not pr_repo or not pr_number) and task.pr_url:
+                match = _PR_URL_RE.match(task.pr_url.rstrip("/"))
+                if match:
+                    pr_repo, pr_number = match.group(1), int(match.group(2))
             for repo, number, kind in (
                 (task.issue_repo, task.issue_number, "issue"),
-                (task.pr_repo, task.pr_number, "pullRequest"),
+                (pr_repo, pr_number, "pullRequest"),
             ):
                 if repo and number:
                     key = (guild.github_app_installation_id, repo, kind, number)
@@ -99,6 +143,10 @@ async def reconcile_watched_once() -> None:
         for key, targets in watched.items():
             installation_id, repo, kind, number = key
             if installation_id in blocked:
+                continue
+            poll_state = await db.get(GithubAppPollState, installation_id)
+            if poll_state and poll_state.retry_at > datetime.now(UTC):
+                blocked.add(installation_id)
                 continue
             inventory = await db.get(GithubAppInstallation, installation_id)
             if inventory and (
@@ -134,7 +182,8 @@ async def reconcile_watched_once() -> None:
                     },
                     timeout=30,
                 ) as client:
-                    node = await fetch_observation(client, repo, number, kind)
+                    async with asyncio.timeout(10 * 60):
+                        node = await fetch_observation(client, repo, number, kind)
                 # A full observation must succeed before any effects/checkpoint. Reapplying
                 # after a crash is safe: cache upserts and terminal transitions are guarded.
                 await apply_observation(db, repo, kind, node, sorted(targets))
@@ -163,11 +212,21 @@ async def reconcile_watched_once() -> None:
                     kind,
                     number,
                 )
+            except GraphQLRateLimited as exc:
+                await db.rollback()
+                await defer_installation(db, installation_id, exc.retry_at + timedelta(seconds=30))
+                blocked.add(installation_id)
+                logger.warning(
+                    "GraphQL budget exhausted installation=%s retry_at=%s",
+                    installation_id,
+                    exc.retry_at,
+                )
             except httpx.HTTPStatusError as exc:
                 await db.rollback()
                 if exc.response.status_code in {401, 403, 429}:
                     invalidate_installation_tokens(installation_id)
                     blocked.add(installation_id)
+                    await defer_installation(db, installation_id, retry_time(exc.response))
                 logger.warning(
                     "GraphQL reconciliation HTTP %s installation=%s repo=%s",
                     exc.response.status_code,
