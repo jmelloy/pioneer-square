@@ -121,13 +121,19 @@ def test_installation_inventory_and_suspension(client, monkeypatch):
                 "repositories_removed": [{"full_name": "org/repo"}],
             },
             "installation_repositories",
+            delivery="remove-repo",
         ).status_code
         == 202
     )
     with _sync_session(url) as db:
         assert db.get(GithubAppInstallation, "42").repositories == []
     assert (
-        post(http, {"installation": installation, "action": "suspend"}, "installation").status_code
+        post(
+            http,
+            {"installation": installation, "action": "suspend"},
+            "installation",
+            delivery="suspend",
+        ).status_code
         == 202
     )
     process = AsyncMock()

@@ -824,6 +824,25 @@ class ForemanTurn(SQLModel, table=True):
     )
 
 
+class GithubAppLifecycleDelivery(SQLModel, table=True):
+    __tablename__ = "github_app_lifecycle_deliveries"
+
+    delivery_id: str = Field(primary_key=True)
+
+
+class GithubReconciliation(SQLModel, table=True):
+    """Last complete observation, partitioned by installation rather than guild."""
+
+    __tablename__ = "github_reconciliations"
+
+    installation_id: str = Field(primary_key=True)
+    repo: str = Field(primary_key=True)
+    kind: str = Field(primary_key=True)
+    number: int = Field(primary_key=True)
+    snapshot: dict = Field(sa_column=Column(JSONB, nullable=False))
+    last_synced_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class GithubAppInstallation(SQLModel, table=True):
     """Authenticated App inventory; never creates or binds guilds automatically."""
 

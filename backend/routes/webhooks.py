@@ -1038,7 +1038,7 @@ async def process_github_delivery(
         issue_obj = payload.get("issue") or {}
         issue_num = issue_obj.get("number")
         if issue_num:
-            new_issue_state = "closed" if action == "closed" else "open"
+            new_issue_state = issue_obj.get("state") or ("closed" if action == "closed" else "open")
             new_issue_title: str | None = issue_obj.get("title") or None
             update_values: dict = {"issue_state": new_issue_state}
             if new_issue_title:
@@ -1067,7 +1067,7 @@ async def process_github_delivery(
             # that matters here. The periodic sweep in
             # foreman.runner._sweep_closed_issues is a safety net for missed
             # deliveries; this is the primary (near-instant) path.
-            if action == "closed":
+            if new_issue_state == "closed":
                 finalized_ids = await finalize_closed_issue(db, guild_pk, guild_id, repo, issue_num)
                 if finalized_ids:
                     logger.info(

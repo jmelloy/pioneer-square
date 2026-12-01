@@ -8,7 +8,7 @@ import os
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from github_app_auth import invalidate_installation_tokens
-from models import GithubAppInstallation, Guild, Task
+from models import GithubAppInstallation, GithubAppLifecycleDelivery, Guild, Task
 from routes.webhooks import _MAX_PAYLOAD_BYTES, _verify_signature, process_github_delivery
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -29,7 +29,9 @@ APP_EVENTS = frozenset(
 )
 
 
-async def installation_inventory(db: AsyncSession, event: str, payload: dict) -> None:
+async def installation_inventory(
+    db: AsyncSession, event: str, payload: dict, delivery: str
+) -> None:
     installation = payload["installation"]
     installation_id = str(installation["id"])
     # Serialize lifecycle updates, including concurrent repository additions/removals.
@@ -42,6 +44,9 @@ async def installation_inventory(db: AsyncSession, event: str, payload: dict) ->
             )
         )
     )
+    if await db.get(GithubAppLifecycleDelivery, delivery):
+        return
+    db.add(GithubAppLifecycleDelivery(delivery_id=delivery))
     row = await db.get(GithubAppInstallation, installation_id)
     action = payload.get("action")
     repositories = set(row.repositories if row else [])
@@ -102,7 +107,7 @@ async def github_app_webhook(request: Request, db: AsyncSession = Depends(get_db
     if not isinstance(installation, dict) or not isinstance(installation.get("id"), int):
         raise HTTPException(400, "Missing installation id")
     if event in {"installation", "installation_repositories"}:
-        await installation_inventory(db, event, payload)
+        await installation_inventory(db, event, payload, delivery)
         return Response(status_code=202)
     if event not in APP_EVENTS:
         return Response(status_code=204)

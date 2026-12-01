@@ -96,6 +96,10 @@ def client(monkeypatch, _setup_schema):
         github_sync_module, "repository_sync_sweeper", _stubbed_repository_sync_sweeper
     )
 
+    monkeypatch.setattr(
+        "github_reconciliation.graphql_reconciliation_sweeper", _stubbed_repository_sync_sweeper
+    )
+
     with TestClient(main_module.app) as c:
         yield c, db_url
 
