@@ -202,7 +202,6 @@ describe('ConversationList', () => {
     store.handleWebSocketMessage({
       type: 'conversation-updated',
       conversationId: 1,
-      updatedAt: '2026-01-04T00:00:00Z',
     })
     await flushPromises()
     expect(wrapper.findAll('.conversation-name').map((row) => row.text())).toEqual([
