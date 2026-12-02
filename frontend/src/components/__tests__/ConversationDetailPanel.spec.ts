@@ -138,6 +138,45 @@ describe('ConversationDetailPanel reply', () => {
   })
 })
 
+describe('ConversationDetailPanel archived history', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    apiMock.mockReset()
+  })
+
+  it('loads archived messages when the guild becomes available after mounting a restored tab', async () => {
+    useConversationsStore().conversations = [{ ...CONVERSATION, status: 'archived' }]
+    apiMock.mockResolvedValueOnce([
+      {
+        id: 1,
+        from_agent: 'user',
+        content: 'Archived original request',
+        created_at: '2026-01-01T00:00:00Z',
+      },
+      {
+        id: 2,
+        from_agent: 'foreman',
+        content: 'Archived response',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+    ])
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42/messages')
+    expect(wrapper.find('.status-pill').text()).toBe('archived')
+    expect(wrapper.findAll('.chat-message').map((m) => m.text())).toEqual([
+      expect.stringContaining('Archived original request'),
+      expect.stringContaining('Archived response'),
+    ])
+    expect(useGuildStore().messages).toHaveLength(0)
+    wrapper.unmount()
+  })
+})
+
 describe('ConversationDetailPanel linked task', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
