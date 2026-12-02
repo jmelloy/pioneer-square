@@ -33,14 +33,14 @@ const tree: TaskTreeData = {
   ungrouped: [task('t-loose', 'done')],
 }
 
-async function mountList() {
+async function mountList(filtersCollapsed = false) {
   useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
   vi.mocked(api).mockImplementation(async (path: string) =>
     path.endsWith('/tasks/tree')
       ? tree
       : conversations.map((conversation) => ({ ...conversation })),
   )
-  const wrapper = mount(ConversationList)
+  const wrapper = mount(ConversationList, { props: { filtersCollapsed } })
   await flushPromises()
   return wrapper
 }
@@ -52,14 +52,34 @@ describe('ConversationList', () => {
     vi.useRealTimers()
   })
 
-  it('defaults to active conversations while retaining other statuses in the store', async () => {
-    const wrapper = await mountList()
-    expect(wrapper.find('.filter-btn.active').text()).toBe('Active')
-    expect(wrapper.findAll('.conversation-row')).toHaveLength(1)
-    expect(wrapper.text()).toContain('Deploy pipeline')
-    expect(wrapper.text()).not.toContain('Fix login')
-    expect(wrapper.text()).not.toContain('Old deployment')
+  it('shows archived conversations by default even with filters collapsed', async () => {
+    const wrapper = await mountList(true)
+    expect(wrapper.find('.filter-btn.active').text()).toBe('All')
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(3)
+    const archived = wrapper.findAll('.conversation-row')[1]
+    expect(archived.text()).toContain('Fix login')
+    expect(archived.get('.status-pill').text()).toBe('archived')
+    expect(archived.get('.status-pill').classes()).toContain('status-archived')
+    await archived.get('.open-btn').trigger('click')
+    expect(useUiStore().selectedConversationId).toBe(2)
     expect(useConversationsStore().conversations).toEqual(conversations)
+    wrapper.unmount()
+  })
+
+  it('keeps a conversation visible and accessible when maintenance archives it', async () => {
+    const wrapper = await mountList()
+    useConversationsStore().handleWebSocketMessage({
+      type: 'conversation-updated',
+      conversationId: 1,
+      status: 'archived',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(3)
+    const archived = wrapper.findAll('.conversation-row')[0]
+    expect(archived.text()).toContain('Deploy pipeline')
+    expect(archived.get('.status-pill').text()).toBe('archived')
+    await archived.get('.open-btn').trigger('click')
+    expect(useUiStore().selectedConversationId).toBe(1)
     wrapper.unmount()
   })
 
@@ -154,7 +174,7 @@ describe('ConversationList', () => {
     await search.setValue('')
     resolve([])
     await vi.advanceTimersByTimeAsync(0)
-    expect(wrapper.findAll('.conversation-row')).toHaveLength(1)
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(3)
     wrapper.unmount()
   })
 
