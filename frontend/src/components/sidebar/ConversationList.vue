@@ -100,7 +100,7 @@ const loading = ref(false)
 const statusFilter = ref<ConversationStatus | undefined>('active')
 const search = ref('')
 const timeRange = ref(0)
-const limit = ref(25)
+const limit = ref(100)
 const tasksStore = useTasksStore()
 const tree = ref<TaskTreeData | null>(null)
 const ungroupedOpen = ref(true)
@@ -118,6 +118,7 @@ const filteredConversations = computed(() =>
         !timeRange.value ||
         Date.now() - new Date(conversation.updated_at).getTime() <= timeRange.value * 3_600_000,
     )
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id)
     .slice(0, limit.value || undefined),
 )
 

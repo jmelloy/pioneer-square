@@ -1,6 +1,6 @@
 # Conversation search
 
-`GET /api/guilds/{guild_id}/conversations?q=deployment+failure` searches conversation names and individual message bodies. Authentication and guild membership are required, just as for the unfiltered conversation list. The optional `status` filter, newest-created-first order, 200-conversation cap, previews, and participants remain unchanged. Search includes active, archived, and closed conversations unless filtered by status.
+`GET /api/guilds/{guild_id}/conversations?q=deployment+failure` searches conversation names and individual message bodies. Authentication and guild membership are required, just as for the unfiltered conversation list. The optional `status` filter, most-recently-active-first order, 200-conversation cap, previews, and participants remain unchanged. Search includes active, archived, and closed conversations unless filtered by status.
 
 ## Indexing decision (#1531)
 

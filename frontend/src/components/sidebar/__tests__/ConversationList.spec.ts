@@ -172,7 +172,9 @@ describe('ConversationList', () => {
   it('nests the task hierarchy under its conversation with expand/collapse and open', async () => {
     const wrapper = await mountList()
     await wrapper.findAll('.filter-btn')[0].trigger('click')
-    const row = wrapper.findAll('.conversation-row')[0]
+    const row = wrapper
+      .findAll('.conversation-row')
+      .find((row) => row.text().includes('Deploy pipeline'))!
     // Live work → expanded by default; parent task's own toggle reveals the child.
     expect(wrapper.text()).toContain('Task t-parent')
     expect(wrapper.text()).toContain('Task t-loose')
@@ -180,12 +182,37 @@ describe('ConversationList', () => {
     expect(wrapper.text()).not.toContain('Task t-parent')
     expect(useUiStore().selectedConversationId).toBeNull()
 
-    await wrapper.findAll('.open-btn')[0].trigger('click')
+    await row.get('.open-btn').trigger('click')
     expect(useUiStore().selectedConversationId).toBe(1)
     wrapper.unmount()
   })
 
-  it('filters by time range and caps to the last N', async () => {
+  it('sorts by last activity and reorders on live updates', async () => {
+    const wrapper = await mountList()
+    const store = useConversationsStore()
+    store.conversations = [
+      { ...conversations[0], id: 1, name: 'Newer creation', updated_at: '2026-01-02T00:00:00Z' },
+      { ...conversations[0], id: 2, name: 'Older but active', updated_at: '2026-01-03T00:00:00Z' },
+    ]
+    await flushPromises()
+    expect(wrapper.findAll('.conversation-name').map((row) => row.text())).toEqual([
+      'Older but active',
+      'Newer creation',
+    ])
+    store.handleWebSocketMessage({
+      type: 'conversation-updated',
+      conversationId: 1,
+      updatedAt: '2026-01-04T00:00:00Z',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.conversation-name').map((row) => row.text())).toEqual([
+      'Newer creation',
+      'Older but active',
+    ])
+    wrapper.unmount()
+  })
+
+  it('filters by time range and defaults to 100 visible conversations', async () => {
     const recent = new Date().toISOString()
     conversations[0].updated_at = recent
     const wrapper = await mountList()
@@ -195,14 +222,15 @@ describe('ConversationList', () => {
     expect(wrapper.findAll('.conversation-row')).toHaveLength(1)
     await range.setValue('0')
     await wrapper.findAll('.filter-btn')[0].trigger('click')
-    useConversationsStore().conversations = Array.from({ length: 30 }, (_, i) => ({
+    useConversationsStore().conversations = Array.from({ length: 110 }, (_, i) => ({
       ...conversations[1],
       id: 100 + i,
     }))
     await flushPromises()
-    expect(wrapper.findAll('.conversation-row')).toHaveLength(25)
+    expect(limit.element.value).toBe('100')
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(100)
     await limit.setValue('0')
-    expect(wrapper.findAll('.conversation-row')).toHaveLength(30)
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(110)
     wrapper.unmount()
   })
 })
