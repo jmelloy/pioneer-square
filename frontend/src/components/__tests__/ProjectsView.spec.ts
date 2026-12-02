@@ -102,7 +102,13 @@ describe('ProjectsView', () => {
       '1',
     ])
     expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
-    expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(['team/factory', 'team/engine'])
+    expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(
+      ['team/factory', 'team/engine'],
+      false,
+      'open',
+      false,
+      'issues',
+    )
   })
 
   it('counts only open issues in project badges regardless of list filters', async () => {
@@ -174,17 +180,25 @@ describe('ProjectsView', () => {
       const wrapper = render()
       expect(rows(wrapper)).toEqual(['5'])
       expect(wrapper.find('.project-choice.selected').text()).toContain('engine')
-      expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(['team/factory', 'team/engine'])
+      expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(
+        ['team/engine'],
+        false,
+        'open',
+        false,
+        'issues',
+      )
     })
 
     it('is listed even when not in the browsing list', () => {
       useGuildStore().currentGuild!.primary_repo = 'team/main'
       render()
-      expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith([
-        'team/main',
-        'team/factory',
-        'team/engine',
-      ])
+      expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(
+        ['team/main'],
+        false,
+        'open',
+        false,
+        'issues',
+      )
     })
 
     it('does not override the URL or a manual selection', async () => {
@@ -251,6 +265,35 @@ describe('ProjectsView', () => {
       ['team/factory', 'team/engine'],
       false,
       'closed',
+      false,
+      'issues',
+    )
+  })
+
+  it('fetches only the selected repository and type, including load more', async () => {
+    const store = useGitHubStore()
+    const wrapper = render()
+    await wrapper.findAll('.project-list .project-choice')[2]!.trigger('click')
+    await wrapper.findAll('.project-kind-tab')[1]!.trigger('click')
+    expect(store.fetchIssues).toHaveBeenLastCalledWith(
+      ['team/engine'],
+      false,
+      'open',
+      false,
+      'pulls',
+    )
+    store.issuePages = { 'team/engine': { offset: 50, has_more: true } }
+    await flushPromises()
+    await wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Load more')!
+      .trigger('click')
+    expect(store.fetchIssues).toHaveBeenLastCalledWith(
+      ['team/engine'],
+      false,
+      'open',
+      true,
+      'pulls',
     )
   })
 
@@ -277,6 +320,7 @@ describe('ProjectsView', () => {
       false,
       'open',
       true,
+      'issues',
     )
   })
 
@@ -299,7 +343,13 @@ describe('ProjectsView', () => {
     expect(wrapper.find('[role="alert"]').text()).toContain('GitHub unavailable')
     vi.mocked(store.fetchIssues).mockClear()
     await wrapper.find('[role="alert"] button').trigger('click')
-    expect(store.fetchIssues).toHaveBeenCalledWith(['team/factory', 'team/engine'])
+    expect(store.fetchIssues).toHaveBeenCalledWith(
+      ['team/factory', 'team/engine'],
+      false,
+      'open',
+      false,
+      'issues',
+    )
   })
 
   it('refetches immediately when the browsing scope changes, and clears stale detail', async () => {
@@ -310,11 +360,17 @@ describe('ProjectsView', () => {
     expect(wrapper.find('.viewer-stub').text()).toBe('factory #1')
     guild.browse_repos = ['team/engine']
     await flushPromises()
-    expect(store.fetchIssues).toHaveBeenLastCalledWith(['team/engine'])
+    expect(store.fetchIssues).toHaveBeenLastCalledWith(
+      ['team/engine'],
+      false,
+      'open',
+      false,
+      'issues',
+    )
     expect(wrapper.find('.viewer-stub').exists()).toBe(false)
     guild.browse_repos = []
     await flushPromises()
-    expect(store.fetchIssues).toHaveBeenLastCalledWith([])
+    expect(store.fetchIssues).toHaveBeenLastCalledWith([], false, 'open', false, 'issues')
     expect(wrapper.findAll('.issue-row')).toHaveLength(0)
   })
 

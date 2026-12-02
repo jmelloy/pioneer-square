@@ -7,6 +7,7 @@ import { useAuthStore } from '../auth'
 describe('useGitHubStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    useGuildStore().currentGuild = { id: 'g1' }
   })
 
   afterEach(() => {
@@ -36,7 +37,6 @@ describe('useGitHubStore', () => {
     })
     const page = (id: number, has_more = false, offset = 0) => ({
       issues: [gh(id)],
-      total_count: has_more ? 100 : offset + 1,
       has_more,
       offset,
       limit: 50,
@@ -85,9 +85,12 @@ describe('useGitHubStore', () => {
       useAuthStore().loginToken = 'backend-session'
       await store.fetchIssues(['team/a'], false, 'closed')
       expect(fetchMock).toHaveBeenCalledOnce()
-      expect(fetchMock).toHaveBeenCalledWith('/api/issues/team/a?state=closed&limit=50&offset=0', {
-        headers: { Authorization: 'Bearer backend-session' },
-      })
+      expect(fetchMock).toHaveBeenCalledWith(
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=closed&limit=50&offset=0',
+        {
+          headers: { Authorization: 'Bearer backend-session' },
+        },
+      )
       expect(store.issues[0]?.repo).toBe('team/a')
     })
 
@@ -101,12 +104,38 @@ describe('useGitHubStore', () => {
       store.token = 't'
       await store.fetchIssues(['team/a'])
       expect(fetchMock).toHaveBeenCalledOnce()
-      expect(fetchMock.mock.calls[0]![0]).toBe('/api/issues/team/a?state=open&limit=50&offset=0')
+      expect(fetchMock.mock.calls[0]![0]).toBe(
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=50&offset=0',
+      )
       expect(store.issuePages['team/a']).toEqual({ offset: 1, has_more: true })
       await store.fetchIssues(['team/a'], false, 'open', true)
-      expect(fetchMock.mock.calls[1]![0]).toBe('/api/issues/team/a?state=open&limit=50&offset=1')
+      expect(fetchMock.mock.calls[1]![0]).toBe(
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=50&offset=1',
+      )
       expect(store.issues.map((issue) => issue.id)).toEqual([1, 2])
       expect(store.issuePages['team/a']?.has_more).toBe(false)
+    })
+
+    it('requests pull requests separately and ignores an older issue response', async () => {
+      const slow = deferred()
+      const fetchMock = vi
+        .fn()
+        .mockReturnValueOnce(slow.promise)
+        .mockResolvedValueOnce(
+          Response.json({
+            ...page(2),
+            issues: [{ ...gh(2), pull_request: {} }],
+          }),
+        )
+      vi.stubGlobal('fetch', fetchMock)
+      const store = useGitHubStore()
+      store.token = 't'
+      const pending = store.fetchIssues(['team/a'])
+      await store.fetchIssues(['team/a'], false, 'open', false, 'pulls')
+      expect(fetchMock.mock.calls[1]![0]).toContain('kind=pulls')
+      slow.resolve(Response.json(page(1)))
+      await pending
+      expect(store.issues.map((issue) => issue.number)).toEqual([2])
     })
 
     it('loads counts without fetching full lists', async () => {
@@ -123,7 +152,7 @@ describe('useGitHubStore', () => {
       store.token = 't'
       await store.fetchIssueCounts(['team/a'])
       expect(fetchMock).toHaveBeenCalledOnce()
-      expect(fetchMock.mock.calls[0]![0]).toBe('/api/issues/team/a/counts')
+      expect(fetchMock.mock.calls[0]![0]).toBe('/api/issues/team/a/counts?guild_id=g1')
       expect(store.issueCounts['team/a']).toEqual(counts)
       expect(store.issues).toEqual([])
     })

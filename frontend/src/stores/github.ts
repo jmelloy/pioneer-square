@@ -38,6 +38,7 @@ async function ghError(res: Response, what: string): Promise<Error> {
 }
 
 export type IssueState = 'open' | 'closed' | 'all'
+export type IssueKind = 'issues' | 'pulls'
 type StateCounts = Record<IssueState, number>
 export interface IssueCounts extends StateCounts {
   issues: StateCounts
@@ -45,7 +46,6 @@ export interface IssueCounts extends StateCounts {
 }
 interface IssuePage {
   issues: GitHubIssue[]
-  total_count: number
   has_more: boolean
   limit: number
   offset: number
@@ -219,9 +219,11 @@ export const useGitHubStore = defineStore('github', () => {
     silent = false,
     state: IssueState = 'open',
     append = false,
+    kind: IssueKind = 'issues',
   ) {
-    const reposToFetch = repos ?? selectedRepos.value
-    if (!isConfigured.value) return []
+    const reposToFetch = repos ?? guildRepos.value
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId || !isConfigured.value) return []
     // Latest request wins: anything still in flight is now stale.
     const generation = ++issuesGeneration
     if (reposToFetch.length === 0) {
@@ -240,7 +242,7 @@ export const useGitHubStore = defineStore('github', () => {
           .map(async (repoName) => {
             const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
             const data = await api<IssuePage>(
-              `/api/issues/${repoName}?state=${state}&limit=50&offset=${offset}`,
+              `/api/issues/${repoName}?guild_id=${encodeURIComponent(guildId)}&kind=${kind}&state=${state}&limit=50&offset=${offset}`,
             )
             return { repoName, data }
           }),
@@ -297,10 +299,13 @@ export const useGitHubStore = defineStore('github', () => {
     const generation = ++countsGeneration
     issueCounts.value = {}
     countsError.value = ''
-    if (!isConfigured.value) return
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId || !isConfigured.value) return
     const results = await Promise.allSettled(
       repos.map(async (repo) => {
-        const counts = await api<IssueCounts>(`/api/issues/${repo}/counts`)
+        const counts = await api<IssueCounts>(
+          `/api/issues/${repo}/counts?guild_id=${encodeURIComponent(guildId)}`,
+        )
         return { repo, counts }
       }),
     )

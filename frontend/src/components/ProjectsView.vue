@@ -291,7 +291,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { readLegacyRepos, useGitHubStore, type IssueState } from '../stores/github'
+import { readLegacyRepos, useGitHubStore, type IssueKind, type IssueState } from '../stores/github'
 import { useGuildStore } from '../stores/guild'
 import { useUiStore } from '../stores/ui'
 import { useTasksStore } from '../stores/tasks'
@@ -325,8 +325,8 @@ const state = ref<IssueState>('open')
 const sort = ref('newest')
 const page = ref(1)
 const PAGE_SIZE = 20
-const kind = ref('issues')
-const kindOptions = [
+const kind = ref<IssueKind>('issues')
+const kindOptions: Array<{ value: IssueKind; label: string }> = [
   { value: 'issues', label: 'Issues' },
   { value: 'pulls', label: 'Pull requests' },
 ]
@@ -434,20 +434,12 @@ function tabCount(itemKind: string, itemState: IssueState) {
       )
     : '…'
 }
+const listRepos = computed(() => (selectedRepo.value ? [selectedRepo.value] : repoNames.value))
 const hasMore = computed(
-  () =>
-    !selectedBoard.value &&
-    (selectedRepo.value ? [selectedRepo.value] : repoNames.value).some(
-      (repo) => ghStore.issuePages[repo]?.has_more,
-    ),
+  () => !selectedBoard.value && listRepos.value.some((repo) => ghStore.issuePages[repo]?.has_more),
 )
 function loadMore() {
-  return ghStore.fetchIssues(
-    selectedRepo.value ? [selectedRepo.value] : repoNames.value,
-    false,
-    state.value,
-    true,
-  )
+  return ghStore.fetchIssues(listRepos.value, false, state.value, true, kind.value)
 }
 const projectIssues = computed(() =>
   selectedBoard.value
@@ -493,7 +485,7 @@ const filteredIssues = computed(() =>
         (sort.value === 'newest' ? -1 : 1) * (Date.parse(a.created_at) - Date.parse(b.created_at)),
     ),
 )
-// Footer total: GitHub's count for this kind/state when it's known and the list
+// Footer total: the cached count for this kind/state when it's known and the list
 // isn't searched, since only the loaded summaries are in filteredIssues.
 const listTotal = computed(() => {
   const remote = tabCount(kind.value, state.value)
@@ -548,9 +540,7 @@ function selectIssue(id: number) {
 }
 
 function loadIssues(silent = false) {
-  if (silent || state.value !== 'open')
-    return ghStore.fetchIssues(repoNames.value, silent, state.value)
-  return ghStore.fetchIssues(repoNames.value)
+  return ghStore.fetchIssues(listRepos.value, silent, state.value, false, kind.value)
 }
 function refresh() {
   if (selectedBoard.value) return loadBoard(true)
@@ -564,7 +554,7 @@ function openSettings() {
 // Any scope change (edit, guild primary repo loading) refetches immediately.
 watch(scopeKey, () => ghStore.fetchIssueCounts(repoNames.value), { immediate: true })
 watch(
-  [scopeKey, state],
+  [scopeKey, selectedRepo, kind, state],
   () => {
     if (!selectedBoard.value) void loadIssues()
   },
