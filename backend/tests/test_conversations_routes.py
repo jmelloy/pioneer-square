@@ -154,9 +154,13 @@ class TestListConversationsRoute:
         newer_id = insert_conversation(db_session, "g-conv-list", user_id="user-2")
 
         async with database_module.AsyncSessionLocal() as db:
+            older = await db.get(Conversation, older_id)
+            older.updated_at = datetime.now(UTC) + timedelta(minutes=1)
+            db.add(older)
+            await db.commit()
             out = await list_conversations("g-conv-list", None, "user-1", db)
 
-        assert [c.id for c in out] == [newer_id, older_id]
+        assert [c.id for c in out] == [older_id, newer_id]
 
     async def test_lists_preview_and_participants(self, db_session):
         insert_guild(db_session, "g-conv-preview")
