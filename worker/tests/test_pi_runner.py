@@ -1173,7 +1173,19 @@ def test_parse_tool_update_grouped_by_tool_call_id():
             "partialResult": {"content": [{"type": "text", "text": text}]},
         }
 
-    assert parse_pi_event({"type": "tool_execution_start", "toolName": "bash", "toolCallId": "c1", "args": {"command": "x"}}, "", active)[0] == "▶ bash: x"
+    assert (
+        parse_pi_event(
+            {
+                "type": "tool_execution_start",
+                "toolName": "bash",
+                "toolCallId": "c1",
+                "args": {"command": "x"},
+            },
+            "",
+            active,
+        )[0]
+        == "▶ bash: x"
+    )
     assert parse_pi_event(upd("a"), "", active)[0] == "[pi] bash running"
     assert parse_pi_event(upd("a"), "", active)[0] is None
     assert parse_pi_event(upd("a\nb"), "", active)[0] == "  … b"
