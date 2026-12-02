@@ -20,6 +20,7 @@ describe('GuildProjectsSettings', () => {
     const store = useGitHubStore()
     store.token = 'tok'
     vi.spyOn(store, 'fetchRepos').mockImplementation(async () => {
+      store.repositoryError = ''
       store.repos = ['team/factory', 'team/engine', 'acme/site'].map(
         (full_name) => ({ full_name }) as never,
       )
@@ -43,6 +44,15 @@ describe('GuildProjectsSettings', () => {
     await flushPromises()
     expect(fetchMock.mock.calls[0]![0]).toContain('/api/guilds/g1/browse-repos')
     expect(useGitHubStore().selectedRepos).toEqual(['team/factory', 'acme/site'])
+  })
+
+  it('shows repository installation mappings without a browser GitHub token', async () => {
+    const store = useGitHubStore()
+    store.token = ''
+    store.repos = [{ full_name: 'acme/site', installation_id: '99' }]
+    const w = mount(GuildProjectsSettings)
+    expect(w.find('[aria-label="Available repositories"]').text()).toContain('App installation 99')
+    expect(w.find('[aria-label="Repository selection"]').exists()).toBe(true)
   })
 
   it('cancels additions and removals without persisting', async () => {
@@ -86,7 +96,7 @@ describe('GuildProjectsSettings', () => {
       () =>
         new Promise((resolve) => {
           finish = () => {
-            store.error = 'GitHub rate limit exceeded'
+            store.repositoryError = 'GitHub rate limit exceeded'
             resolve([])
           }
         }),
@@ -172,15 +182,15 @@ describe('GuildProjectsSettings', () => {
     expect(useGitHubStore().selectedRepos).toEqual(['team/factory', 'team/engine'])
   })
 
-  it('fetches user, org and repo projects and links one', async () => {
+  it('fetches projects via the backend and links one', async () => {
     const urls: string[] = []
     const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
       const url = String(input)
       urls.push(url)
-      if (url.endsWith('/user')) return Response.json({ login: 'me' })
-      if (url.endsWith('/graphql')) return Response.json({ data: {} })
-      if (url.includes('/orgs/team/projects'))
-        return Response.json([{ id: 7, name: 'Roadmap', html_url: 'https://x/7', state: 'open' }])
+      if (url.endsWith('/github-projects'))
+        return Response.json([
+          { id: '7', name: 'Roadmap', url: 'https://x/7', kind: 'v2', owner: 'team' },
+        ])
       if (init?.method === 'PUT')
         return Response.json({ browse_projects: JSON.parse(init.body as string).projects })
       return Response.json([])
@@ -193,9 +203,8 @@ describe('GuildProjectsSettings', () => {
       .find((b) => b.text() === 'Find GitHub projects')!
       .trigger('click')
     await flushPromises()
-    expect(urls.some((u) => u.includes('/users/me/projects'))).toBe(true)
-    expect(urls.some((u) => u.includes('/orgs/team/projects'))).toBe(true)
-    expect(urls.some((u) => u.includes('/repos/team/factory/projects'))).toBe(true)
+    expect(urls).toContain('/api/guilds/g1/github-projects')
+    expect(urls.every((url) => !url.includes('api.github.com'))).toBe(true)
     await w.find('[aria-label="Link Roadmap"]').trigger('click')
     await w
       .findAll('button')

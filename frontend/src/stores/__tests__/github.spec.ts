@@ -152,141 +152,60 @@ describe('useGitHubStore', () => {
     })
   })
 
-  it('follows pagination when listing repositories', async () => {
-    const page2 = 'https://api.github.com/user/repos?page=2'
+  it('lists repositories through the backend using only the login token', async () => {
     const fetchMock = vi
       .fn()
-      .mockResolvedValueOnce(
-        Response.json(
-          Array.from({ length: 100 }, (_, i) => ({ full_name: `o/r${i}`, archived: false })),
-          { headers: { Link: `<${page2}>; rel="next"` } },
-        ),
-      )
-      .mockResolvedValueOnce(Response.json([{ full_name: 'o/last', archived: false }]))
+      .mockResolvedValue(Response.json([{ full_name: 'o/last', installation_id: '99' }]))
     vi.stubGlobal('fetch', fetchMock)
+    useGuildStore().currentGuild = { id: 'g1' }
+    useAuthStore().loginToken = 'backend-session'
     const store = useGitHubStore()
-    store.token = 't'
-    const repos = await store.fetchRepos()
-    expect(repos).toHaveLength(101)
-    expect(fetchMock).toHaveBeenLastCalledWith(page2, expect.anything())
+    store.token = ''
+    expect(await store.fetchRepos()).toEqual([{ full_name: 'o/last', installation_id: '99' }])
+    expect(fetchMock).toHaveBeenCalledWith('/api/guilds/g1/repositories', {
+      headers: { Authorization: 'Bearer backend-session' },
+    })
+  })
+
+  it('clears the catalog on guild changes and ignores old responses', async () => {
+    let finish!: (r: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        () =>
+          new Promise<Response>((resolve) => {
+            finish = resolve
+          }),
+      ),
+    )
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'a' }
+    const store = useGitHubStore()
+    const pending = store.fetchRepos()
+    guild.currentGuild = { id: 'b' }
+    finish(Response.json([{ full_name: 'private/old-guild' }]))
+    expect(await pending).toEqual([])
+    expect(store.repos).toEqual([])
   })
 
   it('reports repository listing failures instead of an empty list', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('{}', { status: 403 })))
     const store = useGitHubStore()
-    store.token = 't'
+    useGuildStore().currentGuild = { id: 'g1' }
     expect(await store.fetchRepos()).toEqual([])
-    expect(store.error).toContain('denied access to your repositories')
+    expect(store.repositoryError).toBeTruthy()
+    expect(store.error).toBe('')
   })
 
-  describe('fetchAvailableProjects', () => {
-    function mockGh(handler: (url: string, init?: RequestInit) => Response | undefined) {
-      const fetchMock = vi.fn(async (input: string, init?: RequestInit) => {
-        const url = String(input)
-        if (url.endsWith('/user')) return Response.json({ login: 'me' })
-        return handler(url, init) ?? Response.json([])
-      })
-      vi.stubGlobal('fetch', fetchMock)
-      const store = useGitHubStore()
-      store.token = 't'
-      return store
-    }
-
-    it('merges repo projects with the parent org projects', async () => {
-      const store = mockGh((url) => {
-        if (url.includes('/orgs/team/projects'))
-          return Response.json([
-            { id: 1, name: 'Org board', html_url: 'https://x/1', state: 'open' },
-          ])
-        if (url.includes('/repos/team/a/projects'))
-          return Response.json([
-            { id: 2, name: 'Repo board', html_url: 'https://x/2', state: 'open' },
-          ])
-        if (url.includes('/repos/team/b/projects'))
-          return Response.json([
-            { id: 2, name: 'Repo board', html_url: 'https://x/2', state: 'open' },
-          ])
-      })
-      const out = await store.fetchAvailableProjects(['team/a', 'team/b'])
-      expect(out.map((p) => [p.name, p.kind]).sort()).toEqual([
-        ['Org board', 'org'],
-        ['Repo board', 'repo'],
-      ])
-    })
-
-    it('excludes closed classic and Projects v2 projects', async () => {
-      const store = mockGh((url, init) => {
-        if (url.includes('/repos/team/a/projects'))
-          return Response.json([
-            { id: 1, name: 'Active', html_url: 'a', state: 'open' },
-            { id: 2, name: 'Completed', html_url: 'b', state: 'closed' },
-          ])
-        if (url.endsWith('/graphql')) {
-          const { variables } = JSON.parse(init!.body as string)
-          if (variables.login !== 'me') return Response.json({ data: {} })
-          return Response.json({
-            data: {
-              user: {
-                projectsV2: {
-                  nodes: [
-                    { id: 'v1', title: 'In progress', url: 'c', closed: false },
-                    { id: 'v2', title: 'Archived', url: 'd', closed: true },
-                  ],
-                },
-              },
-            },
-          })
-        }
-      })
-      expect((await store.fetchAvailableProjects(['team/a'])).map((p) => p.name).sort()).toEqual([
-        'Active',
-        'In progress',
-      ])
-    })
-
-    it('tolerates an owner with no org projects (404)', async () => {
-      const store = mockGh((url) => {
-        if (url.includes('/orgs/')) return Response.json({ message: 'Not Found' }, { status: 404 })
-        if (url.includes('/repos/team/a/projects'))
-          return Response.json([
-            { id: 2, name: 'Repo board', html_url: 'https://x/2', state: 'open' },
-          ])
-      })
-      const out = await store.fetchAvailableProjects(['team/a'])
-      expect(out.map((p) => p.name)).toEqual(['Repo board'])
-    })
-
-    it('follows pagination for org projects and Projects v2', async () => {
-      const node = (n: number) => ({ id: `v2-${n}`, title: `P${n}`, url: `u${n}`, closed: false })
-      const store = mockGh((url, init) => {
-        if (url.endsWith('/graphql')) {
-          const { variables, query } = JSON.parse(init!.body as string)
-          if (variables.login !== 'team' || !query.includes('organization('))
-            return Response.json({ data: {} })
-          const second = variables.after === 'c1'
-          return Response.json({
-            data: {
-              organization: {
-                projectsV2: {
-                  nodes: [node(second ? 2 : 1)],
-                  pageInfo: { hasNextPage: !second, endCursor: 'c1' },
-                },
-              },
-            },
-          })
-        }
-        if (url.includes('/orgs/team/projects?per_page=100'))
-          return new Response(
-            JSON.stringify([{ id: 1, name: 'O1', html_url: 'a', state: 'open' }]),
-            {
-              headers: { Link: '<https://api.github.com/orgs/team/projects?page=2>; rel="next"' },
-            },
-          )
-        if (url.includes('/orgs/team/projects?page=2'))
-          return Response.json([{ id: 2, name: 'O2', html_url: 'b', state: 'open' }])
-      })
-      const names = (await store.fetchAvailableProjects(['team/a'])).map((p) => p.name).sort()
-      expect(names).toEqual(['O1', 'O2', 'P1', 'P2'])
+  it('discovers projects through the guild backend endpoint', async () => {
+    const projects = [{ id: 'p1', name: 'Roadmap', owner: 'team', kind: 'v2', url: 'https://x/1' }]
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(projects))
+    vi.stubGlobal('fetch', fetchMock)
+    useGuildStore().currentGuild = { id: 'g1' }
+    useAuthStore().loginToken = 'session'
+    expect(await useGitHubStore().fetchAvailableProjects()).toEqual(projects)
+    expect(fetchMock).toHaveBeenCalledWith('/api/guilds/g1/github-projects', {
+      headers: { Authorization: 'Bearer session' },
     })
   })
 

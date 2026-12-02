@@ -94,7 +94,7 @@ const TABS = [
   { id: 'general', label: 'General' },
   { id: 'foreman', label: 'Foreman' },
   { id: 'spawn', label: 'Worker Settings' },
-  { id: 'projects', label: 'Projects' },
+  { id: 'projects', label: 'Repositories & Projects' },
   { id: 'members', label: 'Members' },
   { id: 'discord', label: 'Discord' },
 ] as const

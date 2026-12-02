@@ -227,6 +227,7 @@ export interface GitHubProject {
 }
 
 export interface GitHubRepo {
+  installation_id?: string | null
   full_name: string
   language?: string
   [key: string]: unknown

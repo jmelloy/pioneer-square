@@ -406,11 +406,7 @@ const selectedRepo = computed({
     projectParam.value = repo === primaryRepo.value ? '' : repo || 'all'
   },
 })
-const repoNames = computed(() =>
-  primaryRepo.value && !ghStore.selectedRepos.includes(primaryRepo.value)
-    ? [primaryRepo.value, ...ghStore.selectedRepos]
-    : ghStore.selectedRepos,
-)
+const repoNames = computed(() => ghStore.guildRepos)
 const filteredRepos = computed(() =>
   repoNames.value.filter((repo) => repo.toLowerCase().includes(projectSearch.value.toLowerCase())),
 )

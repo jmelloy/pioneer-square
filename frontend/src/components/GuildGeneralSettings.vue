@@ -19,14 +19,14 @@
   <div class="settings-field">
     <label class="settings-label">Primary Repo</label>
     <p class="settings-hint">
-      The Foreman's default repo. When set, the Projects screen shows only this repo; your Projects
-      browsing list is kept separately and does not change it.
+      The Foreman's default repo and the default project. Choose from the shared guild list in
+      Repositories &amp; Projects; other guild repositories remain available in Projects.
     </p>
     <div class="settings-row">
       <select v-model="primaryRepoValue" class="settings-input" @change="savePrimaryRepo">
         <option value="">— select primary repo —</option>
-        <option v-for="repo in ghStore.repos" :key="repo.full_name" :value="repo.full_name">
-          {{ repo.full_name }}
+        <option v-for="repo in ghStore.guildRepos" :key="repo" :value="repo">
+          {{ repo }}
         </option>
       </select>
       <span v-if="repoStatus" class="save-status" :class="'save-status-' + repoStatus">
@@ -44,8 +44,9 @@
         rel="noopener noreferrer"
         >Install Pioneer Square</a
       >, then copy IDs from github.com/settings/installations/&lt;id&gt;, separated by commas. The
-      first ID is the default for requests without a repository. If App signing is unavailable,
-      agents log a warning and publish unsigned commits.
+      repository picker in Repositories &amp; Projects shows which installation grants access to
+      each repository. The first ID is the default for requests without a repository. If App signing
+      is unavailable, agents log a warning and publish unsigned commits.
     </p>
     <div class="settings-row">
       <input
@@ -69,7 +70,7 @@
   </div>
 
   <div class="settings-field settings-meta">
-    <span class="settings-meta-label">Session ID</span>
+    <span class="settings-meta-label">Guild ID</span>
     <code class="settings-meta-value">{{ currentGuild?.id }}</code>
   </div>
 </template>
@@ -176,7 +177,7 @@ async function saveGithubAppInstallation() {
   }
 }
 
-onMounted(async () => {
+onMounted(() => {
   renameValue.value = currentGuild.value?.name ?? ''
   primaryRepoValue.value = currentGuild.value?.primary_repo ?? ''
   githubAppInstallationId.value = (
@@ -186,9 +187,6 @@ onMounted(async () => {
       : [])
   ).join(', ')
   savedInstallId.value = githubAppInstallationId.value
-  if (ghStore.repos.length === 0 && ghStore.token) {
-    await ghStore.fetchRepos()
-  }
 })
 
 onBeforeUnmount(() => {

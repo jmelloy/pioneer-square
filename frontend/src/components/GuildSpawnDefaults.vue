@@ -147,7 +147,7 @@ const { groupedRepos, toggleRepo, orgAllSelected, toggleOrg, setOrgCheckboxRef, 
 let statusTimer: ReturnType<typeof setTimeout> | null = null
 
 onMounted(async () => {
-  if (ghStore.repos.length === 0 && ghStore.token) {
+  if (ghStore.repos.length === 0) {
     try {
       await ghStore.fetchRepos()
     } catch {

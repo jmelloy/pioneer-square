@@ -641,7 +641,7 @@ onMounted(async () => {
 
   const guild = guildStore.currentGuild
 
-  if (ghStore.repos.length === 0 && ghStore.token) {
+  if (ghStore.repos.length === 0) {
     loadingRepos.value = true
     try {
       await ghStore.fetchRepos()

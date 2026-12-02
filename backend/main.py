@@ -510,6 +510,7 @@ from routes import discord as _discord_routes  # noqa: E402
 from routes import discord_admin as _discord_admin_routes  # noqa: E402
 from routes import discord_connect as _discord_connect_routes  # noqa: E402
 from routes import foreman as _foreman_routes  # noqa: E402
+from routes import github_catalog as _github_catalog_routes  # noqa: E402
 from routes import guilds as _guilds_routes  # noqa: E402
 from routes import issues as _issues_routes  # noqa: E402
 from routes import mcp as _mcp_routes  # noqa: E402
@@ -528,6 +529,7 @@ app.include_router(_wellknown_routes.router)
 app.include_router(_a2a_routes.router)
 app.include_router(_auth_routes.router)
 app.include_router(_guilds_routes.router)
+app.include_router(_github_catalog_routes.router)
 app.include_router(_agents_routes.router)
 app.include_router(_workers_routes.router)
 app.include_router(_repo_setup_routes.router)

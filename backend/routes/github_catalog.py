@@ -1,0 +1,168 @@
+"""Guild-scoped GitHub discovery; credentials never leave the backend."""
+
+from __future__ import annotations
+
+import asyncio
+from urllib.parse import parse_qsl
+
+import httpx
+from auth_deps import require_member
+from database import get_db_dep
+from fastapi import APIRouter, Depends, HTTPException
+from github_app_auth import get_app_installation_token
+from models import Guild
+from routes.issues import _get_github_token, _gh_headers
+from sqlmodel import col, select
+from sqlmodel.ext.asyncio.session import AsyncSession
+
+router = APIRouter()
+GH_API = "https://api.github.com"
+
+
+async def _guild(db: AsyncSession, guild_id: str) -> Guild:
+    result = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
+    guild = result.one_or_none()
+    if not guild:
+        raise HTTPException(404, "Guild not found")
+    return guild
+
+
+async def _pages(client: httpx.AsyncClient, path: str, token: str, key: str | None = None):
+    path, _, query = path.partition("?")
+    page = 1
+    rows = []
+    while True:
+        response = await client.get(
+            f"{GH_API}{path}",
+            headers=_gh_headers(token),
+            params={**dict(parse_qsl(query)), "per_page": 100, "page": page},
+        )
+        response.raise_for_status()
+        data = response.json()
+        rows.extend(data[key] if key else data)
+        if 'rel="next"' not in response.headers.get("link", ""):
+            return rows
+        page += 1
+
+
+@router.get("/api/guilds/{guild_id}/repositories")
+async def list_repositories(
+    guild_id: str,
+    user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild = await _guild(db, guild_id)
+    repositories = {}
+    try:
+        async with httpx.AsyncClient(timeout=20) as client:
+            if guild.app_installation_ids:
+                for installation_id in guild.app_installation_ids:
+                    token = await asyncio.to_thread(get_app_installation_token, installation_id)
+                    if not token:
+                        raise HTTPException(503, "GitHub App credentials are not configured")
+                    for repo in await _pages(
+                        client, "/installation/repositories", token, "repositories"
+                    ):
+                        repositories[repo["full_name"].casefold()] = {
+                            **repo,
+                            "installation_id": installation_id,
+                        }
+            else:
+                token = await _get_github_token(user_id, db)
+                for repo in await _pages(
+                    client,
+                    "/user/repos?sort=updated&affiliation=owner,collaborator,organization_member",
+                    token,
+                ):
+                    repositories[repo["full_name"].casefold()] = {**repo, "installation_id": None}
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            502, "GitHub repository discovery failed; check installation access or retry"
+        ) from exc
+    return sorted(
+        (repo for repo in repositories.values() if not repo.get("archived")),
+        key=lambda repo: repo["full_name"].casefold(),
+    )
+
+
+@router.get("/api/guilds/{guild_id}/github-projects")
+async def list_projects(
+    guild_id: str,
+    user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild = await _guild(db, guild_id)
+    # Projects can require user/organization scopes unavailable to installation tokens.
+    token = await _get_github_token(user_id, db)
+    repos = list(dict.fromkeys([r for r in [guild.primary_repo, *(guild.browse_repos or [])] if r]))
+    owners = sorted({repo.split("/")[0] for repo in repos})
+    projects = {}
+    async with httpx.AsyncClient(timeout=20) as client:
+
+        async def classic(path: str, owner: str, kind: str):
+            try:
+                for project in await _pages(client, path, token):
+                    if project.get("state") == "open":
+                        project_id = f"classic-{project['id']}"
+                        projects[project_id] = {
+                            "id": project_id,
+                            "name": project["name"],
+                            "url": project["html_url"],
+                            "owner": owner,
+                            "kind": kind,
+                        }
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code not in (403, 404, 410):
+                    raise
+
+        async def v2(owner: str, kind: str):
+            after = None
+            while True:
+                response = await client.post(
+                    f"{GH_API}/graphql",
+                    headers=_gh_headers(token),
+                    json={
+                        "query": f"query($login:String!,$after:String){{{kind}(login:$login){{projectsV2(first:100,after:$after){{nodes{{id title url closed}}pageInfo{{hasNextPage endCursor}}}}}}}}",
+                        "variables": {"login": owner, "after": after},
+                    },
+                )
+                response.raise_for_status()
+                body = response.json()
+                if any(error.get("type") != "NOT_FOUND" for error in body.get("errors", [])):
+                    raise HTTPException(
+                        502, "GitHub project discovery failed; check OAuth project permissions"
+                    )
+                connection = (body.get("data") or {}).get(kind) or {}
+                connection = connection.get("projectsV2") or {}
+                for project in connection.get("nodes") or []:
+                    if project and not project["closed"]:
+                        projects[project["id"]] = {
+                            "id": project["id"],
+                            "name": project["title"],
+                            "url": project["url"],
+                            "owner": owner,
+                            "kind": "v2",
+                        }
+                info = connection.get("pageInfo") or {}
+                if not info.get("hasNextPage") or not info.get("endCursor"):
+                    return
+                after = info["endCursor"]
+
+        try:
+            response = await client.get(f"{GH_API}/user", headers=_gh_headers(token))
+            response.raise_for_status()
+            login = response.json()["login"]
+            await classic(f"/users/{login}/projects", login, "user")
+            await v2(login, "user")
+            for owner in owners:
+                await classic(f"/orgs/{owner}/projects", owner, "org")
+                await classic(f"/users/{owner}/projects", owner, "user")
+                await v2(owner, "organization")
+                await v2(owner, "user")
+            for repo in repos:
+                await classic(f"/repos/{repo}/projects", repo.split("/")[0], "repo")
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                502, "GitHub project discovery failed; check access or retry"
+            ) from exc
+    return list(projects.values())

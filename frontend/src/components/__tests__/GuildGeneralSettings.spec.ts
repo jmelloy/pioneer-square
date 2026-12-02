@@ -3,10 +3,27 @@ import { createPinia, setActivePinia } from 'pinia'
 import { flushPromises, mount } from '@vue/test-utils'
 import GuildGeneralSettings from '../GuildGeneralSettings.vue'
 import { useGuildStore } from '../../stores/guild'
+import { useGitHubStore } from '../../stores/github'
 
 describe('guild installation settings', () => {
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => vi.restoreAllMocks())
+
+  it('chooses the primary repo from the shared guild list, not the discovery catalog', () => {
+    useGuildStore().currentGuild = {
+      id: 'g1',
+      primary_repo: 'team/primary',
+      browse_repos: ['team/shared'],
+    }
+    useGitHubStore().repos = [{ full_name: 'other/not-selected' }]
+    const wrapper = mount(GuildGeneralSettings)
+    expect(wrapper.findAll('select option').map((option) => option.attributes('value'))).toEqual([
+      '',
+      'team/primary',
+      'team/shared',
+    ])
+    wrapper.unmount()
+  })
 
   it('loads legacy IDs and saves multiple IDs or clears them', async () => {
     useGuildStore().currentGuild = { id: 'g1', github_app_installation_id: '42' }

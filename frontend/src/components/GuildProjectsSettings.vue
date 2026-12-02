@@ -2,13 +2,10 @@
   <div class="projects-settings">
     <h3 class="ps-heading">Repositories</h3>
     <p class="repo-editor-hint">
-      Changes which repositories the Projects screen lists for everyone in this guild. The Foreman's
-      primary repo and worker repository access are configured separately.
+      One shared repository list for this guild, inherited by the Projects screen. The primary repo
+      is always included; worker access grants remain separate.
     </p>
-    <p v-if="!ghStore.isConfigured" class="repo-editor-hint">
-      Connect GitHub in your preferences to edit repositories and projects.
-    </p>
-    <template v-else>
+    <template v-if="guildStore.currentGuild">
       <p v-if="primaryRepo" class="primary-override">
         The guild's primary repo <strong>{{ primaryRepo }}</strong> is always listed and is the
         default project.
@@ -17,7 +14,9 @@
         <h4 class="ps-sub">Selected ({{ draft.length }})</h4>
         <ul class="repo-editor-list" aria-label="Selected repositories">
           <li v-for="repo in draft" :key="repo">
-            <span :title="repo">{{ repo }}</span>
+            <span :title="repo"
+              >{{ repo }} <small>{{ repositoryAccess(repo) }}</small></span
+            >
             <button class="pixel-btn" :aria-label="`Remove ${repo}`" @click="removeRepo(repo)">
               ✕
             </button>
@@ -41,7 +40,9 @@
         </div>
         <ul v-else class="repo-editor-list" aria-label="Available repositories">
           <li v-for="repo in repoMatches" :key="repo">
-            <span :title="repo">{{ repo }}</span>
+            <span :title="repo"
+              >{{ repo }} <small>{{ repositoryAccess(repo) }}</small></span
+            >
             <button class="pixel-btn" :aria-label="`Add ${repo}`" @click="addRepo(repo)">+</button>
           </li>
           <li v-if="!repoMatches.length" class="workspace-empty">No matching repositories.</li>
@@ -99,6 +100,7 @@
         </li>
         <li v-if="!projectMatches.length" class="workspace-empty">No more projects found.</li>
       </ul>
+      <p v-if="projectLoadError" class="workspace-empty" role="alert">{{ projectLoadError }}</p>
       <p v-if="projectSaveError" class="workspace-empty" role="alert">{{ projectSaveError }}</p>
       <div class="ps-footer">
         <button class="pixel-btn" :disabled="!projectsDirty" @click="saveProjects">
@@ -140,15 +142,18 @@ const matchingRepos = computed(() =>
 const repoMatches = computed(() => matchingRepos.value.slice(0, 50))
 
 async function loadRepos() {
-  // fetchRepos reports failures via the shared store error; read it, then restore the issues error.
-  const previousError = ghStore.error
-  ghStore.error = ''
+  const guildId = guildStore.currentGuild?.id
   reposLoading.value = true
   repoError.value = ''
   await ghStore.fetchRepos()
-  repoError.value = ghStore.error
-  ghStore.error = previousError
+  if (guildStore.currentGuild?.id === guildId) repoError.value = ghStore.repositoryError
   reposLoading.value = false
+}
+
+function repositoryAccess(name: string) {
+  const repo = ghStore.repos.find((r) => r.full_name === name)
+  if (!repo) return '(not in available catalog)'
+  return repo.installation_id ? `(App installation ${repo.installation_id})` : '(OAuth access)'
 }
 
 function addRepo(repo: string) {
@@ -188,6 +193,7 @@ const projectDraft = ref<GitHubProject[]>([...ghStore.linkedProjects])
 const available = ref<GitHubProject[]>([])
 const projectsLoading = ref(false)
 const projectsLoaded = ref(false)
+const projectLoadError = ref('')
 const projectSaveError = ref('')
 const projectsDirty = computed(
   () =>
@@ -199,11 +205,21 @@ const projectMatches = computed(() =>
 )
 
 async function loadProjects() {
+  const guildId = guildStore.currentGuild?.id
   projectsLoading.value = true
-  const names = [...new Set([primaryRepo.value, ...draft.value].filter(Boolean))]
-  available.value = await ghStore.fetchAvailableProjects(names)
-  projectsLoaded.value = true
-  projectsLoading.value = false
+  projectLoadError.value = ''
+  try {
+    const projects = await ghStore.fetchAvailableProjects()
+    if (guildStore.currentGuild?.id === guildId) {
+      available.value = projects
+      projectsLoaded.value = true
+    }
+  } catch (e: unknown) {
+    if (guildStore.currentGuild?.id === guildId)
+      projectLoadError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    projectsLoading.value = false
+  }
 }
 
 function unlinkProject(id: string) {
@@ -225,11 +241,15 @@ watch(
   () => {
     cancelRepos()
     projectDraft.value = [...ghStore.linkedProjects]
+    available.value = []
+    projectsLoaded.value = false
+    projectLoadError.value = ''
+    loadRepos()
   },
 )
 
 onMounted(() => {
-  if (ghStore.isConfigured && !ghStore.repos.length) loadRepos()
+  if (!ghStore.repos.length) loadRepos()
 })
 </script>
 
