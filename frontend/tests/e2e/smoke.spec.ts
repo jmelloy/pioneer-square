@@ -196,6 +196,75 @@ describeIfBrowser('browser smoke', () => {
     await expectScrollable('.issue-viewer')
   }, 30_000)
 
+  it('keeps conversation tasks visible when the persisted header is collapsed', async () => {
+    const now = new Date().toISOString()
+    const guild = { id: 'tasks', name: 'Task workspace', agents: [] }
+    const conversation = {
+      id: 1,
+      name: 'Archived task history',
+      status: 'archived',
+      created_at: now,
+      updated_at: now,
+    }
+    const task = {
+      id: 't-history',
+      name: 'Finished conversation task',
+      state: 'done',
+      conversation_id: 1,
+      conversation_ids: [1],
+      finished_at: now,
+    }
+    const errors: string[] = []
+    const onError = (error: Error) => errors.push(error.message)
+    page.on('pageerror', onError)
+    await page.addInitScript(() => {
+      localStorage.setItem('auth_token', 'test-token')
+      localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
+      localStorage.setItem('conversationHeaderCollapsed', 'true')
+    })
+    await page.route('**/*', async (route) => {
+      const url = new URL(route.request().url())
+      let data: unknown
+      if (url.pathname === '/guilds') data = [guild]
+      else if (url.pathname === '/guilds/tasks') data = guild
+      else if (url.pathname.endsWith('/conversations/1/messages')) data = []
+      else if (url.pathname.endsWith('/conversations/1')) data = conversation
+      else if (url.pathname.endsWith('/conversations')) data = [conversation]
+      else if (url.pathname === '/guilds/tasks/tasks')
+        data = url.searchParams.get('conversation_id') === '1' ? [task] : []
+      else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
+      else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
+        data = []
+      if (data === undefined) await route.continue()
+      else await route.fulfill({ json: data })
+    })
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 })
+      await page.goto(`${baseUrl}/tasks`)
+      await page.locator('.conversation-row .open-btn').click()
+      const response = page.waitForResponse((r) =>
+        r.url().endsWith('/guilds/tasks/tasks?conversation_id=1'),
+      )
+      await page.locator('.conversation-tab').click()
+      expect((await response).status()).toBe(200)
+      const link = page.locator('.conversation-detail .linked-task-name')
+      await expect.poll(() => link.count()).toBe(1)
+      expect(await link.getAttribute('href')).toBe('/task/t-history/log')
+      expect(await page.locator('.conversation-detail').getAttribute('class')).toContain(
+        'header-collapsed',
+      )
+      expect(await link.isVisible()).toBe(true)
+      await page.locator('.header-toggle').click()
+      expect(await link.isVisible()).toBe(true)
+      await page.locator('.header-toggle').click()
+      expect(await link.isVisible()).toBe(true)
+      expect(errors).toEqual([])
+    } finally {
+      page.off('pageerror', onError)
+      await page.evaluate(() => localStorage.removeItem('conversationHeaderCollapsed'))
+    }
+  }, 30_000)
+
   it('keeps workspace text readable and contained across phone and desktop widths', async () => {
     const now = new Date().toISOString()
     const conversation = {
