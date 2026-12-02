@@ -82,8 +82,8 @@ async def sweep_conversations(guild_id: str) -> dict[str, int]:
 async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetime) -> None:
     """Only archive settled entities after the configured message-free archive timeout.
 
-    Use the five-minute GitHub cache first; release transactions before network calls.
-    Missing credentials, deleted resources, and GitHub failures leave stale bindings active.
+    Trust cached closed/merged states; refresh open states only after five minutes.
+    Missing credentials, deleted resources, and GitHub failures leave unresolved bindings active.
     """
     from foreman.tools import _gh_api, _guild_github_token  # noqa: PLC0415
 
@@ -122,7 +122,7 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
                     cached.state == "closed" or (is_pr and cached.merged)
                 )
                 await db.commit()
-                if not fresh:
+                if not settled and not fresh:
                     if token_info is None:
                         token_info = await _guild_github_token(guild_id)
                     if not token_info:
