@@ -19,13 +19,18 @@
   <div class="settings-field">
     <label class="settings-label">Primary Repo</label>
     <p class="settings-hint">
-      The Foreman's default repo and the default project. Choose from the shared guild list in
-      Repositories &amp; Projects; other guild repositories remain available in Projects.
+      The Foreman's default repo and the default project. Choose any accessible repository; the
+      primary repo is automatically included alongside the shared guild list in Projects.
     </p>
     <div class="settings-row">
-      <select v-model="primaryRepoValue" class="settings-input" @change="savePrimaryRepo">
+      <select
+        v-model="primaryRepoValue"
+        class="settings-input"
+        :disabled="reposLoading"
+        @change="savePrimaryRepo"
+      >
         <option value="">— select primary repo —</option>
-        <option v-for="repo in ghStore.guildRepos" :key="repo" :value="repo">
+        <option v-for="repo in primaryRepoOptions" :key="repo" :value="repo">
           {{ repo }}
         </option>
       </select>
@@ -34,6 +39,12 @@
       </span>
     </div>
   </div>
+
+  <p v-if="reposLoading" class="settings-hint" role="status">Loading repositories…</p>
+  <p v-if="ghStore.repositoryError" class="settings-hint" role="alert">
+    {{ ghStore.repositoryError }}
+    <button class="pixel-btn" @click="loadRepos">Retry</button>
+  </p>
 
   <div class="settings-field">
     <label class="settings-label">GitHub App Installation IDs</label>
@@ -91,6 +102,19 @@ const currentGuild = computed(() => guildStore.currentGuild)
 
 const renameValue = ref('')
 const primaryRepoValue = ref('')
+const primaryRepoOptions = computed(() => [
+  ...new Set([...ghStore.guildRepos, ...ghStore.repos.map((repo) => repo.full_name)]),
+])
+const reposLoading = ref(false)
+
+async function loadRepos() {
+  reposLoading.value = true
+  try {
+    await ghStore.fetchRepos()
+  } finally {
+    reposLoading.value = false
+  }
+}
 const renameStatus = ref<'' | 'saved' | 'error'>('')
 const repoStatus = ref<'' | 'saved' | 'error'>('')
 let renameStatusTimer: ReturnType<typeof setTimeout> | null = null
@@ -163,6 +187,7 @@ async function saveGithubAppInstallation() {
       githubAppInstallationId.value = saved.github_app_installation_ids.join(', ')
       savedInstallId.value = githubAppInstallationId.value
       appInstallStatus.value = 'saved'
+      await loadRepos()
     } else {
       appInstallStatus.value = 'error'
     }
@@ -187,6 +212,7 @@ onMounted(() => {
       : [])
   ).join(', ')
   savedInstallId.value = githubAppInstallationId.value
+  if (!ghStore.repos.length) loadRepos()
 })
 
 onBeforeUnmount(() => {
