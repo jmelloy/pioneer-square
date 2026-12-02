@@ -463,6 +463,8 @@ async function load() {
       console.error('Failed to fetch conversation', e)
     }
   }
+  // Load linked tasks independently so a slow or failing message fetch can't hide them.
+  const tasksLoad = loadConversationTasks()
   loadingMessages.value = true
   try {
     const page = await conversationsStore.fetchConversationMessages(guildId, conversationId)
@@ -472,8 +474,8 @@ async function load() {
     oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
   } finally {
     loadingMessages.value = false
+    await tasksLoad
   }
-  await loadConversationTasks()
 }
 
 async function onReply() {
