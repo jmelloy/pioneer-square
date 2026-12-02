@@ -434,7 +434,8 @@ async def _guild_github_token(guild_id: str, user_id: str | None = None) -> tupl
                 select(col(Guild.github_app_installation_id)).where(col(Guild.slug) == guild_id)
             )
             installation_id = inst_res.first()
-            app_token = get_app_installation_token(installation_id)
+            await db.commit()
+            app_token = await _to_thread(get_app_installation_token, installation_id)
             if app_token:
                 return (app_token, get_app_slug())
 

@@ -57,7 +57,9 @@ async def _broadcast_conversation_created(db: AsyncSession, conversation: Conver
         )
 
 
-async def broadcast_conversation_updated(db: AsyncSession, conversation: Conversation) -> None:
+async def broadcast_conversation_updated(
+    db: AsyncSession, conversation: Conversation, *, guild_slug: str | None = None
+) -> None:
     """Broadcast a ``conversation-updated`` WS event (#1298). Best-effort.
 
     Public (not ``_``-prefixed) because the idle sweep
@@ -66,7 +68,7 @@ async def broadcast_conversation_updated(db: AsyncSession, conversation: Convers
     ``conversations`` store to learn about it.
     """
     try:
-        guild_slug = await _guild_slug(db, conversation.guild_id)
+        guild_slug = guild_slug or await _guild_slug(db, conversation.guild_id)
         if not guild_slug:
             return
         await broadcast(
@@ -252,14 +254,17 @@ async def set_conversation_status(
 ) -> None:
     """Set *conversation*'s lifecycle status, then broadcast and mirror to Discord.
 
-    Commits *db*. Used by the idle sweep (archive/close).
+    Commits *db* and releases its connection before network calls. Used by the idle sweep.
     """
     conversation.status = status
     conversation.updated_at = datetime.now(UTC)
     db.add(conversation)
     await db.commit()
     await db.refresh(conversation)
-    await broadcast_conversation_updated(db, conversation)
+    guild_slug = await _guild_slug(db, conversation.guild_id)
+    await db.commit()
+    if guild_slug:
+        await broadcast_conversation_updated(db, conversation, guild_slug=guild_slug)
     await _mirror_status_to_discord(conversation)
 
 
