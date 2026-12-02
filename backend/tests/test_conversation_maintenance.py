@@ -355,9 +355,9 @@ class TestSweepConversations:
         [
             ("closed", 1, False, True, False),
             ("open", 1, False, False, False),
-            ("closed", 10, False, False, True),
+            ("closed", 10, False, True, False),
             ("open", 10, False, False, True),
-            ("closed", 10, True, False, True),
+            ("open", 10, True, False, True),
         ],
     )
     async def test_uses_fresh_database_cache_before_github(
@@ -411,6 +411,44 @@ class TestSweepConversations:
                 row = (await db.exec(select(model).where(model.number == 42))).one()
                 assert row.state == "open"
                 assert row.last_refreshed_at > now
+
+    async def test_old_merged_pr_cache_does_not_require_github(self, db_session):
+        insert_guild(db_session, "g-merged-cache")
+        conv_id = await _new_conversation("g-merged-cache")
+        now = datetime.now(UTC)
+        await _backdate(conv_id, now - timedelta(hours=5))
+        async with database_module.AsyncSessionLocal() as db:
+            db.add(
+                ConversationTask(
+                    conversation_id=conv_id,
+                    repo="acme/widgets",
+                    pr_number=42,
+                    last_message_at=now - timedelta(hours=5),
+                )
+            )
+            db.add(
+                GithubPullRequest(
+                    repo="acme/widgets",
+                    number=42,
+                    title="Merged PR",
+                    state="merged",
+                    merged=True,
+                    created_at=now,
+                    updated_at=now,
+                    last_refreshed_at=now - timedelta(days=30),
+                )
+            )
+            await db.commit()
+        with (
+            patch("foreman.tools._guild_github_token", AsyncMock()) as token,
+            patch("foreman.tools._gh_api") as api,
+            patch("discord_notifier.is_configured", return_value=False),
+        ):
+            result = await conversation_maintenance.sweep_conversations("g-merged-cache")
+        assert result == {"archived": 1, "closed": 0}
+        assert await _status(conv_id) == "archived"
+        token.assert_not_awaited()
+        api.assert_not_called()
 
     async def test_message_during_github_lookup_prevents_archiving(self, db_session):
         insert_guild(db_session, "g-race")
