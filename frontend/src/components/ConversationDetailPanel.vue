@@ -512,6 +512,14 @@ onMounted(load)
 
 watch(() => props.id, load)
 
+// Restored tabs can mount before the guild is selected; load once it resolves.
+watch(
+  () => guildStore.currentGuild?.id,
+  (id, previous) => {
+    if (id && id !== previous) void load()
+  },
+)
+
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48
 
