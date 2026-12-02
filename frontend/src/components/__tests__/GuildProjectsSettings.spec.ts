@@ -49,9 +49,23 @@ describe('GuildProjectsSettings', () => {
   it('shows repository installation mappings without a browser GitHub token', async () => {
     const store = useGitHubStore()
     store.token = ''
-    store.repos = [{ full_name: 'acme/site', installation_id: '99' }]
+    store.repos = [
+      { full_name: 'acme/site', installation_id: '99' },
+      { full_name: 'team/engine', installation_id: '42' },
+      { full_name: 'team/other', installation_id: '42' },
+    ]
     const w = mount(GuildProjectsSettings)
-    expect(w.find('[aria-label="Available repositories"]').text()).toContain('App installation 99')
+    const catalog = w.find('[aria-label="Available repositories"]')
+    expect(catalog.findAll('summary').map((summary) => summary.text())).toEqual([
+      'App installation 99 (1)',
+      'acme (1)',
+      'App installation 42 (1)',
+      'team (1)',
+    ])
+    expect(catalog.text()).toContain('Available to add (2)')
+    expect(catalog.text()).toContain('GitHub grants access to 3 non-archived repositories')
+    expect(catalog.find('[aria-label="Add team/engine"]').exists()).toBe(false)
+    expect(catalog.find('details').attributes('open')).toBeUndefined()
     expect(w.find('[aria-label="Repository selection"]').exists()).toBe(true)
   })
 
@@ -80,10 +94,16 @@ describe('GuildProjectsSettings', () => {
     const store = useGitHubStore()
     store.repos = Array.from({ length: 160 }, (_, i) => ({ full_name: `team/repo-${i}` }) as never)
     const w = mount(GuildProjectsSettings)
-    expect(w.findAll('[aria-label="Available repositories"] li')).toHaveLength(50)
-    expect(w.text()).toContain('Showing 50 of 160 matches')
+    expect(w.findAll('[aria-label="Available repositories"] li')).toHaveLength(160)
+    expect(w.text()).toContain('Available to add (160)')
     const search = w.find('[aria-label="Search GitHub repositories"]')
     await search.setValue('REPO-159')
+    expect(w.findAll('[aria-label="Available repositories"] li')).toHaveLength(1)
+    expect(
+      w
+        .findAll('[aria-label="Available repositories"] details')
+        .every((branch) => branch.attributes('open') !== undefined),
+    ).toBe(true)
     await search.trigger('keydown.enter')
     expect(w.find('[aria-label="Remove team/repo-159"]').exists()).toBe(true)
     expect(store.selectedRepos).not.toContain('team/repo-159')
