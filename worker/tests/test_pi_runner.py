@@ -1160,3 +1160,23 @@ sys.exit(0)
     assert len(usage_records) == 1
     assert usage_records[0]["input_tokens"] == 77
     assert usage_records[0]["output_tokens"] == 33
+
+
+def test_parse_tool_update_grouped_by_tool_call_id():
+    active: dict[str, dict] = {}
+
+    def upd(text):
+        return {
+            "type": "tool_execution_update",
+            "toolName": "bash",
+            "toolCallId": "c1",
+            "partialResult": {"content": [{"type": "text", "text": text}]},
+        }
+
+    assert parse_pi_event({"type": "tool_execution_start", "toolName": "bash", "toolCallId": "c1", "args": {"command": "x"}}, "", active)[0] == "▶ bash: x"
+    assert parse_pi_event(upd("a"), "", active)[0] == "[pi] bash running"
+    assert parse_pi_event(upd("a"), "", active)[0] is None
+    assert parse_pi_event(upd("a\nb"), "", active)[0] == "  … b"
+    assert "c1" in active
+    parse_pi_event({"type": "tool_execution_end", "toolCallId": "c1", "result": {}}, "", active)
+    assert active == {}

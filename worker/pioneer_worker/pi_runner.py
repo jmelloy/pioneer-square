@@ -302,13 +302,22 @@ def _event_cost_usd(event: dict):
     return None
 
 
-def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None, str]:
+def parse_pi_event(
+    event: dict,
+    last_text: str,
+    active_tools: dict[str, dict] | None = None,
+) -> tuple[str | None, dict | None, str]:
     """Extract a human-readable line (and full-content detail) from one pi RPC event.
 
     Returns (display_text_or_None, detail_or_None, updated_last_text). detail
     carries the full, untruncated tool input/output so callers can persist it
     separately from the short display line (see claude_runner's
     parse_claude_event for the same pattern).
+
+    When ``active_tools`` is given, tool_execution_update events are grouped by
+    toolCallId: the first update emits "[pi] <tool> running", later updates emit
+    only when the partial output changed, and entries are dropped on
+    tool_execution_end. Without it every update emits a line.
     """
     t = event.get("type")
     if t == "message_update":
@@ -357,15 +366,39 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
         else:
             summary = f"▶ {name}({json.dumps(inp)[:80]})"
         detail = {"toolType": "tool_use", "name": name, "input": inp}
+        if active_tools is not None:
+            call_id = event.get("toolCallId")
+            if call_id:
+                active_tools[call_id] = {"last_output": "", "emitted_update": False}
         return summary, detail, last_text
     if t == "tool_execution_update":
         output = _result_text(event.get("partialResult", {})).strip()
+        name = event.get("toolName") or "Tool"
+        if active_tools is not None:
+            key = event.get("toolCallId") or name
+            state = active_tools.setdefault(key, {"last_output": "", "emitted_update": False})
+            if state["emitted_update"]:
+                if output == state["last_output"]:
+                    return None, None, last_text
+                state["last_output"] = output
+                if not output:
+                    return None, None, last_text
+                tail = output.split("\n")[-1][:120]
+                return (
+                    f"  … {tail}",
+                    {"toolType": "pi_json", "event": event, "output": output},
+                    last_text,
+                )
+            state["emitted_update"] = True
+            state["last_output"] = output
         return (
             f"[pi] {event.get('toolName') or 'Tool'} running",
             {"toolType": "pi_json", "event": event, "output": output},
             last_text,
         )
     if t == "tool_execution_end":
+        if active_tools is not None:
+            active_tools.pop(event.get("toolCallId") or event.get("toolName") or "", None)
         out = _result_text(event.get("result", {})).strip()
         if not out:
             return None, None, last_text
@@ -549,6 +582,7 @@ async def _run_pi_once(
 
         stderr_task = asyncio.create_task(_drain_stderr())
         accumulated = ""
+        active_tools: dict[str, dict] = {}
         # Buffer for incomplete lines from message_update streaming deltas.
         # Pi streams token-by-token so raw deltas arrive as word-sized chunks;
         # we buffer and emit only at newline boundaries so each terminal-output
@@ -672,7 +706,7 @@ async def _run_pi_once(
                         saw_error = True
                         await _flush_text_buf()
                         await emit(f"[pi] ✗ {error_msg or 'assistant message failed'}")
-            text, detail, accumulated = parse_pi_event(event, accumulated)
+            text, detail, accumulated = parse_pi_event(event, accumulated, active_tools)
             if etype == "message_update" and detail is None:
                 # Buffer streaming text; emit only at newline boundaries so
                 # each terminal-output message carries a full line, not a token.
