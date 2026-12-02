@@ -99,6 +99,7 @@ describe('guild switch request isolation', () => {
   })
 
   it('clears issues and tabs, ignores pending issues, and keeps account preferences', async () => {
+    useGuildStore().currentGuild = { id: 'old' }
     const store = useGitHubStore()
     store.token = 'account-token'
     store.openIssueTab('owner', 'repo', 1)

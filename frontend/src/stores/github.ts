@@ -1,8 +1,9 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { api } from '../utils/api'
 import { useUiStore } from './ui'
 import { useGuildStore } from './guild'
+import { useAuthStore } from './auth'
 import type { GitHubIssue, GitHubProject, GitHubRepo } from '../types'
 
 const GH_API = 'https://api.github.com'
@@ -37,6 +38,7 @@ async function ghError(res: Response, what: string): Promise<Error> {
 }
 
 export type IssueState = 'open' | 'closed' | 'all'
+export type IssueKind = 'issues' | 'pulls'
 type StateCounts = Record<IssueState, number>
 export interface IssueCounts extends StateCounts {
   issues: StateCounts
@@ -44,7 +46,6 @@ export interface IssueCounts extends StateCounts {
 }
 interface IssuePage {
   issues: GitHubIssue[]
-  total_count: number
   has_more: boolean
   limit: number
   offset: number
@@ -106,7 +107,28 @@ export const useGitHubStore = defineStore('github', () => {
   const issuePages = ref<Record<string, { offset: number; has_more: boolean }>>({})
   const countsError = ref('')
 
-  const isConfigured = computed(() => !!token.value)
+  const isConfigured = computed(() => !!useAuthStore().loginToken || !!token.value)
+  const guildRepos = computed(() => {
+    const primary = guildStore.currentGuild?.primary_repo
+    return primary && !selectedRepos.value.includes(primary)
+      ? [primary, ...selectedRepos.value]
+      : selectedRepos.value
+  })
+  const repositoryError = ref('')
+  let reposGeneration = 0
+  watch(
+    () => [
+      guildStore.currentGuild?.id,
+      guildStore.currentGuild?.github_app_installation_ids,
+      guildStore.currentGuild?.github_app_installation_id,
+    ],
+    () => {
+      ++reposGeneration
+      repos.value = []
+      repositoryError.value = ''
+    },
+    { flush: 'sync' },
+  )
 
   function openIssueTab(owner: string, repo: string, number: number) {
     const key = issueTabId(owner, repo, number)
@@ -131,20 +153,21 @@ export const useGitHubStore = defineStore('github', () => {
   }
 
   async function fetchRepos() {
-    if (!token.value) return []
-    loading.value = true
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId) return []
+    const generation = ++reposGeneration
+    repositoryError.value = ''
     try {
-      const fetchedRepos = (await fetchAllPages(
-        `${GH_API}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
-        'your repositories',
-      )) as unknown as GitHubRepo[]
+      const fetchedRepos = await api<GitHubRepo[]>(
+        `/api/guilds/${encodeURIComponent(guildId)}/repositories`,
+      )
+      if (generation !== reposGeneration) return []
       repos.value = fetchedRepos.filter((repo) => !repo.archived)
       return repos.value
     } catch (e: unknown) {
-      error.value = e instanceof Error ? e.message : String(e)
+      if (generation === reposGeneration)
+        repositoryError.value = e instanceof Error ? e.message : String(e)
       return []
-    } finally {
-      loading.value = false
     }
   }
 
@@ -170,87 +193,10 @@ export const useGitHubStore = defineStore('github', () => {
       guildStore.currentGuild.browse_projects = browse_projects
   }
 
-  // Lists GitHub Projects linkable to this guild: the authenticated user's, each
-  // owner's org/user projects, and each repo's. Classic Projects come from the REST
-  // endpoints (GitHub has sunset them, so 404/410 is tolerated); Projects v2 come from
-  // GraphQL. `repoNames` are "owner/repo" strings; owners are derived from them.
-  async function fetchAvailableProjects(repoNames: string[]): Promise<GitHubProject[]> {
-    if (!token.value) return []
-    const owners = [...new Set(repoNames.map((r) => r.split('/')[0]!))]
-    const out = new Map<string, GitHubProject>()
-    const add = (p: GitHubProject) => out.set(p.id, p)
-    // A failed or sunset endpoint contributes nothing rather than failing the list.
-    const classic = async (url: string, owner: string, kind: GitHubProject['kind']) => {
-      try {
-        const data = await fetchAllPages(url, 'GitHub projects')
-        for (const p of data.filter((project) => project.state === 'open'))
-          add({
-            id: `classic-${p.id}`,
-            name: String(p.name),
-            url: String(p.html_url),
-            owner,
-            kind,
-          })
-      } catch {
-        /* classic projects unavailable for this scope */
-      }
-    }
-    const v2 = async (ownerLogin: string, kind: 'organization' | 'user') => {
-      try {
-        let after: string | null = null
-        // Page through all Projects v2 (GraphQL caps a page at 100 nodes).
-        for (let page = 0; page < 10; page++) {
-          const res = await fetch(`${GH_API}/graphql`, {
-            method: 'POST',
-            headers: ghHeaders(token.value),
-            body: JSON.stringify({
-              query: `query($login:String!,$after:String){${kind}(login:$login){projectsV2(first:100,after:$after){nodes{id title url closed}pageInfo{hasNextPage endCursor}}}}`,
-              variables: { login: ownerLogin, after },
-            }),
-          })
-          if (!res.ok) return
-          const body = await res.json()
-          const conn = body?.data?.[kind]?.projectsV2
-          const nodes = conn?.nodes ?? []
-          for (const n of nodes as Array<{
-            id: string
-            title: string
-            url: string
-            closed: boolean
-          }>)
-            if (!n.closed)
-              add({ id: n.id, name: n.title, url: n.url, owner: ownerLogin, kind: 'v2' })
-          if (!conn?.pageInfo?.hasNextPage || !conn.pageInfo.endCursor) return
-          after = conn.pageInfo.endCursor
-        }
-      } catch {
-        /* Projects v2 unavailable for this scope */
-      }
-    }
-    let login = ''
-    try {
-      const res = await fetch(`${GH_API}/user`, { headers: ghHeaders(token.value) })
-      if (res.ok) login = (await res.json()).login ?? ''
-    } catch {
-      /* ignore */
-    }
-    const tasks: Promise<void>[] = []
-    if (login) {
-      tasks.push(classic(`${GH_API}/users/${login}/projects?per_page=100`, login, 'user'))
-      tasks.push(v2(login, 'user'))
-    }
-    for (const owner of owners) {
-      if (owner === login) continue
-      tasks.push(classic(`${GH_API}/orgs/${owner}/projects?per_page=100`, owner, 'org'))
-      tasks.push(classic(`${GH_API}/users/${owner}/projects?per_page=100`, owner, 'user'))
-      tasks.push(v2(owner, 'organization'))
-    }
-    for (const repo of repoNames)
-      tasks.push(
-        classic(`${GH_API}/repos/${repo}/projects?per_page=100`, repo.split('/')[0]!, 'repo'),
-      )
-    await Promise.all(tasks)
-    return [...out.values()]
+  async function fetchAvailableProjects(): Promise<GitHubProject[]> {
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId) return []
+    return api<GitHubProject[]>(`/api/guilds/${encodeURIComponent(guildId)}/github-projects`)
   }
 
   async function fetchAllPages(url: string, what: string): Promise<Array<Record<string, unknown>>> {
@@ -273,9 +219,11 @@ export const useGitHubStore = defineStore('github', () => {
     silent = false,
     state: IssueState = 'open',
     append = false,
+    kind: IssueKind = 'issues',
   ) {
-    const reposToFetch = repos ?? selectedRepos.value
-    if (!token.value) return []
+    const reposToFetch = repos ?? guildRepos.value
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId || !isConfigured.value) return []
     // Latest request wins: anything still in flight is now stale.
     const generation = ++issuesGeneration
     if (reposToFetch.length === 0) {
@@ -294,7 +242,7 @@ export const useGitHubStore = defineStore('github', () => {
           .map(async (repoName) => {
             const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
             const data = await api<IssuePage>(
-              `/api/issues/${repoName}?state=${state}&limit=50&offset=${offset}`,
+              `/api/issues/${repoName}?guild_id=${encodeURIComponent(guildId)}&kind=${kind}&state=${state}&limit=50&offset=${offset}`,
             )
             return { repoName, data }
           }),
@@ -351,10 +299,13 @@ export const useGitHubStore = defineStore('github', () => {
     const generation = ++countsGeneration
     issueCounts.value = {}
     countsError.value = ''
-    if (!token.value) return
+    const guildId = guildStore.currentGuild?.id
+    if (!guildId || !isConfigured.value) return
     const results = await Promise.allSettled(
       repos.map(async (repo) => {
-        const counts = await api<IssueCounts>(`/api/issues/${repo}/counts`)
+        const counts = await api<IssueCounts>(
+          `/api/issues/${repo}/counts?guild_id=${encodeURIComponent(guildId)}`,
+        )
         return { repo, counts }
       }),
     )
@@ -455,6 +406,8 @@ export const useGitHubStore = defineStore('github', () => {
     isConfigured,
     restoreGitHubToken,
     fetchRepos,
+    repositoryError,
+    guildRepos,
     setSelectedRepos,
     setLinkedProjects,
     fetchAvailableProjects,

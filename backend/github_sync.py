@@ -10,6 +10,7 @@ import database
 import httpx
 from db import github_cache
 from foreman.tools import _PR_URL_RE, _guild_github_token
+from github_app_auth import get_app_installation_token, get_repo_installation_id
 from models import GithubRepositorySync, Guild, Task
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -78,12 +79,20 @@ async def sync_all_repos_once() -> None:
         guilds = (
             await db.exec(
                 select(
-                    col(Guild.id), col(Guild.slug), col(Guild.primary_repo), col(Guild.browse_repos)
+                    col(Guild.id),
+                    col(Guild.slug),
+                    col(Guild.primary_repo),
+                    col(Guild.browse_repos),
+                    col(Guild.github_app_installation_id),
+                    col(Guild.github_app_installation_ids),
                 ).where(col(Guild.deleted_at).is_(None))
             )
         ).all()
         synced = set()
         for guild in guilds:
+            installation_ids = guild.github_app_installation_ids or (
+                [guild.github_app_installation_id] if guild.github_app_installation_id else []
+            )
             repos = set(guild.browse_repos or [])
             if guild.primary_repo:
                 repos.add(guild.primary_repo)
@@ -106,20 +115,29 @@ async def sync_all_repos_once() -> None:
             if not repos:
                 continue
             try:
-                creds = await _guild_github_token(guild.slug)
-                if not creds:
-                    continue
-                async with httpx.AsyncClient(
-                    headers={
-                        "Authorization": f"Bearer {creds[0]}",
-                        "Accept": "application/vnd.github+json",
-                        "X-GitHub-Api-Version": "2022-11-28",
-                    },
-                    timeout=30,
-                ) as client:
+                creds = None if installation_ids else await _guild_github_token(guild.slug)
+                async with httpx.AsyncClient(timeout=30) as client:
                     for repo in sorted(repos):
                         started_at = datetime.now(UTC)
                         try:
+                            if installation_ids:
+                                installation_id = await asyncio.to_thread(
+                                    get_repo_installation_id, repo, installation_ids
+                                )
+                                token = await asyncio.to_thread(
+                                    get_app_installation_token, installation_id
+                                )
+                            else:
+                                token = creds[0] if creds else None
+                            if not token:
+                                continue
+                            client.headers.update(
+                                {
+                                    "Authorization": f"Bearer {token}",
+                                    "Accept": "application/vnd.github+json",
+                                    "X-GitHub-Api-Version": "2022-11-28",
+                                }
+                            )
                             await sync_repo(db, client, repo, since=checkpoints.get(repo))
                             stmt = pg_insert(GithubRepositorySync).values(
                                 repo=repo, last_synced_at=started_at

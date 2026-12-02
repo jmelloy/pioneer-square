@@ -356,7 +356,7 @@ async function load() {
   if (!props.guildId) return
   loading.value = true
   try {
-    if (ghStore.repos.length === 0 && ghStore.token) {
+    if (ghStore.repos.length === 0) {
       await ghStore.fetchRepos().catch(() => {})
     }
     const cfg = (await loadSpawnPipeline(props.guildId)).settings

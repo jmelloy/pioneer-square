@@ -196,6 +196,38 @@ async def test_sweeper_repeats_and_cancels(monkeypatch):
     assert sync.await_count == 3
 
 
+async def test_sync_resolves_each_repositories_bound_installation(client, monkeypatch):
+    async with database.AsyncSessionLocal() as db:
+        db.add(
+            Guild(
+                slug="sync-multi-installation",
+                name="Multiple installations",
+                created_at=datetime.now(UTC),
+                primary_repo="sync-multi/one",
+                browse_repos=["sync-multi/two"],
+                github_app_installation_ids=["42", "99"],
+            )
+        )
+        await db.commit()
+
+    def installation(repo, ids):
+        return "42" if repo == "sync-multi/one" else "99"
+
+    monkeypatch.setattr(github_sync, "get_repo_installation_id", installation)
+    monkeypatch.setattr(github_sync, "get_app_installation_token", lambda i: f"app-{i}")
+    monkeypatch.setattr(github_sync, "_guild_github_token", AsyncMock(return_value=None))
+    seen = {}
+
+    async def sync(db, http, repo, **kwargs):
+        seen[repo] = http.headers["Authorization"]
+
+    monkeypatch.setattr(github_sync, "sync_repo", sync)
+    await github_sync.sync_all_repos_once()
+    # Other tests leave guilds in the shared database; only assert on this test's repos.
+    mine = {repo: auth for repo, auth in seen.items() if repo.startswith("sync-multi/")}
+    assert mine == {"sync-multi/one": "Bearer app-42", "sync-multi/two": "Bearer app-99"}
+
+
 async def test_sync_propagates_http_failure(monkeypatch):
     async def get(self, url, params):
         return httpx.Response(403, request=httpx.Request("GET", url))
