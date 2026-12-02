@@ -464,16 +464,19 @@ async function load() {
     }
   }
   loadingMessages.value = true
+  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
+  // Load linked tasks independently so a slow or failing message fetch can't hide them.
+  const tasksLoad = loadConversationTasks()
   try {
-    const page = await conversationsStore.fetchConversationMessages(guildId, conversationId)
+    const page = await messagesLoad
     if (props.id !== conversationId) return
     history.value = page
     hasOlder.value = page.length === 100
     oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
   } finally {
     loadingMessages.value = false
+    await tasksLoad
   }
-  await loadConversationTasks()
 }
 
 async function onReply() {
