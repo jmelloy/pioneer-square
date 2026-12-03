@@ -28,9 +28,12 @@ Inbound validation in dispatch::
 
 from __future__ import annotations
 
-from typing import Annotated, Any, Literal, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+
+if TYPE_CHECKING:
+    from models import Task
 
 # ---------------------------------------------------------------------------
 # Base
@@ -273,6 +276,43 @@ class TaskRedirectMsg(_WS):
     workerId: str | None = None
     taskId: str
     instructions: str
+    name: str = ""
+    description: str = ""
+    branch: str | None = None
+    tool: str = "pi"
+    model: str | None = None
+    modelTier: str | None = None
+    provider: str | None = None
+    taskType: str = "standard"
+    phase: str = "execute"
+    issueNumber: int | None = None
+    issueRepo: str | None = None
+    prNumber: int | None = None
+    prRepo: str | None = None
+    sessionId: str | None = None
+
+    @classmethod
+    def from_task(cls, task: Task, instructions: str) -> TaskRedirectMsg:
+        """Inactive workers need the original task context, not just new instructions."""
+        return cls(
+            workerId=task.worker_id,
+            taskId=task.id,
+            instructions=instructions,
+            name=task.name or "",
+            description=task.description,
+            branch=task.branch,
+            tool=task.tool,
+            model=task.model,
+            modelTier=task.model_tier,
+            provider=task.provider,
+            taskType=task.task_type,
+            phase=task.phase or "execute",
+            issueNumber=task.issue_number,
+            issueRepo=task.issue_repo,
+            prNumber=task.pr_number,
+            prRepo=task.pr_repo,
+            sessionId=task.claude_session_id,
+        )
 
 
 class NeedsInputMsg(_WS):

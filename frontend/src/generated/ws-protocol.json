@@ -317,8 +317,22 @@
       "workerId"
     ],
     "task-redirect": [
+      "branch",
+      "description",
       "instructions",
+      "issueNumber",
+      "issueRepo",
+      "model",
+      "modelTier",
+      "name",
+      "phase",
+      "prNumber",
+      "prRepo",
+      "provider",
+      "sessionId",
       "taskId",
+      "taskType",
+      "tool",
       "workerId"
     ],
     "task-rejected": [

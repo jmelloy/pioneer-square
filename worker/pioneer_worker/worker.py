@@ -1523,11 +1523,13 @@ class Worker:
                                 task_id,
                             )
                         else:
-                            # Task is no longer running on this worker; treat the
-                            # redirect like a follow-up — re-queue the task with
-                            # the new instructions. The branch field is whatever
-                            # the foreman supplied; an empty string means "use
-                            # the worktree we already have".
+                            # Without an existing target, execution would generate a new branch
+                            # from the redirect instructions instead of continuing the task.
+                            if not msg.get("branch"):
+                                await self._reject_assignment(
+                                    task_id, "Inactive redirect requires the existing task branch"
+                                )
+                                continue
                             logger.info(
                                 "task-redirect for %s outside an active run — re-queueing as follow-up",
                                 task_id,
@@ -1540,6 +1542,9 @@ class Worker:
                                     "name": msg.get("name", ""),
                                     "description": msg.get("description", "") or instructions,
                                     "tool": msg.get("tool", "claude"),
+                                    "model": msg.get("model"),
+                                    "provider": msg.get("provider"),
+                                    "task_type": msg.get("taskType") or "standard",
                                     "phase": msg.get("phase", "execute"),
                                     "issue_number": msg.get("issueNumber"),
                                     "issue_repo": msg.get("issueRepo"),
@@ -1548,6 +1553,7 @@ class Worker:
                                     "repos": msg.get("repos") or [],
                                     "followup_instructions": instructions,
                                     "followup_branch": msg.get("branch", ""),
+                                    "session_id": msg.get("sessionId"),
                                 }
                             )
             except Exception:
