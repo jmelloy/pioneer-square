@@ -4,6 +4,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import IssueForemanPane from '../IssueForemanPane.vue'
 import { useConversationsStore } from '../../stores/conversations'
 import { useGuildStore } from '../../stores/guild'
+import { useUiStore } from '../../stores/ui'
 import type { Conversation } from '../../types'
 
 enableAutoUnmount(afterEach)
@@ -75,6 +76,44 @@ describe('IssueForemanPane', () => {
     await w.find('form').trigger('submit')
     await flushPromises()
     expect(post).toHaveBeenCalledWith('g1', 9, '[o/r#15] status?')
+
+    const ui = useUiStore()
+    const openTab = vi.spyOn(ui, 'openConversationTab')
+    await w.findAll('.ifp-open')[1]!.trigger('click')
+    expect(openTab).toHaveBeenCalledWith(3)
+  })
+
+  it('discards a previous issue lookup that finishes after switching issues', async () => {
+    let resolveOld!: (value: Conversation[]) => void
+    const ensure = vi.spyOn(convs, 'ensureIssueConversations')
+    ensure.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveOld = resolve
+      }),
+    )
+    ensure.mockResolvedValueOnce([conv(16, 'issue 16', '2026-01-01T00:00:00Z')])
+    const w = render()
+    expect(w.find('.ifp-send').attributes('disabled')).toBeDefined()
+    await w.setProps({ issueNumber: 16 })
+    await flushPromises()
+    resolveOld([conv(15, 'issue 15', '2026-01-01T00:00:00Z')])
+    await flushPromises()
+    await w.find('.ifp-head').trigger('click')
+    expect(ensure).toHaveBeenLastCalledWith('g1', 'o/r', 16)
+    expect(w.findAll('.ifp-conv-name').map((e) => e.text())).toEqual(['issue 16'])
+  })
+
+  it('shows lookup failures and does not send an unbound message', async () => {
+    vi.spyOn(convs, 'ensureIssueConversations').mockRejectedValue(new Error('Lookup failed'))
+    const post = vi.spyOn(convs, 'postConversationMessage')
+    const sendWs = vi.spyOn(guild, 'sendMessage')
+    const w = render()
+    await flushPromises()
+    expect(w.find('.ifp-error').text()).toBe('Lookup failed')
+    expect(w.find('.ifp-send').attributes('disabled')).toBeDefined()
+    await w.find('form').trigger('submit')
+    expect(post).not.toHaveBeenCalled()
+    expect(sendWs).not.toHaveBeenCalled()
   })
 
   it('sends into the newly bound conversation instead of creating an unbound WS chat', async () => {

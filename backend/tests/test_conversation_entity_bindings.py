@@ -173,11 +173,48 @@ def test_issue_conversations_create_missing_binding_once(client):
     assert all(r.status_code == 200 for r in responses)
     assert len(responses[0].json()) == 1
     assert responses[0].json() == responses[1].json()
+    assert responses[0].json()[0]["user_id"] is None
     with _sync_session(url) as db:
         binding = db.scalars(select(ConversationTask)).one()
         assert binding.issue_number == 15
         assert binding.repo == "acme/widgets"
         assert binding.conversation_id == responses[0].json()[0]["id"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"repo": "acme/widgets", "issue_number": 0},
+        {"repo": "invalid", "issue_number": 15},
+        {"repo": "acme/widgets"},
+    ],
+)
+def test_issue_conversations_validate_issue_identity(client, body):
+    http, url = client
+    insert_guild(url, "g-bind")
+    token = make_auth_token(url)
+    response = http.post(
+        "/api/guilds/g-bind/issue-conversations",
+        json=body,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 422
+    with _sync_session(url) as db:
+        assert not db.scalars(select(ConversationTask)).all()
+
+
+def test_issue_conversations_require_membership(client):
+    http, url = client
+    insert_guild(url, "g-bind", owner_user_id="owner")
+    token = make_auth_token(url, user_id="outsider", username="outsider")
+    response = http.post(
+        "/api/guilds/g-bind/issue-conversations",
+        json={"repo": "acme/widgets", "issue_number": 15},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+    with _sync_session(url) as db:
+        assert not db.scalars(select(ConversationTask)).all()
 
 
 def test_binding_cannot_reference_task_from_another_guild(client):
