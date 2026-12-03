@@ -130,7 +130,7 @@ def test_task_complete_persists_pr_url(client):
                     "branch": "feature/test-pr",
                     "description": "did a thing",
                     "prUrl": "https://github.com/owner/repo/pull/42",
-                    "sessionId": "",
+                    "sessionId": "claude-session",
                     "lastText": "",
                 }
             )
@@ -149,6 +149,8 @@ def test_task_complete_persists_pr_url(client):
 
     assert row is not None
     assert row.pr_url == "https://github.com/owner/repo/pull/42"
+    with _sync_session(db_url) as session:
+        assert session.get(Task, task_id).session_id == "claude-session"
     assert row.pr_number == 42
     assert row.pr_repo == "owner/repo"
     # state stays "awaiting-review" (the .where(state=="working") guard is a no-op here)
@@ -280,7 +282,7 @@ def test_task_followup_done_persists_pr_url(client):
                     "success": True,
                     "stopReason": "end_turn",
                     "branch": "feature/test-pr",
-                    "sessionId": "",
+                    "sessionId": "pi-session",
                     "prUrl": "https://github.com/owner/repo/pull/99",
                 }
             )
@@ -296,6 +298,8 @@ def test_task_followup_done_persists_pr_url(client):
 
     assert row is not None
     assert row.pr_url == "https://github.com/owner/repo/pull/99"
+    with _sync_session(db_url) as session:
+        assert session.get(Task, task_id).session_id == "pi-session"
     assert row.pr_number == 99
     assert row.pr_repo == "owner/repo"
     assert row.state == "awaiting-review"

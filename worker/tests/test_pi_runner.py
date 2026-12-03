@@ -876,6 +876,41 @@ sys.exit(0)
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("session_data", [{"sessionId": "pi-session"}, {}, {"sessionId": 123}])
+async def test_run_pi_auto_captures_rpc_session_id(tmp_path, session_data) -> None:
+    fake_pi = tmp_path / "fake-pi"
+    fake_pi.write_text(
+        f"""#!{sys.executable}
+import json, sys
+assert json.loads(sys.stdin.readline()) == {{"type": "get_state"}}
+print(json.dumps({{"type": "response", "command": "get_state", "success": True,
+                  "data": {session_data!r}}}), flush=True)
+assert json.loads(sys.stdin.readline())["type"] == "prompt"
+print(json.dumps({{"type": "agent_start"}}), flush=True)
+print(json.dumps({{"type": "agent_end"}}), flush=True)
+""",
+        encoding="utf-8",
+    )
+    fake_pi.chmod(0o755)
+    handles = []
+
+    async def emit(line: str, detail: dict | None = None) -> None:
+        pass
+
+    success, _, _, session_id = await run_pi_auto(
+        "do the work",
+        str(tmp_path),
+        emit=emit,
+        pi_path=os.fspath(fake_pi),
+        on_proc=handles.append,
+    )
+
+    expected = "pi-session" if session_data.get("sessionId") == "pi-session" else None
+    assert success is True
+    assert session_id == expected
+    assert handles[0].session_id == expected
+
+
 async def test_run_pi_auto_extracts_session_id_from_agent_start(tmp_path) -> None:
     """Session ID in agent_start is returned from run_pi_auto."""
     fake_pi = tmp_path / "fake-pi"

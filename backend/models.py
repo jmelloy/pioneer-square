@@ -600,7 +600,7 @@ class Task(SQLModel, table=True):
     # Coding agent session/conversation ID reported at task completion
     # (Claude, codex, or pi). Lets send_followup resume the same session when
     # redispatched to the original worker. NULL if the agent didn't report one.
-    claude_session_id: str | None = None
+    session_id: str | None = None
     # Deprecated (#1299): no longer written — use ``conversation_id``. Kept
     # only for rows created before the Thread -> Conversation migration.
     thread_id: str | None = Field(default=None, foreign_key="threads.id", index=True)
