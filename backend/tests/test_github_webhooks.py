@@ -1050,6 +1050,7 @@ def test_webhook_backfills_task_pr_url_by_branch_match(client):
     the PR's head ref, even though the task has no pr_number/pr_repo recorded yet."""
     test_client, db_url = client
     insert_guild(db_url, "gbm1")
+    conversation_id = insert_conversation(db_url, "gbm1")
     _set_webhook_secret(db_url, "gbm1", "sbm1")
     insert_worker(db_url, "gbm1", "w-bm1", state="online")
     insert_task(
@@ -1059,6 +1060,8 @@ def test_webhook_backfills_task_pr_url_by_branch_match(client):
         worker_id="w-bm1",
         state="working",
         branch="claude/some-feature-t-bm1",
+        issue_repo="org/my-repo",
+        conversation_id=conversation_id,
     )
     payload = _pr_payload_with_head(
         action="opened", repo="org/my-repo", number=99, head_ref="claude/some-feature-t-bm1"
@@ -1070,7 +1073,11 @@ def test_webhook_backfills_task_pr_url_by_branch_match(client):
 
     with _sync_session(db_url) as session:
         pr_url = session.scalar(select(col(Task.pr_url)).where(col(Task.id) == "t-bm1"))
+        event = session.execute(
+            select(GithubEvent).where(GithubEvent.delivery_id == "bm-1")
+        ).scalar_one()
     assert pr_url == "https://github.com/org/my-repo/pull/99"
+    assert (event.task_id, event.conversation_id) == ("t-bm1", conversation_id)
 
 
 def test_webhook_branch_match_backfill_ignores_terminal_task(client):
@@ -1086,6 +1093,7 @@ def test_webhook_branch_match_backfill_ignores_terminal_task(client):
         worker_id="w-bm2",
         state="done",
         branch="claude/some-feature-t-bm2",
+        issue_repo="org/my-repo",
     )
     payload = _pr_payload_with_head(
         action="opened", repo="org/my-repo", number=100, head_ref="claude/some-feature-t-bm2"
@@ -1113,6 +1121,7 @@ def test_webhook_branch_match_backfill_does_not_overwrite_existing_pr_url(client
         worker_id="w-bm3",
         state="working",
         branch="claude/some-feature-t-bm3",
+        issue_repo="org/my-repo",
         pr_url="https://github.com/org/my-repo/pull/1",
     )
     payload = _pr_payload_with_head(
