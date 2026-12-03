@@ -176,8 +176,8 @@ export interface ChatMessage {
   // ConversationDetailPanel filter the shared message stream down to one
   // conversation's own history.
   conversationId?: number | null
-  // Sender display name/avatar (#1492): GitHub identity for web/api messages,
-  // Discord identity for Discord-sourced ones. Absent for non-user senders.
+  // Display name/avatar: user identity for web/API/Discord messages;
+  // producing app or comment/review author for GitHub activity.
   authorName?: string | null
   authorAvatar?: string | null
   detail?: LogDetail | null

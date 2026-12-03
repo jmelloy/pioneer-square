@@ -593,9 +593,9 @@ variable "discord_pr_debounce_seconds" {
 }
 
 variable "webhook_debounce_seconds" {
-  description = "Seconds to coalesce bursty GitHub webhook events before each batch triggers a foreman run. Code default is 30; raised to cut CI-driven foreman token spend."
+  description = "Seconds of silence before a GitHub webhook batch triggers a foreman run. Matches the 180-second code default; direct CI notifications bypass this window."
   type        = string
-  default     = "120"
+  default     = "180"
 }
 
 variable "audit_bucket_name" {

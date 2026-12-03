@@ -155,6 +155,90 @@ describe('ConversationDetailPanel reply', () => {
     },
   )
 
+  it.each(['live', 'history'])(
+    'shows the GitHub comment author and avatar from %s messages',
+    async (source) => {
+      const message = {
+        type: 'chat' as const,
+        from: 'github',
+        source: 'github',
+        content: 'Review comment',
+        conversationId: 42,
+        authorName: 'reviewer[bot]',
+        authorAvatar: 'https://avatars.githubusercontent.com/in/42?v=4',
+      }
+      useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+      useConversationsStore().conversations = [{ ...CONVERSATION }]
+      apiMock.mockResolvedValueOnce(source === 'history' ? [message] : [])
+      apiMock.mockResolvedValueOnce([])
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      if (source === 'live') useGuildStore().messages.push(message)
+      await flushPromises()
+      expect(wrapper.get('.msg-from').text()).toBe('reviewer[bot]')
+      expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
+      wrapper.unmount()
+    },
+  )
+
+  it.each(['live', 'history'])(
+    'groups CI updates from %s into an expandable report',
+    async (source) => {
+      const check = {
+        type: 'chat',
+        from: 'github',
+        source: 'github',
+        content: '**pytest: success**',
+        conversationId: 42,
+        createdAt: '2026-12-03T21:00:00Z',
+        authorName: 'GitHub Actions',
+        authorAvatar: 'https://avatars.githubusercontent.com/in/15368?v=4',
+        detail: {
+          githubEventType: 'check_run',
+          githubRepo: 'org/repo',
+          githubPrNumber: 41,
+          githubHeadSha: 'commit-one',
+          githubCheckName: 'pytest',
+          githubConclusion: 'success',
+        },
+      }
+      const failed = {
+        ...check,
+        content: '**lint: failure**',
+        createdAt: '2026-12-03T21:01:00Z',
+        detail: { ...check.detail, githubCheckName: 'lint', githubConclusion: 'failure' },
+      }
+      useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+      useConversationsStore().conversations = [{ ...CONVERSATION }]
+      apiMock.mockResolvedValueOnce(source === 'history' ? [check, failed] : [])
+      apiMock.mockResolvedValueOnce([])
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      if (source === 'live') useGuildStore().messages.push(check, failed)
+      await flushPromises()
+      expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      const group = wrapper.get<HTMLDetailsElement>('.github-check-group')
+      expect(group.get('summary').text()).toBe('2 CI updates · 1 success · 1 failure')
+      expect(group.element.open).toBe(false)
+      await group.get('summary').trigger('click')
+      expect(group.element.open).toBe(true)
+      expect(group.findAll('.github-check-result')).toHaveLength(2)
+      expect(group.get('img.msg-avatar').attributes('src')).toBe(check.authorAvatar)
+      expect(group.text()).toContain('GitHub Actions · lint: failure')
+
+      useGuildStore().messages.push({
+        ...check,
+        content: '**security: success**',
+        createdAt: '2026-12-03T21:02:00Z',
+      })
+      await flushPromises()
+      expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      expect(group.element.open).toBe(true)
+      expect(group.get('summary').text()).toBe('3 CI updates · 2 success · 1 failure')
+      wrapper.unmount()
+    },
+  )
+
   it('shows an error message when posting fails', async () => {
     const { wrapper } = mountPanel()
     await flushPromises()
