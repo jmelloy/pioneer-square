@@ -9,7 +9,7 @@
     >
       <div class="msg-header">
         <MessageAvatar
-          v-if="!isToolUseGroup(msg) && msgSender(msg as ChatMessage) === 'user'"
+          v-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg as ChatMessage))"
           :src="(msg as ChatMessage).authorAvatar"
           :name="(msg as ChatMessage).authorName"
         />
@@ -172,6 +172,7 @@ function messageClasses(msg: ChatMessage) {
 function senderLabel(msg: ChatMessage): string {
   const sender = msgSender(msg)
   if (sender === 'user') return msg.authorName || 'YOU'
+  if (sender === 'github') return msg.authorName || 'GITHUB'
   if (sender === 'system') return 'SYS'
   if (sender === 'foreman') return '⚙ FOREMAN'
   return sender.toUpperCase()

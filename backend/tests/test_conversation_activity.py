@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import database
 import discord_notifier
 import pytest
-from conversation_activity import github_activity
+from conversation_activity import github_activity, github_activity_author
 from helpers import insert_conversation, insert_guild, insert_task, make_auth_token
 from models import Guild, Message
 from sqlmodel import select
@@ -78,6 +78,74 @@ def test_check_output_includes_report_and_link(conclusion):
     assert "https://github.com/org/repo/runs/1" in content
 
 
+@pytest.mark.parametrize(
+    ("event_type", "node", "expected"),
+    [
+        (
+            "check_run",
+            {"check_run": {"app": {"id": 15368, "name": "GitHub Actions"}}},
+            ("GitHub Actions", "https://avatars.githubusercontent.com/in/15368?v=4"),
+        ),
+        (
+            "check_suite",
+            {"check_suite": {"app": {"id": 2, "slug": "security"}}},
+            ("security", "https://avatars.githubusercontent.com/in/2?v=4"),
+        ),
+        (
+            "check_run",
+            {"check_run": {"app": {"name": "CI", "owner": {"avatar_url": "owner.png"}}}},
+            ("CI", None),
+        ),
+        (
+            "issue_comment",
+            {"comment": {"user": {"login": "commenter", "avatar_url": "commenter.png"}}},
+            ("commenter", "commenter.png"),
+        ),
+        (
+            "pull_request_review_comment",
+            {"comment": {"user": {"login": "reviewer[bot]", "avatar_url": "bot.png"}}},
+            ("reviewer[bot]", "bot.png"),
+        ),
+        (
+            "pull_request_review",
+            {"review": {"user": {"login": "reviewer", "avatar_url": "reviewer.png"}}},
+            ("reviewer", "reviewer.png"),
+        ),
+        (
+            "pull_request",
+            {"pull_request": {"user": {"login": "pr-author", "avatar_url": "pr.png"}}},
+            ("actor", "actor.png"),
+        ),
+        ("status", {}, ("actor", "actor.png")),
+        ("check_run", {"check_run": {"app": None}}, ("actor", "actor.png")),
+        ("issue_comment", {"comment": {"user": {"login": "no-avatar"}}}, ("no-avatar", None)),
+    ],
+)
+def test_activity_author_uses_producer_without_borrowing_another_identity_avatar(
+    event_type, node, expected
+):
+    payload = {"sender": {"login": "actor", "avatar_url": "actor.png"}, **node}
+    assert github_activity_author(event_type, payload) == expected
+
+
+def test_check_separates_producer_from_event_actor():
+    content = github_activity(
+        "check_run",
+        "completed",
+        {
+            "sender": {"login": "alejrodz"},
+            "check_run": {
+                "name": "pytest",
+                "status": "completed",
+                "conclusion": "success",
+                "app": {"id": 15368, "name": "GitHub Actions"},
+            },
+        },
+    )
+    assert "Event actor: `alejrodz`" in content
+    assert "triggered by" not in content
+
+
 def test_pending_check_is_not_timeline_noise():
     assert github_activity("check_run", "created", {"check_run": {"status": "queued"}}) is None
 
@@ -135,14 +203,15 @@ async def test_worker_output_from_multiple_tasks_is_live_and_durable(client):
     assert all(m["level"] == "info" for m in response.json())
 
 
-def test_successful_check_is_persisted_once_for_conversation(client):
+@pytest.mark.parametrize("event_type", ["check_run", "check_suite"])
+def test_successful_check_is_persisted_once_for_conversation(client, event_type):
     test_client, db_url = client
-    slug = "g-activity-check"
+    slug = f"g-activity-{event_type}"
     insert_guild(db_url, slug)
     conv_id = insert_conversation(db_url, slug)
     _insert_task_with_worker(
         db_url,
-        task_id="t-feed-check",
+        task_id=f"t-feed-{event_type}",
         guild_id=slug,
         pr_repo="org/repo",
         pr_number=41,
@@ -156,16 +225,22 @@ def test_successful_check_is_persisted_once_for_conversation(client):
             "avatar_url": "https://avatars.githubusercontent.com/u/1?v=4",
         },
         "repository": {"full_name": "org/repo"},
-        "check_run": {
+        event_type: {
             "name": "pytest",
+            "head_sha": "commit-one",
             "status": "completed",
             "conclusion": "success",
+            "app": {
+                "id": 15368,
+                "name": "GitHub Actions",
+                "owner": {"avatar_url": "https://avatars.githubusercontent.com/u/9919?v=4"},
+            },
             "pull_requests": [{"number": 41, "html_url": "https://github.com/org/repo/pull/41"}],
             "output": {"summary": "42 tests passed"},
         },
     }
     body = json.dumps(payload).encode()
-    headers = _signed_headers("secret", body, event="check_run", delivery="feed-check-delivery")
+    headers = _signed_headers("secret", body, event=event_type, delivery="feed-check-delivery")
     with (
         patch("conversation_activity.broadcast_msg", new_callable=AsyncMock) as broadcast,
         patch.object(discord_notifier, "notify_conversation_activity", AsyncMock()) as mirror,
@@ -178,10 +253,17 @@ def test_successful_check_is_persisted_once_for_conversation(client):
                 == 202
             )
         broadcast.assert_awaited_once()
-        assert broadcast.call_args.args[1].authorName == "ci-bot[bot]"
-        assert broadcast.call_args.args[1].authorAvatar == payload["sender"]["avatar_url"]
+        assert broadcast.call_args.args[1].authorName == "GitHub Actions"
+        assert (
+            broadcast.call_args.args[1].authorAvatar
+            == "https://avatars.githubusercontent.com/in/15368?v=4"
+        )
         mirror.assert_awaited_once()
-        assert mirror.call_args.kwargs["sender_avatar_url"] == payload["sender"]["avatar_url"]
+        assert mirror.call_args.kwargs["sender_name"] == "GitHub Actions"
+        assert (
+            mirror.call_args.kwargs["sender_avatar_url"]
+            == "https://avatars.githubusercontent.com/in/15368?v=4"
+        )
     response = test_client.get(
         f"/api/guilds/{slug}/conversations/{conv_id}/messages",
         headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
@@ -189,10 +271,82 @@ def test_successful_check_is_persisted_once_for_conversation(client):
     messages = response.json()
     assert len(messages) == 1
     assert messages[0]["source"] == "github"
-    assert messages[0]["authorName"] == "ci-bot[bot]"
-    assert messages[0]["authorAvatar"] == payload["sender"]["avatar_url"]
-    assert messages[0]["taskId"] == "t-feed-check"
+    assert messages[0]["authorName"] == "GitHub Actions"
+    assert messages[0]["authorAvatar"] == "https://avatars.githubusercontent.com/in/15368?v=4"
+    assert messages[0]["taskId"] == f"t-feed-{event_type}"
+    expected_detail = {
+        "githubEventType": event_type,
+        "githubRepo": "org/repo",
+        "githubPrNumber": 41,
+        "githubHeadSha": "commit-one",
+        "githubCheckName": "pytest",
+        "githubConclusion": "success",
+    }
+    assert broadcast.call_args.args[1].detail == expected_detail
+    assert messages[0]["detail"] == expected_detail
     assert "42 tests passed" in messages[0]["content"]
+
+
+@pytest.mark.parametrize(
+    ("event_type", "node_key", "action"),
+    [
+        ("issue_comment", "comment", "created"),
+        ("pull_request_review_comment", "comment", "created"),
+        ("pull_request_review", "review", "submitted"),
+    ],
+)
+def test_comment_and_review_authors_survive_broadcast_mirror_and_reload(
+    client, event_type, node_key, action
+):
+    test_client, db_url = client
+    slug = f"g-author-{event_type}"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    _insert_task_with_worker(
+        db_url,
+        task_id=f"t-author-{event_type}",
+        guild_id=slug,
+        pr_repo="org/repo",
+        pr_number=41,
+        conversation_id=conv_id,
+    )
+    _set_webhook_secret(db_url, slug, "secret")
+    author = {
+        "login": "reviewer[bot]",
+        "avatar_url": "https://avatars.githubusercontent.com/in/42?v=4",
+    }
+    payload = {
+        "action": action,
+        "sender": {"login": "different-actor", "avatar_url": "https://example.com/actor.png"},
+        "repository": {"full_name": "org/repo"},
+        "pull_request": {"number": 41, "user": {"login": "pr-author"}},
+        node_key: {"user": author, "body": "Review feedback", "state": "commented"},
+    }
+    body = json.dumps(payload).encode()
+    with (
+        patch("conversation_activity.broadcast_msg", new_callable=AsyncMock) as broadcast,
+        patch.object(discord_notifier, "notify_conversation_activity", AsyncMock()) as mirror,
+    ):
+        response = test_client.post(
+            f"/webhooks/github/{slug}",
+            content=body,
+            headers=_signed_headers("secret", body, event=event_type, delivery="author-delivery"),
+        )
+        assert response.status_code == 202
+        broadcast.assert_awaited_once()
+        assert broadcast.call_args.args[1].authorName == author["login"]
+        assert broadcast.call_args.args[1].authorAvatar == author["avatar_url"]
+        mirror.assert_awaited_once()
+        assert mirror.call_args.kwargs["sender_name"] == author["login"]
+        assert mirror.call_args.kwargs["sender_avatar_url"] == author["avatar_url"]
+    response = test_client.get(
+        f"/api/guilds/{slug}/conversations/{conv_id}/messages",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+    )
+    message = response.json()[0]
+    assert message["authorName"] == author["login"]
+    assert message["authorAvatar"] == author["avatar_url"]
+    assert "Event actor: `different-actor`" in message["content"]
 
 
 def test_ci_notify_broadcasts_conversation_and_task(client, monkeypatch):

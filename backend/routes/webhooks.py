@@ -23,7 +23,7 @@ import os
 from datetime import UTC, datetime
 
 import discord_notifier
-from conversation_activity import github_activity, publish_activity
+from conversation_activity import github_activity, github_activity_author, publish_activity
 from database import get_db_dep
 from db import github_cache
 from db.github_events import link_task_context
@@ -62,13 +62,9 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# How long (seconds) to wait for further events on the same PR before
-# delivering the buffered batch to the foreman.  Previously defaulted to 180s
-# to cover the full CI run, but CI completion is now injected directly by
-# GitHub Actions (POST /foreman/ci-notify), so a short window is sufficient
-# to coalesce review comments and other rapid events.
-# Configurable via WEBHOOK_DEBOUNCE_SECONDS (default: 30 seconds).
-DEBOUNCE_WINDOW_SECONDS: float = float(os.environ.get("WEBHOOK_DEBOUNCE_SECONDS", "30"))
+# Wait for silence on a task/conversation before dispatching a webhook batch.
+# Direct GitHub Actions CI notifications bypass this window.
+DEBOUNCE_WINDOW_SECONDS: float = float(os.environ.get("WEBHOOK_DEBOUNCE_SECONDS", "180"))
 
 
 # Minimum time (seconds) between dispatching review_requested for the same
@@ -143,7 +139,7 @@ _BufferedEvent = tuple[str, str | None, str | None, int | None, _ConversationTar
 
 
 class DebounceQueue:
-    """Per-PR debounce queue that coalesces rapid webhook events.
+    """Coalesce Foreman triggers per task/conversation, not published activity.
 
     State is scoped to the instance so tests can create an isolated copy
     without touching the module-level singleton.
@@ -1142,6 +1138,7 @@ async def process_github_delivery(
     # don't warrant waking the Foreman. Redeliveries returned above cannot duplicate it.
     activity = github_activity(event_type, action, payload)
     if activity:
+        author_name, author_avatar = github_activity_author(event_type, payload)
         await publish_activity(
             db,
             guild_id=guild_id,
@@ -1149,11 +1146,23 @@ async def process_github_delivery(
             conversation_id=task_conversation_id,
             task_id=task_id,
             sender="github",
-            sender_name=sender_login,
-            sender_avatar_url=sender_avatar_url,
+            sender_name=author_name,
+            sender_avatar_url=author_avatar,
             content=activity,
             source="github",
             created_at=created_at,
+            detail=(
+                {
+                    "githubEventType": event_type,
+                    "githubRepo": repo,
+                    "githubPrNumber": pr_number,
+                    "githubHeadSha": payload[event_type].get("head_sha"),
+                    "githubCheckName": payload[event_type].get("name"),
+                    "githubConclusion": payload[event_type].get("conclusion"),
+                }
+                if event_type in {"check_run", "check_suite"}
+                else None
+            ),
         )
 
     # Unlinked work keeps its legacy issue/PR Discord destination.

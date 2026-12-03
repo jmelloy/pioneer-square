@@ -11,8 +11,36 @@ from util.tasks import spawn
 from ws_types import ChatMsg
 
 
+def github_activity_author(event_type: str, payload: dict) -> tuple[str | None, str | None]:
+    """Choose the content producer, keeping its name and avatar from the same identity."""
+    node_key = {
+        "issue_comment": "comment",
+        "pull_request_review_comment": "comment",
+        "pull_request_review": "review",
+    }.get(event_type, event_type)
+    node = payload.get(node_key)
+    if isinstance(node, dict):
+        if event_type in {"check_run", "check_suite"}:
+            app = node.get("app")
+            if isinstance(app, dict) and (app.get("name") or app.get("slug")):
+                avatar = app.get("avatar_url")
+                app_id = app.get("id")
+                # The owner's avatar is not the app's avatar; GitHub serves apps under /in/.
+                if not avatar and isinstance(app_id, int) and app_id > 0:
+                    avatar = f"https://avatars.githubusercontent.com/in/{app_id}?v=4"
+                return app.get("name") or app.get("slug"), avatar
+        elif event_type in {"issue_comment", "pull_request_review_comment", "pull_request_review"}:
+            user = node.get("user")
+            if isinstance(user, dict) and user.get("login"):
+                return user["login"], user.get("avatar_url")
+    sender = payload.get("sender")
+    if isinstance(sender, dict):
+        return sender.get("login"), sender.get("avatar_url")
+    return None, None
+
+
 def github_activity(event_type: str, action: str | None, payload: dict) -> str | None:
-    """Format PR activity text; publish_activity carries the sender's avatar separately."""
+    """Format PR activity text; publish_activity carries the author's avatar separately."""
     node = payload.get(event_type) or {}
     if event_type in {"check_run", "check_suite"}:
         if node.get("status") != "completed":
@@ -48,6 +76,11 @@ def github_activity(event_type: str, action: str | None, payload: dict) -> str |
     # Keep check reports bounded; the source link retains the full output.
     if len(text) > 8000:
         text = text[:8000] + "\n…[truncated]"
+    author_name, _ = github_activity_author(event_type, payload)
+    sender = payload.get("sender")
+    actor = sender.get("login") if isinstance(sender, dict) else None
+    if actor and author_name and actor != author_name:
+        text += f"\n\nEvent actor: `{actor}`"
     if url and str(url).startswith("https://"):
         text += f"\n\n[View on GitHub](<{url}>)"
     return text

@@ -103,7 +103,11 @@
         >
           <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
             <MessageAvatar
-              v-if="!isToolUseGroup(msg) && msgSender(msg as ChatMessage) === 'user'"
+              v-if="
+                !isToolUseGroup(msg) &&
+                !isGithubCheckGroup(msg) &&
+                ['user', 'github'].includes(msgSender(msg as ChatMessage))
+              "
               :src="(msg as ChatMessage).authorAvatar"
               :name="(msg as ChatMessage).authorName"
             />
@@ -145,6 +149,8 @@
               <span v-else class="tool-use-done" aria-label="Tool call complete">✓</span>
             </span>
           </template>
+
+          <GithubCheckGroup v-else-if="isGithubCheckGroup(msg)" :checks="msg.checks" />
 
           <LogLine
             v-else-if="(msg as ChatMessage).source === 'worker'"
@@ -212,6 +218,8 @@
 import AttachmentTray from './AttachmentTray.vue'
 import AttachButton from './AttachButton.vue'
 import MessageAvatar from './MessageAvatar.vue'
+import GithubCheckGroup from './GithubCheckGroup.vue'
+import { groupGithubChecks, isGithubCheckGroup } from '../utils/githubChecks'
 import { useAttachments } from '../composables/useAttachments'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useGuildStore } from '../stores/guild'
@@ -373,7 +381,8 @@ const messages = computed<ChatMessage[]>(() => {
   )
 })
 
-const groupedMessages = useChatGrouping(messages)
+const toolGroupedMessages = useChatGrouping(messages)
+const groupedMessages = computed(() => groupGithubChecks(toolGroupedMessages.value))
 const expandedWorkerMessage = ref<string | null>(null)
 
 function workerLog(msg: ChatMessage): LogEntry {
@@ -420,6 +429,7 @@ function messageClasses(msg: ChatMessage) {
 function senderLabel(msg: ChatMessage): string {
   const sender = msgSender(msg)
   if (sender === 'user') return msg.authorName || 'YOU'
+  if (sender === 'github') return msg.authorName || 'GITHUB'
   if (sender === 'system') return 'SYS'
   if (sender === 'foreman') return '⚙ FOREMAN'
   if (msg.source === 'worker') return `WORKER · ${sender}`

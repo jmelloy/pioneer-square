@@ -38,6 +38,25 @@ describe('ChatTab conversation isolation', () => {
     wrapper.unmount()
   })
 
+  it('shows the GitHub activity producer and avatar instead of the generic sender', () => {
+    useGuildStore().messages = [
+      {
+        type: 'chat',
+        from: 'github',
+        source: 'github',
+        content: 'pytest: success',
+        authorName: 'GitHub Actions',
+        authorAvatar: 'https://avatars.githubusercontent.com/in/15368?v=4',
+      },
+    ]
+    const wrapper = mount(ChatTab)
+    expect(wrapper.get('.msg-from').text()).toBe('GitHub Actions')
+    expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(
+      'https://avatars.githubusercontent.com/in/15368?v=4',
+    )
+    wrapper.unmount()
+  })
+
   it('shows the author name and avatar, falling back to an initial', async () => {
     useGuildStore().messages = [
       {
