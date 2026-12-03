@@ -45,7 +45,7 @@ def _insert_task_with_worker(
     issue_number: int | None = None,
     conversation_id: int | None = None,
 ) -> None:
-    """Insert a task (with a placeholder worker) for webhook tests."""
+    """Insert a conversation-owned task with a placeholder worker for webhook tests."""
     worker_id = f"w-{task_id}"
     insert_worker(db_url, guild_id, worker_id, state="online")
     insert_task(
@@ -60,7 +60,11 @@ def _insert_task_with_worker(
         pr_repo=pr_repo,
         issue_repo=issue_repo,
         issue_number=issue_number,
-        conversation_id=conversation_id,
+        conversation_id=(
+            conversation_id
+            if conversation_id is not None
+            else insert_conversation(db_url, guild_id)
+        ),
     )
 
 
@@ -448,7 +452,7 @@ def test_webhook_missing_github_headers(client):
     assert resp.status_code == 400
 
 
-def test_webhook_emits_activity_into_new_task_conversation(client):
+def test_webhook_emits_activity_into_existing_task_conversation(client):
     test_client, db_url = client
     insert_guild(db_url, "gchat1")
     _set_webhook_secret(db_url, "gchat1", "schat1")
@@ -485,7 +489,7 @@ def test_webhook_emits_activity_into_new_task_conversation(client):
     assert row.message_type == "activity"
 
 
-def test_unowned_merged_pr_starts_conversation_with_merge_activity(client):
+def test_unowned_merged_pr_is_stored_without_conversation_activity(client):
     test_client, db_url = client
     insert_guild(db_url, "gchat2")
     _set_webhook_secret(db_url, "gchat2", "schat2")
@@ -513,10 +517,14 @@ def test_unowned_merged_pr_starts_conversation_with_merge_activity(client):
         row = session.execute(
             select(Message).where(col(Message.guild_id) == guild_pk)
         ).scalar_one_or_none()
+        event = session.execute(
+            select(GithubEvent).where(GithubEvent.delivery_id == "d-chat-2")
+        ).scalar_one()
     assert row is not None
-    assert "PR merged" in row.content
-    assert row.conversation_id is not None
+    assert row.conversation_id is None
     assert row.task_id is None
+    assert event.conversation_id is None
+    assert event.task_id is None
 
 
 def test_webhook_chat_line_not_emitted_for_duplicate(client):
@@ -966,10 +974,10 @@ def test_ci_notify_leaves_conversation_id_null_when_task_has_none(client, monkey
     test_client, db_url = client
     insert_guild(db_url, "gcn9")
     monkeypatch.setenv("PIONEER_CI_KEY", "key9")
-    _insert_task_with_worker(
+    insert_task(
         db_url,
-        task_id="t-cn9",
-        guild_id="gcn9",
+        "gcn9",
+        "t-cn9",
         pr_number=9,
         pr_repo="org/proj",
         pr_url="https://github.com/org/proj/pull/9",

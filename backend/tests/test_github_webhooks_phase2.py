@@ -41,6 +41,7 @@ from foreman.tools import exec_tools  # noqa: E402
 from helpers import (  # noqa: E402
     _sync_session,
     create_db,
+    insert_conversation,
     insert_guild,
     insert_task,
     insert_worker,
@@ -97,6 +98,7 @@ def _insert_task_with_worker(
         pr_number=pr_number,
         pr_repo=pr_repo,
         user_id=user_id,
+        conversation_id=insert_conversation(db_url, guild_id, user_id),
     )
 
 
@@ -131,14 +133,14 @@ def _pr_payload(*, action: str, repo: str, number: int, **extra) -> dict:
 
 
 class TestShouldDispatch:
-    def test_no_task_skips(self):
+    def test_no_conversation_skips(self):
         ok, reason = _should_dispatch_to_foreman("pull_request", "opened", {}, "alice", None)
         assert not ok
-        assert reason == "no-matching-task"
+        assert reason == "no-matching-conversation"
 
     def test_bot_sender_on_non_ci_skips(self):
         ok, reason = _should_dispatch_to_foreman(
-            "issue_comment", "created", {}, "dependabot[bot]", "t-1"
+            "issue_comment", "created", {}, "dependabot[bot]", 42
         )
         assert not ok
         assert reason == "bot-non-ci-sender"
@@ -146,32 +148,30 @@ class TestShouldDispatch:
     def test_bot_sender_on_check_run_dispatches(self):
         payload = {"check_run": {"status": "completed", "conclusion": "failure"}}
         ok, _ = _should_dispatch_to_foreman(
-            "check_run", "completed", payload, "github-actions[bot]", "t-1"
+            "check_run", "completed", payload, "github-actions[bot]", 42
         )
         assert ok
 
     def test_pending_check_run_skips(self):
         payload = {"check_run": {"status": "in_progress"}}
-        ok, reason = _should_dispatch_to_foreman("check_run", "created", payload, "ci[bot]", "t-1")
+        ok, reason = _should_dispatch_to_foreman("check_run", "created", payload, "ci[bot]", 42)
         assert not ok
         assert reason == "check-status-in_progress"
 
     def test_neutral_check_conclusion_skips(self):
         payload = {"check_run": {"status": "completed", "conclusion": "neutral"}}
-        ok, reason = _should_dispatch_to_foreman(
-            "check_run", "completed", payload, "ci[bot]", "t-1"
-        )
+        ok, reason = _should_dispatch_to_foreman("check_run", "completed", payload, "ci[bot]", 42)
         assert not ok
         assert reason == "check-conclusion-neutral"
 
     def test_skipped_check_conclusion_skips(self):
         payload = {"check_suite": {"status": "completed", "conclusion": "skipped"}}
-        ok, _ = _should_dispatch_to_foreman("check_suite", "completed", payload, "ci[bot]", "t-1")
+        ok, _ = _should_dispatch_to_foreman("check_suite", "completed", payload, "ci[bot]", 42)
         assert not ok
 
     def test_human_review_dispatches(self):
         ok, _ = _should_dispatch_to_foreman(
-            "pull_request_review", "submitted", {}, "human-reviewer", "t-1"
+            "pull_request_review", "submitted", {}, "human-reviewer", 42
         )
         assert ok
 
@@ -453,7 +453,7 @@ def test_pr_merge_skips_already_terminal_task(client):
     assert _get_task_state(db_url, "t-term-1") == "cancelled"
 
 
-def test_webhook_starts_pr_conversation_when_no_task_matches(client):
+def test_webhook_does_not_start_pr_conversation_when_no_context_matches(client):
     test_client, db_url = client
     insert_guild(db_url, "gd2")
     _set_webhook_secret(db_url, "gd2", "ssecret")
@@ -464,9 +464,7 @@ def test_webhook_starts_pr_conversation_when_no_task_matches(client):
         mock_q.schedule = AsyncMock()
         resp = test_client.post("/webhooks/github/gd2", content=body, headers=headers)
     assert resp.status_code == 202
-    mock_q.schedule.assert_awaited_once()
-    assert mock_q.schedule.call_args.kwargs["conversation_id"] is not None
-    assert mock_q.schedule.call_args.kwargs["task_id"] is None
+    mock_q.schedule.assert_not_awaited()
 
 
 def test_webhook_skips_foreman_for_bot_on_non_ci(client):

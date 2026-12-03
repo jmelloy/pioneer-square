@@ -482,8 +482,7 @@ def _should_dispatch_to_foreman(
     action: str | None,
     payload: dict,
     sender_login: str | None,
-    task_id: str | None,
-    conversation_id: int | None = None,
+    conversation_id: int | None,
 ) -> tuple[bool, str]:
     """Decide whether this webhook should wake the foreman.
 
@@ -492,12 +491,12 @@ def _should_dispatch_to_foreman(
     log lines and tests.
 
     Filtering rules (see docs/github-pr-subscriptions.md §4):
-    - No matching task or explicit cached conversation ⇒ skip (no owned context)
+    - No existing guild-scoped conversation ⇒ skip (never fall back to the owner's latest chat)
     - ``[bot]`` senders on non-CI events ⇒ skip (Dependabot opening PRs etc)
     - ``check_run`` events with ``status != "completed"`` ⇒ skip (pending runs are noisy)
     """
-    if not task_id and conversation_id is None:
-        return False, "no-matching-task"
+    if conversation_id is None:
+        return False, "no-matching-conversation"
     if sender_login and sender_login.endswith("[bot]") and event_type not in _BOT_OK_EVENTS:
         return False, "bot-non-ci-sender"
     if event_type in {"check_run", "check_suite"}:
@@ -878,7 +877,7 @@ async def process_github_delivery(
     if task_conversation_id is None and related_conversations:
         task_conversation_id, task_user_id = related_conversations[0]
 
-    # Unowned review/issue work must not inherit the owner's unrelated latest chat.
+    # Only explicit work requests may create a conversation; ordinary PR/CI activity may not.
     requested_reviewer = (payload.get("requested_reviewer") or {}).get("login")
     owner_login = (
         await _get_guild_owner_github_login(db, guild_pk)
@@ -888,13 +887,6 @@ async def process_github_delivery(
     starts_work = bool(
         (requested_reviewer and owner_login and requested_reviewer.lower() == owner_login.lower())
         or _devready_issue_trigger(event_type, action, payload)
-        or (
-            (task_id or pr_number is not None)
-            and not (event_type == "pull_request" and action == "review_requested")
-            and _should_dispatch_to_foreman(
-                event_type, action, payload, sender_login, task_id or "new-pr"
-            )[0]
-        )
     )
     if task_conversation_id is None and starts_work:
         owner = (
@@ -1461,7 +1453,7 @@ async def process_github_delivery(
         )
     else:
         dispatch, skip_reason = _should_dispatch_to_foreman(
-            event_type, action, payload, sender_login, task_id, task_conversation_id
+            event_type, action, payload, sender_login, task_conversation_id
         )
         if dispatch:
             summary = _build_foreman_summary(
