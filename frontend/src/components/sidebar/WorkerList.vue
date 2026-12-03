@@ -67,13 +67,27 @@
         @click.stop="uiStore.selectAgent(agent.id)"
       >
         <span class="agent-dot" :class="'wdot-' + agent.state"></span>
-        <span class="agent-row-name">{{ agent.name }}</span>
+        <div class="agent-row-details">
+          <span class="agent-row-name">{{ agent.name }}</span>
+          <div v-if="agent.taskId" class="agent-task-info">
+            <span class="agent-task-id">{{ agent.taskId }}</span>
+            <span
+              v-if="taskById.get(agent.taskId)"
+              class="agent-task-preview"
+              :title="taskById.get(agent.taskId)?.name || taskById.get(agent.taskId)?.description"
+              >{{ taskPreview(agent.taskId) }}</span
+            >
+          </div>
+        </div>
         <div class="agent-actions">
           <button
             class="agent-icon-btn"
-            :disabled="!currentTaskForWorker(worker.id)"
-            :title="currentTaskForWorker(worker.id) ? 'Open current task' : 'No active task'"
-            @click.stop="openAgentTask(worker.id)"
+            :disabled="!agent.taskId || !taskById.has(agent.taskId)"
+            :title="
+              agent.taskId && taskById.has(agent.taskId) ? 'Open current task' : 'No active task'
+            "
+            :aria-label="`Open current task for ${agent.name}`"
+            @click.stop="openAgentTask(agent.taskId)"
           >
             📋
           </button>
@@ -116,16 +130,16 @@ function agentsForWorker(workerId: string) {
   return agentsStore.agents.filter((a) => a.workerId === workerId)
 }
 
-function currentTaskForWorker(workerId: string) {
-  const active = tasksStore.tasks.filter(
-    (t) => t.worker_id === workerId && !['done', 'failed'].includes(t.state),
-  )
-  if (active.length) return active[0]
-  return tasksStore.tasks.find((t) => t.worker_id === workerId) || null
+const taskById = computed(() => new Map(tasksStore.tasks.map((task) => [task.id, task])))
+
+function taskPreview(taskId: string) {
+  const task = taskById.value.get(taskId)
+  const words = (task?.name?.trim() || task?.description?.trim() || '').split(/\s+/)
+  return words.slice(0, 6).join(' ') + (words.length > 6 ? '…' : '')
 }
 
-function openAgentTask(workerId: string) {
-  const task = currentTaskForWorker(workerId)
+function openAgentTask(taskId?: string | null) {
+  const task = taskId ? taskById.value.get(taskId) : undefined
   if (task) {
     uiStore.selectTask(task.id)
     uiStore.openTaskTab(task.id)
@@ -281,12 +295,34 @@ function openAgentTask(workerId: string) {
   flex-shrink: 0;
 }
 
+.agent-row-details {
+  flex: 1;
+  min-width: 0;
+}
+
 .agent-row-name {
+  display: block;
   font-size: var(--text-small);
   color: var(--color-text);
-  flex: 1;
   white-space: nowrap;
   overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agent-task-info {
+  display: flex;
+  gap: 6px;
+  font-size: var(--text-caption);
+  color: var(--color-text-dim);
+}
+
+.agent-task-id {
+  flex-shrink: 0;
+}
+
+.agent-task-preview {
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 

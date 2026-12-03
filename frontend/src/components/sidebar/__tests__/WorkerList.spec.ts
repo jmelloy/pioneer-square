@@ -69,8 +69,9 @@ describe('WorkerList', () => {
     useTasksStore().tasks = [{ id: 't-old', worker_id: 'w1', state: 'done', name: 'Old task' }]
     const wrapper = mount(WorkerList)
     await wrapper.find('.section-header .collapse-btn').trigger('click')
-    expect(wrapper.findAll('.agent-icon-btn').every((b) => b.attributes('disabled') !== undefined))
-      .toBe(true)
+    expect(
+      wrapper.findAll('.agent-icon-btn').every((b) => b.attributes('disabled') !== undefined),
+    ).toBe(true)
     expect(wrapper.text()).not.toContain('Old task')
     expect(wrapper.findAll('.agent-task-id').map((id) => id.text())).toEqual(['t-missing'])
   })
