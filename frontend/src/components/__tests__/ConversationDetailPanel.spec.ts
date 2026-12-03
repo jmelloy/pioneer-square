@@ -110,43 +110,50 @@ describe('ConversationDetailPanel reply', () => {
     expect((wrapper.find('.reply-input').element as HTMLTextAreaElement).value).toBe('')
   })
 
-  it.each(['before', 'after'])('keeps the GitHub avatar when the broadcast arrives %s the reply response', async (order) => {
-    const { wrapper, guildStore } = mountPanel()
-    await flushPromises()
-    const message = {
-      type: 'chat' as const,
-      from: 'user',
-      to: 'foreman',
-      content: 'sounds good',
-      createdAt: '2026-01-02T00:00:00Z',
-      conversationId: 42,
-      userId: 'u-1',
-      authorName: 'Octocat',
-      authorAvatar: 'https://avatars.githubusercontent.com/u/1?v=4',
-    }
-    let resolveReply!: (value: unknown) => void
-    apiMock.mockReturnValueOnce(new Promise((resolve) => { resolveReply = resolve }))
-    await wrapper.find('.reply-input').setValue(message.content)
-    await wrapper.find('.send-btn').trigger('click')
+  it.each(['before', 'after'])(
+    'keeps the GitHub avatar when the broadcast arrives %s the reply response',
+    async (order) => {
+      const { wrapper, guildStore } = mountPanel()
+      await flushPromises()
+      const message = {
+        type: 'chat' as const,
+        from: 'user',
+        to: 'foreman',
+        content: 'sounds good',
+        createdAt: '2026-01-02T00:00:00Z',
+        conversationId: 42,
+        userId: 'u-1',
+        authorName: 'Octocat',
+        authorAvatar: 'https://avatars.githubusercontent.com/u/1?v=4',
+      }
+      let resolveReply!: (value: unknown) => void
+      apiMock.mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveReply = resolve
+        }),
+      )
+      await wrapper.find('.reply-input').setValue(message.content)
+      await wrapper.find('.send-btn').trigger('click')
 
-    if (order === 'before') {
-      guildStore.messages.push(message)
+      if (order === 'before') {
+        guildStore.messages.push(message)
+        await flushPromises()
+        expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
+      }
+      resolveReply({ id: 7, ...message })
       await flushPromises()
       expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
-    }
-    resolveReply({ id: 7, ...message })
-    await flushPromises()
-    expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
 
-    if (order === 'after') {
-      guildStore.messages.push(message)
-      await flushPromises()
-    }
-    expect(wrapper.findAll('img.msg-avatar')).toHaveLength(1)
-    expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
-    expect(wrapper.find('.msg-avatar--placeholder').exists()).toBe(false)
-    wrapper.unmount()
-  })
+      if (order === 'after') {
+        guildStore.messages.push(message)
+        await flushPromises()
+      }
+      expect(wrapper.findAll('img.msg-avatar')).toHaveLength(1)
+      expect(wrapper.get('img.msg-avatar').attributes('src')).toBe(message.authorAvatar)
+      expect(wrapper.find('.msg-avatar--placeholder').exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
 
   it('shows an error message when posting fails', async () => {
     const { wrapper } = mountPanel()

@@ -104,6 +104,8 @@ export const useConversationsStore = defineStore('conversations', () => {
       conversationId: number
       content: string
       createdAt: string
+      authorName?: string | null
+      authorAvatar?: string | null
     }>(`/api/guilds/${guildId}/conversations/${conversationId}/messages`, {
       method: 'POST',
       json: { content },
@@ -115,6 +117,8 @@ export const useConversationsStore = defineStore('conversations', () => {
       content: created.content,
       createdAt: created.createdAt,
       conversationId: created.conversationId,
+      authorName: created.authorName,
+      authorAvatar: created.authorAvatar,
     }
   }
 

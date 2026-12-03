@@ -213,6 +213,8 @@ describe('useConversationsStore', () => {
         conversationId: 42,
         content: 'hello there',
         createdAt: '2026-01-01T00:00:00Z',
+        authorName: 'Octocat',
+        authorAvatar: 'https://avatars.githubusercontent.com/u/1?v=4',
       })
       const store = useConversationsStore()
 
@@ -228,6 +230,8 @@ describe('useConversationsStore', () => {
         content: 'hello there',
         createdAt: '2026-01-01T00:00:00Z',
         conversationId: 42,
+        authorName: 'Octocat',
+        authorAvatar: 'https://avatars.githubusercontent.com/u/1?v=4',
       })
     })
 

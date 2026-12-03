@@ -25,7 +25,7 @@ from helpers import (  # noqa: E402
     insert_member,
     make_auth_token,
 )
-from models import Conversation, Message  # noqa: E402
+from models import Conversation, Message, User  # noqa: E402
 from routes import conversations as conversations_route  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlmodel import col  # noqa: E402
@@ -279,12 +279,20 @@ def test_rate_limits_rapid_posting(client):
 # ---------------------------------------------------------------------------
 
 
-def test_broadcasts_to_websocket(client):
+@pytest.mark.parametrize("avatar_url", ["https://avatars.githubusercontent.com/u/42?v=4", None])
+def test_broadcasts_to_websocket(client, avatar_url):
     test_client, db_url = client
     guild_id = "g-cm-ws"
     insert_guild(db_url, guild_id)
     conv_id = insert_conversation(db_url, guild_id, user_id="gh-user-test")
     token = make_auth_token(db_url)
+    with _sync_session(db_url) as session:
+        user = session.get(User, "gh-user-test")
+        user.github_id = "42"
+        user.display_name = "Octocat"
+        user.avatar_url = avatar_url
+        session.add(user)
+        session.commit()
 
     with patch.object(triggers, "trigger_foreman", new=AsyncMock()):
         with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
@@ -301,6 +309,11 @@ def test_broadcasts_to_websocket(client):
     assert data["from"] == "user"
     assert data["to"] == "foreman"
     assert data["userId"] == "gh-user-test"
+    history = test_client.get(_url(guild_id, conv_id), headers={"Authorization": f"Bearer {token}"})
+    assert history.status_code == 200
+    for message in (data, resp.json(), history.json()[0]):
+        assert message["authorName"] == "Octocat"
+        assert message["authorAvatar"] == "https://avatars.githubusercontent.com/u/42?v=4"
 
 
 # ---------------------------------------------------------------------------
