@@ -204,6 +204,8 @@ describe('ConversationDetailPanel reply', () => {
       }
       const failed = {
         ...check,
+        authorName: 'Security bot',
+        authorAvatar: 'https://avatars.githubusercontent.com/in/42?v=4',
         content: '**lint: failure**',
         createdAt: '2026-12-03T21:01:00Z',
         detail: { ...check.detail, githubCheckName: 'lint', githubConclusion: 'failure' },
@@ -217,6 +219,7 @@ describe('ConversationDetailPanel reply', () => {
       if (source === 'live') useGuildStore().messages.push(check, failed)
       await flushPromises()
       expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      expect(wrapper.get('.msg-header img.msg-avatar').attributes('src')).toBe(failed.authorAvatar)
       const group = wrapper.get<HTMLDetailsElement>('.github-check-group')
       expect(group.get('summary').text()).toBe('2 CI updates · 1 success · 1 failure')
       expect(group.element.open).toBe(false)
@@ -224,7 +227,7 @@ describe('ConversationDetailPanel reply', () => {
       expect(group.element.open).toBe(true)
       expect(group.findAll('.github-check-result')).toHaveLength(2)
       expect(group.get('img.msg-avatar').attributes('src')).toBe(check.authorAvatar)
-      expect(group.text()).toContain('GitHub Actions · lint: failure')
+      expect(group.text()).toContain('Security bot · lint: failure')
 
       useGuildStore().messages.push({
         ...check,
@@ -233,6 +236,7 @@ describe('ConversationDetailPanel reply', () => {
       })
       await flushPromises()
       expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      expect(wrapper.get('.msg-header img.msg-avatar').attributes('src')).toBe(check.authorAvatar)
       expect(group.element.open).toBe(true)
       expect(group.get('summary').text()).toBe('3 CI updates · 2 success · 1 failure')
       wrapper.unmount()

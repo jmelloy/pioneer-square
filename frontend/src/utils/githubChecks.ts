@@ -49,6 +49,7 @@ export function groupGithubChecks(messages: GroupedMessage[]): GroupedMessage[] 
         gap <= 180_000
       ) {
         previous.checks.push(msg)
+        previous.authorAvatar = msg.authorAvatar
         continue
       }
     }
@@ -56,7 +57,6 @@ export function groupGithubChecks(messages: GroupedMessage[]): GroupedMessage[] 
       ...msg,
       _isGithubCheckGroup: true,
       authorName: 'CI checks',
-      authorAvatar: null,
       checks: [msg],
     })
   }

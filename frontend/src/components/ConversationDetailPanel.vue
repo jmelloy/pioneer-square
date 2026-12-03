@@ -104,9 +104,7 @@
           <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
             <MessageAvatar
               v-if="
-                !isToolUseGroup(msg) &&
-                !isGithubCheckGroup(msg) &&
-                ['user', 'github'].includes(msgSender(msg as ChatMessage))
+                !isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg as ChatMessage))
               "
               :src="(msg as ChatMessage).authorAvatar"
               :name="(msg as ChatMessage).authorName"

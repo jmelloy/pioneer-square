@@ -218,11 +218,11 @@
 .app-layout .chat-messages .worker-continuation::before {
   display: none;
 }
-/* User messages: the real avatar (or initial badge) takes the diamond's slot. */
-.app-layout .chat-messages .chat-message.from-user::before {
+/* Author avatars (or initial badges) take the diamond's slot. */
+.app-layout .chat-messages .chat-message:is(.from-user, .from-github)::before {
   display: none;
 }
-.app-layout .chat-messages .from-user .msg-avatar {
+.app-layout .chat-messages :is(.from-user, .from-github) > .msg-header > .msg-avatar {
   position: absolute;
   top: 20px;
   left: 0;
@@ -811,7 +811,7 @@
   .app-layout .chat-messages .chat-message::before {
     display: none;
   }
-  .app-layout .chat-messages .from-user .msg-avatar {
+  .app-layout .chat-messages :is(.from-user, .from-github) > .msg-header > .msg-avatar {
     position: static;
     width: 16px;
     height: 16px;

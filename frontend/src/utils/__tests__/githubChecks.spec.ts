@@ -29,6 +29,7 @@ describe('groupGithubChecks', () => {
     const first = check()
     const second = check({
       authorName: 'GitHub Advanced Security',
+      authorAvatar: 'https://avatars.githubusercontent.com/in/42?v=4',
       createdAt: '2026-12-03T21:02:00Z',
       detail: { ...first.detail, githubEventType: 'check_suite' },
     })
@@ -38,9 +39,14 @@ describe('groupGithubChecks', () => {
     if (!isGithubCheckGroup(result[0])) throw new Error('Expected CI group')
     expect(result[0].checks).toEqual([first, second])
     expect(result[0].authorName).toBe('CI checks')
-    expect(result[0].authorAvatar).toBeNull()
+    expect(result[0].authorAvatar).toBe(second.authorAvatar)
     expect(first).not.toHaveProperty('checks')
     expect(groupGithubChecks([first, second])).toEqual(result)
+  })
+
+  it('keeps the avatar for a single check', () => {
+    const message = check()
+    expect(groupGithubChecks([message])[0]).toMatchObject({ authorAvatar: message.authorAvatar })
   })
 
   it.each([
