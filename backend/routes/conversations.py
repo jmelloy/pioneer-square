@@ -201,6 +201,8 @@ class ConversationMessageOut(BaseModel):
     conversationId: int
     content: str
     createdAt: str
+    authorName: str | None = None
+    authorAvatar: str | None = None
 
 
 @router.post(
@@ -258,6 +260,7 @@ async def post_conversation_message(
     else:
         await touch_conversation(db, conversation)
 
+    author = (await user_authors(db, [github_user_id])).get(github_user_id, {})
     await broadcast_msg(
         guild_id,
         ChatMsg.model_validate(
@@ -268,7 +271,7 @@ async def post_conversation_message(
                 "createdAt": created_at.isoformat(),
                 "userId": github_user_id,
                 "conversationId": conversation.id,
-                **(await user_authors(db, [github_user_id])).get(github_user_id, {}),
+                **author,
             }
         ),
     )
@@ -291,6 +294,7 @@ async def post_conversation_message(
         conversationId=conversation.id,
         content=content,
         createdAt=created_at.isoformat(),
+        **author,
     )
 
 
