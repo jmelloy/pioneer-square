@@ -3,6 +3,8 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import WorkerList from '../WorkerList.vue'
 import { useAgentsStore } from '../../../stores/agents'
+import { useTasksStore } from '../../../stores/tasks'
+import { useUiStore } from '../../../stores/ui'
 
 describe('WorkerList', () => {
   beforeEach(() => {
@@ -12,6 +14,65 @@ describe('WorkerList', () => {
       { id: 'a1', name: 'Agent 1', workerId: 'w1', workerName: 'Worker 1', state: 'working' },
       { id: 'a2', name: 'Agent 2', workerId: 'w1', workerName: 'Worker 1', state: 'error' },
     ] as never
+  })
+
+  it('opens each agent’s own task rather than the first task on its worker', async () => {
+    const agents = useAgentsStore()
+    agents.agents[0]!.taskId = 't-first'
+    agents.agents[1]!.taskId = 't-second'
+    useTasksStore().tasks = [
+      { id: 't-first', worker_id: 'w1', state: 'working', name: 'First task' },
+      { id: 't-second', worker_id: 'w1', state: 'working', name: 'Second task' },
+    ]
+    const wrapper = mount(WorkerList)
+    await wrapper.find('.section-header .collapse-btn').trigger('click')
+    await wrapper.findAll('.agent-icon-btn')[1]!.trigger('click')
+
+    const ui = useUiStore()
+    expect(ui.selectedTaskId).toBe('t-second')
+    expect(ui.activeTab).toBe('task-t-second')
+    expect(ui.openedTaskIds).toEqual(['t-second'])
+    expect(ui.selectedAgentId).toBeNull()
+  })
+
+  it('shows the task ID and a short name or description preview', async () => {
+    const agents = useAgentsStore()
+    agents.agents[0]!.taskId = 't-first'
+    agents.agents[1]!.taskId = 't-second'
+    useTasksStore().tasks = [
+      {
+        id: 't-first',
+        state: 'working',
+        name: 'Fix the task clipboard on agent cards today',
+        description: 'This description should not replace the name',
+      },
+      {
+        id: 't-second',
+        state: 'working',
+        description: '  Display task\n details for each agent in sidebar  ',
+      },
+    ]
+    const wrapper = mount(WorkerList)
+    await wrapper.find('.section-header .collapse-btn').trigger('click')
+    const rows = wrapper.findAll('.agent-row')
+    expect(rows[0]!.find('.agent-task-id').text()).toBe('t-first')
+    expect(rows[0]!.find('.agent-task-preview').text()).toBe('Fix the task clipboard on agent…')
+    expect(rows[1]!.find('.agent-task-id').text()).toBe('t-second')
+    expect(rows[1]!.find('.agent-task-preview').text()).toBe('Display task details for each agent…')
+  })
+
+  it('does not show another task for an idle agent or one whose task is not loaded', async () => {
+    const agents = useAgentsStore()
+    agents.agents[0]!.taskId = null
+    agents.agents[0]!.state = 'idle'
+    agents.agents[1]!.taskId = 't-missing'
+    useTasksStore().tasks = [{ id: 't-old', worker_id: 'w1', state: 'done', name: 'Old task' }]
+    const wrapper = mount(WorkerList)
+    await wrapper.find('.section-header .collapse-btn').trigger('click')
+    expect(wrapper.findAll('.agent-icon-btn').every((b) => b.attributes('disabled') !== undefined))
+      .toBe(true)
+    expect(wrapper.text()).not.toContain('Old task')
+    expect(wrapper.findAll('.agent-task-id').map((id) => id.text())).toEqual(['t-missing'])
   })
 
   it('collapses a worker to status dots and the whole section to header dots', async () => {
