@@ -32,6 +32,8 @@ import pytest
 from pioneer_worker.config import Config
 from pioneer_worker.worker import Worker
 
+from .test_redirect import _pump_one_message, _redirect_msg
+
 
 def _make_cfg(**kwargs) -> Config:
     return Config(
@@ -99,6 +101,50 @@ async def test_followup_ws_path_uses_existing_branch():
         f"Expected branch {existing_branch!r}, got {attached_branches[0]!r}; "
         "WS-path follow-up must continue on the existing branch"
     )
+
+
+async def test_inactive_redirect_executes_on_original_branch_not_instruction_slug():
+    worker = Worker(_make_cfg())
+    worker._joined = True
+    worker._send = AsyncMock()
+    original_branch = "4031/add-delete-org-endpoint-t-pge7qu"
+    message = {
+        **_redirect_msg(
+            "t-pge7qu",
+            "Stop researching and implement the DELETE /org endpoint now",
+            branch=original_branch,
+        ),
+        "name": "Add DELETE /org endpoint",
+        "issueNumber": 4031,
+        "issueRepo": "owner/repo",
+        "tool": "claude",
+    }
+    await _pump_one_message(worker, message)
+    task = worker.task_queue.get_nowait()
+    with (
+        patch("pioneer_worker.worker.git_ops.ensure_repo", return_value="/tmp/fake-repo"),
+        patch("pioneer_worker.worker.git_ops.attach_worktree", new_callable=AsyncMock) as attach,
+        patch("pioneer_worker.worker.github_pr.push_branch", return_value="pushed"),
+        patch("pioneer_worker.worker.github_pr.find_existing_pr", return_value=None),
+        patch(
+            "pioneer_worker.worker.claude_runner.run_claude_auto",
+            new_callable=AsyncMock,
+            return_value=(True, "success", "done", None),
+        ),
+        tempfile.TemporaryDirectory() as tmp,
+    ):
+        worker.cfg.work_dir = tmp
+        worker.cfg.repos_dir = tmp
+        await worker._execute_task(task, worker.agents[0])
+    attach.assert_awaited_once()
+    assert attach.call_args.args[2] == original_branch
+    branch_updates = [
+        call.args[0]["branch"]
+        for call in worker._send.call_args_list
+        if call.args[0].get("type") == "task-update" and "branch" in call.args[0]
+    ]
+    assert branch_updates
+    assert set(branch_updates) == {original_branch}
 
 
 # ── REST / idle-puller path ───────────────────────────────────────────────────

@@ -2396,41 +2396,28 @@ async def _handle_redirect_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]
     task_id = inp["task_id"]
     instructions = inp["instructions"]
     result = await db.exec(
-        select(
-            col(Task.worker_id),
-            col(Task.state),
-            col(Task.issue_number),
-            col(Task.issue_repo),
-        ).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
+        select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
     )
-    row = result.one_or_none()
-    if not row:
+    task = result.one_or_none()
+    if not task:
         return f"Task {task_id} not found.", False
-    worker_id_val, state, redirect_issue_number, redirect_issue_repo = row
-    if state in TERMINAL_STATES:
-        return f"Task {task_id} is {state} — cannot redirect.", False
+    if task.state in TERMINAL_STATES:
+        return f"Task {task_id} is {task.state} — cannot redirect.", False
     await db.exec(update(Task).where(col(Task.id) == task_id).values(state="working"))
     await db.commit()
-    await ctx.events.broadcast_msg(
-        guild_id,
-        TaskRedirectMsg(
-            workerId=worker_id_val,
-            taskId=task_id,
-            instructions=instructions,
-        ),
-    )
+    await ctx.events.broadcast_msg(guild_id, TaskRedirectMsg.from_task(task, instructions))
     await ctx.events.broadcast_msg(guild_id, TaskUpdateMsg(taskId=task_id, state="working"))
-    if redirect_issue_number is not None and redirect_issue_repo:
+    if task.issue_number is not None and task.issue_repo:
         ctx.scheduler.spawn(
             notify_discord_redirect(
-                redirect_issue_repo,
-                redirect_issue_number,
+                task.issue_repo,
+                task.issue_number,
                 task_id,
                 instructions,
             ),
             name=f"discord.redirect:{task_id}",
         )
-    return f"Redirect sent to {worker_id_val} for task {task_id}.", False
+    return f"Redirect sent to {task.worker_id} for task {task_id}.", False
 
 
 async def _handle_cancel_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:

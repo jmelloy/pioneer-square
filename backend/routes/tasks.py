@@ -516,21 +516,16 @@ async def redirect_task_endpoint(
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
     result = await db.exec(
-        select(col(Task.worker_id), col(Task.state)).where(
-            col(Task.id) == task_id, col(Task.guild_id) == guild_pk
-        )
+        select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
     )
-    row = result.one_or_none()
-    if not row:
+    task = result.one_or_none()
+    if not task:
         raise HTTPException(status_code=404, detail="Task not found")
-    worker_id, state = row
-    if state in TERMINAL_STATES:
-        raise HTTPException(status_code=409, detail=f"Task is already {state}")
+    if task.state in TERMINAL_STATES:
+        raise HTTPException(status_code=409, detail=f"Task is already {task.state}")
     await db.exec(update(Task).where(col(Task.id) == task_id).values(state="working"))
     await db.commit()
-    await broadcast_msg(
-        guild_id, TaskRedirectMsg(workerId=worker_id, taskId=task_id, instructions=instructions)
-    )
+    await broadcast_msg(guild_id, TaskRedirectMsg.from_task(task, instructions))
     await broadcast_msg(guild_id, TaskUpdateMsg(taskId=task_id, state="working"))
     return {"status": "redirected", "taskId": task_id}
 
