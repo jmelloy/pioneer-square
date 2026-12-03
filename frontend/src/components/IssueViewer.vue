@@ -231,12 +231,7 @@
         </template>
       </div>
 
-      <IssueForemanPane
-        :owner="owner"
-        :repo="repo"
-        :issue-number="issueNumber"
-        :tasks="issueTasks"
-      />
+      <IssueForemanPane :owner="owner" :repo="repo" :issue-number="issueNumber" />
     </template>
   </div>
 </template>
@@ -436,7 +431,7 @@ async function submitComment() {
 
 onMounted(() => {
   loadIssue()
-  loadIssueTasks() // the foreman pane links conversations through the issue's tasks
+  loadIssueTasks()
   // Optional extra: a failure just hides the section.
   ghStore
     .fetchSubIssues(`${props.owner}/${props.repo}`, props.issueNumber)

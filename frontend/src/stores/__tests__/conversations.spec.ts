@@ -16,6 +16,16 @@ describe('useConversationsStore', () => {
     setActivePinia(createPinia())
   })
 
+  it('resolves issue conversations using the explicit repo and issue number', async () => {
+    const store = useConversationsStore()
+    apiMock.mockResolvedValueOnce([])
+    expect(await store.ensureIssueConversations('g1', 'acme/widgets', 15)).toEqual([])
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/issue-conversations', {
+      method: 'POST',
+      json: { repo: 'acme/widgets', issue_number: 15 },
+    })
+  })
+
   describe('guild switching', () => {
     const oldConversation: Conversation = {
       id: 701,
