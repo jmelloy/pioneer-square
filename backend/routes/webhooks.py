@@ -20,6 +20,7 @@ import hmac
 import json
 import logging
 import os
+import re
 from datetime import UTC, datetime
 
 import discord_notifier
@@ -49,7 +50,7 @@ from models import (
 )
 from models import task_conversation_id as primary_conversation_id
 from pydantic import BaseModel
-from sqlalchemy import func, union, update
+from sqlalchemy import func, or_, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
@@ -401,40 +402,65 @@ def _should_notify_ci_result(head_branch: str | None, conclusion: str | None) ->
 
 
 async def _find_task(
-    db, guild_pk: int, repo: str | None, pr_number: int | None, *, issue: bool = False
+    db,
+    guild_pk: int,
+    repo: str | None,
+    pr_number: int | None,
+    *,
+    issue: bool = False,
+    head_branch: str | None = None,
 ):
-    """Match a webhook to one of this guild's tasks by (repo, pr_number).
+    """Prefer explicit coordinates; recover an unbound PR task by branch or full task-ID suffix.
 
-    Returns the task row (id, user_id, issue_repo, issue_number, branch,
-    conversation_id) or ``None``. The user_id is needed so foreman dispatch
-    routes back to the user who originally created the task; issue_repo/
-    issue_number is the task's linked GitHub issue (set at ``assign_task``
-    time), used to route PR Discord notifications into that issue's existing
-    thread instead of a new one; branch is the fallback source for that
-    linkage when the PR payload itself doesn't carry a head ref;
-    conversation_id (#1271) is copied onto correlated GithubEvent/Message rows
-    so the owning conversation's timeline includes webhook activity.
+    Recovery requires one active task in this guild and repository. Lock it until
+    the caller binds the PR so concurrent deliveries cannot claim it for different PRs.
     """
     if not repo or pr_number is None:
         return None
-    res = await db.exec(
+    query = (
         select(
             col(Task.id),
             col(Task.user_id),
             col(Task.issue_repo),
             col(Task.issue_number),
             col(Task.branch),
+            col(Task.pr_repo),
+            col(Task.pr_number),
+            col(Task.pr_url),
             primary_conversation_id().label("conversation_id"),
         )
-        .where(
-            col(Task.guild_id) == guild_pk,
-            col(Task.issue_repo if issue else Task.pr_repo) == repo,
-            col(Task.issue_number if issue else Task.pr_number) == pr_number,
-        )
+        .where(col(Task.guild_id) == guild_pk)
         .order_by(col(Task.created_at).desc(), col(Task.id).desc())
-        .limit(1)
     )
-    return res.first()
+    row = (
+        await db.exec(
+            query.where(
+                col(Task.issue_repo if issue else Task.pr_repo) == repo,
+                col(Task.issue_number if issue else Task.pr_number) == pr_number,
+            ).limit(1)
+        )
+    ).first()
+    if row or issue or not isinstance(head_branch, str) or not head_branch:
+        return row
+    branch_match = col(Task.branch) == head_branch
+    suffix = re.search(r"(?:^|[-/])(t-[a-z0-9]{6})$", head_branch)
+    if suffix:
+        branch_match = or_(branch_match, col(Task.id) == suffix.group(1))
+    candidates = (
+        await db.exec(
+            query.where(
+                func.coalesce(col(Task.pr_repo), col(Task.issue_repo)) == repo,
+                col(Task.pr_url).is_(None),
+                or_(col(Task.pr_number).is_(None), col(Task.pr_number) == pr_number),
+                col(Task.state).notin_(list(TERMINAL_STATES)),
+                col(Task.finished_at).is_(None),
+                branch_match,
+            )
+            .limit(2)
+            .with_for_update(of=Task)
+        )
+    ).all()
+    return candidates[0] if len(candidates) == 1 else None
 
 
 async def _find_task_conversation_by_issue(
@@ -831,8 +857,35 @@ async def process_github_delivery(
                 )
             )
         )
-    task_row = await _find_task(db, guild_pk, repo, lookup_number, issue=is_issue)
+    pr_payload = payload.get("pull_request")
+    head = pr_payload.get("head") if isinstance(pr_payload, dict) else None
+    head = head if isinstance(head, dict) else {}
+    head_repo = head.get("repo")
+    same_repo = head_repo is None or (
+        isinstance(head_repo, dict) and head_repo.get("full_name") == repo
+    )
+    head_branch = head.get("ref") if same_repo else None
+    if event_type in {"check_run", "check_suite"}:
+        node = payload.get(event_type)
+        head_branch = _check_run_head_branch(event_type, node) if isinstance(node, dict) else None
+    task_row = await _find_task(
+        db, guild_pk, repo, lookup_number, issue=is_issue, head_branch=head_branch
+    )
     task_id = task_row.id if task_row else None
+    if (
+        task_row
+        and not is_issue
+        and (
+            task_row.pr_repo is None
+            or task_row.pr_number is None
+            or (pr_url and task_row.pr_url is None)
+        )
+    ):
+        updates = {"pr_repo": repo, "pr_number": pr_number}
+        if pr_url:
+            updates["pr_url"] = pr_url
+        await db.exec(update(Task).where(col(Task.id) == task_id).values(**updates))
+        await link_task_context(db, task_id)
     task_user_id = task_row.user_id if task_row else None
     task_conversation_id = task_row.conversation_id if task_row else None
     model = GithubIssue if is_issue else GithubPullRequest
@@ -998,58 +1051,6 @@ async def process_github_delivery(
         pr_payload = payload.get("pull_request")
         if isinstance(pr_payload, dict):
             await github_cache.upsert_pr(db, repo, pr_payload, conversation_id=task_conversation_id)
-
-    # Back-fill pr_url on the task from the webhook payload when a
-    # pull_request event arrives and the task doesn't already have it set.
-    # This is a safety net for the (rare) case where the worker's
-    # task-update message was dropped before pr_url was persisted.
-    if task_id and pr_url and event_type == "pull_request":
-        await db.exec(
-            update(Task)
-            .where(col(Task.id) == task_id, col(Task.pr_url).is_(None))
-            .values(pr_url=pr_url)
-        )
-        await link_task_context(db, task_id)
-        await db.commit()
-
-    # Back-fill pr_url onto tasks matched by branch name rather than (repo,
-    # pr_number) — covers the window before the worker's task-update message
-    # sets pr_repo/pr_number, using the branch column set at task-creation
-    # time. Restricted to non-terminal tasks so a stale/reused branch name on
-    # a finished task is never touched.
-    if event_type == "pull_request" and action in {"opened", "synchronize", "reopened"} and pr_url:
-        pr_obj = payload.get("pull_request") or {}
-        head_ref = (pr_obj.get("head") or {}).get("ref")
-        if head_ref:
-            branch_match_result = await db.exec(
-                select(col(Task.id)).where(
-                    col(Task.guild_id) == guild_pk,
-                    col(Task.branch) == head_ref,
-                    col(Task.pr_url).is_(None),
-                    col(Task.state).notin_(list(TERMINAL_STATES)),
-                )
-            )
-            branch_matched_task_ids = branch_match_result.all()
-            if branch_matched_task_ids:
-                await db.exec(
-                    update(Task)
-                    .where(
-                        col(Task.id).in_(branch_matched_task_ids),
-                        col(Task.pr_url).is_(None),
-                    )
-                    .values(pr_url=pr_url)
-                )
-                for matched_id in branch_matched_task_ids:
-                    await link_task_context(db, matched_id)
-                await db.commit()
-                logger.info(
-                    "github webhook branch-matched pr_url backfill guild=%s branch=%s "
-                    "pr_url=%s tasks=%s",
-                    guild_id,
-                    head_ref,
-                    pr_url,
-                    branch_matched_task_ids,
-                )
 
     # Keep issue_state and issue_title current on all tasks linked to this issue
     # when GitHub sends an issues event (opened / closed / reopened / edited).
