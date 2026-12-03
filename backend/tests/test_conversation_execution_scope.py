@@ -14,7 +14,7 @@ from foreman import runner, tools
 from foreman.conversation_service import create_conversation
 from foreman.run import ForemanRun, RunConfig
 from helpers import insert_guild, insert_worker, truncate_all
-from models import ConversationTask, GithubEvent, Task, task_conversation_id
+from models import Conversation, ConversationTask, GithubEvent, Task, task_conversation_id
 from routes import webhooks
 from sqlmodel import select
 from test_foreman_run import (
@@ -245,20 +245,58 @@ async def test_webhook_reuses_local_attachments_despite_new_unlinked_task_and_fo
         assert linked == ids[0]
 
 
-@pytest.mark.parametrize("event", ["pull_request_review", "issue_comment"])
-async def test_unowned_pr_activity_creates_and_reuses_a_conversation(client, event):
+@pytest.mark.parametrize(
+    ("event", "action"),
+    [
+        ("pull_request", "opened"),
+        ("pull_request", "edited"),
+        ("pull_request", "closed"),
+        ("pull_request_review", "submitted"),
+        ("pull_request_review_comment", "created"),
+        ("issue_comment", "created"),
+        ("check_run", "completed"),
+        ("check_suite", "completed"),
+    ],
+)
+@pytest.mark.parametrize("has_orphan_task", [False, True])
+async def test_unowned_pr_activity_is_stored_without_starting_a_conversation(
+    client, event, action, has_orphan_task
+):
     http, db_url = client
     slug, unrelated = await _work(db_url)
     _set_webhook_secret(db_url, slug, "scope-secret")
-    payload = _pr_payload(action="submitted", repo="owner/new", number=88)
+    if has_orphan_task:
+        async with database.AsyncSessionLocal() as db:
+            db.add(
+                Task(
+                    id="t-orphan-pr",
+                    guild_id=await get_guild_pk(db, slug),
+                    description="Task with missing conversation association",
+                    pr_repo="owner/new",
+                    pr_number=88,
+                    created_at=datetime.now(UTC),
+                )
+            )
+            await db.commit()
+    payload = _pr_payload(action=action, repo="owner/new", number=88)
+    if event in {"check_run", "check_suite"}:
+        payload[event] = {
+            "status": "completed",
+            "conclusion": "failure",
+            "pull_requests": [payload.pop("pull_request")],
+        }
     if event == "issue_comment":
-        payload["action"] = "created"
         payload["issue"] = payload.pop("pull_request")
         payload["issue"]["pull_request"] = {
             "url": "https://api.github.com/repos/owner/new/pulls/88"
         }
     body = json.dumps(payload).encode()
-    with patch.object(webhooks, "_debounce_queue") as queue:
+    with (
+        patch.object(webhooks, "_debounce_queue") as queue,
+        patch.object(
+            webhooks, "ensure_conversation", AsyncMock(wraps=webhooks.ensure_conversation)
+        ) as ensure,
+    ):
         queue.schedule = AsyncMock()
         for delivery in ("scope-new-1", "scope-new-2"):
             response = http.post(
@@ -272,12 +310,15 @@ async def test_unowned_pr_activity_creates_and_reuses_a_conversation(client, eve
                 ),
             )
             assert response.status_code == 202, response.text
-    calls = queue.schedule.call_args_list
-    assert len(calls) == 2
-    new_id = calls[0].kwargs["conversation_id"]
-    assert new_id is not None
-    assert new_id not in unrelated
-    assert calls[1].kwargs["conversation_id"] == new_id
+    ensure.assert_not_awaited()
+    queue.schedule.assert_not_awaited()
+    async with database.AsyncSessionLocal() as db:
+        assert set((await db.exec(select(Conversation.id))).all()) == set(unrelated)
+        events = (await db.exec(select(GithubEvent).where(GithubEvent.repo == "owner/new"))).all()
+        assert len(events) == 2
+        assert all(e.conversation_id is None for e in events)
+        assert all(e.task_id == ("t-orphan-pr" if has_orphan_task else None) for e in events)
+        assert all(json.loads(e.payload_json) == payload for e in events)
 
 
 async def test_shared_webhook_has_one_action_run_and_an_observer_per_other_conversation():
