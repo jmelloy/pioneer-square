@@ -311,7 +311,7 @@ class TaskRedirectMsg(_WS):
             issueRepo=task.issue_repo,
             prNumber=task.pr_number,
             prRepo=task.pr_repo,
-            sessionId=task.claude_session_id,
+            sessionId=task.session_id,
         )
 
 

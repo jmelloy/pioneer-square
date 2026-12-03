@@ -421,9 +421,8 @@ async def run_pi_auto(
     Returns (success, stop_reason, last_text, session_id).
 
     Session tracking is enabled by default (no ``--no-session`` flag).
-    Pi emits a ``session_id`` field in ``agent_start`` (or a dedicated
-    ``session`` event); the value is extracted and returned so callers can
-    resume or reference the session.
+    The session ID is read from the RPC ``get_state`` response and returned
+    so callers can resume or reference the session.
 
     If *resume_session_id* is given, passes ``--session <id>`` so pi continues
     the previous session with full context. Pi exits non-zero when the session
@@ -532,6 +531,8 @@ async def _run_pi_once(
         if on_proc is not None:
             on_proc(handle)
 
+        # RPC agent_start does not include an ID; query it before starting work.
+        proc.stdin.write(b'{"type":"get_state"}\n')  # type: ignore[union-attr]
         rpc_msg = json.dumps({"type": "prompt", "message": description}) + "\n"
         proc.stdin.write(rpc_msg.encode())  # type: ignore[union-attr]
         await proc.stdin.drain()  # type: ignore[union-attr]
@@ -604,12 +605,19 @@ async def _run_pi_once(
             if etype == "extension_ui_request":
                 handle.register_ui_request(event)
 
-            # Extract session_id from agent_start or a dedicated session event.
-            if etype in ("agent_start", "session"):
+            sid = None
+            if (
+                etype == "response"
+                and event.get("command") == "get_state"
+                and event.get("success")
+                and isinstance(event.get("data"), dict)
+            ):
+                sid = event["data"].get("sessionId")
+            elif etype in ("agent_start", "session"):
                 sid = event.get("session_id") or event.get("sessionId")
-                if sid:
-                    session_id = sid
-                    logger.info("pi[%d] session_id=%s", proc.pid, session_id)
+            if isinstance(sid, str) and sid:
+                session_id = handle.session_id = sid
+                logger.info("pi[%d] session_id=%s", proc.pid, session_id)
 
             if (
                 etype == "response"

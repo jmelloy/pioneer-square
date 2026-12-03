@@ -33,7 +33,7 @@ async def test_redirect_preserves_task_metadata_on_the_wire(client, entrypoint):
         issue_number=4031,
         pr_repo="Identity-Digital/dnsid",
         pr_number=4032,
-        claude_session_id="existing-session",
+        session_id="existing-session",
     )
     with _sync_session(db_url) as session:
         session.execute(update(Task).where(Task.id == task_id).values(name="Add DELETE /org"))

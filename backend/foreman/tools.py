@@ -2076,7 +2076,7 @@ async def _handle_send_followup(inp: dict, ctx: ToolContext) -> tuple[str, bool]
             col(Task.provider),
             col(Task.issue_number),
             col(Task.issue_repo),
-            col(Task.claude_session_id),
+            col(Task.session_id),
             col(Task.phase),
             col(Task.pr_repo),
             col(Task.pr_number),
