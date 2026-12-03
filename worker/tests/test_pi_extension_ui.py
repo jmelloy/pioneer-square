@@ -107,7 +107,10 @@ async def test_real_runner_registers_dialog_before_emitting_and_accepts_stdin_re
     fake_pi.write_text(
         f"""#!{sys.executable}
 import json, sys
-json.loads(sys.stdin.readline())
+assert json.loads(sys.stdin.readline()) == {{"type": "get_state"}}
+print(json.dumps({{"type": "response", "command": "get_state", "success": True,
+                  "data": {{"sessionId": "pi-dialog-session"}}}}), flush=True)
+assert json.loads(sys.stdin.readline())["type"] == "prompt"
 print(json.dumps({{"type": "extension_ui_request", "id": "req", "method": "confirm"}}), flush=True)
 reply = json.loads(sys.stdin.readline())
 assert reply == {{"type": "extension_ui_response", "id": "req", "confirmed": True}}
