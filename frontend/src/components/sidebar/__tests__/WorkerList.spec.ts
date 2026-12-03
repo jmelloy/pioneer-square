@@ -76,6 +76,30 @@ describe('WorkerList', () => {
     expect(wrapper.findAll('.agent-task-id').map((id) => id.text())).toEqual(['t-missing'])
   })
 
+  it('updates the task details and clipboard when the agent changes tasks or goes idle', async () => {
+    const agents = useAgentsStore()
+    agents.agents[0]!.taskId = 't-first'
+    useTasksStore().tasks = [
+      { id: 't-first', state: 'working', name: 'First task' },
+      { id: 't-next', state: 'working', name: 'Next task' },
+    ]
+    const wrapper = mount(WorkerList)
+    await wrapper.find('.section-header .collapse-btn').trigger('click')
+    const row = wrapper.findAll('.agent-row')[0]!
+    expect(row.find('.agent-task-preview').text()).toBe('First task')
+
+    agents.updateAgentState('a1', 'working', null, 't-next')
+    await row.find('.agent-icon-btn').trigger('click')
+    expect(row.find('.agent-task-id').text()).toBe('t-next')
+    expect(row.find('.agent-task-preview').text()).toBe('Next task')
+    expect(useUiStore().selectedTaskId).toBe('t-next')
+
+    agents.updateAgentState('a1', 'idle')
+    await row.trigger('click')
+    expect(row.find('.agent-task-info').exists()).toBe(false)
+    expect(row.find('.agent-icon-btn').attributes('disabled')).toBeDefined()
+  })
+
   it('collapses a worker to status dots and the whole section to header dots', async () => {
     const wrapper = mount(WorkerList)
     // Section defaults to collapsed (#1468)
