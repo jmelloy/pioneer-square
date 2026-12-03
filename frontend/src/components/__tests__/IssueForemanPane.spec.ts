@@ -39,15 +39,19 @@ describe('IssueForemanPane', () => {
         owner: 'o',
         repo: 'r',
         issueNumber: 15,
-        tasks: [{ id: 't-1', state: 'done', conversation_id: 7 }],
       },
     })
   }
 
-  it('links searched, task and ref-named conversations and asks into the newest', async () => {
-    const search = vi
-      .spyOn(convs, 'searchConversations')
-      .mockResolvedValue([conv(3, 'old', '2026-01-01T00:00:00Z')])
+  it('links only bound conversations, without truncation, and asks into the newest', async () => {
+    const ensure = vi
+      .spyOn(convs, 'ensureIssueConversations')
+      .mockResolvedValue([
+        conv(3, 'old', '2026-01-01T00:00:00Z'),
+        conv(4, 'older', '2025-01-01T00:00:00Z'),
+        conv(5, 'oldest', '2024-01-01T00:00:00Z'),
+        conv(9, 'bound conversation', '2026-01-03T00:00:00Z'),
+      ])
     convs.conversations = [
       conv(7, 'task conv', '2026-01-02T00:00:00Z'),
       conv(9, '[o/r#15] fresh', '2026-01-03T00:00:00Z'),
@@ -57,13 +61,14 @@ describe('IssueForemanPane', () => {
     const w = render()
     await flushPromises()
 
-    expect(search).toHaveBeenCalledWith('g1', '[o/r#15]')
+    expect(ensure).toHaveBeenCalledWith('g1', 'o/r', 15)
     expect(w.find('.ifp-convs').exists()).toBe(false) // collapsed by default
     await w.find('.ifp-head').trigger('click')
     expect(w.findAll('.ifp-conv-name').map((e) => e.text())).toEqual([
       '[o/r#15] fresh',
-      'task conv',
       'old',
+      'older',
+      'oldest',
     ])
 
     await w.find('textarea').setValue('status?')
@@ -72,9 +77,12 @@ describe('IssueForemanPane', () => {
     expect(post).toHaveBeenCalledWith('g1', 9, '[o/r#15] status?')
   })
 
-  it('new conversation sends a top-level WS chat tagged with the issue', async () => {
-    vi.spyOn(convs, 'searchConversations').mockResolvedValue([])
-    const sendWs = vi.spyOn(guild, 'sendMessage').mockReturnValue(true)
+  it('sends into the newly bound conversation instead of creating an unbound WS chat', async () => {
+    vi.spyOn(convs, 'ensureIssueConversations').mockResolvedValue([
+      conv(12, 'new issue conversation', '2026-01-01T00:00:00Z'),
+    ])
+    const post = vi.spyOn(convs, 'postConversationMessage').mockResolvedValue({} as never)
+    const sendWs = vi.spyOn(guild, 'sendMessage')
     const w = render()
     await flushPromises()
 
@@ -82,11 +90,8 @@ describe('IssueForemanPane', () => {
     expect(w.find('.ifp-send').text()).toBe('Ask Foreman')
     await w.find('textarea').setValue('kick off')
     await w.find('form').trigger('submit')
-    expect(sendWs).toHaveBeenCalledWith({
-      type: 'chat',
-      from: 'user',
-      to: 'foreman',
-      content: '[o/r#15] kick off',
-    })
+    await flushPromises()
+    expect(post).toHaveBeenCalledWith('g1', 12, '[o/r#15] kick off')
+    expect(sendWs).not.toHaveBeenCalled()
   })
 })

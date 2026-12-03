@@ -36,7 +36,11 @@
         placeholder="Ask the foreman…"
         @keydown.enter.exact.prevent="send"
       ></textarea>
-      <button class="pixel-btn ifp-send" type="submit" :disabled="!text.trim() || sending">
+      <button
+        class="pixel-btn ifp-send"
+        type="submit"
+        :disabled="!text.trim() || sending || !target"
+      >
         {{ sending ? '…' : 'Ask Foreman' }}
       </button>
     </form>
@@ -45,13 +49,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useConversationsStore } from '../stores/conversations'
 import { useGuildStore } from '../stores/guild'
 import { useUiStore } from '../stores/ui'
-import type { ChatMessage, Conversation, Task } from '../types'
+import type { ChatMessage, Conversation } from '../types'
 
-const props = defineProps<{ owner: string; repo: string; issueNumber: number; tasks: Task[] }>()
+const props = defineProps<{ owner: string; repo: string; issueNumber: number }>()
 
 const DEFAULT_TEXT = 'Ask Foreman'
 
@@ -59,8 +63,6 @@ const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
 const uiStore = useUiStore()
 
-// Bracketed so a search for [o/r#15] can't match [o/r#151]. Every message sent from
-// here carries it, which is what links a conversation to the issue (no schema change).
 const issueRef = computed(() => `[${props.owner}/${props.repo}#${props.issueNumber}]`)
 
 const text = ref(DEFAULT_TEXT)
@@ -68,29 +70,15 @@ const text = ref(DEFAULT_TEXT)
 const expanded = ref(false)
 const sending = ref(false)
 const error = ref('')
-const searched = ref<Conversation[]>([])
+const bound = ref<Conversation[]>([])
 const targetId = ref<number | null>(null)
 const history = ref<ChatMessage[]>([])
 
-// Conversations tied to this issue: ones whose messages mention the issue ref
-// (server search), ones its tasks belong to, and live-created ones named with the ref.
-const linked = computed<Conversation[]>(() => {
-  const ids = new Set<number>(searched.value.map((c) => c.id))
-  for (const t of props.tasks) {
-    if (t.conversation_id != null) ids.add(t.conversation_id)
-    for (const id of t.conversation_ids ?? []) ids.add(id)
-  }
-  for (const c of conversationsStore.conversations) {
-    if (c.name?.includes(issueRef.value)) ids.add(c.id)
-  }
-  const byId = new Map(searched.value.map((c) => [c.id, c]))
-  for (const c of conversationsStore.conversations) byId.set(c.id, c)
-  return [...ids]
-    .map((id) => byId.get(id))
-    .filter((c): c is Conversation => !!c)
-    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
-    .slice(0, 3)
-})
+const linked = computed(() =>
+  bound.value
+    .map((c) => conversationsStore.conversations.find((live) => live.id === c.id) ?? c)
+    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at)),
+)
 
 const target = computed(
   () =>
@@ -128,15 +116,30 @@ watch(
   { immediate: true },
 )
 
-onMounted(async () => {
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  try {
-    searched.value = await conversationsStore.searchConversations(guildId, issueRef.value)
-  } catch (e) {
-    console.error('Failed to search issue conversations', e)
-  }
-})
+watch(
+  () => [guildStore.currentGuild?.id, props.owner, props.repo, props.issueNumber] as const,
+  async ([guildId, owner, repo, issueNumber], _, onCleanup) => {
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    bound.value = []
+    targetId.value = null
+    error.value = ''
+    if (!guildId) return
+    try {
+      const conversations = await conversationsStore.ensureIssueConversations(
+        guildId,
+        `${owner}/${repo}`,
+        issueNumber,
+      )
+      if (!stale) bound.value = conversations
+    } catch (e) {
+      if (!stale) error.value = e instanceof Error ? e.message : String(e)
+    }
+  },
+  { immediate: true },
+)
 
 function open(id: number) {
   uiStore.selectConversation(id)
@@ -146,21 +149,13 @@ function open(id: number) {
 async function send() {
   const body = text.value.trim()
   const guildId = guildStore.currentGuild?.id
-  if (!body || !guildId || sending.value) return
+  const conversationId = target.value?.id
+  if (!body || !guildId || sending.value || conversationId == null) return
   const content = `${issueRef.value} ${body}`
   error.value = ''
   sending.value = true
   try {
-    if (!target.value) {
-      // A top-level WS chat always starts a fresh conversation (backend ws_handlers.handle_chat),
-      // named from this content, so it shows up in `linked` via the ref in its name.
-      targetId.value = null
-      if (!guildStore.sendMessage({ type: 'chat', from: 'user', to: 'foreman', content })) {
-        throw new Error('Not connected — message not sent.')
-      }
-    } else {
-      await conversationsStore.postConversationMessage(guildId, target.value.id, content)
-    }
+    await conversationsStore.postConversationMessage(guildId, conversationId, content)
     text.value = ''
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)

@@ -26,6 +26,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from foreman import triggers
 from foreman.conversation_service import (
     close_conversation,
+    create_conversation,
     reactivate_conversation,
     rename_conversation,
     touch_conversation,
@@ -33,7 +34,15 @@ from foreman.conversation_service import (
 from foreman.runner import reset_foreman_poll
 from message_artifacts import message_payloads
 from message_authors import user_authors
-from models import THREAD_STATUSES, Conversation, Message, Task, link_conversation_entity
+from models import (
+    THREAD_STATUSES,
+    Conversation,
+    ConversationTask,
+    Guild,
+    Message,
+    Task,
+    link_conversation_entity,
+)
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, literal_column
 from sqlmodel import col, select
@@ -68,6 +77,50 @@ def _to_out(conversation: Conversation) -> ConversationOut:
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )
+
+
+class IssueConversationsRequest(BaseModel):
+    repo: str = Field(pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+    issue_number: int = Field(gt=0)
+
+
+@router.post("/api/guilds/{guild_id}/issue-conversations", response_model=list[ConversationOut])
+async def ensure_issue_conversations(
+    guild_id: str,
+    body: IssueConversationsRequest,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Return explicit issue bindings, creating a shared conversation when missing."""
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    # Serialize get-or-create requests so simultaneous viewers cannot create duplicate threads.
+    await db.exec(select(Guild.id).where(col(Guild.id) == guild_pk).with_for_update())
+    conversations = (
+        await db.exec(
+            select(Conversation)
+            .join(ConversationTask)
+            .where(
+                col(Conversation.guild_id) == guild_pk,
+                col(ConversationTask.repo) == body.repo,
+                col(ConversationTask.issue_number) == body.issue_number,
+            )
+            .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
+        )
+    ).all()
+    if not conversations:
+        conversation = await create_conversation(
+            db, guild_pk, None, name=f"[{body.repo}#{body.issue_number}]"
+        )
+        await db.execute(
+            link_conversation_entity(
+                conversation.id, repo=body.repo, issue_number=body.issue_number
+            )
+        )
+        conversations = [conversation]
+    await db.commit()
+    return [_to_out(c) for c in conversations]
 
 
 class ConversationRename(BaseModel):

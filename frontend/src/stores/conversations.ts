@@ -52,6 +52,13 @@ export const useConversationsStore = defineStore('conversations', () => {
     )
   }
 
+  async function ensureIssueConversations(guildId: string, repo: string, issueNumber: number) {
+    return api<Conversation[]>(`/api/guilds/${guildId}/issue-conversations`, {
+      method: 'POST',
+      json: { repo, issue_number: issueNumber },
+    })
+  }
+
   async function fetchConversation(guildId: string, conversationId: number) {
     const generation = guildGeneration
     const conversation = await api<Conversation>(
@@ -181,6 +188,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     conversations,
     fetchConversations,
     searchConversations,
+    ensureIssueConversations,
     fetchConversation,
     fetchConversationMessages,
     closeConversation,
