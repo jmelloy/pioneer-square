@@ -5,15 +5,7 @@
       <div class="pane-header">
         <div class="pane-title">
           <span class="title-icon">💬</span>
-          <button
-            class="title-text"
-            :class="{ 'title-expanded': titleExpanded }"
-            :aria-expanded="titleExpanded"
-            :title="String(conversation.name || conversation.id)"
-            @click="titleExpanded = !titleExpanded"
-          >
-            {{ conversation.name || conversation.id }}
-          </button>
+          <span class="title-text">{{ conversation.name || conversation.id }}</span>
         </div>
         <div v-show="!headerCollapsed" class="pane-meta">
           <code class="entity-id-chip">{{ conversation.id }}</code>
@@ -104,9 +96,7 @@
           <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
             <MessageAvatar
               v-if="
-                !isToolUseGroup(msg) &&
-                !isGithubCheckGroup(msg) &&
-                ['user', 'github'].includes(msgSender(msg as ChatMessage))
+                !isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg as ChatMessage))
               "
               :src="(msg as ChatMessage).authorAvatar"
               :name="(msg as ChatMessage).authorName"
@@ -243,14 +233,6 @@ const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
 const tasksStore = useTasksStore()
 const uiStore = useUiStore()
-
-const titleExpanded = ref(false)
-watch(
-  () => props.id,
-  () => {
-    titleExpanded.value = false
-  },
-)
 
 const HEADER_STORAGE_KEY = 'conversationHeaderCollapsed'
 const headerCollapsed = ref(localStorage.getItem(HEADER_STORAGE_KEY) === 'true')
@@ -629,24 +611,11 @@ watch(
 }
 
 .title-text {
-  background: none;
-  border: none;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
   font: 400 var(--text-page-title) / var(--leading-heading) var(--font-display);
-  overflow-wrap: break-word;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
+  overflow-wrap: anywhere;
   min-width: 0;
   flex: 0 1 auto;
   color: var(--color-brass-light);
-}
-
-.title-text.title-expanded {
-  -webkit-line-clamp: unset;
 }
 
 .entity-id-chip {

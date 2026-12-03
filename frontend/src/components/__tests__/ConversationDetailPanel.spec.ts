@@ -54,7 +54,7 @@ describe('ConversationDetailPanel reply', () => {
     expect(wrapper.text()).not.toContain('123456789')
   })
 
-  it('toggles the full title and resets expansion when switching conversations', async () => {
+  it('shows the full title without an expand button and updates it when switching conversations', async () => {
     const { wrapper, conversationsStore } = mountPanel()
     const name = 'A long conversation title that needs more than one line to display in full'
     conversationsStore.conversations = [
@@ -63,20 +63,15 @@ describe('ConversationDetailPanel reply', () => {
     ]
     await flushPromises()
 
-    const title = wrapper.get('button.title-text')
+    const title = wrapper.get('.title-text')
     expect(title.text()).toBe(name)
-    expect(title.attributes('aria-expanded')).toBe('false')
-    await title.trigger('click')
-    expect(title.classes()).toContain('title-expanded')
-    expect(title.attributes('aria-expanded')).toBe('true')
-    await title.trigger('click')
-    expect(title.classes()).not.toContain('title-expanded')
+    expect(title.element.tagName).toBe('SPAN')
+    expect(title.attributes('aria-expanded')).toBeUndefined()
 
-    await title.trigger('click')
     apiMock.mockResolvedValue([])
     await wrapper.setProps({ id: 43 })
     await flushPromises()
-    expect(wrapper.get('.title-text').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
     wrapper.unmount()
   })
 
@@ -204,6 +199,8 @@ describe('ConversationDetailPanel reply', () => {
       }
       const failed = {
         ...check,
+        authorName: 'Security bot',
+        authorAvatar: 'https://avatars.githubusercontent.com/in/42?v=4',
         content: '**lint: failure**',
         createdAt: '2026-12-03T21:01:00Z',
         detail: { ...check.detail, githubCheckName: 'lint', githubConclusion: 'failure' },
@@ -217,6 +214,7 @@ describe('ConversationDetailPanel reply', () => {
       if (source === 'live') useGuildStore().messages.push(check, failed)
       await flushPromises()
       expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      expect(wrapper.get('.msg-header img.msg-avatar').attributes('src')).toBe(failed.authorAvatar)
       const group = wrapper.get<HTMLDetailsElement>('.github-check-group')
       expect(group.get('summary').text()).toBe('2 CI updates · 1 success · 1 failure')
       expect(group.element.open).toBe(false)
@@ -224,7 +222,7 @@ describe('ConversationDetailPanel reply', () => {
       expect(group.element.open).toBe(true)
       expect(group.findAll('.github-check-result')).toHaveLength(2)
       expect(group.get('img.msg-avatar').attributes('src')).toBe(check.authorAvatar)
-      expect(group.text()).toContain('GitHub Actions · lint: failure')
+      expect(group.text()).toContain('Security bot · lint: failure')
 
       useGuildStore().messages.push({
         ...check,
@@ -233,6 +231,7 @@ describe('ConversationDetailPanel reply', () => {
       })
       await flushPromises()
       expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+      expect(wrapper.get('.msg-header img.msg-avatar').attributes('src')).toBe(check.authorAvatar)
       expect(group.element.open).toBe(true)
       expect(group.get('summary').text()).toBe('3 CI updates · 2 success · 1 failure')
       wrapper.unmount()
