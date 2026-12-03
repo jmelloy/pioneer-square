@@ -298,6 +298,50 @@ describe('LogList Pi dialogs', () => {
   })
 })
 
+function toolUpdate(id: string, output: string): LogEntry {
+  return {
+    line: '[pi] bash running',
+    timestamp: '2026-01-01T00:00:00Z',
+    detail: {
+      toolType: 'pi_json',
+      event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: id },
+      output,
+    },
+  }
+}
+
+describe('LogList Pi tool execution updates', () => {
+  it('groups updates by toolCallId, showing latest output and full history on expand', async () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          toolUpdate('a', 'a1'),
+          toolUpdate('b', 'b1'),
+          toolUpdate('a', 'a2'),
+          toolUpdate('a', 'a3'),
+        ],
+      },
+    })
+    const groups = wrapper.findAll('.event-group')
+    expect(groups).toHaveLength(2)
+    expect(groups[0].text()).toContain('a3')
+    expect(groups[0].text()).toContain('(3 updates)')
+    expect(groups[1].text()).toContain('b1')
+    expect(wrapper.findAll('.log-line')).toHaveLength(0)
+    await groups[0].find('button').trigger('click')
+    expect(groups[0].findAll('.log-line')).toHaveLength(3)
+  })
+
+  it('does not merge the same toolCallId across subprocesses', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [toolUpdate('a', 'old'), textLog('[pi] Starting: next'), toolUpdate('a', 'new')],
+      },
+    })
+    expect(wrapper.findAll('.event-group')).toHaveLength(2)
+  })
+})
+
 function setScrollMetrics(
   el: HTMLElement,
   {

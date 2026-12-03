@@ -97,6 +97,7 @@ import {
   type PiUiReply,
 } from '../../utils/piExtensionUi'
 import { compactClaudeLogs, type ClaudeLogGroup } from '../../utils/compactClaudeLogs'
+import { compactPiToolUpdates } from '../../utils/compactPiToolUpdates'
 
 const props = withDefaults(
   defineProps<{
@@ -227,7 +228,7 @@ const groupedLogs = computed<(LineItem | TurnItem | ClaudeLogGroup)[]>(() => {
     current = []
   }
 
-  for (const item of compactClaudeLogs(visibleLogs.value)) {
+  for (const item of compactPiToolUpdates(compactClaudeLogs(visibleLogs.value))) {
     if ('type' in item) {
       flush()
       result.push(item)
