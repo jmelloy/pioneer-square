@@ -22,6 +22,12 @@ def _issue(number: int, title: str) -> dict:
         "created_at": "2026-11-01T00:00:00Z",
         "updated_at": "2026-11-02T00:00:00Z",
         "labels": [{"name": "bug", "color": "d73a4a"}],
+        "assignees": [{"login": "amy"}],
+        "priority": "P1",
+        "parent_issue_url": "https://github.com/team/app/issues/9",
+        "depends_on": [
+            {"number": 8, "repo": "team/app", "html_url": "https://github.com/team/app/issues/8"}
+        ],
     }
 
 
@@ -51,6 +57,10 @@ async def test_project_issues_cached_and_resynced(client, monkeypatch):
     assert [(i["number"], i["status"]) for i in issues] == [(1, "Todo"), (2, "Done")]
     assert issues[0]["labels"] == [{"name": "bug", "color": "d73a4a"}]
     assert issues[0]["html_url"].endswith("/issues/1")
+    assert issues[0]["assignees"] == [{"login": "amy"}]
+    assert issues[0]["priority"] == "P1"
+    assert issues[0]["parent_issue_url"].endswith("/issues/9")
+    assert issues[0]["depends_on"][0]["number"] == 8
     test_client.get(f"{base}/PVT_1/issues", headers=h)
     assert calls == ["PVT_1"]
 
@@ -81,6 +91,16 @@ async def test_fetch_items_keeps_issues_and_pages(monkeypatch):
         "repository": {"nameWithOwner": "team/app"},
         "labels": {"nodes": [{"name": "bug", "color": "f00"}]},
         "assignees": {"nodes": [{"login": "amy"}]},
+        "parent": {"url": "https://github.com/team/app/issues/1"},
+        "blockedBy": {
+            "nodes": [
+                {
+                    "number": 2,
+                    "url": "https://github.com/team/other/issues/2",
+                    "repository": {"nameWithOwner": "team/other"},
+                }
+            ]
+        },
     }
     pages = [
         {"hasNextPage": True, "endCursor": "c1"},
@@ -90,7 +110,10 @@ async def test_fetch_items_keeps_issues_and_pages(monkeypatch):
 
     async def fake_post(self, url, headers, json):
         seen_after.append(json["variables"]["after"])
-        nodes = [{"status": {"name": "Done"}, "content": issue}, {"status": None, "content": {}}]
+        nodes = [
+            {"status": {"name": "Done"}, "priority": {"name": "P0"}, "content": issue},
+            {"status": None, "content": {}},
+        ]
         page = pages[len(seen_after) - 1]
         body = {"data": {"node": {"items": {"pageInfo": page, "nodes": nodes}}}}
         return httpx.Response(200, json=body, request=httpx.Request("POST", url))
@@ -103,3 +126,8 @@ async def test_fetch_items_keeps_issues_and_pages(monkeypatch):
     assert (repo, payload["state"], status) == ("team/app", "closed", "Done")
     assert payload["labels"] == [{"name": "bug", "color": "f00"}]
     assert payload["assignees"] == [{"login": "amy"}]
+    assert payload["priority"] == "P0"
+    assert payload["parent_issue_url"] == "https://github.com/team/app/issues/1"
+    assert payload["depends_on"] == [
+        {"number": 2, "repo": "team/other", "html_url": "https://github.com/team/other/issues/2"}
+    ]

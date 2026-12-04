@@ -75,6 +75,9 @@ class IssueSummary(BaseModel):
     draft: bool = False
     sub_issues_summary: dict | None = None
     parent_issue_url: str | None = None
+    assignees: list[dict] = []
+    priority: str | None = None
+    depends_on: list[dict] = []
     body: str | None = None
     description: str | None = None
     comments: int | None = None
@@ -149,7 +152,17 @@ async def list_issues(
     await _require_repo(db, guild_id, f"{owner}/{repo}")
     model = GithubPullRequest if kind == "pulls" else GithubIssue
     # Extract only summary JSON fields: raw contains bodies that can be megabytes long.
-    raw_fields = {"id", "labels", "url", "html_url", "sub_issues_summary", "parent_issue_url"}
+    raw_fields = {
+        "id",
+        "labels",
+        "url",
+        "html_url",
+        "sub_issues_summary",
+        "parent_issue_url",
+        "assignees",
+        "priority",
+        "depends_on",
+    }
     if "comments" in fields:
         raw_fields.add("comments")
     columns = [model.id, model.number, model.title, model.state, model.created_at, model.updated_at]

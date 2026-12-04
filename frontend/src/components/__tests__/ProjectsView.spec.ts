@@ -95,13 +95,14 @@ describe('ProjectsView', () => {
     expect(useUiStore().settingsRequest).toBe('projects')
   })
 
-  it('defaults to open issues in configured repositories, newest first', () => {
+  it('defaults to open issues in configured repositories, ID ascending', () => {
     const wrapper = render()
     expect(wrapper.findAll('.issue-row').map((row) => row.find('.issue-num').text())).toEqual([
-      '3',
       '1',
+      '3',
     ])
-    expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
+    expect(wrapper.find('[aria-label="Sort"]').element).toHaveProperty('value', 'id')
+    expect(wrapper.find('.viewer-stub').text()).toBe('factory #1')
     expect(useGitHubStore().fetchIssues).toHaveBeenCalledWith(
       ['team/factory', 'team/engine'],
       false,
@@ -109,6 +110,102 @@ describe('ProjectsView', () => {
       false,
       'issues',
     )
+  })
+
+  it.each([
+    ['id', ['1', '2', '3']],
+    ['created', ['3', '2', '1']],
+    ['updated', ['2', '1', '3']],
+    ['priority', ['3', '1', '2']],
+    ['assignee', ['2', '3', '1']],
+    ['title', ['2', '1', '3']],
+  ])('sorts by %s in both directions', async (sort, expected) => {
+    useGitHubStore().issues = [
+      {
+        ...issue(1),
+        title: 'Beta',
+        created_at: '2026-03-01',
+        updated_at: '2026-02-01',
+        assignees: [{ login: 'zoe' }],
+        labels: [{ id: 1, name: 'priority: high', color: '' }],
+      },
+      {
+        ...issue(2),
+        title: 'Alpha',
+        created_at: '2026-02-01',
+        updated_at: '2026-01-01',
+        assignees: [{ login: 'amy' }],
+      },
+      {
+        ...issue(3),
+        title: 'Gamma',
+        created_at: '2026-01-01',
+        updated_at: '2026-03-01',
+        assignees: [{ login: 'bob' }],
+        priority: 'P0',
+      },
+    ]
+    const wrapper = render()
+    const rows = () => wrapper.findAll('.issue-num').map((row) => row.text())
+    await wrapper.find('[aria-label="Sort"]').setValue(sort)
+    expect(rows()).toEqual(expected)
+    await wrapper.find('[aria-label="Reverse sort direction"]').trigger('click')
+    expect(rows()).toEqual([...expected].reverse())
+  })
+
+  it('collapses nested branches and keeps dependency links visible', async () => {
+    const base = 'https://github.com/team/factory/issues/'
+    useGitHubStore().issues = [
+      { ...issue(3), html_url: base + 3, parent_issue_url: base + 2 },
+      {
+        ...issue(2),
+        html_url: base + 2,
+        parent_issue_url: base + 1,
+        depends_on: [
+          { number: 8, repo: 'team/engine', html_url: 'https://github.com/team/engine/issues/8' },
+        ],
+      },
+      { ...issue(1), html_url: base + 1 },
+    ]
+    const wrapper = render()
+    expect(wrapper.findAll('.issue-num').map((row) => row.text())).toEqual(['1', '2', '3'])
+    expect(wrapper.findAll('.issue-row')[2]!.attributes('style')).toContain('--depth: 2')
+    expect(wrapper.find('.issue-dependencies').text()).toContain('Depends on')
+    expect(wrapper.find('.issue-dependencies a').attributes('href')).toBe(
+      'https://github.com/team/engine/issues/8',
+    )
+    await wrapper.find('[aria-label="Collapse #2"]').trigger('click')
+    expect(wrapper.findAll('.issue-row')).toHaveLength(2)
+    await wrapper.find('[aria-label="Collapse #1"]').trigger('click')
+    expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+    await wrapper.find('[aria-label="Expand #1"]').trigger('click')
+    expect(wrapper.findAll('.issue-row')).toHaveLength(2)
+    await wrapper.find('[aria-label="Expand #2"]').trigger('click')
+    expect(wrapper.findAll('.issue-row')).toHaveLength(3)
+  })
+
+  it('keeps whole branches on a page and shows orphans and cycles once', async () => {
+    const base = 'https://github.com/team/factory/issues/'
+    useGitHubStore().issues = [
+      ...Array.from({ length: 100 }, (_, i) => ({ ...issue(i + 1), html_url: base + (i + 1) })),
+      { ...issue(101), parent_issue_url: base + 100 },
+      { ...issue(102), parent_issue_url: base + 999 },
+      { ...issue(103), html_url: base + 103, parent_issue_url: base + 104 },
+      { ...issue(104), html_url: base + 104, parent_issue_url: base + 103 },
+    ]
+    const wrapper = render()
+    expect(wrapper.findAll('.issue-row')).toHaveLength(101)
+    expect(
+      wrapper
+        .findAll('.issue-num')
+        .slice(-2)
+        .map((row) => row.text()),
+    ).toEqual(['100', '101'])
+    await wrapper.find('[aria-label="Next page"]').trigger('click')
+    expect(wrapper.findAll('.issue-num').map((row) => row.text())).toEqual(['102', '103', '104'])
+    await wrapper.find('[aria-label="Search issues"]').setValue('Issue 101')
+    expect(wrapper.findAll('.issue-row')).toHaveLength(1)
+    expect(wrapper.find('.issue-row').classes()).not.toContain('child')
   })
 
   it('counts only open issues in project badges regardless of list filters', async () => {
@@ -134,7 +231,7 @@ describe('ProjectsView', () => {
     expect(wrapper.find('.viewer-stub').text()).toBe('engine #2')
     await wrapper.findAll('.project-list .project-choice')[1]!.trigger('click')
     expect(wrapper.findAll('.issue-row')).toHaveLength(2)
-    expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
+    expect(wrapper.find('.viewer-stub').text()).toBe('factory #1')
     await wrapper.find('[aria-label="Search issues"]').setValue('Issue 1')
     expect(wrapper.findAll('.issue-row')).toHaveLength(1)
     await wrapper.find('[aria-label="State"]').setValue('closed')
@@ -155,7 +252,7 @@ describe('ProjectsView', () => {
     await wrapper.find('[aria-label="State"]').setValue('open')
     await flushPromises()
     expect(path()).toBe('/g') // defaults are dropped from the URL
-    expect(rows(wrapper)).toEqual(['3', '1'])
+    expect(rows(wrapper)).toEqual(['1', '3'])
     router.back()
     await flushPromises()
     expect(rows(wrapper)).toEqual(['2'])
@@ -165,7 +262,7 @@ describe('ProjectsView', () => {
     router.forward()
     router.forward()
     await flushPromises()
-    expect(rows(wrapper)).toEqual(['3', '1'])
+    expect(rows(wrapper)).toEqual(['1', '3'])
   })
 
   describe('guild primary repo', () => {
@@ -204,11 +301,11 @@ describe('ProjectsView', () => {
     it('does not override the URL or a manual selection', async () => {
       await router.push('/g?project=team/factory')
       const wrapper = render()
-      expect(rows(wrapper)).toEqual(['3', '1'])
+      expect(rows(wrapper)).toEqual(['1', '3'])
       await wrapper.findAll('.project-list .project-choice')[0]!.trigger('click')
       await flushPromises()
       expect(router.currentRoute.value.query).toEqual({ project: 'all' })
-      expect(rows(wrapper)).toEqual(['5', '3', '1'])
+      expect(rows(wrapper)).toEqual(['1', '3', '5'])
       await wrapper.findAll('.project-list .project-choice')[2]!.trigger('click')
       await flushPromises()
       expect(router.currentRoute.value.query).toEqual({}) // the default needs no param
@@ -233,19 +330,19 @@ describe('ProjectsView', () => {
     await router.push('/g?state=bogus')
     const wrapper = render()
     expect(wrapper.findAll('.issue-row').map((row) => row.find('.issue-num').text())).toEqual([
-      '3',
       '1',
+      '3',
     ])
   })
 
   it('paginates and resets the page when filters change', async () => {
-    useGitHubStore().issues = Array.from({ length: 23 }, (_, i) => issue(i + 1))
+    useGitHubStore().issues = Array.from({ length: 103 }, (_, i) => issue(i + 1))
     const wrapper = render()
-    expect(wrapper.findAll('.issue-row')).toHaveLength(20)
+    expect(wrapper.findAll('.issue-row')).toHaveLength(100)
     await wrapper.find('[aria-label="Next page"]').trigger('click')
     expect(wrapper.findAll('.issue-row')).toHaveLength(3)
-    expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
-    await wrapper.find('[aria-label="Search issues"]').setValue('Issue 23')
+    expect(wrapper.find('.viewer-stub').text()).toBe('factory #101')
+    await wrapper.find('[aria-label="Search issues"]').setValue('Issue 103')
     expect(wrapper.findAll('.issue-row')).toHaveLength(1)
     expect(wrapper.find('[aria-label="Previous page"]').attributes('disabled')).toBeDefined()
   })
@@ -357,7 +454,7 @@ describe('ProjectsView', () => {
     const guild = useGuildStore().currentGuild!
     const wrapper = render()
     await wrapper.findAll('.issue-select')[1]!.trigger('click')
-    expect(wrapper.find('.viewer-stub').text()).toBe('factory #1')
+    expect(wrapper.find('.viewer-stub').text()).toBe('factory #3')
     guild.browse_repos = ['team/engine']
     await flushPromises()
     expect(store.fetchIssues).toHaveBeenLastCalledWith(
@@ -472,7 +569,7 @@ describe('ProjectsView', () => {
     ]
     const wrapper = render()
     const rows = () => wrapper.findAll('.issue-row').map((r) => r.find('.issue-num').text())
-    expect(rows()).toEqual(['1', '5']) // child follows its parent, not newest-first
+    expect(rows()).toEqual(['1', '5']) // child follows its parent
     expect(wrapper.findAll('.issue-row')[1]!.classes()).toContain('child')
     expect(wrapper.find('.board-status').text()).toBe('Todo')
     await wrapper.findAll('.project-kind-tab')[1]!.trigger('click')
