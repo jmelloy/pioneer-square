@@ -191,7 +191,7 @@ async def list_project_issues(db: AsyncSession, project_id: str) -> list[dict]:
                 for lb in (issue.raw.get("labels") or [])
                 if isinstance(lb, dict)
             ],
-            "assignees": issue.assignees,
+            "assignees": [{"login": login} for login in issue.assignees],
             "priority": issue.raw.get("priority"),
             "parent_issue_url": issue.raw.get("parent_issue_url"),
             "depends_on": issue.raw.get("depends_on") or [],
