@@ -517,6 +517,19 @@
   color: var(--color-brass-dark);
   font-family: var(--font-mono);
 }
+.issue-tree-toggle {
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+.issue-dependencies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 35%;
+  padding: 10px 12px;
+  font-size: var(--text-small);
+}
 .issue-select {
   flex: 1;
   min-width: 0;

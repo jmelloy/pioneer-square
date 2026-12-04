@@ -213,6 +213,10 @@ export interface GitHubIssue {
   status?: string | { name?: string } | null
   sub_issues_summary?: { total: number; completed: number; percent_completed: number }
   parent_issue_url?: string | null
+  updated_at?: string | null
+  assignees?: { login: string }[]
+  priority?: string | null
+  depends_on?: { number: number; repo: string; html_url: string }[]
   repo: string
   [key: string]: unknown
 }

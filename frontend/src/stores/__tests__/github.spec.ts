@@ -86,7 +86,7 @@ describe('useGitHubStore', () => {
       await store.fetchIssues(['team/a'], false, 'closed')
       expect(fetchMock).toHaveBeenCalledOnce()
       expect(fetchMock).toHaveBeenCalledWith(
-        '/api/issues/team/a?guild_id=g1&kind=issues&state=closed&limit=50&offset=0',
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=closed&limit=100&offset=0',
         {
           headers: { Authorization: 'Bearer backend-session' },
         },
@@ -105,12 +105,12 @@ describe('useGitHubStore', () => {
       await store.fetchIssues(['team/a'])
       expect(fetchMock).toHaveBeenCalledOnce()
       expect(fetchMock.mock.calls[0]![0]).toBe(
-        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=50&offset=0',
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=100&offset=0',
       )
       expect(store.issuePages['team/a']).toEqual({ offset: 1, has_more: true })
       await store.fetchIssues(['team/a'], false, 'open', true)
       expect(fetchMock.mock.calls[1]![0]).toBe(
-        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=50&offset=1',
+        '/api/issues/team/a?guild_id=g1&kind=issues&state=open&limit=100&offset=1',
       )
       expect(store.issues.map((issue) => issue.id)).toEqual([1, 2])
       expect(store.issuePages['team/a']?.has_more).toBe(false)

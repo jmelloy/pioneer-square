@@ -42,6 +42,9 @@ query($id: ID!, $after: String) {
           status: fieldValueByName(name: "Status") {
             ... on ProjectV2ItemFieldSingleSelectValue { name }
           }
+          priority: fieldValueByName(name: "Priority") {
+            ... on ProjectV2ItemFieldSingleSelectValue { name }
+          }
           content {
             ... on Issue {
               number title body state url createdAt updatedAt closedAt
@@ -50,6 +53,10 @@ query($id: ID!, $after: String) {
               labels(first: 20) { nodes { name color } }
               assignees(first: 10) { nodes { login } }
               repository { nameWithOwner }
+              parent { url }
+              blockedBy(first: 100) {
+                nodes { number url repository { nameWithOwner } }
+              }
             }
           }
         }
@@ -79,6 +86,15 @@ def _rest_payload(issue: dict) -> dict:
         "milestone": issue.get("milestone"),
         "labels": (issue.get("labels") or {}).get("nodes") or [],
         "assignees": (issue.get("assignees") or {}).get("nodes") or [],
+        "parent_issue_url": (issue.get("parent") or {}).get("url"),
+        "depends_on": [
+            {
+                "number": dependency["number"],
+                "repo": dependency["repository"]["nameWithOwner"],
+                "html_url": dependency["url"],
+            }
+            for dependency in (issue.get("blockedBy") or {}).get("nodes") or []
+        ],
     }
 
 
@@ -106,7 +122,9 @@ async def _fetch_items(project_id: str, token: str) -> list[tuple[str, dict, str
                 if not repo or "number" not in content:
                     continue  # draft issue or pull request
                 status = (node.get("status") or {}).get("name")
-                out.append((repo, _rest_payload(content), status))
+                payload = _rest_payload(content)
+                payload["priority"] = (node.get("priority") or {}).get("name")
+                out.append((repo, payload, status))
             page = conn.get("pageInfo") or {}
             if not page.get("hasNextPage"):
                 break
@@ -174,6 +192,9 @@ async def list_project_issues(db: AsyncSession, project_id: str) -> list[dict]:
                 if isinstance(lb, dict)
             ],
             "assignees": issue.assignees,
+            "priority": issue.raw.get("priority"),
+            "parent_issue_url": issue.raw.get("parent_issue_url"),
+            "depends_on": issue.raw.get("depends_on") or [],
             "html_url": issue.raw.get("html_url"),
             "created_at": issue.created_at.isoformat(),
             "updated_at": issue.updated_at.isoformat(),

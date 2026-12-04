@@ -137,9 +137,20 @@
           </option>
         </select>
         <select v-model="sort" aria-label="Sort">
-          <option value="newest">Newest</option>
-          <option value="oldest">Oldest</option>
+          <option value="id">ID</option>
+          <option value="created">Date created</option>
+          <option value="updated">Date updated</option>
+          <option value="priority">Priority</option>
+          <option value="assignee">Assignee</option>
+          <option value="title">Title</option>
         </select>
+        <button
+          class="pixel-btn"
+          aria-label="Reverse sort direction"
+          @click="sortDescending = !sortDescending"
+        >
+          {{ sortDescending ? 'Descending ↓' : 'Ascending ↑' }}
+        </button>
         <input
           v-model="search"
           type="search"
@@ -173,7 +184,16 @@
                 :class="{ selected: selectedIssue?.id === row.issue.id, child: row.depth > 0 }"
                 :style="{ '--depth': row.depth }"
               >
-                <span v-if="row.depth" class="issue-tree" aria-hidden="true">└</span>
+                <button
+                  v-if="row.hasChildren"
+                  class="issue-tree issue-tree-toggle"
+                  :aria-expanded="!collapsed.has(row.issue.id)"
+                  :aria-label="`${collapsed.has(row.issue.id) ? 'Expand' : 'Collapse'} #${row.issue.number}`"
+                  @click="toggleBranch(row.issue.id)"
+                >
+                  {{ collapsed.has(row.issue.id) ? '▸' : '▾' }}
+                </button>
+                <span v-else-if="row.depth" class="issue-tree" aria-hidden="true">└</span>
                 <button
                   class="issue-select"
                   :aria-pressed="selectedIssue?.id === row.issue.id"
@@ -220,6 +240,19 @@
                     <span class="issue-created">{{ formatAge(row.issue.created_at) }}</span>
                   </span>
                 </button>
+                <span v-if="row.issue.depends_on?.length" class="issue-dependencies">
+                  Depends on
+                  <a
+                    v-for="dependency in row.issue.depends_on"
+                    :key="dependency.html_url"
+                    :href="dependency.html_url"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    >{{ dependency.repo === row.issue.repo ? '' : `${dependency.repo}` }}#{{
+                      dependency.number
+                    }}</a
+                  >
+                </span>
               </li>
             </ul>
             <p v-if="!filteredIssues.length" class="workspace-empty">
@@ -236,7 +269,7 @@
             <span
               >{{
                 filteredIssues.length
-                  ? `${(page - 1) * PAGE_SIZE + 1}–${Math.min(page * PAGE_SIZE, filteredIssues.length)} of ${listTotal}`
+                  ? `${pageStart + 1}–${pageStart + pageRows.length} of ${listTotal}`
                   : '0'
               }}
               {{ kind === 'pulls' ? 'pull requests' : 'issues' }}</span
@@ -322,9 +355,15 @@ const projectParam = ref('')
 const selectedId = ref<number | null>(null)
 const showDetail = ref(false)
 const state = ref<IssueState>('open')
-const sort = ref('newest')
+const sort = ref('id')
+const sortDescending = ref(false)
+const collapsed = ref(new Set<number>())
+function toggleBranch(id: number) {
+  if (collapsed.value.has(id)) collapsed.value.delete(id)
+  else collapsed.value.add(id)
+}
 const page = ref(1)
-const PAGE_SIZE = 20
+const PAGE_SIZE = 100
 const kind = ref<IssueKind>('issues')
 const kindOptions: Array<{ value: IssueKind; label: string }> = [
   { value: 'issues', label: 'Issues' },
@@ -480,10 +519,30 @@ const filteredIssues = computed(() =>
         (state.value === 'all' || issue.state === state.value) &&
         `${issue.number} ${issue.title}`.toLowerCase().includes(search.value.toLowerCase()),
     )
-    .sort(
-      (a, b) =>
-        (sort.value === 'newest' ? -1 : 1) * (Date.parse(a.created_at) - Date.parse(b.created_at)),
-    ),
+    .sort((a, b) => {
+      let result = 0
+      switch (sort.value) {
+        case 'created':
+          result = a.created_at.localeCompare(b.created_at)
+          break
+        case 'updated':
+          result = (a.updated_at ?? a.created_at).localeCompare(b.updated_at ?? b.created_at)
+          break
+        case 'priority':
+          result = priorityRank(a) - priorityRank(b)
+          break
+        case 'assignee':
+          result = assigneeName(a).localeCompare(assigneeName(b))
+          break
+        case 'title':
+          result = a.title.localeCompare(b.title, undefined, { numeric: true })
+          break
+      }
+      return (
+        (sortDescending.value ? -1 : 1) *
+        (result || a.number - b.number || a.repo.localeCompare(b.repo))
+      )
+    }),
 )
 // Footer total: the cached count for this kind/state when it's known and the list
 // isn't searched, since only the loaded summaries are in filteredIssues.
@@ -493,28 +552,78 @@ const listTotal = computed(() => {
     ? remote
     : filteredIssues.value.length
 })
-const pageCount = computed(() => Math.max(1, Math.ceil(filteredIssues.value.length / PAGE_SIZE)))
-// Sub-issues sit right under their parent when both are in the list.
-// ponytail: children can land on the next page; page by top-level rows if that bothers anyone.
-const rows = computed(() => {
-  const listed = new Set(filteredIssues.value.map((i) => i.url))
-  const children = new Map<string, GitHubIssue[]>()
+function priorityRank(issue: GitHubIssue) {
+  const names = [issue.priority, ...issue.labels.map((label) => label.name)]
+  const ranks: Record<string, number> = {
+    p0: 0,
+    urgent: 0,
+    critical: 0,
+    p1: 1,
+    high: 1,
+    'high priority': 1,
+    p2: 2,
+    medium: 2,
+    normal: 2,
+    p3: 3,
+    low: 3,
+    p4: 4,
+  }
+  return Math.min(
+    5,
+    ...names.map((name) => ranks[(name ?? '').toLowerCase().replace(/^priority:\s*/, '')] ?? 5),
+  )
+}
+function assigneeName(issue: GitHubIssue) {
+  return (
+    issue.assignees
+      ?.map((assignee) => assignee.login)
+      .sort()
+      .join(', ') ?? ''
+  )
+}
+// Page whole branches so a child never loses its parent at a page boundary.
+const rowGroups = computed(() => {
+  const listed = new Map<string, GitHubIssue>()
+  for (const issue of filteredIssues.value) {
+    for (const url of [issue.url, issue.html_url]) if (url) listed.set(url, issue)
+  }
+  const children = new Map<number, GitHubIssue[]>()
   const roots: GitHubIssue[] = []
   for (const issue of filteredIssues.value) {
-    const parent = issue.parent_issue_url
-    if (parent && listed.has(parent)) children.set(parent, [...(children.get(parent) ?? []), issue])
-    else roots.push(issue)
+    const parent = listed.get(issue.parent_issue_url ?? '')
+    if (parent && parent.id !== issue.id) {
+      const siblings = children.get(parent.id) ?? []
+      siblings.push(issue)
+      children.set(parent.id, siblings)
+    } else roots.push(issue)
   }
-  const out: Array<{ issue: GitHubIssue; depth: number }> = []
-  const walk = (issue: GitHubIssue, depth: number) => {
-    out.push({ issue, depth })
-    for (const child of children.get(issue.url ?? '') ?? []) walk(child, depth + 1)
+  const visited = new Set<number>()
+  type Row = { issue: GitHubIssue; depth: number; hasChildren: boolean }
+  const groups: Row[][] = []
+  const walk = (issue: GitHubIssue, depth: number, out: Row[], hidden = false) => {
+    if (visited.has(issue.id)) return
+    visited.add(issue.id)
+    const descendants = children.get(issue.id) ?? []
+    if (!hidden) out.push({ issue, depth, hasChildren: descendants.length > 0 })
+    for (const child of descendants) {
+      walk(child, depth + 1, out, hidden || collapsed.value.has(issue.id))
+    }
   }
-  roots.forEach((issue) => walk(issue, 0))
-  return out
+  // The second pass keeps malformed cycles visible without traversing them forever.
+  for (const issue of [...roots, ...filteredIssues.value]) {
+    if (visited.has(issue.id)) continue
+    const group: Row[] = []
+    walk(issue, 0, group)
+    groups.push(group)
+  }
+  return groups
 })
+const pageCount = computed(() => Math.max(1, Math.ceil(rowGroups.value.length / PAGE_SIZE)))
+const pageStart = computed(
+  () => rowGroups.value.slice(0, (page.value - 1) * PAGE_SIZE).flat().length,
+)
 const pageRows = computed(() =>
-  rows.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE),
+  rowGroups.value.slice((page.value - 1) * PAGE_SIZE, page.value * PAGE_SIZE).flat(),
 )
 const pageIssues = computed(() => pageRows.value.map((row) => row.issue))
 const selectedIssue = computed(
@@ -522,7 +631,7 @@ const selectedIssue = computed(
 )
 
 const scopeKey = computed(() => repoNames.value.join('\n'))
-watch([scopeKey, selectedRepo, selectedBoard, kind, state, search, sort], () => {
+watch([scopeKey, selectedRepo, selectedBoard, kind, state, search, sort, sortDescending], () => {
   page.value = 1
   showDetail.value = false
   selectedId.value = null

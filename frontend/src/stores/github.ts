@@ -242,7 +242,7 @@ export const useGitHubStore = defineStore('github', () => {
           .map(async (repoName) => {
             const offset = append ? (issuePages.value[repoName]?.offset ?? 0) : 0
             const data = await api<IssuePage>(
-              `/api/issues/${repoName}?guild_id=${encodeURIComponent(guildId)}&kind=${kind}&state=${state}&limit=50&offset=${offset}`,
+              `/api/issues/${repoName}?guild_id=${encodeURIComponent(guildId)}&kind=${kind}&state=${state}&limit=100&offset=${offset}`,
             )
             return { repoName, data }
           }),
