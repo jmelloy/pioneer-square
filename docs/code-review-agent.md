@@ -72,6 +72,29 @@ also fails without an App token. Build-task token selection is unchanged.
 After deployment, run a review on a test PR and confirm that its author is the
 App's `[bot]` login. No real review is posted by the automated tests.
 
+### Diagnosing review authorship
+
+Correlate backend and worker logs by task ID. The backend logs the stored phase
+and credential source: `app-review`, `task-user`, `app-guild`, or `guild-owner`.
+The worker logs the returned username and token presence, then logs whether each
+runner token variable matches the fetched task token. Neither log includes token
+values. The returned username is a label, not an independent identity check.
+
+- `source=task-user` with `phase=execute` means the task was not classified as a
+  review. In particular, `assign_task(task_id=...)` currently defaults to `execute`
+  when phase is omitted, even for an existing task created with `phase="review"`.
+  Repeat `phase="review"` on assignment until that dispatch bug is fixed.
+- A false `GH_TOKEN_matches_task` or `GITHUB_TOKEN_matches_task` with a fetched
+  token means the runner environment replaced it. Repository mise variables are
+  currently merged after task credentials and can override them.
+- App review failures log `personal fallback refused` and stop execution; they
+  should never silently use the worker token or gh's saved login.
+
+These traces describe the environment passed to the agent. An agent command or
+shell startup file can still change credentials afterward; inspect the actual
+command and shell configuration if the runner variables match but authorship is
+wrong.
+
 ## Feedback loop
 
 When code-review-agent posts a review requesting changes, GitHub emits a

@@ -117,6 +117,13 @@ async def get_github_token(
         task = await db.get(Task, task_id)
         if not guild or not task or task.guild_id != guild.id:
             raise HTTPException(status_code=404, detail="Task not found in this guild")
+        logger.info(
+            "GitHub credential selection guild=%s task=%s phase=%s review=%s",
+            guild_id,
+            task_id,
+            task.phase,
+            task.phase == "review",
+        )
         if task.phase == "review":
             try:
                 token = await asyncio.to_thread(
@@ -125,10 +132,23 @@ async def get_github_token(
                     guild.app_installation_ids,
                 )
             except (ValueError, httpx.HTTPError) as exc:
+                logger.warning(
+                    "GitHub credentials unavailable guild=%s task=%s source=app-review error=%s; "
+                    "personal fallback refused",
+                    guild_id,
+                    task_id,
+                    type(exc).__name__,
+                )
                 raise HTTPException(
                     status_code=503,
                     detail="PR reviews require the Pioneer Square GitHub App; check installation access",
                 ) from exc
+            logger.info(
+                "GitHub credentials returned guild=%s task=%s source=app-review username=%s",
+                guild_id,
+                task_id,
+                get_app_slug(),
+            )
             return {"access_token": token, "username": get_app_slug()}
         task_user_id = task.user_id
         if task_user_id:
@@ -140,11 +160,23 @@ async def get_github_token(
                 )
             ).first()
             if row:
+                logger.info(
+                    "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
+                    guild_id,
+                    task_id,
+                    row.github_username,
+                )
                 return {"access_token": row.access_token, "username": row.github_username}
         # No user token for this task — fall through to the App/owner token.
 
     app_token = get_app_installation_token(installation_id)
     if app_token:
+        logger.info(
+            "GitHub credentials returned guild=%s task=%s source=app-guild username=%s",
+            guild_id,
+            task_id,
+            get_app_slug(),
+        )
         resp = {"access_token": app_token, "username": get_app_slug()}
         # Author name/email so the worker can `git config` commits as the bot.
         identity = get_app_bot_identity()
@@ -171,6 +203,12 @@ async def get_github_token(
     token_row = result.first()
     if not token_row:
         raise HTTPException(status_code=404, detail="GitHub token not found")
+    logger.info(
+        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s",
+        guild_id,
+        task_id,
+        token_row.github_username,
+    )
     return {"access_token": token_row.access_token, "username": token_row.github_username}
 
 
