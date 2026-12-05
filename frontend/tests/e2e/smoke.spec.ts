@@ -236,6 +236,19 @@ describeIfBrowser('browser smoke', () => {
 
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${baseUrl}/type`)
+    const expectFullTitle = async (selector: string) => {
+      const title = page.locator(selector)
+      expect(await title.textContent()).toBe(conversation.name)
+      const metrics = await title.evaluate((el) => ({
+        horizontalOverflow: el.scrollWidth - el.clientWidth,
+        verticalOverflow: el.scrollHeight - el.clientHeight,
+        whiteSpace: getComputedStyle(el).whiteSpace,
+      }))
+      expect(metrics.whiteSpace).not.toBe('nowrap')
+      expect(metrics.horizontalOverflow).toBeLessThanOrEqual(1)
+      expect(metrics.verticalOverflow).toBeLessThanOrEqual(1)
+    }
+    await expectFullTitle('.conversation-name')
     await page.locator('.conversation-row .open-btn').click()
     await page.locator('.conversation-tab').click()
     await page.locator('.conversation-detail .msg-content h1').waitFor()
@@ -271,6 +284,8 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.right).toBeLessThanOrEqual(width)
       expect(metrics.overflow).toBeLessThanOrEqual(1)
       expect(metrics.titleOverflow).toBeLessThanOrEqual(1)
+      await expectFullTitle('.conversation-detail .title-text')
+      await expectFullTitle('.conversation-tab .tab-label')
 
       if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
