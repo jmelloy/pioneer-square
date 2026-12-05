@@ -395,8 +395,8 @@ class Worker:
         except Exception as exc:
             logger.warning("Could not fetch GitHub token: %s", exc)
 
-    async def _task_github_token(self, task_id: str) -> str | None:
-        """Fetch a fresh token to push/PR *task_id* as its triggering user.
+    async def _task_github_token(self, task_id: str, *, review: bool = False) -> str | None:
+        """Fetch a fresh task token; reviews require the App with no local fallback.
 
         The backend returns that user's OAuth token (so the branch and PR are
         attributed to the human who triggered the task), falling back to the
@@ -412,10 +412,14 @@ class Worker:
                     params={"guild_id": self.cfg.guild_id, "task_id": task_id},
                 )
             if resp.status_code == 200:
-                return resp.json().get("access_token")
+                token = resp.json().get("access_token")
+                if token or not review:
+                    return token
             logger.warning("No task GitHub token from backend (status %d)", resp.status_code)
         except Exception as exc:
             logger.warning("Could not fetch task GitHub token: %s", exc)
+        if review:
+            raise RuntimeError("PR reviews require the Pioneer Square GitHub App token")
         return self.cfg.github_token
 
     async def _task_commit_identity(
@@ -1832,7 +1836,9 @@ class Worker:
         # below. The App installation token (self.cfg.github_token) is scoped to
         # one org, so a remote worker can't clone a repo the App isn't installed
         # on; the user's token can. Falls back to the App token per _task_github_token.
-        token = await self._task_github_token(task_id)
+        token = await self._task_github_token(
+            task_id, review=(task.get("phase") or "execute").lower() == "review"
+        )
         issue_repo = task.get("issue_repo") or ""
         explicit_repos = task.get("repos") or []
         org_prefixes = tuple(f"{org}/" for org in self.cfg.orgs)

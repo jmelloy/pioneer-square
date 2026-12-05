@@ -11,6 +11,9 @@ from __future__ import annotations
 import os
 import sys
 from datetime import UTC, datetime
+from unittest.mock import Mock
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 from helpers import _sync_session, insert_guild
@@ -175,6 +178,34 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
     assert resp.status_code == 200, resp.text
     # Owner gh-user-test's token from the auth fixture (make_auth_token).
     assert resp.json()["access_token"] == "gh_tok_fake"
+
+
+@pytest.mark.parametrize("app_available", [True, False])
+def test_review_task_uses_only_app_credentials(client, monkeypatch, app_available):
+    test_client, db_url = client
+    insert_guild(db_url, "g-review")
+    _insert_task(db_url, "g-review", "t-review", user_id="gh-user-test")
+    with _sync_session(db_url) as session:
+        task = session.get(Task, "t-review")
+        task.phase = "review"
+        task.pr_repo = "owner/repo"
+        session.commit()
+    app_token = Mock(return_value="app-token")
+    if not app_available:
+        app_token.side_effect = ValueError("App unavailable")
+    monkeypatch.setattr("routes.auth.get_app_review_token", app_token)
+    worker = _register_worker(test_client, "g-review")
+    resp = test_client.get(
+        "/auth/github/token",
+        params={"guild_id": "g-review", "task_id": "t-review"},
+        headers={"Authorization": f"Bearer {worker['auth_token']}"},
+    )
+    assert resp.status_code == (200 if app_available else 503), resp.text
+    if app_available:
+        assert resp.json()["access_token"] == "app-token"
+    else:
+        assert "access_token" not in resp.json()
+    assert app_token.call_args.args[0] == "owner/repo"
 
 
 def test_get_github_token_no_owner_in_guild_members(client):

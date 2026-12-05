@@ -28,6 +28,7 @@ from github_app_auth import (
     get_app_bot_identity,
     get_app_installation_token,
     get_app_publish_credentials,
+    get_app_review_token,
     get_app_slug,
     get_repo_installation_id,
 )
@@ -104,18 +105,32 @@ async def get_github_token(
     prefers the GitHub App installation token so automation is attributed to the
     App identity; otherwise falls back to the guild owner's OAuth token.
 
+    Review tasks use only the GitHub App token and return 503 if unavailable.
     Requires a worker auth_token (from registration) or a member login_token.
     Without auth, anyone knowing a guild_id could exfiltrate the GitHub token."""
     guild_res = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
     guild = guild_res.one_or_none()
     installation_id = guild.github_app_installation_id if guild else None
 
-    # Task-scoped request → attribute to the triggering user's OAuth token.
+    # Reviews must never inherit the triggering human's identity.
     if task_id:
-        task_q = select(col(Task.user_id)).where(col(Task.id) == task_id)
-        if guild is not None:
-            task_q = task_q.where(col(Task.guild_id) == guild.id)
-        task_user_id = (await db.exec(task_q)).one_or_none()
+        task = await db.get(Task, task_id)
+        if not guild or not task or task.guild_id != guild.id:
+            raise HTTPException(status_code=404, detail="Task not found in this guild")
+        if task.phase == "review":
+            try:
+                token = await asyncio.to_thread(
+                    get_app_review_token,
+                    task.pr_repo or task.issue_repo or "",
+                    guild.app_installation_ids,
+                )
+            except (ValueError, httpx.HTTPError) as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail="PR reviews require the Pioneer Square GitHub App; check installation access",
+                ) from exc
+            return {"access_token": token, "username": get_app_slug()}
+        task_user_id = task.user_id
         if task_user_id:
             row = (
                 await db.exec(

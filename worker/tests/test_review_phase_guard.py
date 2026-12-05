@@ -27,6 +27,13 @@ def _make_cfg(**kwargs) -> Config:
     )
 
 
+@pytest.fixture(autouse=True)
+def task_token(monkeypatch):
+    token = AsyncMock(return_value=None)
+    monkeypatch.setattr(Worker, "_task_github_token", token)
+    return token
+
+
 async def _pump_one_message(worker: Worker, msg: dict) -> None:
     async def one_shot():
         yield msg

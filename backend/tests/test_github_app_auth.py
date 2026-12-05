@@ -59,6 +59,24 @@ def _reset_token_cache(monkeypatch):
     github_app_auth._bot_identity_cache.clear()
 
 
+def test_review_requires_app_even_with_personal_token(monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "personal-token")
+    with pytest.raises(ValueError, match="GitHub App"):
+        github_app_auth.get_app_review_token("owner/repo", [])
+
+
+def test_review_selects_repository_installation(monkeypatch):
+    from unittest.mock import Mock
+
+    resolve = Mock(return_value="installation-2")
+    mint = Mock(return_value="app-token")
+    monkeypatch.setattr(github_app_auth, "get_repo_installation_id", resolve)
+    monkeypatch.setattr(github_app_auth, "get_app_installation_token", mint)
+    assert github_app_auth.get_app_review_token("owner/repo", ["1", "2"]) == "app-token"
+    resolve.assert_called_once_with("owner/repo", ["1", "2"])
+    mint.assert_called_once_with("installation-2")
+
+
 def test_generate_jwt_has_correct_claims_and_signature(rsa_keypair):
     private_key, pem = rsa_keypair
     token = generate_jwt("123456", pem)

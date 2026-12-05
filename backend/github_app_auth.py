@@ -216,6 +216,15 @@ def get_repo_installation_id(repo: str, installation_ids: list[str]) -> str:
     return installation_id
 
 
+def get_app_review_token(repo: str, installation_ids: list[str]) -> str:
+    """Use only the App identity for reviews, never a human OAuth token."""
+    installation_id = get_repo_installation_id(repo, installation_ids) if installation_ids else None
+    token = get_app_installation_token(installation_id)
+    if not token:
+        raise ValueError("Configure the Pioneer Square GitHub App before posting PR reviews")
+    return token
+
+
 def get_app_publish_credentials(repo: str, installation_id: str) -> dict[str, str]:
     """Mint repository-scoped publication credentials; never fall back to a user token."""
     creds = _app_key_credentials()
