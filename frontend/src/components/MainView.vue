@@ -297,6 +297,17 @@ function onIssueTabClick(event: MouseEvent, key: string) {
 
 .conversation-tab {
   border-left: 1px solid rgba(0, 187, 170, 0.2);
+  flex-shrink: 0;
+  max-width: 32ch;
+  white-space: normal;
+}
+
+.conversation-tab .tab-label {
+  min-width: 0;
+  max-width: none;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
 }
 
 .conversation-dot {
