@@ -44,6 +44,15 @@ describe('IssueForemanPane', () => {
     })
   }
 
+  it('does not create a conversation on mount or issue selection', async () => {
+    const ensure = vi.spyOn(convs, 'ensureIssueConversations').mockResolvedValue([])
+    const w = render()
+    await flushPromises()
+    await w.setProps({ issueNumber: 16 })
+    await flushPromises()
+    expect(ensure).not.toHaveBeenCalled()
+  })
+
   it('links only bound conversations, without truncation, and asks into the newest', async () => {
     const ensure = vi
       .spyOn(convs, 'ensureIssueConversations')
@@ -62,9 +71,11 @@ describe('IssueForemanPane', () => {
     const w = render()
     await flushPromises()
 
-    expect(ensure).toHaveBeenCalledWith('g1', 'o/r', 15)
+    expect(ensure).not.toHaveBeenCalled()
     expect(w.find('.ifp-convs').exists()).toBe(false) // collapsed by default
     await w.find('.ifp-head').trigger('click')
+    await flushPromises()
+    expect(ensure).toHaveBeenCalledWith('g1', 'o/r', 15)
     expect(w.findAll('.ifp-conv-name').map((e) => e.text())).toEqual([
       '[o/r#15] fresh',
       'old',
@@ -93,12 +104,15 @@ describe('IssueForemanPane', () => {
     )
     ensure.mockResolvedValueOnce([conv(16, 'issue 16', '2026-01-01T00:00:00Z')])
     const w = render()
-    expect(w.find('.ifp-send').attributes('disabled')).toBeDefined()
+    await w.find('.ifp-head').trigger('click')
     await w.setProps({ issueNumber: 16 })
+    await flushPromises()
+    expect(ensure).toHaveBeenCalledTimes(1)
+    expect(w.find('.ifp-head').attributes('aria-expanded')).toBe('false')
+    await w.find('.ifp-head').trigger('click')
     await flushPromises()
     resolveOld([conv(15, 'issue 15', '2026-01-01T00:00:00Z')])
     await flushPromises()
-    await w.find('.ifp-head').trigger('click')
     expect(ensure).toHaveBeenLastCalledWith('g1', 'o/r', 16)
     expect(w.findAll('.ifp-conv-name').map((e) => e.text())).toEqual(['issue 16'])
   })
@@ -108,10 +122,11 @@ describe('IssueForemanPane', () => {
     const post = vi.spyOn(convs, 'postConversationMessage')
     const sendWs = vi.spyOn(guild, 'sendMessage')
     const w = render()
+    await w.find('.ifp-head').trigger('click')
     await flushPromises()
     expect(w.find('.ifp-error').text()).toBe('Lookup failed')
-    expect(w.find('.ifp-send').attributes('disabled')).toBeDefined()
     await w.find('form').trigger('submit')
+    await flushPromises()
     expect(post).not.toHaveBeenCalled()
     expect(sendWs).not.toHaveBeenCalled()
   })
