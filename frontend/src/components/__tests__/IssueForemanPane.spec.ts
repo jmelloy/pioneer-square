@@ -131,6 +131,41 @@ describe('IssueForemanPane', () => {
     expect(sendWs).not.toHaveBeenCalled()
   })
 
+  it('creates on typing and shares the pending request with send', async () => {
+    let resolve!: (value: Conversation[]) => void
+    const ensure = vi.spyOn(convs, 'ensureIssueConversations').mockReturnValue(
+      new Promise((done) => {
+        resolve = done
+      }),
+    )
+    const post = vi.spyOn(convs, 'postConversationMessage').mockResolvedValue({} as never)
+    const w = render()
+    await w.find('textarea').setValue('status?')
+    expect(ensure).toHaveBeenCalledExactlyOnceWith('g1', 'o/r', 15)
+    await w.find('form').trigger('submit')
+    expect(post).not.toHaveBeenCalled()
+    resolve([conv(12, 'issue conversation', '2026-01-01T00:00:00Z')])
+    await flushPromises()
+    expect(ensure).toHaveBeenCalledTimes(1)
+    expect(post).toHaveBeenCalledWith('g1', 12, '[o/r#15] status?')
+    expect(w.find('.ifp-head').attributes('aria-expanded')).toBe('false')
+  })
+
+  it('creates on sending the default prompt without expanding or typing', async () => {
+    const ensure = vi
+      .spyOn(convs, 'ensureIssueConversations')
+      .mockResolvedValue([conv(12, 'issue conversation', '2026-01-01T00:00:00Z')])
+    const post = vi.spyOn(convs, 'postConversationMessage').mockResolvedValue({} as never)
+    const w = render()
+    await flushPromises()
+    expect(ensure).not.toHaveBeenCalled()
+    expect(w.find('.ifp-send').attributes('disabled')).toBeUndefined()
+    await w.find('form').trigger('submit')
+    await flushPromises()
+    expect(ensure).toHaveBeenCalledExactlyOnceWith('g1', 'o/r', 15)
+    expect(post).toHaveBeenCalledWith('g1', 12, '[o/r#15] Ask Foreman')
+  })
+
   it('sends into the newly bound conversation instead of creating an unbound WS chat', async () => {
     vi.spyOn(convs, 'ensureIssueConversations').mockResolvedValue([
       conv(12, 'new issue conversation', '2026-01-01T00:00:00Z'),

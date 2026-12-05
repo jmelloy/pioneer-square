@@ -1,6 +1,6 @@
 <template>
   <div class="ifp">
-    <button type="button" class="ifp-head" :aria-expanded="expanded" @click="expanded = !expanded">
+    <button type="button" class="ifp-head" :aria-expanded="expanded" @click="toggleExpanded">
       <span class="ifp-title">⚙ Foreman</span>
       <span v-if="target" class="ifp-status">● {{ target.status }}</span>
       <span class="ifp-last">{{ expanded ? '' : (recent.at(-1)?.content ?? '') }}</span>
@@ -34,13 +34,10 @@
         class="ifp-input"
         rows="1"
         placeholder="Ask the foreman…"
+        @input="ensureConversation"
         @keydown.enter.exact.prevent="send"
       ></textarea>
-      <button
-        class="pixel-btn ifp-send"
-        type="submit"
-        :disabled="!text.trim() || sending || !target"
-      >
+      <button class="pixel-btn ifp-send" type="submit" :disabled="!text.trim() || sending">
         {{ sending ? '…' : 'Ask Foreman' }}
       </button>
     </form>
@@ -73,6 +70,7 @@ const error = ref('')
 const bound = ref<Conversation[]>([])
 const targetId = ref<number | null>(null)
 const history = ref<ChatMessage[]>([])
+let pending: Promise<Conversation | null> | null = null
 
 const linked = computed(() =>
   bound.value
@@ -118,28 +116,46 @@ watch(
 
 watch(
   () => [guildStore.currentGuild?.id, props.owner, props.repo, props.issueNumber] as const,
-  async ([guildId, owner, repo, issueNumber], _, onCleanup) => {
-    let stale = false
+  (_, __, onCleanup) => {
     onCleanup(() => {
-      stale = true
+      pending = null
     })
     bound.value = []
     targetId.value = null
+    expanded.value = false
     error.value = ''
-    if (!guildId) return
-    try {
-      const conversations = await conversationsStore.ensureIssueConversations(
-        guildId,
-        `${owner}/${repo}`,
-        issueNumber,
-      )
-      if (!stale) bound.value = conversations
-    } catch (e) {
-      if (!stale) error.value = e instanceof Error ? e.message : String(e)
-    }
   },
   { immediate: true },
 )
+
+function ensureConversation(): Promise<Conversation | null> {
+  if (target.value) return Promise.resolve(target.value)
+  if (pending) return pending
+  const guildId = guildStore.currentGuild?.id
+  if (!guildId) return Promise.resolve(null)
+  error.value = ''
+  const request: Promise<Conversation | null> = conversationsStore
+    .ensureIssueConversations(guildId, `${props.owner}/${props.repo}`, props.issueNumber)
+    .then((conversations) => {
+      if (pending !== request) return null
+      bound.value = conversations
+      return target.value
+    })
+    .catch((e) => {
+      if (pending === request) error.value = e instanceof Error ? e.message : String(e)
+      return null
+    })
+    .finally(() => {
+      if (pending === request) pending = null
+    })
+  pending = request
+  return request
+}
+
+function toggleExpanded() {
+  expanded.value = !expanded.value
+  if (expanded.value) void ensureConversation()
+}
 
 function open(id: number) {
   uiStore.selectConversation(id)
@@ -149,13 +165,14 @@ function open(id: number) {
 async function send() {
   const body = text.value.trim()
   const guildId = guildStore.currentGuild?.id
-  const conversationId = target.value?.id
-  if (!body || !guildId || sending.value || conversationId == null) return
+  if (!body || !guildId || sending.value) return
   const content = `${issueRef.value} ${body}`
   error.value = ''
   sending.value = true
   try {
-    await conversationsStore.postConversationMessage(guildId, conversationId, content)
+    const conversation = await ensureConversation()
+    if (!conversation) return
+    await conversationsStore.postConversationMessage(guildId, conversation.id, content)
     text.value = ''
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e)
