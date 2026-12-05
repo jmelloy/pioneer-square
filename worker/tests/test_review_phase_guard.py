@@ -27,6 +27,13 @@ def _make_cfg(**kwargs) -> Config:
     )
 
 
+@pytest.fixture(autouse=True)
+def task_token(monkeypatch):
+    token = AsyncMock(return_value=None)
+    monkeypatch.setattr(Worker, "_task_github_token", token)
+    return token
+
+
 async def _pump_one_message(worker: Worker, msg: dict) -> None:
     async def one_shot():
         yield msg
@@ -161,7 +168,9 @@ async def test_task_redirect_requeue_captures_phase():
 # ── description injection in _execute_task ────────────────────────────────────
 
 
-async def test_review_phase_injects_no_pr_instructions(caplog: pytest.LogCaptureFixture):
+async def test_review_phase_injects_no_pr_instructions(
+    caplog: pytest.LogCaptureFixture, task_token
+):
     """When phase='review', _execute_task must build a description that forbids
     opening a new PR, not the usual 'commit/push/gh pr create' instructions.
 
@@ -209,6 +218,7 @@ async def test_review_phase_injects_no_pr_instructions(caplog: pytest.LogCapture
         worker.cfg.repos_dir = tmp
         await worker._execute_task(task, slot)
 
+    task_token.assert_any_await("t-revguard", review=True)
     assert captured_desc, "runner was never called"
     desc_sent = captured_desc[0]
     assert "gh pr create" not in desc_sent, (

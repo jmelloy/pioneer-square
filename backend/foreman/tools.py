@@ -38,7 +38,7 @@ from foreman.tool_context import ToolContext
 from foreman.tools_schema import (
     FOREMAN_TOOLS,  # noqa: F401 — re-exported for test compatibility
 )
-from github_app_auth import get_app_installation_token, get_app_slug
+from github_app_auth import get_app_installation_token, get_app_review_token, get_app_slug
 from github_labels import PS_WORKING, ensure_ps_labels, is_ready_label
 from guild_settings import get_guild_pre_agents_prompt
 from lock_service import LockService
@@ -2840,6 +2840,11 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
         )
     pr_repo = pr_match.group(1)
     pr_number = int(pr_match.group(2))
+    guild = await ctx.db.get(Guild, ctx.guild_pk)
+    if guild is None:
+        return "Guild not found", True
+    token = await _to_thread(get_app_review_token, pr_repo, guild.app_installation_ids)
+    username = get_app_slug()
     pr_data, diff_text = await asyncio.gather(
         ctx.github.get(
             f"/repos/{pr_repo}/pulls/{pr_number}",
@@ -3372,6 +3377,10 @@ async def _exec_one_tool(
                     raise ValueError("Conversation does not belong to this guild")
 
             if tool.context == _CTX_DB:
+                result_text, is_error = await tool.handler(inp, ctx)
+
+            elif tu.name == "review_pr_internal":
+                # The handler requires App credentials, even for human-triggered reviews.
                 result_text, is_error = await tool.handler(inp, ctx)
 
             elif tool.context == _CTX_GITHUB:
