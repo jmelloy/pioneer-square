@@ -166,8 +166,10 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
     """A task whose user has no stored token falls back to the guild owner's
     token (which, in prod with an App configured, would be the App token)."""
     test_client, db_url = client
-    insert_guild(db_url, "g-task-fb")
-    _seed_github_token(db_url)
+    # Use a distinct owner: other tests seed gh-user-test with different tokens.
+    owner_id = "gh-task-fallback-owner"
+    insert_guild(db_url, "g-task-fb", owner_user_id=owner_id)
+    _seed_github_token(db_url, user_id=owner_id)
     _insert_task(db_url, "g-task-fb", "t-nouser", user_id=None)
     worker = _register_worker(test_client, "g-task-fb")
     resp = test_client.get(
@@ -176,7 +178,7 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
         headers={"Authorization": f"Bearer {worker['auth_token']}"},
     )
     assert resp.status_code == 200, resp.text
-    # Owner gh-user-test's token from _seed_github_token above.
+    # The isolated owner's token from _seed_github_token above.
     assert resp.json()["access_token"] == "gh_tok"
 
 
