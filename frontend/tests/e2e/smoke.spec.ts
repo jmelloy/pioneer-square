@@ -256,6 +256,9 @@ describeIfBrowser('browser smoke', () => {
     for (const width of [1440, 1024, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
       if (width <= 1024)
+        await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
+      await expectFullTitle('.conversation-name')
+      if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Work' }).click()
       const metrics = await page.locator('.conversation-detail').evaluate((pane) => {
         const content = pane.querySelector('.msg-content')!
