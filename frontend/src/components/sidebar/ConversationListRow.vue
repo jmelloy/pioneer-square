@@ -150,9 +150,7 @@ function open() {
 .conversation-name {
   font: 600 var(--text-card-title) / var(--leading-heading) var(--font-ui);
   color: var(--color-text);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
 }
