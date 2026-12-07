@@ -7,7 +7,6 @@ Covers GitHub OAuth (login/exchange/callback/token), the ``/auth/me`` +
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import secrets
@@ -38,7 +37,6 @@ from models import (
     Task,
     User,
     UserSession,
-    Worker,
 )
 from oauth import FRONTEND_URL, GITHUB_CLIENT_ID, create_session, get_return_to, make_authorize_url
 from pydantic import BaseModel
@@ -46,7 +44,6 @@ from sqlalchemy import delete, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from task_lifecycle import TERMINAL_STATES
 from utils import generate_guild_id
 
 logger = logging.getLogger(__name__)
@@ -163,29 +160,19 @@ async def get_github_token(
 async def get_publish_token(
     response: Response,
     guild_id: str = Query(...),
-    task_id: str = Query(...),
     repo: str = Query(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$"),
-    principal: str = Depends(require_worker_or_member),
+    _principal: str = Depends(require_worker_or_member),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Give only the assigned worker an App token for an allowed task repository."""
+    """Give a guild principal an App token scoped to one installed repository.
+
+    Task lifecycle does not govern repository access: final checkpoints can run
+    after a task is finalized. Legacy task_id query parameters are ignored.
+    """
     response.headers["Cache-Control"] = "no-store"
     guild = (await db.exec(select(Guild).where(col(Guild.slug) == guild_id))).one_or_none()
-    task = await db.get(Task, task_id)
-    if not guild or not task or task.guild_id != guild.id or task.finished_at is not None:
-        raise HTTPException(status_code=404, detail="Task not found in this guild")
-    if not task.worker_id or principal != f"worker:{task.worker_id}":
-        raise HTTPException(status_code=403, detail="Only the assigned worker may publish")
-    if task.state in TERMINAL_STATES:
-        raise HTTPException(status_code=409, detail="Cannot publish a terminal task")
-    if task.phase == "review":
-        raise HTTPException(status_code=403, detail="Review tasks cannot publish commits")
-    worker = await db.get(Worker, task.worker_id)
-    allowed = {r.casefold() for r in json.loads(worker.repos)} if worker else set()
-    allowed.update(r.casefold() for r in (task.issue_repo, task.pr_repo) if r)
-    in_org = worker and worker.org and repo.split("/")[0].casefold() == worker.org.casefold()
-    if repo.casefold() not in allowed and not in_org:
-        raise HTTPException(status_code=403, detail="Repository is not available to this task")
+    if guild is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
     if repo.split("/")[1] in (".", ".."):
         raise HTTPException(status_code=422, detail="Invalid repository")
     if not guild.app_installation_ids:
@@ -197,10 +184,16 @@ async def get_publish_token(
             get_repo_installation_id, repo, guild.app_installation_ids
         )
         return await asyncio.to_thread(get_app_publish_credentials, repo, installation_id)
-    except (ValueError, httpx.HTTPError) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
         raise HTTPException(
-            status_code=503,
-            detail="GitHub App publication is unavailable; check installation access",
+            status_code=502,
+            detail=f"GitHub rejected the App credential request (HTTP {exc.response.status_code})",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503, detail="Cannot reach GitHub to obtain App credentials; retry later"
         ) from exc
 
 
