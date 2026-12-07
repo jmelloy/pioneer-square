@@ -66,9 +66,11 @@ All three runners receive the command instructions and `PIONEER_BACKEND_URL`,
 to global Git configuration. The command is intentionally unavailable outside
 an assigned task unless an authorized operator supplies that context. The
 worker's final checkpoint uses the same publisher for every acquired repository.
-Review tasks do not receive publishing instructions and cannot obtain publishing
-credentials. Only signing-availability errors trigger an ordinary Git push;
-integrity and authorization failures remain errors.
+Review tasks do not receive publishing instructions, and their automatic final
+checkpoint is skipped. Token issuance is independent of task state, phase, or
+assignment, so finalizing a task does not block an in-flight checkpoint. Only
+signing-availability errors trigger an ordinary Git push; integrity and
+authorization failures remain errors.
 
 Deployment setup:
 
@@ -95,9 +97,12 @@ Implementation paths:
   signature/tree verification, exact remote ref CAS, retry recovery, and safe
   local synchronization. Linux/macOS locking uses the standard-library `fcntl`.
 - `cli/pioneer_cli/main.py`: `pioneer publish` dispatch.
-- `backend/routes/auth.py`: `/auth/github/publish-token` requires the assigned
-  worker, matching guild, active non-review task, allowed repository, and an
-  explicitly configured guild installation. Responses are not cacheable.
+- `backend/routes/auth.py`: `/auth/github/publish-token` requires guild
+  authentication and a repository on an explicitly configured guild installation.
+  It accepts the same principals as `/auth/github/token`, without requiring a task
+  or consulting worker repository lists. Legacy `task_id` parameters are ignored.
+  Responses are not cacheable. Errors distinguish configuration problems,
+  GitHub rejections, and connection failures.
 - `backend/github_app_auth.py`: checks the repository's installation and mints
   repository-scoped App tokens, cached per installation/repository and renewed
   before expiry. No personal-token fallback.
@@ -107,12 +112,13 @@ Implementation paths:
   path stages/commits normally and pushes with task-user credentials; no App
   token is substituted for an authorization failure.
 
-The worker receives a short-lived repository write capability, not a
-cryptographically branch-restricted token. Task checks govern token issuance;
-they do not revoke a token already obtained if a task later ends. Keep the App
-private key backend-only and use repository rules to constrain writes. Backend-
-mediated publication would be needed for a stricter task/branch security boundary.
-Existing human-scoped PR/review credentials are unchanged.
+An authenticated guild principal can obtain a short-lived write capability for
+any repository on that guild's configured App installations, not just repositories
+assigned to a task or worker. Tokens remain repository-scoped, not branch-scoped.
+Keep the App private key backend-only and use repository rules to constrain writes.
+Backend-mediated publication would be needed for a task/branch security boundary.
+PR creation remains human-scoped. Review tasks prefer App credentials, with a
+human-token fallback when the App is unavailable.
 
 Known limits: Git LFS pointer changes fail explicitly rather than publishing
 without uploading their LFS objects. Unrelated remote changes, changed local
@@ -226,7 +232,7 @@ just to get bot signing. Its actual signing result also needs a live check. [7]
 | `backend/routes/auth.py::get_github_token` | Resolves the guild installation, but task-scoped requests prefer the triggering human's OAuth token. App publication selects installation credentials. The client logs signing unavailability before explicitly falling back to unsigned Git using existing task credentials. |
 | `worker/pioneer_worker/worker.py::_refresh_github_token` | Configures local bot name/email, not signing. This does not turn local commits into verified bot commits. |
 | `worker/pioneer_worker/worker.py` execute/follow-up prompts | Explicitly instruct agents to `git commit` and `git push` frequently. Changing only the end-of-task path would leave unsigned intermediate pushes. |
-| `worker/pioneer_worker/worker.py` runner setup | Pins the agent's GitHub environment to the task token, often a human token. Bot publication and human PR/review authentication should be separate choices. |
+| `worker/pioneer_worker/worker.py` runner setup | Pins the agent's GitHub environment to the task token, often a human token. Review tasks prefer App authentication with human fallback; PR creation remains human-scoped. |
 | `worker/pioneer_worker/github_pr.py::push_branch` | Auto-commits dirty work and pushes local HEAD. Must use the same publishing policy as agent checkpoints. |
 | `worker/pioneer_worker/git_ops.py` worktree helpers | Follow-ups/recovery attach to existing remote branches. Local history must match the canonical API-created history before continuing. |
 | `backend/worker_runtime.py`, `Dockerfile`, `terraform/ecs.tf` | Docker/ECS already bootstrap workers against the backend. No SSH/GPG signing key or interactive signing agent would be needed for App publication. |

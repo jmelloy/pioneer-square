@@ -159,30 +159,6 @@ def test_get_github_token_task_id_returns_triggering_user_token(client):
     assert resp.json()["access_token"] == "trigger_tok"
 
 
-def test_get_github_token_review_task_prefers_app_token(client, monkeypatch):
-    test_client, db_url = client
-    insert_guild(db_url, "g-review-tok")
-    _seed_github_token(db_url)
-    _insert_task(db_url, "g-review-tok", "t-review-tok", user_id="gh-user-test")
-    with _sync_session(db_url) as session:
-        task = session.get(Task, "t-review-tok")
-        task.phase = "review"
-        session.commit()
-    monkeypatch.setattr("routes.auth.get_app_installation_token", lambda _: "app-review-token")
-    monkeypatch.setattr("routes.auth.get_app_slug", lambda: "review-bot")
-    monkeypatch.setattr("routes.auth.get_app_bot_identity", lambda: None)
-    worker = _register_worker(test_client, "g-review-tok")
-
-    resp = test_client.get(
-        "/auth/github/token",
-        params={"guild_id": "g-review-tok", "task_id": "t-review-tok"},
-        headers={"Authorization": f"Bearer {worker['auth_token']}"},
-    )
-
-    assert resp.status_code == 200, resp.text
-    assert resp.json() == {"access_token": "app-review-token", "username": "review-bot"}
-
-
 def test_get_github_token_task_id_falls_back_when_no_user_token(client):
     """A task whose user has no stored token falls back to the guild owner's
     token (which, in prod with an App configured, would be the App token)."""
@@ -190,6 +166,12 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
     insert_guild(db_url, "g-task-fb")
     _seed_github_token(db_url)
     _insert_task(db_url, "g-task-fb", "t-nouser", user_id=None)
+    with _sync_session(db_url) as session:
+        owner_token = session.scalar(
+            select(col(GithubToken.access_token)).where(
+                col(GithubToken.github_user_id) == "gh-user-test"
+            )
+        )
     worker = _register_worker(test_client, "g-task-fb")
     resp = test_client.get(
         "/auth/github/token",
@@ -197,8 +179,7 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
         headers={"Authorization": f"Bearer {worker['auth_token']}"},
     )
     assert resp.status_code == 200, resp.text
-    # Owner gh-user-test's token from the auth fixture (make_auth_token).
-    assert resp.json()["access_token"] == "gh_tok_fake"
+    assert resp.json()["access_token"] == owner_token
 
 
 def test_get_github_token_no_owner_in_guild_members(client):

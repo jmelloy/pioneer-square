@@ -7,7 +7,6 @@ Covers GitHub OAuth (login/exchange/callback/token), the ``/auth/me`` +
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import os
 import secrets
@@ -38,7 +37,6 @@ from models import (
     Task,
     User,
     UserSession,
-    Worker,
 )
 from oauth import FRONTEND_URL, GITHUB_CLIENT_ID, create_session, get_return_to, make_authorize_url
 from pydantic import BaseModel
@@ -46,7 +44,6 @@ from sqlalchemy import delete, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from task_lifecycle import TERMINAL_STATES
 from utils import generate_guild_id
 
 logger = logging.getLogger(__name__)
@@ -97,10 +94,10 @@ async def get_github_token(
 ):
     """Return a GitHub token for the guild, for workers to use.
 
-    When ``task_id`` is given (push / PR creation), prefers the OAuth token of
-    the human who triggered that task so the branch and PR are attributed to
-    them, falling back to the App installation token if that user has no stored
-    token. Review tasks skip user attribution and prefer the App token.
+    Review tasks prefer the App installation token, falling back to the
+    triggering human's OAuth token (then the guild owner's) if the App is
+    unavailable. Other task-scoped requests (push / PR creation) prefer the
+    triggering human so branches and PRs remain attributed to them.
     Without ``task_id`` (guild-level reads: clone / fetch / webhook),
     prefers the GitHub App installation token so automation is attributed to the
     App identity; otherwise falls back to the guild owner's OAuth token.
@@ -111,34 +108,79 @@ async def get_github_token(
     guild = guild_res.one_or_none()
     installation_id = guild.github_app_installation_id if guild else None
 
-    # Reviews must prefer the App identity, not the PR author's OAuth token.
-    if task_id:
-        task_q = select(col(Task.user_id)).where(
-            col(Task.id) == task_id, col(Task.phase) != "review"
+    is_review = False
+    user_token = None
+    if task_id and guild is not None:
+        task = (
+            await db.exec(
+                select(col(Task.user_id), col(Task.phase)).where(
+                    col(Task.id) == task_id, col(Task.guild_id) == guild.id
+                )
+            )
+        ).one_or_none()
+        is_review = task is not None and task.phase == "review"
+        logger.info(
+            "GitHub credential selection guild=%s task=%s phase=%s review=%s",
+            guild_id,
+            task_id,
+            task.phase if task is not None else None,
+            is_review,
         )
-        if guild is not None:
-            task_q = task_q.where(col(Task.guild_id) == guild.id)
-        task_user_id = (await db.exec(task_q)).one_or_none()
-        if task_user_id:
+        if task is not None and task.user_id:
             row = (
                 await db.exec(
                     select(col(GithubToken.access_token), col(GithubToken.github_username)).where(
-                        col(GithubToken.github_user_id) == task_user_id
+                        col(GithubToken.github_user_id) == task.user_id
                     )
                 )
             ).first()
             if row:
-                return {"access_token": row.access_token, "username": row.github_username}
-        # No user token for this task — fall through to the App/owner token.
+                user_token = {"access_token": row.access_token, "username": row.github_username}
+                if not is_review:
+                    logger.info(
+                        "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
+                        guild_id,
+                        task_id,
+                        row.github_username,
+                    )
+                    return user_token
 
-    app_token = get_app_installation_token(installation_id)
+    try:
+        app_token = await asyncio.to_thread(get_app_installation_token, installation_id)
+    except Exception as exc:
+        if not is_review:
+            raise
+        logger.warning(
+            "Review task %s: App token lookup failed (%s)",
+            task_id,
+            type(exc).__name__,
+        )
+        app_token = None
     if app_token:
+        logger.info(
+            "GitHub credentials returned guild=%s task=%s source=%s username=%s",
+            guild_id,
+            task_id,
+            "app-review" if is_review else "app-guild",
+            get_app_slug(),
+        )
         resp = {"access_token": app_token, "username": get_app_slug()}
         # Author name/email so the worker can `git config` commits as the bot.
         identity = get_app_bot_identity()
         if identity:
             resp["git_author_name"], resp["git_author_email"] = identity
         return resp
+
+    if is_review:
+        logger.warning("Review task %s: no App token; falling back to human credentials", task_id)
+        if user_token:
+            logger.info(
+                "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
+                guild_id,
+                task_id,
+                user_token["username"],
+            )
+            return user_token
 
     if guild is None:
         raise HTTPException(status_code=404, detail="No GitHub account linked to this guild")
@@ -159,6 +201,12 @@ async def get_github_token(
     token_row = result.first()
     if not token_row:
         raise HTTPException(status_code=404, detail="GitHub token not found")
+    logger.info(
+        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s",
+        guild_id,
+        task_id,
+        token_row.github_username,
+    )
     return {"access_token": token_row.access_token, "username": token_row.github_username}
 
 
@@ -166,29 +214,19 @@ async def get_github_token(
 async def get_publish_token(
     response: Response,
     guild_id: str = Query(...),
-    task_id: str = Query(...),
     repo: str = Query(..., pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$"),
-    principal: str = Depends(require_worker_or_member),
+    _principal: str = Depends(require_worker_or_member),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Give only the assigned worker an App token for an allowed task repository."""
+    """Give a guild principal an App token scoped to one installed repository.
+
+    Task lifecycle does not govern repository access: final checkpoints can run
+    after a task is finalized. Legacy task_id query parameters are ignored.
+    """
     response.headers["Cache-Control"] = "no-store"
     guild = (await db.exec(select(Guild).where(col(Guild.slug) == guild_id))).one_or_none()
-    task = await db.get(Task, task_id)
-    if not guild or not task or task.guild_id != guild.id or task.finished_at is not None:
-        raise HTTPException(status_code=404, detail="Task not found in this guild")
-    if not task.worker_id or principal != f"worker:{task.worker_id}":
-        raise HTTPException(status_code=403, detail="Only the assigned worker may publish")
-    if task.state in TERMINAL_STATES:
-        raise HTTPException(status_code=409, detail="Cannot publish a terminal task")
-    if task.phase == "review":
-        raise HTTPException(status_code=403, detail="Review tasks cannot publish commits")
-    worker = await db.get(Worker, task.worker_id)
-    allowed = {r.casefold() for r in json.loads(worker.repos)} if worker else set()
-    allowed.update(r.casefold() for r in (task.issue_repo, task.pr_repo) if r)
-    in_org = worker and worker.org and repo.split("/")[0].casefold() == worker.org.casefold()
-    if repo.casefold() not in allowed and not in_org:
-        raise HTTPException(status_code=403, detail="Repository is not available to this task")
+    if guild is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
     if repo.split("/")[1] in (".", ".."):
         raise HTTPException(status_code=422, detail="Invalid repository")
     if not guild.app_installation_ids:
@@ -200,10 +238,16 @@ async def get_publish_token(
             get_repo_installation_id, repo, guild.app_installation_ids
         )
         return await asyncio.to_thread(get_app_publish_credentials, repo, installation_id)
-    except (ValueError, httpx.HTTPError) as exc:
+    except ValueError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPStatusError as exc:
         raise HTTPException(
-            status_code=503,
-            detail="GitHub App publication is unavailable; check installation access",
+            status_code=502,
+            detail=f"GitHub rejected the App credential request (HTTP {exc.response.status_code})",
+        ) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(
+            status_code=503, detail="Cannot reach GitHub to obtain App credentials; retry later"
         ) from exc
 
 
