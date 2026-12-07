@@ -5,6 +5,23 @@ external [code-review-agent](https://github.com/Identity-Digital/code-review-age
 an A2A-protocol agent. The Foreman calls its `review_pr` tool to get a
 structured review posted directly to a GitHub pull request.
 
+## GitHub identity for worker and internal reviews
+
+Worker review tasks and the Foreman's `review_pr_internal` tool prefer the
+Pioneer Square GitHub App token, even when a human triggers the review. If the
+App is unconfigured or token lookup fails, they log the fallback and use the
+triggering human's token, then the guild owner's token if needed. Credentials
+and exception messages are not included in these fallback logs.
+
+Worker reviews use `/auth/github/token?guild_id=...&task_id=...`; the endpoint
+selects App-first authentication from the task's `review` phase. Normal execution
+tasks and PR creation remain human-first. No worker upgrade is required.
+
+This is credential-selection fallback, not an automatic retry of a rejected
+review submission. A valid App token without permission to post reviews still
+produces a GitHub error; write failures are not silently retried as a human.
+The App needs repository access and Pull requests: write permission.
+
 ## Architecture
 
 ```

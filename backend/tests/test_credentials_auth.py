@@ -166,6 +166,12 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
     insert_guild(db_url, "g-task-fb")
     _seed_github_token(db_url)
     _insert_task(db_url, "g-task-fb", "t-nouser", user_id=None)
+    with _sync_session(db_url) as session:
+        owner_token = session.scalar(
+            select(col(GithubToken.access_token)).where(
+                col(GithubToken.github_user_id) == "gh-user-test"
+            )
+        )
     worker = _register_worker(test_client, "g-task-fb")
     resp = test_client.get(
         "/auth/github/token",
@@ -173,8 +179,7 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
         headers={"Authorization": f"Bearer {worker['auth_token']}"},
     )
     assert resp.status_code == 200, resp.text
-    # Owner gh-user-test's token from the auth fixture (make_auth_token).
-    assert resp.json()["access_token"] == "gh_tok_fake"
+    assert resp.json()["access_token"] == owner_token
 
 
 def test_get_github_token_no_owner_in_guild_members(client):

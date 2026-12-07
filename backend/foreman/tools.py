@@ -397,7 +397,9 @@ def _parse_review_from_claude(text: str) -> dict:
     return {"summary": stripped[:2000], "comments": []}
 
 
-async def _guild_github_token(guild_id: str, user_id: str | None = None) -> tuple[str, str] | None:
+async def _guild_github_token(
+    guild_id: str, user_id: str | None = None, *, prefer_app: bool = False
+) -> tuple[str, str] | None:
     """Return (access_token, github_username) to act as for this guild, or None.
 
     When *user_id* is given, prefer that member's own GitHub token so actions
@@ -406,7 +408,8 @@ async def _guild_github_token(guild_id: str, user_id: str | None = None) -> tupl
     prefer the GitHub App installation token when configured — so automated
     comments/reviews are attributed to the App identity — and fall back to
     the guild owner's token when the App isn't configured or has no token on
-    file.
+    file. Automated reviews set *prefer_app* to try the App first even when
+    triggered by a human, falling back to that human on missing/failed App auth.
     """
     from auth_deps import get_guild_pk
 
@@ -415,6 +418,30 @@ async def _guild_github_token(guild_id: str, user_id: str | None = None) -> tupl
         guild_pk = await get_guild_pk(db, guild_id)
         if guild_pk is None:
             return None
+
+        if prefer_app or user_id is None:
+            inst_res = await db.exec(
+                select(col(Guild.github_app_installation_id)).where(col(Guild.slug) == guild_id)
+            )
+            installation_id = inst_res.first()
+            await db.commit()
+            try:
+                app_token = await _to_thread(get_app_installation_token, installation_id)
+            except Exception as exc:
+                if not prefer_app:
+                    raise
+                logger.warning(
+                    "guild=%s review App token lookup failed (%s)",
+                    guild_id,
+                    type(exc).__name__,
+                )
+                app_token = None
+            if app_token:
+                return (app_token, get_app_slug())
+            if prefer_app:
+                logger.warning(
+                    "guild=%s review has no App token; falling back to human credentials", guild_id
+                )
 
         if user_id is not None:
             result = await db.exec(
@@ -429,15 +456,6 @@ async def _guild_github_token(guild_id: str, user_id: str | None = None) -> tupl
             row = result.first()
             if row:
                 return (row.access_token, row.github_username)
-        else:
-            inst_res = await db.exec(
-                select(col(Guild.github_app_installation_id)).where(col(Guild.slug) == guild_id)
-            )
-            installation_id = inst_res.first()
-            await db.commit()
-            app_token = await _to_thread(get_app_installation_token, installation_id)
-            if app_token:
-                return (app_token, get_app_slug())
 
         result = await db.exec(
             select(col(GithubToken.access_token), col(GithubToken.github_username))
@@ -3376,7 +3394,11 @@ async def _exec_one_tool(
 
             elif tool.context == _CTX_GITHUB:
                 logger.info("Executing GitHub tool %s with input %s", tu.name, inp)
-                creds = await _guild_github_token(guild_id, user_id)
+                creds = (
+                    await _guild_github_token(guild_id, user_id, prefer_app=True)
+                    if tu.name == "review_pr_internal"
+                    else await _guild_github_token(guild_id, user_id)
+                )
                 if not creds:
                     result_text = (
                         "No GitHub token found for this guild — user must connect GitHub first."

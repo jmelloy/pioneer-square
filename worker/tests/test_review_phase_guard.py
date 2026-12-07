@@ -161,7 +161,10 @@ async def test_task_redirect_requeue_captures_phase():
 # ── description injection in _execute_task ────────────────────────────────────
 
 
-async def test_review_phase_injects_no_pr_instructions(caplog: pytest.LogCaptureFixture):
+@pytest.mark.parametrize("review_token", ["app-review-token", "human-fallback-token"])
+async def test_review_phase_injects_no_pr_instructions(
+    caplog: pytest.LogCaptureFixture, review_token
+):
     """When phase='review', _execute_task must build a description that forbids
     opening a new PR, not the usual 'commit/push/gh pr create' instructions.
 
@@ -190,19 +193,22 @@ async def test_review_phase_injects_no_pr_instructions(caplog: pytest.LogCapture
     slot = worker.agents[0]
 
     captured_desc: list[str] = []
+    captured_env: list[dict] = []
 
     async def fake_run_claude(desc, *args, **kwargs):
         captured_desc.append(desc)
+        captured_env.append(kwargs["env"])
         return True, "success", "done", None
 
     with (
+        patch.object(worker, "_task_github_token", AsyncMock(return_value=review_token)),
         patch("pioneer_worker.worker.git_ops.ensure_repo", return_value="/tmp/fake-repo"),
         patch("pioneer_worker.worker.git_ops.get_pr_head_branch", return_value="pr-42-branch"),
         patch("pioneer_worker.worker.git_ops.checkout_pr_worktree", return_value=True),
         patch("pioneer_worker.worker.github_pr.push_branch", return_value="pushed"),
         patch("pioneer_worker.worker.github_pr.find_existing_pr", return_value=None),
         patch("pioneer_worker.worker.claude_runner.run_claude_auto", side_effect=fake_run_claude),
-        patch.dict(os.environ, {}),
+        patch.dict(os.environ, {"GH_TOKEN": "ambient", "GITHUB_TOKEN": "ambient"}),
         tempfile.TemporaryDirectory() as tmp,
     ):
         worker.cfg.work_dir = tmp
@@ -210,6 +216,8 @@ async def test_review_phase_injects_no_pr_instructions(caplog: pytest.LogCapture
         await worker._execute_task(task, slot)
 
     assert captured_desc, "runner was never called"
+    assert captured_env[0]["GH_TOKEN"] == review_token
+    assert captured_env[0]["GITHUB_TOKEN"] == review_token
     desc_sent = captured_desc[0]
     assert "gh pr create" not in desc_sent, (
         "review-phase task must NOT include 'gh pr create' instructions"

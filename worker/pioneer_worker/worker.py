@@ -398,9 +398,10 @@ class Worker:
     async def _task_github_token(self, task_id: str) -> str | None:
         """Fetch a fresh token to push/PR *task_id* as its triggering user.
 
-        The backend returns that user's OAuth token (so the branch and PR are
-        attributed to the human who triggered the task), falling back to the
-        App installation token. Fetched per task and used in an explicit push
+        The backend prefers the App token for review tasks, with a human-token
+        fallback. Other tasks prefer the triggering user's OAuth token so the
+        branch and PR are attributed to that human, falling back to the App.
+        Fetched per task and used in an explicit push
         URL — never persisted in the shared ``origin`` remote — so concurrent
         agents pushing as different users don't collide, and the token is never
         stale the way a clone-time embedded token was.
