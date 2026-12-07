@@ -90,6 +90,53 @@ async def test_app_token_refresh_releases_connection_and_runs_off_event_loop(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("app_result", ["app-token", None, RuntimeError("secret must not leak")])
+async def test_review_prefers_app_then_triggering_member(
+    db_session, monkeypatch, caplog, app_result
+):
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="owner-1", username="owner-login")
+    insert_guild(db_session, "g1", owner_user_id="owner-1")
+    make_auth_token(db_session, user_id="member-1", username="member-login")
+    insert_member(db_session, "g1", "member-1")
+    monkeypatch.setattr(tools.logger, "disabled", False)
+    app = Mock(return_value=app_result)
+    if isinstance(app_result, Exception):
+        app.side_effect = app_result
+    monkeypatch.setattr(tools, "get_app_installation_token", app)
+    monkeypatch.setattr(tools, "get_app_slug", lambda: "pioneer-square[bot]")
+
+    creds = await _guild_github_token("g1", user_id="member-1", prefer_app=True)
+
+    expected = (
+        ("app-token", "pioneer-square[bot]")
+        if app_result == "app-token"
+        else ("gh_tok_fake", "member-login")
+    )
+    assert creds == expected
+    app.assert_called_once()
+    if app_result != "app-token":
+        assert "falling back" in caplog.text
+    assert "secret must not leak" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_review_dispatch_requests_app_first_even_for_human(db_session, monkeypatch):
+    from types import SimpleNamespace
+
+    insert_guild(db_session, "g1")
+    lookup = AsyncMock(return_value=("app-token", "pioneer-square[bot]"))
+    monkeypatch.setattr(tools, "_guild_github_token", lookup)
+    tool = SimpleNamespace(name="review_pr_internal", id="review-call", input={"pr_url": "invalid"})
+
+    result = await tools._exec_one_tool("g1", tool, user_id="member-1")
+
+    assert "Invalid GitHub PR URL" in result["content"]
+    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True)
+
+
+@pytest.mark.asyncio
 async def test_unknown_guild_returns_none(db_session):
     creds = await _guild_github_token("no-such-guild", user_id="whoever")
 

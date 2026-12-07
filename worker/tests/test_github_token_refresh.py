@@ -10,6 +10,7 @@ Covers:
 
 from __future__ import annotations
 
+import logging
 import os
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -129,6 +130,32 @@ async def test_refresh_leaves_token_untouched_on_backend_error(monkeypatch):
     assert worker.cfg.github_token == "ghs_still_good"
     assert os.environ["GITHUB_TOKEN"] == "ghs_still_good"
     del os.environ["GITHUB_TOKEN"]
+
+
+@pytest.mark.parametrize("outcome", ["success", "unavailable", "network"])
+async def test_task_token_trace_does_not_log_secrets(outcome, caplog):
+    caplog.set_level(logging.INFO, logger="pioneer_worker.worker")
+    worker = _make_worker(github_token="worker-secret")
+    ctx = _FakeCtx(
+        200 if outcome == "success" else 503,
+        {"access_token": "app-secret", "username": "pioneer-square[bot]"},
+    )
+    http = AsyncMock(return_value=ctx)
+    if outcome == "network":
+        http.side_effect = RuntimeError("secret-error-details")
+    with patch.object(worker, "_http", http):
+        token = await worker._task_github_token("t-review")
+    assert token == ("app-secret" if outcome == "success" else "worker-secret")
+    if outcome == "success":
+        assert "Task t-review GitHub credentials received" in caplog.text
+        assert "username=pioneer-square[bot] token_present=True" in caplog.text
+    else:
+        assert (
+            "Task t-review: using worker GitHub credential fallback token_present=True"
+            in caplog.text
+        )
+    for secret in ("app-secret", "worker-secret", "secret-error-details"):
+        assert secret not in caplog.text
 
 
 # ---------------------------------------------------------------------------

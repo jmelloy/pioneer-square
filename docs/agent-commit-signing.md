@@ -112,7 +112,8 @@ cryptographically branch-restricted token. Task checks govern token issuance;
 they do not revoke a token already obtained if a task later ends. Keep the App
 private key backend-only and use repository rules to constrain writes. Backend-
 mediated publication would be needed for a stricter task/branch security boundary.
-Existing human-scoped PR/review credentials are unchanged.
+PR creation remains human-scoped. Review tasks prefer App credentials, with a
+human-token fallback when the App is unavailable.
 
 Known limits: Git LFS pointer changes fail explicitly rather than publishing
 without uploading their LFS objects. Unrelated remote changes, changed local
@@ -226,7 +227,7 @@ just to get bot signing. Its actual signing result also needs a live check. [7]
 | `backend/routes/auth.py::get_github_token` | Resolves the guild installation, but task-scoped requests prefer the triggering human's OAuth token. App publication selects installation credentials. The client logs signing unavailability before explicitly falling back to unsigned Git using existing task credentials. |
 | `worker/pioneer_worker/worker.py::_refresh_github_token` | Configures local bot name/email, not signing. This does not turn local commits into verified bot commits. |
 | `worker/pioneer_worker/worker.py` execute/follow-up prompts | Explicitly instruct agents to `git commit` and `git push` frequently. Changing only the end-of-task path would leave unsigned intermediate pushes. |
-| `worker/pioneer_worker/worker.py` runner setup | Pins the agent's GitHub environment to the task token, often a human token. Bot publication and human PR/review authentication should be separate choices. |
+| `worker/pioneer_worker/worker.py` runner setup | Pins the agent's GitHub environment to the task token, often a human token. Review tasks prefer App authentication with human fallback; PR creation remains human-scoped. |
 | `worker/pioneer_worker/github_pr.py::push_branch` | Auto-commits dirty work and pushes local HEAD. Must use the same publishing policy as agent checkpoints. |
 | `worker/pioneer_worker/git_ops.py` worktree helpers | Follow-ups/recovery attach to existing remote branches. Local history must match the canonical API-created history before continuing. |
 | `backend/worker_runtime.py`, `Dockerfile`, `terraform/ecs.tf` | Docker/ECS already bootstrap workers against the backend. No SSH/GPG signing key or interactive signing agent would be needed for App publication. |
