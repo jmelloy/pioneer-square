@@ -678,6 +678,42 @@ class TestExecToolsDispatching:
         assert "assigned" in results[0]["content"].lower()
         assert "t-exist1" in results[0]["content"]
 
+    @pytest.mark.parametrize("created_phase", ["review", "plan", "execute"])
+    @pytest.mark.parametrize("override_phase", [None, "review", "plan", "execute"])
+    async def test_assign_task_preserves_or_overrides_phase(
+        self, db_session, created_phase, override_phase
+    ):
+        insert_guild(db_session, "g-assign-phase")
+        _insert_worker(db_session, "g-assign-phase", "w-phase")
+        with patch("foreman.tools.broadcast", new_callable=AsyncMock) as broadcast:
+            results = await exec_tools(
+                "g-assign-phase",
+                [_fake_tool_use("create_task", {"name": "Phase test", "phase": created_phase})],
+            )
+            task_id = _extract_task_id(results[0]["content"])
+            assignment = {"worker_id": "w-phase", "task_id": task_id, "description": "Do work"}
+            if override_phase is not None:
+                assignment["phase"] = override_phase
+            broadcast.reset_mock()
+            results = await exec_tools(
+                "g-assign-phase", [_fake_tool_use("assign_task", assignment)]
+            )
+
+        assert not results[0].get("is_error"), results[0]["content"]
+        expected_phase = override_phase or created_phase
+        with _sync_session(db_session) as session:
+            task = session.get(Task, task_id)
+            assert task.phase == expected_phase
+            from util.model_tiers import select_model_tier
+
+            assert task.model_tier == select_model_tier(expected_phase)
+        assigned = next(
+            call.args[1]
+            for call in broadcast.await_args_list
+            if call.args[1].get("type") == "task-assigned"
+        )
+        assert assigned["phase"] == expected_phase
+
     async def test_assign_task_existing_task_inherits_github_linkage_for_repos(self, db_session):
         """If create_task has issue linkage, assign_task(task_id=...) must inherit it.
 
