@@ -5,6 +5,42 @@ external [code-review-agent](https://github.com/Identity-Digital/code-review-age
 an A2A-protocol agent. The Foreman calls its `review_pr` tool to get a
 structured review posted directly to a GitHub pull request.
 
+## GitHub identity for worker and internal reviews
+
+Worker review tasks and the Foreman's `review_pr_internal` tool prefer the
+Pioneer Square GitHub App token, even when a human triggers the review. If the
+App is unconfigured or token lookup fails, they log the fallback and use the
+triggering human's token, then the guild owner's token if needed. Credentials
+and exception messages are not included in these fallback logs.
+
+Worker reviews use `/auth/github/token?guild_id=...&task_id=...`; the endpoint
+selects App-first authentication from the task's `review` phase. Normal execution
+tasks and PR creation remain human-first. No worker upgrade is required.
+
+This is credential-selection fallback, not an automatic retry of a rejected
+review submission. A valid App token without permission to post reviews still
+produces a GitHub error; write failures are not silently retried as a human.
+The App needs repository access and Pull requests: write permission.
+
+### Diagnosing review authorship
+
+Correlate backend and worker logs by task ID:
+
+- The backend logs the stored phase and selected credential source: `app-review`,
+  `task-user`, `app-guild`, or `guild-owner`. A stored `phase=execute` explains
+  human-first selection even if the task description asks for a review.
+- The worker logs the returned username and token presence, then checks whether
+  `GH_TOKEN` and `GITHUB_TOKEN` match the fetched task token before each runner
+  invocation. A false match with a fetched token points to an environment
+  override, such as repository toolchain variables merged after task credentials.
+- Missing/failed App lookup logs the human fallback; the returned credential
+  source identifies which account was actually selected.
+
+These traces never include token values or raw exception messages. The returned
+username is a label, not an independent identity check. Agent commands or shell
+startup files can still change credentials after the logged runner environment.
+The backend traces ship with the backend; runner traces require a worker upgrade.
+
 ## Architecture
 
 ```
