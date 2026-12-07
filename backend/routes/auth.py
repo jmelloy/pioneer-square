@@ -100,7 +100,8 @@ async def get_github_token(
     When ``task_id`` is given (push / PR creation), prefers the OAuth token of
     the human who triggered that task so the branch and PR are attributed to
     them, falling back to the App installation token if that user has no stored
-    token. Without ``task_id`` (guild-level reads: clone / fetch / webhook),
+    token. Review tasks skip user attribution and prefer the App token.
+    Without ``task_id`` (guild-level reads: clone / fetch / webhook),
     prefers the GitHub App installation token so automation is attributed to the
     App identity; otherwise falls back to the guild owner's OAuth token.
 
@@ -110,9 +111,11 @@ async def get_github_token(
     guild = guild_res.one_or_none()
     installation_id = guild.github_app_installation_id if guild else None
 
-    # Task-scoped request → attribute to the triggering user's OAuth token.
+    # Reviews must prefer the App identity, not the PR author's OAuth token.
     if task_id:
-        task_q = select(col(Task.user_id)).where(col(Task.id) == task_id)
+        task_q = select(col(Task.user_id)).where(
+            col(Task.id) == task_id, col(Task.phase) != "review"
+        )
         if guild is not None:
             task_q = task_q.where(col(Task.guild_id) == guild.id)
         task_user_id = (await db.exec(task_q)).one_or_none()

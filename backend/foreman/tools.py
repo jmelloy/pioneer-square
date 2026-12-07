@@ -1640,7 +1640,7 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     result_text = ""
     is_error = False
     existing_linkage: (
-        tuple[int | None, str | None, int | None, str | None, str | None, str | None] | None
+        tuple[int | None, str | None, int | None, str | None, str | None, str | None, str] | None
     ) = None
     if existing_task_id:
         existing_linkage_result = await db.exec(
@@ -1651,6 +1651,7 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
                 col(Task.pr_repo),
                 col(Task.branch),
                 col(Task.pr_url),
+                col(Task.phase),
             ).where(col(Task.id) == existing_task_id, col(Task.guild_id) == guild_pk)
         )
         existing_linkage = existing_linkage_result.one_or_none()
@@ -1670,7 +1671,10 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
             existing_pr_repo,
             existing_branch,
             existing_pr_url,
+            existing_phase,
         ) = existing_linkage
+        if "phase" not in inp:
+            phase = existing_phase
         if effective_issue_number is None:
             effective_issue_number = existing_issue_number
         if not effective_issue_repo:
@@ -1854,9 +1858,10 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
                     "model": model,
                     "model_tier": model_tier,
                     "provider": provider,
-                    "phase": phase,
                     "state": "pending",
                 }
+                if "phase" in inp:
+                    update_values["phase"] = phase
                 if name_override:
                     update_values["name"] = name_override
                 if effective_issue_number is not None:
