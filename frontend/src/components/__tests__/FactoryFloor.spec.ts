@@ -143,7 +143,7 @@ describe('FactoryFloor', () => {
     expect(mocks.render.mock.lastCall?.[1][0].path).toEqual([])
   })
 
-  it('fits the scene height without scrolling and keeps agent targets aligned', async () => {
+  it('zooms in 20% from the scene height and keeps agent targets aligned', async () => {
     const wrapper = mountFloor()
     await flushPromises()
     const viewport = wrapper.find('.floor-viewport').element
@@ -163,11 +163,11 @@ describe('FactoryFloor', () => {
       })
       resize([], {} as ResizeObserver)
       await flushPromises()
-      const scale = height / 480
+      const scale = (height / 480) * 1.2
       expect(viewport.scrollLeft).toBe(0)
       expect(viewport.scrollTop).toBe(0)
       expect(parseFloat(stage.style.width)).toBeCloseTo(854 * scale)
-      expect(parseFloat(stage.style.height)).toBeCloseTo(height)
+      expect(parseFloat(stage.style.height)).toBeCloseTo(height * 1.2)
       expect(parseFloat(button.style.left)).toBeCloseTo(originalLeft * scale)
       expect(parseFloat(button.style.top)).toBeCloseTo(originalTop * scale)
       expect(parseFloat(button.style.width)).toBeCloseTo(24 * scale)

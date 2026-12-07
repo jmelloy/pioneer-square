@@ -44,7 +44,7 @@ function measure() {
   if (!wrap.value || disposed) return
   const { clientWidth, clientHeight } = wrap.value
   if (clientWidth <= 0 || clientHeight <= 0) return
-  scale.value = clientHeight / H
+  scale.value = (clientHeight / H) * 1.2
 }
 
 function draw() {
