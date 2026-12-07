@@ -175,6 +175,7 @@ async def test_review_phase_injects_no_pr_instructions(
     import tempfile
     from unittest.mock import patch
 
+    caplog.set_level(logging.INFO, logger="pioneer_worker.worker")
     worker = Worker(_make_cfg(repos=["owner/repo"]))
     worker._joined = True
     worker._send = AsyncMock()
@@ -218,6 +219,10 @@ async def test_review_phase_injects_no_pr_instructions(
     assert captured_desc, "runner was never called"
     assert captured_env[0]["GH_TOKEN"] == review_token
     assert captured_env[0]["GITHUB_TOKEN"] == review_token
+    assert "phase=review review=True" in caplog.text
+    assert "GH_TOKEN_matches_task=True GITHUB_TOKEN_matches_task=True" in caplog.text
+    assert review_token not in caplog.text
+    assert "ambient" not in caplog.text
     desc_sent = captured_desc[0]
     assert "gh pr create" not in desc_sent, (
         "review-phase task must NOT include 'gh pr create' instructions"

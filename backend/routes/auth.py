@@ -122,6 +122,13 @@ async def get_github_token(
             )
         ).one_or_none()
         is_review = task is not None and task.phase == "review"
+        logger.info(
+            "GitHub credential selection guild=%s task=%s phase=%s review=%s",
+            guild_id,
+            task_id,
+            task.phase if task is not None else None,
+            is_review,
+        )
         if task is not None and task.user_id:
             row = (
                 await db.exec(
@@ -133,6 +140,12 @@ async def get_github_token(
             if row:
                 user_token = {"access_token": row.access_token, "username": row.github_username}
                 if not is_review:
+                    logger.info(
+                        "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
+                        guild_id,
+                        task_id,
+                        row.github_username,
+                    )
                     return user_token
 
     try:
@@ -147,6 +160,13 @@ async def get_github_token(
         )
         app_token = None
     if app_token:
+        logger.info(
+            "GitHub credentials returned guild=%s task=%s source=%s username=%s",
+            guild_id,
+            task_id,
+            "app-review" if is_review else "app-guild",
+            get_app_slug(),
+        )
         resp = {"access_token": app_token, "username": get_app_slug()}
         # Author name/email so the worker can `git config` commits as the bot.
         identity = get_app_bot_identity()
@@ -157,6 +177,12 @@ async def get_github_token(
     if is_review:
         logger.warning("Review task %s: no App token; falling back to human credentials", task_id)
         if user_token:
+            logger.info(
+                "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
+                guild_id,
+                task_id,
+                user_token["username"],
+            )
             return user_token
 
     if guild is None:
@@ -178,6 +204,12 @@ async def get_github_token(
     token_row = result.first()
     if not token_row:
         raise HTTPException(status_code=404, detail="GitHub token not found")
+    logger.info(
+        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s",
+        guild_id,
+        task_id,
+        token_row.github_username,
+    )
     return {"access_token": token_row.access_token, "username": token_row.github_username}
 
 

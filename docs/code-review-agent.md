@@ -22,6 +22,25 @@ review submission. A valid App token without permission to post reviews still
 produces a GitHub error; write failures are not silently retried as a human.
 The App needs repository access and Pull requests: write permission.
 
+### Diagnosing review authorship
+
+Correlate backend and worker logs by task ID:
+
+- The backend logs the stored phase and selected credential source: `app-review`,
+  `task-user`, `app-guild`, or `guild-owner`. A stored `phase=execute` explains
+  human-first selection even if the task description asks for a review.
+- The worker logs the returned username and token presence, then checks whether
+  `GH_TOKEN` and `GITHUB_TOKEN` match the fetched task token before each runner
+  invocation. A false match with a fetched token points to an environment
+  override, such as repository toolchain variables merged after task credentials.
+- Missing/failed App lookup logs the human fallback; the returned credential
+  source identifies which account was actually selected.
+
+These traces never include token values or raw exception messages. The returned
+username is a label, not an independent identity check. Agent commands or shell
+startup files can still change credentials after the logged runner environment.
+The backend traces ship with the backend; runner traces require a worker upgrade.
+
 ## Architecture
 
 ```

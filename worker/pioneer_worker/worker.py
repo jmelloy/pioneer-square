@@ -413,10 +413,27 @@ class Worker:
                     params={"guild_id": self.cfg.guild_id, "task_id": task_id},
                 )
             if resp.status_code == 200:
-                return resp.json().get("access_token")
-            logger.warning("No task GitHub token from backend (status %d)", resp.status_code)
+                data = resp.json()
+                token = data.get("access_token")
+                logger.info(
+                    "Task %s GitHub credentials received username=%s token_present=%s",
+                    task_id,
+                    data.get("username"),
+                    bool(token),
+                )
+                return token
+            logger.warning(
+                "Task %s: no GitHub token from backend (status %d)", task_id, resp.status_code
+            )
         except Exception as exc:
-            logger.warning("Could not fetch task GitHub token: %s", exc)
+            logger.warning(
+                "Task %s: could not fetch GitHub token (%s)", task_id, type(exc).__name__
+            )
+        logger.warning(
+            "Task %s: using worker GitHub credential fallback token_present=%s",
+            task_id,
+            bool(self.cfg.github_token),
+        )
         return self.cfg.github_token
 
     async def _task_commit_identity(
@@ -2297,6 +2314,18 @@ class Worker:
                 tool_env.update(publish_context.environment())
 
             async def _run_current_desc() -> RunResult:
+                logger.info(
+                    "Task %s GitHub runner credentials phase=%s review=%s "
+                    "GH_TOKEN_present=%s GITHUB_TOKEN_present=%s "
+                    "GH_TOKEN_matches_task=%s GITHUB_TOKEN_matches_task=%s",
+                    task_id,
+                    phase,
+                    is_review,
+                    bool(tool_env.get("GH_TOKEN")),
+                    bool(tool_env.get("GITHUB_TOKEN")),
+                    bool(token) and tool_env.get("GH_TOKEN") == token,
+                    bool(token) and tool_env.get("GITHUB_TOKEN") == token,
+                )
                 return await runner.run(
                     RunRequest(
                         description=apply_pre_agents(
