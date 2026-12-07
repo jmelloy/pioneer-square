@@ -612,8 +612,8 @@ class Worker:
 
         Worker images no longer bake in claude/codex/pi (see the `worker` stage
         in the root Dockerfile); each is npm-installed here on first use in a
-        given container and left alone on every later call, since a tool
-        already resolvable via its configured path/PATH entry is skipped.
+        given container. Existing CLIs are left alone, while optional browser
+        integrations are reconciled on each startup.
         """
         targets = (
             self.cfg.install_tools

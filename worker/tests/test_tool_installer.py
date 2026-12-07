@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, call, patch
 
+import pytest
 from pioneer_worker import tool_installer
 
 
@@ -27,10 +28,10 @@ def _tool_paths(**overrides) -> dict[str, str]:
 
 async def test_already_present_tool_is_not_installed():
     with (
-        patch("shutil.which", return_value="/usr/bin/claude"),
+        patch("shutil.which", return_value="/usr/bin/codex"),
         patch("asyncio.create_subprocess_exec", AsyncMock()) as create,
     ):
-        await tool_installer.ensure_tools_installed(["claude"], tool_paths=_tool_paths())
+        await tool_installer.ensure_tools_installed(["codex"], tool_paths=_tool_paths())
     create.assert_not_called()
 
 
@@ -50,16 +51,51 @@ async def test_missing_tool_is_installed_via_npm():
     )
 
 
-async def test_successful_pi_install_also_installs_subagents():
+@pytest.mark.parametrize("present", [False, True])
+async def test_pi_sets_up_integrations_even_when_already_installed(present, monkeypatch, tmp_path):
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(tmp_path))
     with (
-        patch("shutil.which", return_value=None),
-        patch("asyncio.create_subprocess_exec", AsyncMock(return_value=_FakeProc())) as create,
+        patch.object(tool_installer, "_is_executable", return_value=present),
+        patch.object(tool_installer, "_run_logged", AsyncMock(return_value=True)) as run,
+    ):
+        await tool_installer.ensure_tools_installed(["pi"], tool_paths=_tool_paths(pi="custom-pi"))
+    expected = [] if present else [call("npm", "install", "-g", "@earendil-works/pi-coding-agent")]
+    expected.extend(
+        [
+            call("custom-pi", "install", "npm:pi-subagents"),
+            call("custom-pi", "install", "npm:pi-playwright"),
+            call(
+                "npm", "--prefix", str(tmp_path / "npm/node_modules/pi-playwright"), "run", "setup"
+            ),
+        ]
+    )
+    assert run.await_args_list == expected
+
+
+async def test_failed_playwright_package_install_skips_browser_download():
+    with (
+        patch.object(tool_installer, "_is_executable", return_value=True),
+        patch.object(tool_installer, "_run_logged", AsyncMock(side_effect=[True, False])) as run,
     ):
         await tool_installer.ensure_tools_installed(["pi"], tool_paths=_tool_paths())
-    assert create.await_count == 2
-    first_call, second_call = create.await_args_list
-    assert first_call.args == ("npm", "install", "-g", "@earendil-works/pi-coding-agent")
-    assert second_call.args == ("pi", "install", "npm:pi-subagents")
+    assert run.await_count == 2
+
+
+@pytest.mark.parametrize("chromium", [None, "/usr/bin/chromium"])
+async def test_claude_registers_missing_playwright_server(chromium):
+    with (
+        patch.object(tool_installer, "_is_executable", return_value=True),
+        patch("shutil.which", return_value=chromium),
+        patch.object(tool_installer, "_run_logged", AsyncMock(side_effect=[False, True])) as run,
+    ):
+        await tool_installer.ensure_tools_installed(["claude"], tool_paths=_tool_paths())
+    args = ["npx", "-y", "@playwright/mcp@latest", "--headless"]
+    if chromium:
+        args.extend(["--executable-path", chromium])
+    assert run.await_args_list == [
+        call("claude", "mcp", "get", "playwright"),
+        call("claude", "mcp", "add", "--scope", "user", "playwright", "--", *args),
+    ]
 
 
 async def test_failed_pi_install_skips_subagents():
@@ -94,12 +130,12 @@ async def test_configured_absolute_path_is_respected(tmp_path):
 
     with (
         patch("shutil.which", return_value=None),
-        patch("asyncio.create_subprocess_exec", AsyncMock()) as create,
+        patch.object(tool_installer, "_run_logged", AsyncMock(return_value=True)) as run,
     ):
         await tool_installer.ensure_tools_installed(
             ["claude"], tool_paths=_tool_paths(claude=str(exe))
         )
-    create.assert_not_called()
+    run.assert_awaited_once_with(str(exe), "mcp", "get", "playwright")
 
 
 async def test_npm_not_found_returns_gracefully():
