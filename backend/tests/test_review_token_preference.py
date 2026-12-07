@@ -13,8 +13,8 @@ from sqlmodel import select
 @pytest.fixture
 def review_task(client, monkeypatch):
     http, db_url = client
-    insert_guild(db_url, "g-review-token")
-    make_auth_token(db_url, user_id="gh-user-test", username="owner")
+    insert_guild(db_url, "g-review-token", owner_user_id="review-token-owner")
+    make_auth_token(db_url, user_id="review-token-owner", username="owner")
     make_auth_token(db_url, user_id="review-triggerer", username="triggerer")
     worker = http.post("/guilds/g-review-token/workers", json={"repos": ["owner/repo"]}).json()
     with _sync_session(db_url) as db:
