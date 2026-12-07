@@ -65,7 +65,9 @@ class GitHub:
         if path == "/auth/github/publish-token":
             status = self.credentials_status
             assert request.headers["Authorization"] == "Bearer worker-secret"
-            assert request.url.params["task_id"] == "t-test"
+            assert "task_id" not in request.url.params
+            assert request.url.params["guild_id"] == "guild"
+            assert request.url.params["repo"] == "owner/repo"
             result = {"access_token": "installation-secret", "username": "app[bot]"}
         else:
             assert request.headers["Authorization"] == "Bearer installation-secret"
@@ -446,6 +448,46 @@ async def test_credential_authorization_errors_do_not_fall_back(publisher):
     with pytest.raises(publish.PublishError):
         await publish.publish_checkpoint(root, context, "unauthorized")
     assert git(root, "rev-parse", "HEAD") == server.base
+
+
+@pytest.mark.parametrize(
+    "status,body,detail",
+    [
+        (401, {"detail": "Invalid credentials"}, "Invalid credentials"),
+        (403, {"detail": "Not a member of this guild"}, "Not a member of this guild"),
+        (409, {"message": "Git Repository is empty."}, "Git Repository is empty."),
+        (502, None, "Bad Gateway"),
+    ],
+)
+async def test_publication_errors_identify_operation_and_reason(status, body, detail):
+    response = (
+        httpx.Response(status, json=body)
+        if body is not None
+        else httpx.Response(status, text="<html>proxy error</html>")
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response)) as client:
+        with pytest.raises(publish.PublishError) as error:
+            await publish._json(client, "POST", "https://api.github.com/repos/owner/repo/git/trees")
+    assert "POST" in str(error.value)
+    assert "/git/trees" in str(error.value)
+    assert f"HTTP {status}" in str(error.value)
+    assert detail in str(error.value)
+    assert "check App access" not in str(error.value)
+    assert "<html>" not in str(error.value)
+
+
+async def test_credential_errors_preserve_backend_detail(publisher, monkeypatch):
+    root, server, context = publisher
+    monkeypatch.setattr(
+        server,
+        "request",
+        lambda _: httpx.Response(
+            503, json={"detail": "Configure this guild's GitHub App installation"}
+        ),
+    )
+    with pytest.raises(publish.SigningUnavailable, match="Configure this guild's") as error:
+        await publish.check_access(root, context)
+    assert "App credential request" in str(error.value)
 
 
 async def test_preflight_uses_only_backend_credentials_endpoint(publisher):

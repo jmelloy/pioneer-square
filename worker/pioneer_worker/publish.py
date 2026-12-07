@@ -138,14 +138,21 @@ async def _repository(cwd: Path) -> str:
 
 
 async def _json(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> dict:
-    return _response_json(await client.request(method, path, **kwargs))
+    return _response_json(await client.request(method, path, **kwargs), f"{method} {path}")
 
 
-def _response_json(response: httpx.Response) -> dict:
+def _response_json(response: httpx.Response, operation: str = "Publication request") -> dict:
     if response.is_error or response.is_redirect:
-        raise PublishError(
-            f"Publication request failed (HTTP {response.status_code}); check App access"
-        )
+        detail = response.reason_phrase
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            message = body.get("detail") or body.get("message")
+            if isinstance(message, str):
+                detail = " ".join(message.split())[:300]
+        raise PublishError(f"{operation} failed (HTTP {response.status_code}): {detail}")
     try:
         body = response.json()
     except ValueError as exc:
@@ -160,13 +167,16 @@ async def _credentials(client: httpx.AsyncClient, context: PublishContext, repo:
         response = await client.get(
             context.backend_url.rstrip("/") + "/auth/github/publish-token",
             headers={"Authorization": f"Bearer {context.auth_token}"},
-            params={"guild_id": context.guild_id, "task_id": context.task_id, "repo": repo},
+            params={"guild_id": context.guild_id, "repo": repo},
         )
     except httpx.HTTPError as exc:
         raise SigningUnavailable("Cannot reach App publication service") from exc
-    if response.status_code == 503:
-        raise SigningUnavailable("GitHub App signing is not configured or is unavailable")
-    credentials = _response_json(response)
+    try:
+        credentials = _response_json(response, "App credential request")
+    except PublishError as exc:
+        if response.status_code == 503:
+            raise SigningUnavailable(str(exc)) from exc
+        raise
     if not credentials.get("access_token") or not str(credentials.get("username", "")).endswith(
         "[bot]"
     ):

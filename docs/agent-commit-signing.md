@@ -66,9 +66,11 @@ All three runners receive the command instructions and `PIONEER_BACKEND_URL`,
 to global Git configuration. The command is intentionally unavailable outside
 an assigned task unless an authorized operator supplies that context. The
 worker's final checkpoint uses the same publisher for every acquired repository.
-Review tasks do not receive publishing instructions and cannot obtain publishing
-credentials. Only signing-availability errors trigger an ordinary Git push;
-integrity and authorization failures remain errors.
+Review tasks do not receive publishing instructions, and their automatic final
+checkpoint is skipped. Token issuance is independent of task state, phase, or
+assignment, so finalizing a task does not block an in-flight checkpoint. Only
+signing-availability errors trigger an ordinary Git push; integrity and
+authorization failures remain errors.
 
 Deployment setup:
 
@@ -95,9 +97,12 @@ Implementation paths:
   signature/tree verification, exact remote ref CAS, retry recovery, and safe
   local synchronization. Linux/macOS locking uses the standard-library `fcntl`.
 - `cli/pioneer_cli/main.py`: `pioneer publish` dispatch.
-- `backend/routes/auth.py`: `/auth/github/publish-token` requires the assigned
-  worker, matching guild, active non-review task, allowed repository, and an
-  explicitly configured guild installation. Responses are not cacheable.
+- `backend/routes/auth.py`: `/auth/github/publish-token` requires guild
+  authentication and a repository on an explicitly configured guild installation.
+  It accepts the same principals as `/auth/github/token`, without requiring a task
+  or consulting worker repository lists. Legacy `task_id` parameters are ignored.
+  Responses are not cacheable. Errors distinguish configuration problems,
+  GitHub rejections, and connection failures.
 - `backend/github_app_auth.py`: checks the repository's installation and mints
   repository-scoped App tokens, cached per installation/repository and renewed
   before expiry. No personal-token fallback.
@@ -107,11 +112,11 @@ Implementation paths:
   path stages/commits normally and pushes with task-user credentials; no App
   token is substituted for an authorization failure.
 
-The worker receives a short-lived repository write capability, not a
-cryptographically branch-restricted token. Task checks govern token issuance;
-they do not revoke a token already obtained if a task later ends. Keep the App
-private key backend-only and use repository rules to constrain writes. Backend-
-mediated publication would be needed for a stricter task/branch security boundary.
+An authenticated guild principal can obtain a short-lived write capability for
+any repository on that guild's configured App installations, not just repositories
+assigned to a task or worker. Tokens remain repository-scoped, not branch-scoped.
+Keep the App private key backend-only and use repository rules to constrain writes.
+Backend-mediated publication would be needed for a task/branch security boundary.
 PR creation remains human-scoped. Review tasks prefer App credentials, with a
 human-token fallback when the App is unavailable.
 

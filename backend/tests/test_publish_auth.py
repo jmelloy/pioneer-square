@@ -1,8 +1,9 @@
-"""Publication credentials are App-only, task-bound, and repository-scoped."""
+"""Publication credentials are App-only, guild-authorized, and repository-scoped."""
 
 from datetime import UTC, datetime
 from unittest.mock import Mock
 
+import httpx
 import pytest
 from helpers import _sync_session, insert_guild, make_auth_token
 from models import Guild, Task, User
@@ -19,6 +20,7 @@ def publication(client, monkeypatch):
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == slug))
         guild.github_app_installation_id = "123"
+        guild.github_app_installation_ids = None
         db.add(guild)
         db.merge(
             Task(
@@ -59,16 +61,13 @@ def test_publication_credentials_are_scoped_and_not_cacheable(publication):
     publication[3].assert_called_once_with("owner/repo", "123")
 
 
-@pytest.mark.parametrize(
-    "params,status",
-    [({"repo": "other/repo"}, 403), ({"task_id": "missing"}, 404), ({"repo": "../repo"}, 422)],
-)
-def test_publication_rejects_unbound_targets(publication, params, status):
-    assert request(publication, **params).status_code == status
+@pytest.mark.parametrize("repo", ["../repo", "owner/..", "owner/.", "owner/repo/extra"])
+def test_publication_rejects_invalid_repository(publication, repo):
+    assert request(publication, repo=repo).status_code == 422
     publication[3].assert_not_called()
 
 
-def test_publication_rejects_other_worker(publication):
+def test_publication_accepts_other_guild_worker(publication):
     client, _, _, mint = publication
     worker = client.post("/guilds/g-publish/workers", json={"repos": ["owner/repo"]}).json()
     response = client.get(
@@ -76,28 +75,42 @@ def test_publication_rejects_other_worker(publication):
         params={"guild_id": "g-publish", "task_id": "t-publish", "repo": "owner/repo"},
         headers={"Authorization": f"Bearer {worker['auth_token']}"},
     )
-    assert response.status_code == 403
-    mint.assert_not_called()
+    assert response.status_code == 200, response.text
+    mint.assert_called_once_with("owner/repo", "123")
 
 
-@pytest.mark.parametrize("field,value,status", [("state", "done", 409), ("phase", "review", 403)])
-def test_publication_rejects_terminal_or_review_task(publication, field, value, status):
+@pytest.mark.parametrize(
+    "field,value", [("state", "done"), ("phase", "review"), ("finished_at", datetime.now(UTC))]
+)
+def test_publication_does_not_depend_on_task_lifecycle(publication, field, value):
     _, db_url, _, mint = publication
     with _sync_session(db_url) as db:
         task = db.get(Task, "t-publish")
         setattr(task, field, value)
         db.add(task)
         db.commit()
-    assert request(publication).status_code == status
-    mint.assert_not_called()
+    assert request(publication).status_code == 200
+    mint.assert_called_once_with("owner/repo", "123")
 
 
-def test_publication_rejects_member_credentials(publication):
+def test_publication_accepts_guild_member_credentials(publication):
     client, db_url, _, mint = publication
     token = make_auth_token(db_url)
     response = client.get(
         "/auth/github/publish-token",
         params={"guild_id": "g-publish", "task_id": "t-publish", "repo": "owner/repo"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    mint.assert_called_once_with("owner/repo", "123")
+
+
+def test_publication_rejects_outsider_credentials(publication):
+    client, db_url, _, mint = publication
+    token = make_auth_token(db_url, user_id="outsider", username="outsider")
+    response = client.get(
+        "/auth/github/publish-token",
+        params={"guild_id": "g-publish", "repo": "owner/repo"},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 403
@@ -113,17 +126,33 @@ def test_publication_requires_auth(publication):
     publication[3].assert_not_called()
 
 
-def test_publication_rejects_cross_guild_task(publication):
-    _, db_url, _, mint = publication
+def test_publication_ignores_legacy_task_parameter(publication):
+    assert request(publication, task_id="missing").status_code == 200
+    publication[3].assert_called_once_with("owner/repo", "123")
+
+
+def test_publication_rejects_cross_guild_worker(publication):
+    client, db_url, _, mint = publication
     insert_guild(db_url, "g-publish-other")
-    with _sync_session(db_url) as db:
-        guild = db.scalar(select(Guild).where(Guild.slug == "g-publish-other"))
-        task = db.get(Task, "t-publish")
-        task.guild_id = guild.id
-        db.add(task)
-        db.commit()
-    assert request(publication).status_code == 404
+    worker = client.post("/guilds/g-publish-other/workers", json={"repos": ["owner/repo"]}).json()
+    response = client.get(
+        "/auth/github/publish-token",
+        params={"guild_id": "g-publish", "repo": "owner/repo"},
+        headers={"Authorization": f"Bearer {worker['auth_token']}"},
+    )
+    assert response.status_code == 401
     mint.assert_not_called()
+
+
+def test_publication_needs_no_task_or_worker_repo_binding(publication):
+    client, _, worker, mint = publication
+    response = client.get(
+        "/auth/github/publish-token",
+        params={"guild_id": "g-publish", "repo": "other/repo"},
+        headers={"Authorization": f"Bearer {worker['auth_token']}"},
+    )
+    assert response.status_code == 200, response.text
+    mint.assert_called_once_with("other/repo", "123")
 
 
 def test_publication_requires_explicit_guild_installation(publication):
@@ -155,7 +184,32 @@ def test_publication_never_falls_back_to_personal_token(publication):
     publication[3].side_effect = ValueError("App is not configured")
     response = request(publication)
     assert response.status_code == 503
-    assert "App" in response.json()["detail"]
+    assert response.json()["detail"] == "App is not configured"
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 500])
+def test_publication_identifies_upstream_github_errors(publication, status):
+    response = httpx.Response(
+        status,
+        request=httpx.Request(
+            "POST", "https://api.github.com", headers={"Authorization": "secret"}
+        ),
+    )
+    publication[3].side_effect = httpx.HTTPStatusError(
+        "secret must not leak", request=response.request, response=response
+    )
+    result = request(publication)
+    assert result.status_code == 502
+    assert result.json()["detail"] == f"GitHub rejected the App credential request (HTTP {status})"
+    assert "secret" not in result.text
+
+
+def test_publication_identifies_github_connection_failure(publication):
+    publication[3].side_effect = httpx.ConnectError("secret must not leak")
+    result = request(publication)
+    assert result.status_code == 503
+    assert "Cannot reach GitHub" in result.json()["detail"]
+    assert "secret" not in result.text
 
 
 def test_task_identity_returns_author_and_committer(publication, monkeypatch):
