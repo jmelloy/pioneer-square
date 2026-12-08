@@ -2294,7 +2294,9 @@ class Worker:
                     "it publishes one verified checkpoint combining unpublished local commits. "
                     "If App signing is unavailable or GitHub does not verify the App commit, "
                     "it logs a warning and uses normal unsigned Git. "
-                    "Do NOT use git commit or git push directly to publish task work. "
+                    "Use local Git commands, including git commit and git merge, as needed "
+                    "to prepare work and resolve conflicts; the publisher preserves merge ancestry. "
+                    "Use pioneer publish instead of git push to publish task work. "
                     "Report authorization, identity/tree verification, or branch-conflict errors; "
                     "do not bypass them."
                 )

@@ -53,11 +53,19 @@ them.
 
 When App signing is available, the command stages all non-ignored work in that
 repository, including deletions, and combines unpublished local commits into
-**one commit per checkpoint**. It
-verifies App authorship/signature and the exact Git tree before advancing the
-remote ref. It then moves local HEAD using a compare-and-swap update; it does
-not reset the index or working files. Previous local commits remain in the
-reflog. Changes made while publication is in flight remain local changes.
+**one commit per checkpoint**. Merge ancestry is retained, both for an in-progress
+merge and for unpublished local merge commits. An ancestry-only merge is published
+even when it does not change the tree. It verifies App authorship/signature and
+the exact Git tree before advancing the remote ref. It then moves local HEAD using
+a compare-and-swap update and finishes any in-progress merge; it does not reset
+the index or working files. Failed publication preserves merge state for retry.
+Previous local commits remain in the reflog. Changes made while publication is
+in flight remain local changes.
+
+Local Git commands, including `git commit` and `git merge`, are allowed to prepare
+work and resolve conflicts. Use `pioneer publish` rather than `git push` to publish
+task work so App signing remains the default. Resolve conflicts before publishing;
+the command stages all non-ignored files, not just previously staged resolutions.
 It does not run Git commit/push hooks: run required validation explicitly.
 
 All three runners receive the command instructions and `PIONEER_BACKEND_URL`,

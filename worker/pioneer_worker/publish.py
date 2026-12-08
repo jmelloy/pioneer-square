@@ -237,7 +237,8 @@ async def _publish_unsigned(
     )
     if default_ref == f"refs/remotes/origin/{context.branch}":
         raise PublishError("pioneer publish cannot target the repository's default branch")
-    if await _git(["status", "--porcelain"], cwd=cwd):
+    git_dir = Path((await _git(["rev-parse", "--absolute-git-dir"], cwd=cwd)).decode().strip())
+    if await _git(["status", "--porcelain"], cwd=cwd) or (git_dir / "MERGE_HEAD").exists():
         await _git(["add", "-A"], cwd=cwd)
         name = (
             (await _git(["config", "--get", "--default", "Pioneer Square", "user.name"], cwd=cwd))
@@ -302,6 +303,9 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
     if branch not in ("HEAD", context.branch):
         raise PublishError("Worktree changed branches during publication; local work is preserved")
     source = (await _git(["rev-parse", "HEAD"], cwd=cwd)).decode().strip()
+    git_dir = Path((await _git(["rev-parse", "--absolute-git-dir"], cwd=cwd)).decode().strip())
+    merge_head = git_dir / "MERGE_HEAD"
+    merge_state = merge_head.read_bytes() if merge_head.exists() else b""
     repo = await _repository(cwd)
     async with httpx.AsyncClient(timeout=60) as client:
         credentials = await _credentials(client, context, repo)
@@ -347,6 +351,31 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
         await _git(["add", "-A"], cwd=cwd)
         tree = (await _git(["write-tree"], cwd=cwd)).decode().strip()
         parent_tree = (await _git(["rev-parse", parent + "^{tree}"], cwd=cwd)).decode().strip()
+        # Squash task checkpoints, but retain the ancestry brought in by local merges.
+        merges = (
+            (
+                await _git(
+                    [
+                        "rev-list",
+                        "--parents",
+                        "--first-parent",
+                        "--min-parents=2",
+                        f"{parent}..{source}",
+                    ],
+                    cwd=cwd,
+                )
+            )
+            .decode()
+            .splitlines()
+        )
+        candidates = merge_state.decode().split()
+        for merge in merges:
+            candidates.extend(merge.split()[2:])
+        parents = [parent]
+        for candidate in dict.fromkeys(candidates):
+            common = (await _git(["merge-base", parent, candidate], cwd=cwd)).decode().strip()
+            if common != candidate:
+                parents.append(candidate)
         co_author = (
             f"Co-authored-by: {context.author[0]} <{context.author[1]}>\n" if context.author else ""
         )
@@ -393,6 +422,10 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                 raise PublishError(
                     "Worktree changed branches; remote checkpoint is safe, local work is preserved"
                 )
+            if (merge_head.read_bytes() if merge_head.exists() else b"") != merge_state:
+                raise PublishError(
+                    "Merge state changed; remote checkpoint is safe, local work is preserved"
+                )
             target = "HEAD" if branch == "HEAD" else f"refs/heads/{branch}"
             await _git(
                 [
@@ -406,6 +439,8 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                 ],
                 cwd=cwd,
             )
+            if merge_state:
+                await _git(["merge", "--quit"], cwd=cwd)
 
         # A ref update may have landed even though its HTTP response was lost.
         if remote and tree == parent_tree:
@@ -419,7 +454,9 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             raise PublishError(
                 f"Remote branch {context.branch} diverged; reconcile it before publishing"
             )
-        if tree == parent_tree:
+        if tree == parent_tree and len(parents) == 1:
+            if merge_state:
+                await sync_head(parent)
             return "nothing"
 
         raw = await _git(
@@ -436,7 +473,7 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             ],
             cwd=cwd,
         )
-        records = raw.rstrip(b"\0").split(b"\0")
+        records = raw.rstrip(b"\0").split(b"\0") if raw else []
         entries = []
         for header, path_bytes in zip(records[::2], records[1::2], strict=True):
             old_mode, new_mode, old_oid, new_oid, _status = header.decode().split()
@@ -468,17 +505,20 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                     "sha": oid,
                 }
             )
-        made_tree = await api(
-            "POST", f"/repos/{repo}/git/trees", json={"base_tree": parent_tree, "tree": entries}
-        )
-        if made_tree["sha"] != tree:
-            raise PublishError("GitHub tree differs from the local snapshot; refusing publication")
+        if entries:
+            made_tree = await api(
+                "POST", f"/repos/{repo}/git/trees", json={"base_tree": parent_tree, "tree": entries}
+            )
+            if made_tree["sha"] != tree:
+                raise PublishError(
+                    "GitHub tree differs from the local snapshot; refusing publication"
+                )
         made = await api(
             "POST",
             f"/repos/{repo}/git/commits",
             json={
                 "tree": tree,
-                "parents": [parent],
+                "parents": parents,
                 # GitHub signs only when it picks the identities: any explicit
                 # author/committer yields reason=unsigned. The App bot authors,
                 # web-flow commits, and the triggering user is credited as co-author.

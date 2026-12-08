@@ -112,8 +112,9 @@ class GitHub:
                 self.seen_commit_bodies.append(body)
                 # A real object with different identity from the local commit.
                 raw = (
-                    f"tree {body['tree']}\nparent {body['parents'][0]}\n"
-                    "author app[bot] <bot@example.invalid> 1700000000 +0000\n"
+                    f"tree {body['tree']}\n"
+                    + "".join(f"parent {parent}\n" for parent in body["parents"])
+                    + "author app[bot] <bot@example.invalid> 1700000000 +0000\n"
                     "committer GitHub <noreply@github.com> 1700000000 +0000\n\n"
                     + body["message"]
                     + "\n"
@@ -229,6 +230,115 @@ async def test_existing_local_commits_become_one_checkpoint(publisher):
     await publish.publish_checkpoint(root, context, "combined checkpoint")
     assert git(root, "rev-parse", "HEAD^") == server.base
     assert git(root, "reflog", "show", "--format=%H", "HEAD").splitlines()[1] == old
+
+
+@pytest.mark.parametrize("committed", [False, True])
+@pytest.mark.parametrize("same_tree", [False, True])
+async def test_merge_checkpoint_preserves_ancestry(publisher, committed, same_tree):
+    root, server, context = publisher
+    (root / "task.txt").write_text("task work\n")
+    await publish.publish_checkpoint(root, context, "task checkpoint")
+    previous = server.remote
+    git(root, "checkout", "-b", "main", server.base)
+    if not same_tree:
+        (root / "main.txt").write_text("upstream work\n")
+        git(root, "add", ".")
+    git(root, "commit", "--allow-empty", "-m", "upstream")
+    upstream = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "task")
+    git(root, "merge", "--no-commit", "main")
+    if committed:
+        git(root, "commit", "-m", "local merge")
+        (root / "later.txt").write_text("later work\n")
+        git(root, "add", ".")
+        git(root, "commit", "-m", "after merge")
+    assert await publish.publish_checkpoint(root, context, "resolve merge") == "pushed"
+    assert server.seen_commit_bodies[-1]["parents"] == [previous, upstream]
+    assert git(root, "merge-base", "HEAD", upstream) == upstream
+    assert not (root / ".git" / "MERGE_HEAD").exists()
+    assert git(root, "status", "--porcelain") == ""
+    assert await publish.publish_checkpoint(root, context, "retry") == "nothing"
+
+
+async def test_resolved_conflict_in_linked_worktree(publisher, tmp_path):
+    root, server, context = publisher
+    (root / "original.txt").write_text("task version\n")
+    await publish.publish_checkpoint(root, context, "task checkpoint")
+    previous = server.remote
+    git(root, "checkout", "-b", "main", server.base)
+    (root / "original.txt").write_text("upstream version\n")
+    git(root, "commit", "-am", "upstream")
+    upstream = git(root, "rev-parse", "HEAD")
+    linked = tmp_path / "linked"
+    git(root, "worktree", "add", str(linked), "task")
+    with pytest.raises(subprocess.CalledProcessError):
+        git(linked, "merge", "main")
+    (linked / "original.txt").write_text("resolved version\n")
+    git(linked, "add", ".")
+
+    def edit_after_snapshot():
+        (linked / "original.txt").write_text("later edit\n")
+
+    server.on_verify = edit_after_snapshot
+    assert await publish.publish_checkpoint(linked, context, "resolve conflict") == "pushed"
+    assert server.seen_commit_bodies[-1]["parents"] == [previous, upstream]
+    assert git(linked, "show", "HEAD:original.txt") == "resolved version"
+    assert (linked / "original.txt").read_text() == "later edit\n"
+    git_dir = Path(git(linked, "rev-parse", "--absolute-git-dir"))
+    assert not (git_dir / "MERGE_HEAD").exists()
+    assert git(root, "rev-parse", "HEAD") == upstream
+
+
+async def test_unsigned_fallback_finishes_same_tree_merge(publisher, monkeypatch):
+    root, server, context = publisher
+    (root / "task.txt").write_text("task work\n")
+    await publish.publish_checkpoint(root, context, "task checkpoint")
+    previous = server.remote
+    git(root, "checkout", "-b", "main", server.base)
+    git(root, "commit", "--allow-empty", "-m", "upstream")
+    upstream = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "task")
+    git(root, "merge", "--no-commit", "main")
+    server.credentials_status = 503
+    real_git = publish._git
+    pushes = []
+
+    async def local_push(args, **kwargs):
+        if args[0] == "push":
+            pushes.append(args)
+            return b""
+        return await real_git(args, **kwargs)
+
+    monkeypatch.setattr(publish, "_git", local_push)
+    assert await publish.publish_checkpoint(root, context, "merge") == "pushed"
+    assert git(root, "show", "-s", "--format=%P").split() == [previous, upstream]
+    assert not (root / ".git" / "MERGE_HEAD").exists()
+    assert len(pushes) == 1
+
+
+async def test_merge_ref_failure_preserves_merge_state(publisher):
+    root, server, context = publisher
+    (root / "task.txt").write_text("task work\n")
+    await publish.publish_checkpoint(root, context, "task checkpoint")
+    previous = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-b", "main", server.base)
+    git(root, "commit", "--allow-empty", "-m", "upstream")
+    git(root, "checkout", "task")
+    git(root, "merge", "--no-commit", "main")
+    server.race = True
+    with pytest.raises(publish.PublishError, match="Remote branch moved"):
+        await publish.publish_checkpoint(root, context, "merge")
+    assert git(root, "rev-parse", "HEAD") == previous
+    assert (root / ".git" / "MERGE_HEAD").exists()
+    server.race = False
+    server.timeout_after_update = True
+    with pytest.raises(publish.PublishError, match="interrupted"):
+        await publish.publish_checkpoint(root, context, "merge")
+    assert (root / ".git" / "MERGE_HEAD").exists()
+    count = len(server.commits)
+    assert await publish.publish_checkpoint(root, context, "retry") == "pushed"
+    assert len(server.commits) == count
+    assert not (root / ".git" / "MERGE_HEAD").exists()
 
 
 @pytest.mark.parametrize("failure", ["wrong_tree", "race"])
