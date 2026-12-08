@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import ConversationListRow from '../sidebar/ConversationListRow.vue'
-import type { Conversation } from '../../types'
+import type { Conversation, TaskState } from '../../types'
 
 const CONVERSATION: Conversation = {
   id: 1,
@@ -17,6 +17,62 @@ const CONVERSATION: Conversation = {
 describe('ConversationListRow', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+  })
+
+  it.each<TaskState>([
+    'pending',
+    'planning',
+    'working',
+    'awaiting-review',
+    'done',
+    'failed',
+    'followup',
+    'cancelled',
+  ])('pulses only for working tasks: %s', (state) => {
+    const wrapper = mount(ConversationListRow, {
+      props: {
+        conversation: CONVERSATION,
+        tasks: [{ id: 't-1', state, children: [] }],
+      },
+    })
+    expect(wrapper.find('.conversation-dot').classes().includes('dot-working')).toBe(
+      state === 'working',
+    )
+  })
+
+  it('does not pulse without tasks', () => {
+    const wrapper = mount(ConversationListRow, { props: { conversation: CONVERSATION } })
+    expect(wrapper.find('.conversation-dot').classes()).not.toContain('dot-working')
+  })
+
+  it('updates the pulse when nested work starts and stops', async () => {
+    const wrapper = mount(ConversationListRow, {
+      props: {
+        conversation: CONVERSATION,
+        tasks: [{ id: 'parent', state: 'pending', children: [] }],
+      },
+    })
+    await wrapper.setProps({
+      tasks: [
+        {
+          id: 'parent',
+          state: 'pending',
+          children: [{ id: 'child', state: 'working', children: [] }],
+        },
+      ],
+    })
+    expect(wrapper.find('.conversation-dot').classes()).toContain('dot-working')
+
+    await wrapper.setProps({
+      tasks: [
+        {
+          id: 'parent',
+          state: 'pending',
+          children: [{ id: 'child', state: 'awaiting-review', children: [] }],
+        },
+      ],
+    })
+    expect(wrapper.find('.conversation-dot').classes()).not.toContain('dot-working')
   })
 
   it('renders conversation name', () => {
