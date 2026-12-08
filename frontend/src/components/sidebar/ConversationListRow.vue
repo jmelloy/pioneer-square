@@ -9,7 +9,10 @@
       <span class="collapse-icon">{{ tasks.length ? (expanded ? '▾' : '▸') : '' }}</span>
       <div class="conversation-body">
         <div class="conversation-line">
-          <span class="conversation-dot" :class="'dot-' + conversation.status"></span>
+          <span
+            class="conversation-dot"
+            :class="['dot-' + conversation.status, { 'dot-working': hasWorkingTask }]"
+          ></span>
           <span class="conversation-name" :title="String(conversation.name || conversation.id)">{{
             conversation.name || conversation.id
           }}</span>
@@ -67,6 +70,11 @@ const TERMINAL_STATES = new Set(['done', 'failed', 'cancelled', 'error'])
 function hasActive(tasks: TaskTreeNode[]): boolean {
   return tasks.some((t) => !TERMINAL_STATES.has(t.state) || hasActive(t.children))
 }
+function hasWorking(tasks: TaskTreeNode[]): boolean {
+  return tasks.some((t) => t.state === 'working' || hasWorking(t.children))
+}
+const hasWorkingTask = computed(() => hasWorking(props.tasks))
+
 function count(tasks: TaskTreeNode[]): number {
   return tasks.reduce((n, t) => n + 1 + count(t.children), 0)
 }
@@ -138,6 +146,8 @@ function open() {
 
 .dot-active {
   background: var(--color-green);
+}
+.dot-working {
   animation: pulse 1.5s infinite;
 }
 .dot-archived {
