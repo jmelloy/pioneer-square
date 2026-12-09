@@ -12,6 +12,8 @@
           <span
             class="conversation-dot"
             :class="['dot-' + conversation.status, { 'dot-working': hasWorkingTask }]"
+            role="img"
+            :aria-label="conversationsStore.statusLabel(conversation.status)"
           ></span>
           <span class="conversation-name" :title="String(conversation.name || conversation.id)">{{
             conversation.name || conversation.id
@@ -19,7 +21,11 @@
           <span v-if="tasks.length" class="task-count" :title="taskCount + ' tasks'">
             {{ taskCount }}
           </span>
-          <span class="status-pill" :class="'status-' + conversation.status">
+          <span
+            v-if="conversation.status !== 'active'"
+            class="status-pill"
+            :class="'status-' + conversation.status"
+          >
             {{ conversationsStore.statusLabel(conversation.status) }}
           </span>
           <button
@@ -160,7 +166,9 @@ function open() {
 .conversation-name {
   font: 600 var(--text-card-title) / var(--leading-heading) var(--font-ui);
   color: var(--color-text);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   flex: 1;
   min-width: 0;
 }
@@ -198,10 +206,6 @@ function open() {
   flex-shrink: 0;
 }
 
-.status-active {
-  background: rgba(80, 200, 120, 0.2);
-  color: var(--color-green);
-}
 .status-archived {
   background: rgba(232, 170, 0, 0.2);
   color: var(--color-amber);
