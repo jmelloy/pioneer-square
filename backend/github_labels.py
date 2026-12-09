@@ -35,12 +35,18 @@ PS_WORKING = "ps:working"
 LEGACY_READY_LABELS = ("devReady", "dev-ready", "ready-for-dev", "ready")
 
 # Search order for the periodic sweep: canonical first.
-READY_LABELS = (PS_READY, *LEGACY_READY_LABELS)
+READY_LABELS = (PS_READY, "ps:needsReview", "ps:needsPlan", *LEGACY_READY_LABELS)
+PICKUP_TRANSITIONS = {
+    PS_READY.lower(): PS_WORKING,
+    "ps:needsreview": "ps:reviewing",
+    "ps:needsplan": "ps:planning",
+    **{label.lower(): PS_WORKING for label in LEGACY_READY_LABELS},
+}
 _READY_LOWER = frozenset(name.lower() for name in READY_LABELS)
 
 
 def is_ready_label(name: str | None) -> bool:
-    """True for ps:ready or any legacy devReady alias (case-insensitive, like GitHub)."""
+    """True for an actionable phase label or legacy devReady alias (case-insensitive)."""
     return name is not None and name.lower() in _READY_LOWER
 
 

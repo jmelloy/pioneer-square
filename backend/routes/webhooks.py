@@ -677,11 +677,13 @@ def _build_foreman_summary(
             f"Issue title: {title}\n"
             f"Issue URL: {issue_url}\n"
             f"Current assignees: {assignee_str}\n"
-            "This issue is ps:ready — run the ps:ready pickup flow now (same as "
+            "This issue is ready for pickup — run the phase-appropriate pickup flow now (same as "
             "periodic-check): skip if already assigned to someone else, or if a "
             "non-terminal task already references this issue number in the current "
             "<state> task list; otherwise claim_github_issue, then create_task + "
-            "assign_task as an atomic pair with issue_number and issue_repo set on both."
+            "assign_task as an atomic pair with issue_number and issue_repo set on both. "
+            "For ps:needsPlan, write a plan only; for ps:needsReview, review the work; "
+            "for ps:ready or a legacy devReady alias, implement the issue."
         )
 
     return f"{header}{sender_line}\n{detail}".strip() if detail else f"{header}{sender_line}"

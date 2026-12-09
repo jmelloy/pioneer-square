@@ -740,7 +740,7 @@ async def _fetch_pr_status_lines(guild_id: str, pr_tasks: list[dict]) -> list[st
 
 
 async def _fetch_devready_issues(guild_id: str, linked_issues: set[tuple[str, int]]) -> list[str]:
-    """Pre-fetch unassigned ps:ready (or legacy devReady) issues on the primary repo.
+    """Pre-fetch unassigned actionable phase issues on the primary repo.
 
     Runs every periodic-check so the foreman acts on injected data instead of
     calling search_github_issues itself. Best effort: a search failure (rate
@@ -1147,7 +1147,9 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
             "cycle, already deduped against active tasks):\n"
             + "\n".join(devready_lines)
             + "\nFor each, call claim_github_issue then create_task + assign_task "
-            "(passing issue_number and issue_repo on both). Skip any already "
+            "(passing issue_number and issue_repo on both). For ps:needsPlan, write "
+            "a plan only; for ps:needsReview, review the work; for ps:ready or a "
+            "legacy devReady alias, implement the issue. Skip any already "
             "assigned to someone else."
         )
 

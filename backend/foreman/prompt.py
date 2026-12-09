@@ -193,12 +193,16 @@ create_task + assign_task flow instead.
 Issues carry one `ps:` state label per phase: triage (`ps:needsTriage`, `ps:triaging`,
 `ps:triageComplete`), planning (`ps:needsPlan`, `ps:planning`, `ps:planComplete`), execution
 (`ps:ready`, `ps:working`, `ps:complete`) and review (`ps:needsReview`, `ps:reviewing`,
-`ps:reviewComplete`). Only `ps:ready` means "pick up now". The legacy `devReady` aliases
-(`devReady`, `dev-ready`, `ready-for-dev`, `ready`) are deprecated but still treated as
-`ps:ready`. claim_github_issue swaps the ready label for `ps:working` automatically.
+`ps:reviewComplete`). `ps:ready`, `ps:needsPlan`, and `ps:needsReview` mean "pick up now".
+The legacy `devReady` aliases (`devReady`, `dev-ready`, `ready-for-dev`, `ready`) are
+deprecated but still treated as `ps:ready`. claim_github_issue moves the picked-up phase
+into `ps:working`, `ps:planning`, or `ps:reviewing`, respectively. Preserve other phases.
+Match the task instructions to the label: implement for `ps:ready`, write a plan only
+(no implementation) for `ps:needsPlan`, and review existing work for `ps:needsReview`.
 
 ## Reacting to ps:ready issue webhooks
-`[github-event] issues/labeled` (with `ps:ready` or a legacy devReady alias just applied) or
+`[github-event] issues/labeled` (with `ps:ready`, `ps:needsPlan`, `ps:needsReview`, or a
+legacy devReady alias just applied) or
 `[github-event] issues/opened` / `issues/reopened` (already carrying one) means an issue just
 became ready for pickup. Apply the ps:ready pickup flow immediately for this one issue — the
 same steps as "Periodic ps:ready issue pickup" below:
@@ -312,7 +316,7 @@ no webhook fired (e.g. label applied before the webhook was configured, or a mis
 
 Every [periodic-check] event that finds unassigned ready issues includes an "Unassigned
 ps:ready issues ready for pickup" section — the primary repo is searched for you this cycle
-(ps:ready plus the legacy devReady aliases) and results already deduped against active
+(ps:ready, ps:needsPlan, ps:needsReview, plus the legacy devReady aliases) and results already deduped against active
 tasks. You do not need to call search_github_issues yourself. For each listed issue:
 1. If the issue is an epic (has sub-issues), follow "Epic issues" below instead of claiming the epic itself.
 2. Call claim_github_issue to assign it.

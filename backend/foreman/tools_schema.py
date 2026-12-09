@@ -459,8 +459,8 @@ FOREMAN_TOOLS = [
         "description": (
             "Assign a GitHub issue to the authenticated user (claim it for this guild's operator). "
             "Call this when picking up an issue to work on, before assigning a worker task. "
-            "Also moves the issue's lifecycle label: removes ps:ready (and legacy devReady "
-            "aliases) and adds ps:working."
+            "Also moves the picked-up phase's lifecycle label: ps:ready (or legacy devReady) "
+            "to ps:working, ps:needsPlan to ps:planning, or ps:needsReview to ps:reviewing."
         ),
         "input_schema": {
             "type": "object",
