@@ -86,11 +86,21 @@ describe('ConversationListRow', () => {
     expect(wrapper.text()).toContain('1')
   })
 
-  it('renders status pill with correct class', () => {
+  it('shows active state with only an accessible dot', () => {
     const wrapper = mount(ConversationListRow, { props: { conversation: CONVERSATION } })
-    const pill = wrapper.find('.status-pill')
-    expect(pill.exists()).toBe(true)
-    expect(pill.classes()).toContain('status-active')
+    expect(wrapper.find('.status-pill').exists()).toBe(false)
+    const dot = wrapper.find('.conversation-dot')
+    expect(dot.classes()).toContain('dot-active')
+    expect(dot.attributes('role')).toBe('img')
+    expect(dot.attributes('aria-label')).toBe('active')
+  })
+
+  it('keeps the full conversation title in a hover tooltip', () => {
+    const name = 'A long conversation title that should stay on one line in the sidebar'
+    const wrapper = mount(ConversationListRow, {
+      props: { conversation: { ...CONVERSATION, name } },
+    })
+    expect(wrapper.find('.conversation-name').attributes('title')).toBe(name)
   })
 
   it('renders archived status', () => {
