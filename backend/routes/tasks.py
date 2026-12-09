@@ -15,6 +15,7 @@ from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException
 from foreman import triggers
+from github_labels import finalize_issue_phase
 from lock_service import LockService
 from models import (
     Conversation,
@@ -323,14 +324,12 @@ async def cancel_task_endpoint(
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
     result = await db.exec(
-        select(col(Task.worker_id), col(Task.state)).where(
-            col(Task.id) == task_id, col(Task.guild_id) == guild_pk
-        )
+        select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
     )
     row = result.one_or_none()
     if not row:
         raise HTTPException(status_code=404, detail="Task not found")
-    worker_id, state = row
+    worker_id, state = row.worker_id, row.state
     if state in TERMINAL_STATES:
         raise HTTPException(status_code=409, detail=f"Task is already {state}")
     finished_at = datetime.now(UTC)
@@ -341,6 +340,7 @@ async def cancel_task_endpoint(
     )
     await LockService(db).release(f"task:{task_id}")
     await db.commit()
+    await finalize_issue_phase(guild_id, row.issue_repo, row.issue_number, row.phase, "cancelled")
     await broadcast_msg(guild_id, TaskCancelMsg(workerId=worker_id, taskId=task_id))
     await broadcast_msg(
         guild_id,

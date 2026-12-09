@@ -40,5 +40,16 @@ Only events that pass `_should_dispatch_to_foreman()` wake the Foreman AI:
 | `pull_request_review` | Matching task found |
 | `check_run` / `check_suite` | Matching task found; `completed` status with conclusion other than `neutral`/`skipped` |
 | `status` | Matching task found |
+| `issues` | `labeled`, `opened`, or `reopened` with `ps:ready`, `ps:needsPlan`, `ps:needsReview`, or a legacy `devReady` alias |
+
+The same labels are searched by the periodic poller on the guild's primary repository.
+Pickup skips issues assigned to someone else or already linked to a non-terminal task.
+Task instructions follow the label: implementation, planning only, or review. Claiming
+moves that phase to `ps:working`, `ps:planning`, or `ps:reviewing`, respectively.
+Successful task finalization replaces the matching in-progress label with `ps:complete`,
+`ps:planComplete`, or `ps:reviewComplete`. Cancellation removes the matching in-progress
+label without adding a replacement. Other phases are preserved; failed tasks leave labels
+unchanged. GitHub updates are best effort;
+a label-update failure is logged without blocking task finalization.
 
 Pending, neutral, or skipped check states are silently ignored.

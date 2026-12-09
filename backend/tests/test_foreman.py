@@ -3206,6 +3206,10 @@ class TestExecToolsResultHandling:
 
             if "ps%3Aready" in url:
                 return {"items": [issue(6, ["ps:ready"])]}
+            if "ps%3AneedsPlan" in url:
+                return {"items": [issue(7, ["ps:needsPlan"])]}
+            if "ps%3AneedsReview" in url:
+                return {"items": [issue(8, ["ps:needsReview"])]}
             if "devReady" in url:
                 return {"items": [issue(3, ["devReady"]), issue(5, ["devReady"])]}
             if "dev-ready" in url:
@@ -3220,8 +3224,9 @@ class TestExecToolsResultHandling:
             lines = await _fetch_devready_issues("g-devready", {("org/repo", 5)})
 
         joined = "\n".join(lines)
-        assert len(lines) == 3  # 3 (deduped across labels), 4, 6 (ps:ready); 5 filtered
-        assert "org/repo#3" in joined and "org/repo#4" in joined and "org/repo#6" in joined
+        assert len(lines) == 5
+        for number in (3, 4, 6, 7, 8):
+            assert f"org/repo#{number}" in joined
         assert "#5" not in joined
 
     async def test_unknown_tool_returns_helpful_error(self, db_session):

@@ -54,7 +54,7 @@ Use these heuristics:
 
 Pioneer Square has no formal priority field; use these inputs and say so when you report:
 
-1. **Readiness** — `ps:ready` means "pick up now" (legacy `devReady`, `dev-ready`, `ready-for-dev`, `ready` still count, but are deprecated). Claiming swaps it for `ps:working`. Other `ps:` labels (`ps:needsTriage`, `ps:needsPlan`, `ps:needsReview`, …) mark lifecycle state and are not auto-picked up; neither are unlabelled issues.
+1. **Readiness** — Pick up `ps:ready` as phase='execute', `ps:needsPlan` as phase='plan', and `ps:needsReview` as phase='review'; set phase on both create_task and assign_task. Legacy `devReady`, `dev-ready`, `ready-for-dev`, and `ready` still mean execution pickup. Claiming moves that phase to `ps:working`, `ps:planning`, or `ps:reviewing`. Successful task finalization moves it to `ps:complete`, `ps:planComplete`, or `ps:reviewComplete`; cancellation removes the matching in-progress label without a replacement, while failure leaves labels unchanged. Other lifecycle labels and unlabelled issues are not auto-picked up.
 2. **Severity** — prod outage / data loss / security > broken workflow > cosmetic.
 3. **Blocking** — does it block other tasks or an epic's next sub-issue?
 4. **Cost** — pick the `tier` (`cheap`, `standard`, `powerful`) to match difficulty; don't spend `powerful` on a typo.

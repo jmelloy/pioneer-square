@@ -52,6 +52,7 @@ from fastapi import APIRouter, BackgroundTasks, Request, Response
 from foreman.conversation_service import resolve_conversation_id
 from foreman.github_url_parser import parse_github_urls
 from foreman.tools import spawn_worker
+from github_labels import finalize_issue_phase
 from models import (
     Agent,
     ConversationTask,
@@ -608,16 +609,14 @@ async def _cmd_cancel(interaction_token: str, guild_slug: str, task_id: str) -> 
             guild_pk = guild.id
 
             task_result = await db.exec(
-                select(col(Task.worker_id), col(Task.state)).where(
-                    col(Task.id) == task_id, col(Task.guild_id) == guild_pk
-                )
+                select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
             )
             row = task_result.one_or_none()
             if not row:
                 await _send_followup(interaction_token, content=f"Task `{task_id}` not found.")
                 return
 
-            worker_id, state = row
+            worker_id, state = row.worker_id, row.state
             if state in TERMINAL_STATES:
                 await _send_followup(
                     interaction_token, content=f"Task `{task_id}` is already `{state}`."
@@ -632,6 +631,9 @@ async def _cmd_cancel(interaction_token: str, guild_slug: str, task_id: str) -> 
             )
             await db.commit()
 
+        await finalize_issue_phase(
+            guild_slug, row.issue_repo, row.issue_number, row.phase, "cancelled"
+        )
         if worker_id:
             await broadcast_msg(guild_slug, TaskCancelMsg(workerId=worker_id, taskId=task_id))
         await broadcast_msg(

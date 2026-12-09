@@ -19,6 +19,7 @@ from datetime import UTC, datetime
 from typing import Literal
 
 from events import broadcast_msg
+from github_labels import finalize_issue_phase
 from github_task_links import sync_task_links
 from lock_service import LockService
 from models import Task, TaskEvent, should_keep_until_issue_closed
@@ -170,6 +171,7 @@ async def finalize_task(
         await mark_terminal_tasks_finished(db, descendants, finished_at or datetime.now(UTC))
 
     await db.commit()
+    await finalize_issue_phase(guild_id, task.issue_repo, task.issue_number, phase, outcome)
     await sync_task_links(task, guild_id, remove=True)
     for descendant in descendants:
         if descendant.state in TERMINAL_STATES:

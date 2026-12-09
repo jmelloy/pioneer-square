@@ -1271,13 +1271,28 @@ class TestDevReadyIssueTrigger:
         assert _devready_issue_trigger("issues", "labeled", payload) == "DEV-READY"
 
     def test_labeled_all_aliases(self):
-        for alias in ("ps:ready", "PS:READY", "devReady", "dev-ready", "ready-for-dev", "ready"):
+        for alias in (
+            "ps:ready",
+            "PS:READY",
+            "ps:needsPlan",
+            "PS:NEEDSREVIEW",
+            "devReady",
+            "dev-ready",
+            "ready-for-dev",
+            "ready",
+        ):
             payload = {"issue": {"number": 1}, "label": {"name": alias}}
             assert _devready_issue_trigger("issues", "labeled", payload) == alias
 
     def test_opened_with_devready_label_triggers(self):
         payload = self._issue_payload(labels=["enhancement", "ready-for-dev"])
         assert _devready_issue_trigger("issues", "opened", payload) == "ready-for-dev"
+
+    @pytest.mark.parametrize("action", ["opened", "reopened"])
+    @pytest.mark.parametrize("label", ["ps:needsPlan", "ps:needsReview"])
+    def test_phase_label_triggers(self, action, label):
+        payload = self._issue_payload(labels=["enhancement", label])
+        assert _devready_issue_trigger("issues", action, payload) == label
 
     def test_opened_without_devready_label_does_not_trigger(self):
         payload = self._issue_payload(labels=["enhancement"])
@@ -1322,7 +1337,9 @@ class TestBuildSummaryDevReadyIssue:
         assert "Label applied: devReady" in s
         assert "Add dark mode" in s
         assert "claim_github_issue" in s
-        assert "ps:ready pickup flow" in s
+        assert "phase-appropriate pickup flow" in s
+        assert "ps:needsPlan, write a plan only" in s
+        assert "ps:needsReview, review the work" in s
 
     def test_opened_with_label_summary(self):
         payload = {
