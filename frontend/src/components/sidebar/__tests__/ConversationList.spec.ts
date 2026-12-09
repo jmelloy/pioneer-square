@@ -193,7 +193,7 @@ describe('ConversationList', () => {
     const open = wrapper.get('.open-btn')
 
     await open.trigger('click')
-    ui.openConversationTab(1)
+    expect(ui.activeTab).toBe('conversation-1')
     ui.activeTab = 'factory'
     await flushPromises()
 
