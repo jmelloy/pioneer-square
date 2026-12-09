@@ -53,6 +53,7 @@ from github_labels import READY_LABELS, ensure_ps_labels
 from models import (
     Agent,
     ApiRequestLog,
+    Conversation,
     ForemanTurn,
     GithubEvent,
     GithubIssue,
@@ -999,6 +1000,27 @@ async def _poll_loop(guild_id: str) -> None:
             logger.exception("guild=%s _poll_loop iteration failed", guild_id)
 
 
+async def _conversation_naming_candidates(guild_id: str) -> list[dict]:
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, guild_id)
+        conversations = (
+            await db.exec(
+                select(Conversation).where(
+                    col(Conversation.guild_id) == guild_pk,
+                    col(Conversation.status) == "active",
+                )
+            )
+        ).all()
+        return [
+            {"conversation_id": c.id, "name": c.name}
+            for c in conversations
+            if c.name and (len(c.name) > 48 or c.name.endswith(("…", "...")))
+        ]
+    finally:
+        await db.close()
+
+
 async def _poll_loop_once(guild_id: str, interval: float) -> float:
     """Run a single ``_poll_loop`` cycle for *guild_id*. Returns the next interval.
 
@@ -1129,9 +1151,18 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
             "assigned to someone else."
         )
 
+    naming_candidates = await _conversation_naming_candidates(guild_id)
+    if naming_candidates:
+        msg += (
+            "\n\nConversations needing short titles:\n"
+            + json.dumps(naming_candidates)
+            + "\nUse rename_conversation to give each a specific 3–6 word title "
+            "(at most 48 characters), preserving its topic. Do not narrate these renames."
+        )
+
     # Only bother the foreman (and, through it, every user with an
     # active conversation) when there's actually something to check:
-    # a non-terminal task to watch, or a devReady issue to pick up.
+    # a non-terminal task to watch, a devReady issue to pick up, or a title to shorten.
     # Without this guard, a guild with zero active tasks kept firing
     # an identical "no non-terminal tasks" narration into every active
     # conversation on every cycle forever (bounded only by the
@@ -1140,7 +1171,7 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
     # the same status message (#1314). Sweeps above (closed-issue,
     # stale-github-link, thread-health) still run unconditionally
     # every cycle regardless of this guard.
-    if active_tasks or devready_lines:
+    if active_tasks or devready_lines or naming_candidates:
         # periodic-check is never a human-originated event (see
         # foreman.classify.is_human_event), so it never needs
         # foreman.triggers.trigger_foreman's thread-ensure side effect —
@@ -1155,7 +1186,7 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
     else:
         logger.debug(
             "guild=%s periodic-check: nothing to report (no active tasks, no "
-            "devReady issues) — skipping foreman narration this cycle",
+            "devReady issues or titles to shorten) — skipping foreman narration this cycle",
             guild_id,
         )
 

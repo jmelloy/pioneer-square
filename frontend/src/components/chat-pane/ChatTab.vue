@@ -388,9 +388,9 @@ watch(
   border: 1px solid var(--color-teal);
   cursor: pointer;
   max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
   transition: all 0.15s;
 }
 

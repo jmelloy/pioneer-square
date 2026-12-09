@@ -145,15 +145,9 @@ async def create_conversation(
     return conversation
 
 
-_MAX_NAME_LEN = 80
-
-
 def name_from_message(content: str | None) -> str | None:
-    """Derive a short conversation name from the first message's text."""
-    text = " ".join((content or "").split())
-    if not text:
-        return None
-    return text if len(text) <= _MAX_NAME_LEN else text[: _MAX_NAME_LEN - 1] + "…"
+    """Preserve the first message as a fallback name until the Foreman names it."""
+    return " ".join((content or "").split()) or None
 
 
 async def get_or_create_active_conversation(
