@@ -82,6 +82,7 @@ export const useUiStore = defineStore('ui', () => {
     if (conversationId != null && !openedConversationIds.value.includes(conversationId)) {
       openedConversationIds.value.push(conversationId)
     }
+    if (conversationId != null) openConversationTab(conversationId)
   }
 
   function closeConversation(conversationId: number) {
