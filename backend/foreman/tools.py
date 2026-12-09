@@ -31,7 +31,7 @@ from events import (
     broadcast_msg,
     emit_terminal_line,  # noqa: F401 — looked up as foreman.tools.emit_terminal_line by ports.RealEvents
 )
-from foreman.conversation_service import create_conversation
+from foreman.conversation_service import create_conversation, rename_conversation
 from foreman.message_utils import _json_default, truncate_tool_result
 from foreman.ports import RealEvents, RealGithub, RealScheduler, SystemClock
 from foreman.tool_context import ToolContext
@@ -3319,9 +3319,31 @@ async def _handle_call_agent(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
 # Registry — maps every tool name to its ForemanTool binding
 # ---------------------------------------------------------------------------
 
+
+async def _handle_rename_conversation(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    conversation_id = inp.get("conversation_id", ctx.conversation_id)
+    if not isinstance(conversation_id, int) or isinstance(conversation_id, bool):
+        return "A conversation_id is required.", True
+    name = inp.get("name")
+    if not isinstance(name, str):
+        return "A conversation name is required.", True
+    name = " ".join(name.split())
+    if not name or len(name) > 48:
+        return "Conversation names must contain 1–48 characters.", True
+    conversation = await ctx.db.get(Conversation, conversation_id)
+    if conversation is None or conversation.guild_id != ctx.guild_pk:
+        return "Conversation does not belong to this guild.", True
+    if ctx.conversation_id is not None and conversation_id != ctx.conversation_id:
+        return "Only the current conversation can be renamed in a conversation-scoped run.", True
+    if conversation.name != name:
+        await rename_conversation(ctx.db, conversation, name)
+    return f"Conversation {conversation_id} named {name!r}.", False
+
+
 _TOOL_REGISTRY: dict[str, ForemanTool] = {
     t.name: t
     for t in [
+        ForemanTool("rename_conversation", _CTX_DB, _handle_rename_conversation),
         ForemanTool("create_task", _CTX_DB, _handle_create_task),
         ForemanTool("assign_task", _CTX_DB, _handle_assign_task),
         ForemanTool("send_followup", _CTX_DB, _handle_send_followup),

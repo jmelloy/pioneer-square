@@ -8,6 +8,23 @@ produce tool calls in the same shape.
 
 FOREMAN_TOOLS = [
     {
+        "name": "rename_conversation",
+        "description": (
+            "Give a conversation a concise, descriptive title suitable for sidebar and tabs. "
+            "Use 3–6 words, at most 48 characters. Preserve its topic and avoid repeated renaming. "
+            "During periodic checks, use the supplied conversation_id; otherwise defaults to "
+            "the current conversation. Updates the UI and mirrored Discord thread."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "conversation_id": {"type": "integer"},
+                "name": {"type": "string", "minLength": 1, "maxLength": 48},
+            },
+            "required": ["name"],
+        },
+    },
+    {
         "name": "create_task",
         "description": (
             "Create a named foreman task. Call this before assigning worker tasks — it gives the "

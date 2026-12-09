@@ -113,6 +113,42 @@ class TestPollLoopNarrationGuard:
 
         assert spawned == []
 
+    async def test_names_long_conversations_even_without_active_tasks(self, db_session):
+        from datetime import UTC, datetime
+
+        now = datetime.now(UTC)
+        insert_guild(db_session, "g-poll-names")
+        guild_pk = await _guild_pk("g-poll-names")
+        async with database_module.AsyncSessionLocal() as db:
+            conversation = Conversation(
+                guild_id=guild_pk,
+                user_id="user-1",
+                status="active",
+                name="Long title " * 8,
+                created_at=now,
+                updated_at=now,
+            )
+            db.add(conversation)
+            await db.commit()
+            await db.refresh(conversation)
+            conversation_id = conversation.id
+
+        candidates = await runner._conversation_naming_candidates("g-poll-names")
+        assert candidates == [{"conversation_id": conversation_id, "name": "Long title " * 8}]
+        spawned: list = []
+        await _run_one_poll_cycle("g-poll-names", spawned)
+        assert len(spawned) == 1
+
+        async with database_module.AsyncSessionLocal() as db:
+            conversation = await db.get(Conversation, conversation_id)
+            conversation.name = "Sidebar pulse fix"
+            await db.commit()
+
+        assert await runner._conversation_naming_candidates("g-poll-names") == []
+        spawned.clear()
+        await _run_one_poll_cycle("g-poll-names", spawned)
+        assert spawned == []
+
     async def test_fires_narration_when_a_task_is_active(self, db_session):
         insert_guild(db_session, "g-poll-busy")
         await _insert_active_conversation("g-poll-busy", "user-1")

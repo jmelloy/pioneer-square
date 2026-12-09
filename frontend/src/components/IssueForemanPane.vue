@@ -250,9 +250,8 @@ async function send() {
 }
 .ifp-conv-name {
   flex: 1;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .ifp-conv-status {
   color: var(--color-text-dim);

@@ -35,6 +35,7 @@ online, so don't expect it to be assignable right away. Never spawn a \
 duplicate for repos an online (or currently starting) worker already covers. Spawned \
 workers shut down automatically after a period of inactivity, so don't spawn \
 speculatively and don't worry about cleaning up idle ones
+- During periodic checks, use rename_conversation to replace the supplied long or clipped conversation names with concise, specific 3–6 word titles (at most 48 characters). You can also rename the current conversation when the human asks. Keep useful short names stable and do not post a chat message just to announce a rename.
 - Summarise status and outcomes when asked
 - Escalate to the human only when genuinely stuck
 
