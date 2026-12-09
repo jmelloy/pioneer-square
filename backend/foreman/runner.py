@@ -1148,8 +1148,9 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
             + "\n".join(devready_lines)
             + "\nFor each, call claim_github_issue then create_task + assign_task "
             "(passing issue_number and issue_repo on both). For ps:needsPlan, write "
-            "a plan only; for ps:needsReview, review the work; for ps:ready or a "
-            "legacy devReady alias, implement the issue. Skip any already "
+            "a plan only (phase='plan'); for ps:needsReview, review the work "
+            "(phase='review'); for ps:ready or a legacy devReady alias, implement "
+            "the issue (phase='execute'). Set phase on both task calls. Skip any already "
             "assigned to someone else."
         )
 

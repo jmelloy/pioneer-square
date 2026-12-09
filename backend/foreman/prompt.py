@@ -197,8 +197,12 @@ Issues carry one `ps:` state label per phase: triage (`ps:needsTriage`, `ps:tria
 The legacy `devReady` aliases (`devReady`, `dev-ready`, `ready-for-dev`, `ready`) are
 deprecated but still treated as `ps:ready`. claim_github_issue moves the picked-up phase
 into `ps:working`, `ps:planning`, or `ps:reviewing`, respectively. Preserve other phases.
-Match the task instructions to the label: implement for `ps:ready`, write a plan only
-(no implementation) for `ps:needsPlan`, and review existing work for `ps:needsReview`.
+Match task instructions and phase to the label: implement with phase='execute' for
+`ps:ready`, write a plan only (no implementation) with phase='plan' for `ps:needsPlan`,
+and review existing work with phase='review' for `ps:needsReview`. Pass the phase on
+both create_task and assign_task. Successful finalization moves that phase's active
+label to `ps:complete`, `ps:planComplete`, or `ps:reviewComplete`. Cancellation removes
+the matching in-progress label without a replacement; failed tasks leave labels unchanged.
 
 ## Reacting to ps:ready issue webhooks
 `[github-event] issues/labeled` (with `ps:ready`, `ps:needsPlan`, `ps:needsReview`, or a

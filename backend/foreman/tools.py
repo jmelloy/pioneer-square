@@ -39,7 +39,7 @@ from foreman.tools_schema import (
     FOREMAN_TOOLS,  # noqa: F401 — re-exported for test compatibility
 )
 from github_app_auth import get_app_installation_token, get_app_slug
-from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels
+from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels, finalize_issue_phase
 from guild_settings import get_guild_pre_agents_prompt
 from lock_service import LockService
 from models import (
@@ -2453,12 +2453,13 @@ async def _handle_cancel_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
             col(Task.state),
             col(Task.issue_repo),
             col(Task.issue_number),
+            col(Task.phase),
         ).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
     )
     row = result.one_or_none()
     if not row:
         return f"Task {task_id} not found.", False
-    worker_id_val, state, cancel_issue_repo, cancel_issue_number = row
+    worker_id_val, state, cancel_issue_repo, cancel_issue_number, cancel_phase = row
     if state in TERMINAL_STATES:
         return f"Task {task_id} is already {state}.", False
     finished_at = datetime.now(UTC)
@@ -2472,6 +2473,9 @@ async def _handle_cancel_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     )
     await LockService(db).release(f"task:{task_id}")
     await db.commit()
+    await finalize_issue_phase(
+        guild_id, cancel_issue_repo, cancel_issue_number, cancel_phase, "cancelled"
+    )
     await ctx.events.broadcast_msg(
         guild_id,
         TaskCancelMsg(workerId=worker_id_val, taskId=task_id),

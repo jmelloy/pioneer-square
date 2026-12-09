@@ -656,7 +656,17 @@ async def test_cmd_cancel_cancels_task(monkeypatch):
     mock_db.exec = AsyncMock(
         side_effect=[
             MagicMock(one_or_none=MagicMock(return_value=guild)),
-            MagicMock(one_or_none=MagicMock(return_value=("w-worker1", "working"))),
+            MagicMock(
+                one_or_none=MagicMock(
+                    return_value=MagicMock(
+                        worker_id="w-worker1",
+                        state="working",
+                        issue_repo="org/repo",
+                        issue_number=1,
+                        phase="execute",
+                    )
+                )
+            ),
             MagicMock(),
         ]
     )
@@ -675,11 +685,13 @@ async def test_cmd_cancel_cancels_task(monkeypatch):
         patch("routes.discord.AsyncSessionLocal", return_value=mock_db),
         patch("discord_notifier.patch", new=fake_patch),
         patch("routes.discord.broadcast_msg", new=fake_broadcast),
+        patch("routes.discord.finalize_issue_phase", new_callable=AsyncMock) as labels,
     ):
         from routes.discord import _cmd_cancel
 
         await _cmd_cancel("tok-c", "test-guild", "t-abc123")
 
+    labels.assert_awaited_once_with("test-guild", "org/repo", 1, "execute", "cancelled")
     assert mock_db.commit.called
     assert len(broadcast_calls) == 2
     assert sent
@@ -701,7 +713,9 @@ async def test_cmd_cancel_already_done(monkeypatch):
     mock_db.exec = AsyncMock(
         side_effect=[
             MagicMock(one_or_none=MagicMock(return_value=guild)),
-            MagicMock(one_or_none=MagicMock(return_value=("w-w1", "done"))),
+            MagicMock(
+                one_or_none=MagicMock(return_value=MagicMock(worker_id="w-w1", state="done"))
+            ),
         ]
     )
 

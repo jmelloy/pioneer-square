@@ -17,6 +17,7 @@ from database import get_db_dep
 from events import agent_owners, broadcast_msg, send_ws_message
 from fastapi import APIRouter, Depends, HTTPException, WebSocketDisconnect
 from foreman.conversation_service import resolve_conversation_id
+from github_labels import finalize_issue_phase
 from guild_settings import get_guild_pre_agents_prompt
 from models import Agent, ConversationTask, Task
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_validator
@@ -184,12 +185,18 @@ async def stop_agent_run(
         raise HTTPException(status_code=404, detail="No running task for this agent")
 
     finished_at = datetime.now(UTC)
-    await db.exec(
+    result = await db.exec(
         update(Task)
         .where(col(Task.id) == agent.current_task_id, col(Task.guild_id) == guild_pk)
         .values(state="cancelled", finished_at=finished_at)
+        .returning(Task)
     )
+    task = result.scalar_one_or_none()
     await db.commit()
+    if task is not None:
+        await finalize_issue_phase(
+            guild_id, task.issue_repo, task.issue_number, task.phase, "cancelled"
+        )
     await broadcast_msg(
         guild_id,
         TaskCancelMsg(workerId=agent.worker_id, taskId=agent.current_task_id),

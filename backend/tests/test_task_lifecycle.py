@@ -197,6 +197,57 @@ async def test_worker_update_applies_archival_policy(
 
 
 class TestFinalizeTask:
+    @pytest.mark.parametrize("via_agent", [False, True])
+    async def test_ui_cancellation_syncs_phase_labels(self, db_url, monkeypatch, via_agent):
+        from unittest.mock import AsyncMock
+
+        from helpers import insert_agent
+        from models import Agent
+        from routes import agents, tasks
+        from sqlalchemy import update
+
+        _seed(db_url, "g-cancel-labels", "t-cancel-labels", issue_repo="org/repo", issue_number=1)
+        labels = AsyncMock()
+        module = agents if via_agent else tasks
+        monkeypatch.setattr(module, "finalize_issue_phase", labels)
+        monkeypatch.setattr(module, "broadcast_msg", AsyncMock())
+        if via_agent:
+            insert_agent(db_url, "g-cancel-labels", "a-cancel", worker_id="w-1")
+            with _sync_session(db_url) as session:
+                session.execute(
+                    update(Agent)
+                    .where(Agent.id == "a-cancel")
+                    .values(current_task_id="t-cancel-labels")
+                )
+                session.commit()
+        db = await get_db()
+        try:
+            if via_agent:
+                await agents.stop_agent_run("g-cancel-labels", "a-cancel", "user", db)
+            else:
+                await tasks.cancel_task_endpoint("g-cancel-labels", "t-cancel-labels", "user", db)
+        finally:
+            await db.close()
+        assert _read(db_url, "t-cancel-labels")[0] == "cancelled"
+        labels.assert_awaited_once_with("g-cancel-labels", "org/repo", 1, "execute", "cancelled")
+
+    @pytest.mark.parametrize("outcome", ["done", "cancelled", "failed"])
+    @pytest.mark.parametrize("phase", ["plan", "execute", "review"])
+    async def test_finalization_syncs_labels_only_once(self, db_url, monkeypatch, outcome, phase):
+        from unittest.mock import AsyncMock
+
+        import task_lifecycle
+
+        _seed(db_url, "g-labels", "t-labels", phase=phase, issue_repo="org/repo", issue_number=1)
+        sync = AsyncMock()
+        monkeypatch.setattr(task_lifecycle, "finalize_issue_phase", sync)
+        monkeypatch.setattr(task_lifecycle, "sync_task_links", AsyncMock())
+        first = await _finalize(db_url, "g-labels", "t-labels", outcome)
+        second = await _finalize(db_url, "g-labels", "t-labels", outcome)
+        assert first.finalized
+        assert second.status == "already_terminal"
+        sync.assert_awaited_once_with("g-labels", "org/repo", 1, phase, outcome)
+
     @pytest.mark.parametrize("outcome", ["done", "failed"])
     async def test_broadcast_includes_cleanup_outcome_and_branch(
         self, db_url, monkeypatch, outcome
