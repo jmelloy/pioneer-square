@@ -187,6 +187,23 @@ describe('ConversationList', () => {
     wrapper.unmount()
   })
 
+  it('activates the existing conversation tab when Open is clicked again', async () => {
+    const wrapper = await mountList()
+    const ui = useUiStore()
+    const open = wrapper.get('.open-btn')
+
+    await open.trigger('click')
+    ui.openConversationTab(1)
+    ui.activeTab = 'factory'
+    await flushPromises()
+
+    await open.trigger('click')
+    expect(ui.activeTab).toBe('conversation-1')
+    expect(ui.selectedConversationId).toBe(1)
+    expect(ui.openedConversationIds).toEqual([1])
+    wrapper.unmount()
+  })
+
   it('sorts by last activity and reorders on live updates', async () => {
     const wrapper = await mountList()
     const store = useConversationsStore()
