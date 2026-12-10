@@ -365,7 +365,7 @@ describeIfBrowser('browser smoke', () => {
         })
         expect(metrics.top).toBe(0)
         expect(metrics.bottom).toBeGreaterThan(0)
-        expect(metrics.height).toBeGreaterThan(30)
+        expect(metrics.height).toBeGreaterThanOrEqual(44)
         expect(metrics.overflow).toBeLessThanOrEqual(1)
         expect(metrics.inputHeight).toBeGreaterThanOrEqual(44)
         expect(metrics.sendHeight).toBeGreaterThanOrEqual(44)
