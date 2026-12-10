@@ -387,7 +387,20 @@ async def test_worker_task_handler_accepts_owner(db_url, worker_handler_effects,
 
     import ws_handlers
     import ws_types
+    from sqlalchemy.exc import DBAPIError
+    from sqlmodel import select as model_select
 
+    async def assert_ownership_locked(*args):
+        other = await get_db()
+        try:
+            with pytest.raises(DBAPIError, match="could not obtain lock"):
+                await other.exec(
+                    model_select(Task).where(Task.id == "t-owned").with_for_update(nowait=True)
+                )
+        finally:
+            await other.close()
+
+    worker_handler_effects["link_task_context"].side_effect = assert_ownership_locked
     _seed(db_url, "g-owner", "t-owned", user_id="initiator")
     _hold_lock(db_url, "t-owned")
     _queue_event(db_url, "t-owned")

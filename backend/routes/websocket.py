@@ -140,6 +140,12 @@ async def websocket_endpoint(websocket: WebSocket, guild_id: str):
         while True:
             data = await websocket.receive_json()
             if not await ws_handlers.authorize_message(ctx, data):
+                logger.warning(
+                    "Security rejection: unauthorized WebSocket message guild=%s kind=%s worker=%s",
+                    guild_id,
+                    principal.kind,
+                    principal.worker_id,
+                )
                 await websocket.close(code=4403)
                 break
 

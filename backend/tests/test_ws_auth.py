@@ -339,7 +339,8 @@ def test_idle_revoked_session_is_unsubscribed(client):
 
 
 @pytest.mark.parametrize("foreign_guild", [False, True])
-def test_worker_cannot_modify_another_workers_task(client, foreign_guild):
+@pytest.mark.parametrize("message_type", ["task-update", "task-complete", "task-followup-done"])
+def test_worker_cannot_modify_another_workers_task(client, foreign_guild, message_type):
     c, db_url = client
     slug = f"ws-task-owner-{foreign_guild}"
     other = slug + "-other" if foreign_guild else slug
@@ -355,7 +356,7 @@ def test_worker_cannot_modify_another_workers_task(client, foreign_guild):
     with c.websocket_connect(f"/ws/{slug}", headers=worker_headers(db_url, wid)) as ws:
         with _sync_session(db_url) as db:
             before = db.get(Worker, wid).last_seen
-        ws.send_json({"type": "task-update", "workerId": wid, "taskId": task_id, "state": "done"})
+        ws.send_json({"type": message_type, "workerId": wid, "taskId": task_id, "state": "done"})
         with pytest.raises(WebSocketDisconnect):
             ws.receive_json()
         with _sync_session(db_url) as db:
