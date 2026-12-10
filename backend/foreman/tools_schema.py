@@ -513,6 +513,29 @@ FOREMAN_TOOLS = [
         },
     },
     {
+        "name": "edit_github_issue",
+        "description": (
+            "Edit an existing GitHub issue. Only supplied fields are changed. "
+            "Labels replace the entire label list; use an empty list to clear labels."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "repo": {"type": "string", "description": "owner/repo"},
+                "issue_number": {"type": "integer", "description": "Issue number."},
+                "title": {"type": "string", "description": "New issue title."},
+                "body": {"type": "string", "description": "New issue body in markdown."},
+                "labels": {"type": "array", "items": {"type": "string"}},
+                "state": {"type": "string", "enum": ["open", "closed"]},
+                "state_reason": {
+                    "type": "string",
+                    "enum": ["completed", "not_planned", "reopened"],
+                },
+            },
+            "required": ["repo", "issue_number"],
+        },
+    },
+    {
         "name": "get_pr_status",
         "description": (
             "Fetch the live status of a single pull request: merged/closed/open state, "
