@@ -11,7 +11,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from utils import format_worker_id, worker_display_name
 
 sys.path.insert(0, os.path.dirname(__file__))
-from helpers import _sync_session, insert_guild, make_auth_token
+from helpers import _sync_session, insert_guild
 from models import Worker
 from sqlalchemy import select
 from sqlmodel import col  # noqa: E402
@@ -100,11 +100,7 @@ def test_register_worker_name_without_hostname(client):
     """Name is the droid-formatted worker ID even without a hostname."""
     test_client, db_url = client
     insert_guild(db_url, "wname01")
-    resp = test_client.post(
-        "/guilds/wname01/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
-        json={"repos": []},
-    )
+    resp = test_client.post("/guilds/wname01/workers", json={"repos": []})
     assert resp.status_code == 200
     data = resp.json()
     assert data["name"] == format_worker_id(data["id"])
@@ -116,7 +112,6 @@ def test_register_worker_name_with_hostname(client):
     insert_guild(db_url, "wname02")
     resp = test_client.post(
         "/guilds/wname02/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
         json={"repos": [], "hostname": "pioneer-box"},
     )
     assert resp.status_code == 200
@@ -130,7 +125,6 @@ def test_register_worker_name_short_hostname(client):
     insert_guild(db_url, "wname03")
     resp = test_client.post(
         "/guilds/wname03/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
         json={"repos": [], "hostname": "ab"},
     )
     assert resp.status_code == 200
@@ -144,7 +138,6 @@ def test_list_workers_includes_name(client):
     insert_guild(db_url, "wname04")
     create_resp = test_client.post(
         "/guilds/wname04/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
         json={"repos": [], "hostname": "testhost"},
     )
     assert create_resp.status_code == 200
@@ -161,7 +154,6 @@ def test_list_workers_name_persisted_correctly(client):
     insert_guild(db_url, "wname05")
     resp = test_client.post(
         "/guilds/wname05/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
         json={"repos": [], "hostname": "myhost"},
     )
     wid = resp.json()["id"]

@@ -13,8 +13,7 @@ import sys
 from datetime import UTC, datetime
 
 sys.path.insert(0, os.path.dirname(__file__))
-from _test_config import TEST_DATABASE_URL
-from helpers import _sync_session, insert_guild, insert_worker, make_auth_token, worker_ws_headers
+from helpers import _sync_session, insert_guild
 from models import GithubToken, Guild, Task
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -24,7 +23,6 @@ from sqlmodel import col  # noqa: E402
 def _register_worker(test_client, guild_id: str) -> dict:
     resp = test_client.post(
         f"/guilds/{guild_id}/workers",
-        headers={"Authorization": f"Bearer {make_auth_token(TEST_DATABASE_URL)}"},
         json={"repos": ["owner/repo"]},
     )
     assert resp.status_code == 200, resp.text
@@ -204,13 +202,8 @@ def test_get_github_token_no_owner_in_guild_members(client):
         )
         session.execute(stmt)
         session.commit()
-    # Preassigned workers can exist in a legacy guild without a registering member.
-    insert_worker(db_url, "g-noowner", "w-noowner")
-    worker = {
-        "auth_token": worker_ws_headers(db_url, "w-noowner")["Authorization"].removeprefix(
-            "Bearer "
-        )
-    }
+    # Register a worker (bypasses membership check via auth_token)
+    worker = _register_worker(test_client, "g-noowner")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-noowner"},

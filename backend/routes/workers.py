@@ -44,6 +44,7 @@ from worker_lifecycle import (
     generate_worker_id,
     record_worker_spawn,
 )
+from ws_handlers import _resolve_user_identifier
 from ws_types import TaskAssignedMsg, WorkerMessageMsg, WorkerShutdownMsg
 
 logger = logging.getLogger(__name__)
@@ -153,7 +154,6 @@ class WorkerMessage(BaseModel):
 async def create_worker(
     guild_id: str,
     data: WorkerCreate,
-    github_user_id: str = Depends(require_member("owner", "member")),
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Register a worker agent. The actual worker process must connect via WebSocket
@@ -171,6 +171,7 @@ async def create_worker(
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
+    resolved_user_id = await _resolve_user_identifier(db, data.user) if data.user else None
     db.add(
         Worker(
             id=worker_id,
@@ -179,7 +180,7 @@ async def create_worker(
             org=data.org,
             state="offline",
             created_at=created_at,
-            user_id=github_user_id,
+            user_id=resolved_user_id,
             auth_token=auth_token,
             name=worker_name,
             hostname=data.hostname,

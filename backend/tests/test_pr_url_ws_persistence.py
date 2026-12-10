@@ -31,14 +31,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import database as database_module  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from helpers import (  # noqa: E402
-    _sync_session,
-    browser_ws_url,
-    insert_guild,
-    insert_task,
-    insert_worker,
-    worker_ws_headers,
-)
+from helpers import _sync_session, insert_guild, insert_task, insert_worker  # noqa: E402
 from models import Task  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlmodel import col  # noqa: E402
@@ -120,12 +113,15 @@ def test_task_complete_persists_pr_url(client):
 
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
 
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        # Open a second connection to capture the broadcast (task-complete goes to
+        # all except the sender, so an observer drives the async handler forward).
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs1")
+            ws_worker.receive_json()  # observer's agent-joined broadcast to worker
+
             ws_worker.send_json(
                 {
                     "type": "task-complete",
@@ -169,12 +165,13 @@ def test_task_complete_without_pr_url_leaves_pr_url_null(client):
 
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
 
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs2")
+            ws_worker.receive_json()
+
             ws_worker.send_json(
                 {
                     "type": "task-complete",
@@ -233,9 +230,7 @@ def test_join_replay_includes_pr_and_phase(client):
         pr_repo="owner/repo",
     )
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         # The task-assigned replay is sent directly to this socket *before*
         # the agent-joined broadcast, so collect everything up to and
         # including agent-joined rather than assuming message order.
@@ -272,12 +267,13 @@ def test_task_followup_done_persists_pr_url(client):
 
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
 
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs3")
+            ws_worker.receive_json()
+
             ws_worker.send_json(
                 {
                     "type": "task-followup-done",

@@ -14,7 +14,6 @@ def _make_config(**kwargs) -> Config:
     return Config(
         backend_url="ws://localhost:8000",
         guild_id="test123",
-        backend_auth_token="proxy-token",
         **kwargs,
     )
 
@@ -52,12 +51,8 @@ class MockWebSocket:
 async def test_ws_sends_join_on_connect():
     ws = MockWebSocket([{"type": "foreman-evicted", "reason": "test"}])
 
-    with patch("pioneer_foreman.foreman.websockets.connect", return_value=ws) as connect:
+    with patch("pioneer_foreman.foreman.websockets.connect", return_value=ws):
         await Foreman(_make_config())._run_connection()
-    connect.assert_called_once_with(
-        "ws://localhost:8000/ws/test123",
-        additional_headers={"Authorization": "Bearer proxy-token"},
-    )
 
     join_msgs = [m for m in ws.sent if m.get("type") == "join"]
     assert len(join_msgs) == 1

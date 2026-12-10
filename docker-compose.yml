@@ -73,7 +73,6 @@ services:
       WORKER_LOG_LEVEL: ${WORKER_LOG_LEVEL:-}
       TEST_MODE: ${TEST_MODE:-}
       PIONEER_FOREMAN_KEY: ${PIONEER_FOREMAN_KEY:-}
-      PIONEER_WS_ORIGINS: ${PIONEER_WS_ORIGINS:-}
       # Gates the /debug/query read-only SQL endpoint (see backend/routes/debug_query.py)
       # and, when set, is forwarded into worker containers this backend spawns
       # (build_spawn_worker_env) so the worker's debug-query skill can use it too.
@@ -135,7 +134,6 @@ services:
       BACKEND_WS_URL: ${BACKEND_WS_URL:-ws://backend:8000}
       # 6-char guild ID this foreman instance manages (required)
       GUILD_ID: ${GUILD_ID:-}
-      PIONEER_BACKEND_AUTH_TOKEN: ${PIONEER_BACKEND_AUTH_TOKEN:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       # Model and provider — set FOREMAN_PROVIDER=openai for Ollama/vLLM/LM Studio,
       # or FOREMAN_PROVIDER=bedrock to use Amazon Bedrock.
@@ -176,7 +174,6 @@ services:
       CLAUDE_CODE_OAUTH_TOKEN: ${CLAUDE_CODE_OAUTH_TOKEN:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       WORKER_LOG_LEVEL: ${WORKER_LOG_LEVEL:-INFO}
-      PIONEER_BOOTSTRAP_TOKEN: ${PIONEER_BOOTSTRAP_TOKEN:-}
       # Backend URL the debug-query skill posts to (see worker/skills/debug-query).
       PIONEER_BACKEND_URL: ${WORKER_BACKEND_URL:-http://backend:8000}
       # Same operator credential as the backend's DEBUG_TOKEN (see above) — set

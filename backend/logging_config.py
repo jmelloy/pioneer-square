@@ -21,7 +21,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -35,15 +34,6 @@ COLORS = {
 RESET = "\033[0m"
 BOLD = "\033[1m"
 DIM = "\033[2m"
-
-
-class RedactQueryTokens(logging.Filter):
-    """Uvicorn's upgrade logs include the browser's credential-bearing URL."""
-
-    def filter(self, record: logging.LogRecord) -> bool:
-        record.msg = re.sub(r"([?&]token=)[^&\s\"']*", r"\1[REDACTED]", record.getMessage())
-        record.args = ()
-        return True
 
 
 class ColoredFormatter(logging.Formatter):
@@ -172,20 +162,17 @@ def get_logging_config(
     return {
         "version": 1,
         "disable_existing_loggers": False,
-        "filters": {"redact_query_tokens": {"()": RedactQueryTokens}},
         "formatters": {
             "default": default_formatter,
             "access": access_formatter,
         },
         "handlers": {
             "default": {
-                "filters": ["redact_query_tokens"],
                 "formatter": "default",
                 "class": "logging.StreamHandler",
                 "stream": "ext://sys.stderr",
             },
             "access": {
-                "filters": ["redact_query_tokens"],
                 "formatter": "access",
                 "class": "logging.StreamHandler",
                 "stream": "ext://sys.stdout",

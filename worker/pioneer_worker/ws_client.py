@@ -42,7 +42,6 @@ class WSClient:
         self,
         url: str,
         *,
-        auth_token: str | None = None,
         max_backoff: float = 2 * 3600.0,
         base_backoff: float = 5.0,
         send_retries: int = 3,
@@ -50,7 +49,6 @@ class WSClient:
         wake_grace_seconds: float = _WAKE_GRACE_SECONDS,
     ) -> None:
         self.url = url
-        self.auth_token = auth_token
         self.max_backoff = max_backoff
         self.base_backoff = base_backoff
         self.send_retries = max(1, send_retries)
@@ -85,8 +83,6 @@ class WSClient:
         Retries indefinitely — the worker is a long-running daemon, so a transient
         backend outage shouldn't kill it. Backoff caps at ``max_backoff``.
         """
-        if not self.auth_token:
-            raise ValueError("Worker WebSocket requires an auth token")
         just_reconnected = False
         async with self._lock:
             if self._ws is not None and _is_open(self._ws):
@@ -97,11 +93,7 @@ class WSClient:
                 try:
                     logger.info("Connecting to %s (attempt %d)", self.url, attempt + 1)
                     self._ws = await websockets.connect(
-                        self.url,
-                        additional_headers={"Authorization": f"Bearer {self.auth_token}"},
-                        ping_interval=20,
-                        ping_timeout=20,
-                        max_size=8 * 1024 * 1024,
+                        self.url, ping_interval=20, ping_timeout=20, max_size=8 * 1024 * 1024
                     )
                     if attempt > 0:
                         logger.info("WebSocket reconnected after %d attempts", attempt + 1)
