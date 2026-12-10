@@ -58,7 +58,10 @@ describe('useGuildStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     useAuthStore().loginToken = 'member-token'
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'g-1' }) }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'g-1' }) }),
+    )
     FakeWebSocket.instances = []
     vi.stubGlobal('WebSocket', FakeWebSocket as any)
     // Silence the chatty console output in expected error paths.
@@ -145,7 +148,11 @@ describe('useGuildStore', () => {
     vi.useFakeTimers()
     const store = useGuildStore()
     store.connectWebSocket('g-1')
-    vi.mocked(fetch).mockResolvedValueOnce({ ok: false, status: 403, json: async () => ({ detail: 'Denied' }) } as Response)
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 403,
+      json: async () => ({ detail: 'Denied' }),
+    } as Response)
     FakeWebSocket.instances[0].simulateClose({ wasClean: false, code: 1006 })
     await vi.advanceTimersByTimeAsync(60_000)
     expect(FakeWebSocket.instances).toHaveLength(1)

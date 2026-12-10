@@ -63,7 +63,11 @@ async def _touch_agent(
             worker_id = res.one_or_none()
         await db.exec(
             update(Agent)
-            .where(col(Agent.id) == agent_id, col(Agent.guild_id) == guild_pk)
+            .where(
+                col(Agent.id) == agent_id,
+                col(Agent.guild_id) == guild_pk,
+                col(Agent.worker_id) == worker_id,
+            )
             .values(last_seen=now)
         )
     if worker_id:
@@ -142,7 +146,7 @@ async def websocket_endpoint(websocket: WebSocket, guild_id: str):
             # Refresh last_seen for the inbound frame's sender. Worker-scoped
             # messages only touch Worker.last_seen; agent-scoped messages touch
             # that agent and the parent worker.
-            if principal.kind == "worker":
+            if principal.kind == "worker" and data["type"] != "join":
                 await _touch_agent(db, ctx.guild_pk, data.get("agentId"), principal.worker_id)
 
             await ws_handlers.dispatch(ctx, data)

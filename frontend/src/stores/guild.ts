@@ -101,7 +101,11 @@ export const useGuildStore = defineStore('guild', () => {
     }
   }
 
-  watch(() => useAuthStore().loginToken, () => disconnectWebSocket(), { flush: 'sync' })
+  watch(
+    () => useAuthStore().loginToken,
+    () => disconnectWebSocket(),
+    { flush: 'sync' },
+  )
 
   function connectWebSocket(guildId: string): WebSocket | null {
     if (!useAuthStore().loginToken) {
@@ -128,8 +132,8 @@ export const useGuildStore = defineStore('guild', () => {
       const authStore = useAuthStore()
       const tokenParam = `?token=${encodeURIComponent(authStore.loginToken)}`
       socket = new WebSocket(`${wsProto}//${window.location.host}/ws/${guildId}${tokenParam}`)
-    } catch (e) {
-      console.error('Failed to construct WebSocket', e)
+    } catch {
+      console.error('Failed to construct WebSocket')
       _scheduleReconnect(guildId)
       // Return a dummy that callers won't use; the real one will be wired up on retry.
       return ws as WebSocket
@@ -174,10 +178,10 @@ export const useGuildStore = defineStore('guild', () => {
       }
       _scheduleReconnect(guildId)
     }
-    socket.onerror = (event) => {
+    socket.onerror = () => {
       if (socket !== ws) return
       isConnected.value = false
-      console.error('WebSocket error', event)
+      console.error('WebSocket transport error')
     }
     return socket
   }

@@ -6,7 +6,7 @@ import hmac
 import json
 import time
 from datetime import UTC, datetime
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from events import connections, foreman_connections
@@ -130,6 +130,12 @@ def test_worker_registration_to_socket(client):
                 {"type": "join", "agentId": agent, "workerId": worker["id"], "agentType": "worker"}
             )
             assert ws.receive_json()["type"] == "agent-joined"
+        with patch("ws_handlers.triggers.trigger_foreman", new=AsyncMock()):
+            ws.send_json(
+                {"type": "worker-register", "workerId": worker["id"], "user": "forged-user"}
+            )
+            ws.send_json({"type": "ping"})
+            assert ws.receive_json()["type"] == "pong"
     with _sync_session(db_url) as db:
         assert db.get(Worker, worker["id"]).user_id == "gh-user-test"
     insert_guild(db_url, "ws-other")
@@ -163,6 +169,53 @@ def test_worker_cannot_spoof_roles_or_ownership(client, message):
     assert slug not in foreman_connections
     with _sync_session(db_url) as db:
         assert db.get(Agent, "ws-forged") is None
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {
+            "type": "join",
+            "agentId": "browser-worker",
+            "agentType": "worker",
+            "workerId": "w-browser",
+        },
+        {"type": "agent-state", "agentId": "browser-worker", "state": "working"},
+        {"type": "terminal-output", "line": "forged"},
+        {"type": "foreman-api-response", "requestId": "forged"},
+    ],
+)
+def test_browser_cannot_send_privileged_frames(client, message):
+    c, db_url = client
+    slug = "ws-browser-privileged-" + message["type"]
+    insert_guild(db_url, slug)
+    token = make_auth_token(db_url)
+    with c.websocket_connect(f"/ws/{slug}?token={token}") as ws:
+        ws.send_json(message)
+        with pytest.raises(WebSocketDisconnect):
+            ws.receive_json()
+    with _sync_session(db_url) as db:
+        assert db.get(Agent, "browser-worker") is None
+
+
+def test_chat_sender_is_bound_to_browser_identity(client):
+    c, db_url = client
+    slug = "ws-chat-identity"
+    insert_guild(db_url, slug)
+    token = make_auth_token(db_url)
+    with c.websocket_connect(f"/ws/{slug}?token={token}") as ws:
+        ws.send_json(
+            {
+                "type": "chat",
+                "from": "foreman",
+                "to": "user",
+                "userId": "forged",
+                "content": "hello",
+            }
+        )
+        message = ws.receive_json()
+        assert message["from"] == "user"
+        assert message["userId"] == "gh-user-test"
 
 
 def test_browser_cannot_claim_proxy(client):
@@ -200,6 +253,75 @@ def test_proxy_credentials(client, monkeypatch, case):
         assert ws.receive_json()["type"] == "foreman-registered"
         assert ws.receive_json()["type"] == "agent-joined"
         assert foreman_connections.get(slug) is not None
+        with patch("ws_handlers.resolve_foreman_api_response") as resolve:
+            ws.send_json({"type": "foreman-api-response", "requestId": "authorized"})
+            ws.send_json({"type": "ping"})
+            assert ws.receive_json()["type"] == "pong"
+            assert resolve.call_args.args[0]["requestId"] == "authorized"
+
+
+def test_evicted_proxy_cannot_respond(client, monkeypatch):
+    c, db_url = client
+    slug = "ws-evicted-proxy"
+    insert_guild(db_url, slug)
+    monkeypatch.setenv("PIONEER_FOREMAN_KEY", "key")
+    headers = {"Authorization": f"Bearer {proxy_token('key', slug)}"}
+    join = {"type": "join", "agentType": "foreman", "external": True}
+    with c.websocket_connect(f"/ws/{slug}", headers=headers) as first:
+        first.send_json(join)
+        first.receive_json()
+        first.receive_json()
+        with c.websocket_connect(f"/ws/{slug}", headers=headers) as second:
+            second.send_json(join)
+            second.receive_json()
+            second.receive_json()
+            assert first.receive_json()["type"] == "foreman-evicted"
+            assert first.receive_json()["type"] == "agent-joined"
+            active = foreman_connections[slug]
+            first.send_json({"type": "foreman-api-response", "requestId": "forged"})
+            with pytest.raises(WebSocketDisconnect):
+                first.receive_json()
+            assert foreman_connections[slug] is active
+
+
+def test_auth_store_failure_does_not_subscribe(client, monkeypatch):
+    c, _ = client
+
+    async def unavailable():
+        raise RuntimeError("auth store unavailable")
+
+    monkeypatch.setattr("auth_deps.get_db", unavailable)
+    assert_denied(c, "ws-unavailable", token="token")
+
+
+def test_removed_membership_can_be_readded_without_reviving_old_row(client):
+    c, db_url = client
+    slug = "ws-readded-member"
+    insert_guild(db_url, slug)
+    token = make_auth_token(db_url)
+    with _sync_session(db_url) as db:
+        pk = db.scalar(select(Guild.id).where(Guild.slug == slug))
+        db.execute(
+            update(GuildMember)
+            .where(GuildMember.guild_id == pk)
+            .values(deleted_at=datetime.now(UTC))
+        )
+        db.commit()
+    assert_denied(c, slug, token=token)
+    assert c.get(f"/guilds/{slug}", headers={"Authorization": f"Bearer {token}"}).status_code == 403
+    insert_member(db_url, slug, "gh-user-test", "member")
+    with c.websocket_connect(f"/ws/{slug}?token={token}") as ws:
+        ws.send_json({"type": "ping"})
+        assert ws.receive_json()["type"] == "pong"
+    assert c.get(f"/guilds/{slug}", headers={"Authorization": f"Bearer {token}"}).status_code == 200
+
+
+def test_untrusted_origin_is_rejected(client):
+    c, db_url = client
+    slug = "ws-origin"
+    insert_guild(db_url, slug)
+    token = make_auth_token(db_url)
+    assert_denied(c, slug, token=token, headers={"Origin": "https://untrusted.example"})
 
 
 def test_idle_revoked_session_is_unsubscribed(client):
