@@ -36,6 +36,7 @@ class Config:
     # after _register and held in memory only.  Also supplied via
     # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker.
     auth_token: str | None = None
+    bootstrap_token: str | None = None
     github_token: str | None = None
     # Identity of the human this worker runs on behalf of.
     # Either a numeric GitHub user id (text) or a github_login.
@@ -351,6 +352,10 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or None,
         worker_id=overrides.get("worker_id") or os.environ.get("PIONEER_WORKER_ID") or None,
         auth_token=overrides.get("auth_token") or os.environ.get("PIONEER_AUTH_TOKEN") or None,
+        bootstrap_token=overrides.get("bootstrap_token")
+        or raw.get("bootstrap_token")
+        or os.environ.get("PIONEER_BOOTSTRAP_TOKEN")
+        or None,
         worker_name=overrides.get("worker_name")
         or raw.get("worker_name")
         or os.environ.get("PIONEER_WORKER_NAME"),

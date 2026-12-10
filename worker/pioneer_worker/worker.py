@@ -160,7 +160,7 @@ class Worker:
 
     def __init__(self, cfg: config_mod.Config) -> None:
         self.cfg = cfg
-        self.ws = WSClient(cfg.ws_url)
+        self.ws = WSClient(cfg.ws_url, auth_token=cfg.auth_token)
         self._shutdown_event = asyncio.Event()
         # Reason for the current shutdown, sent to the backend in worker-disconnect
         # so the foreman can tell an idle-timeout reap from a signal/crash.
@@ -265,6 +265,7 @@ class Worker:
         if self.cfg.worker_id and self.cfg.auth_token:
             # Pre-assigned by the foreman's spawn_worker tool — skip self-registration.
             self._worker_name = self.cfg.worker_name or self.cfg.worker_id
+            self.ws.auth_token = self.cfg.auth_token
             logger.info(
                 "Using pre-assigned worker_id=%s name=%s (skipping self-registration)",
                 self.cfg.worker_id,
@@ -272,9 +273,14 @@ class Worker:
             )
             return
 
+        if not self.cfg.bootstrap_token:
+            raise ValueError(
+                "Self-registration requires PIONEER_BOOTSTRAP_TOKEN (member login token)"
+            )
         async with await self._http() as client:
             resp = await client.post(
                 f"/guilds/{self.cfg.guild_id}/workers",
+                headers={"Authorization": f"Bearer {self.cfg.bootstrap_token}"},
                 json={
                     "repos": self.cfg.repos,
                     "org": self.cfg.org,
@@ -290,11 +296,8 @@ class Worker:
             self._worker_name = payload.get("name") or wid
         self.cfg.worker_id = wid
         if not self.cfg.auth_token:
-            logger.warning(
-                "Registration response did not include auth_token — "
-                "secret-fetching endpoints will reject this worker. "
-                "Backend may need an upgrade."
-            )
+            raise ValueError("Registration response did not include auth_token")
+        self.ws.auth_token = self.cfg.auth_token
         logger.info(
             "Registered as worker %s (name=%s, %d agents) user=%s",
             wid,

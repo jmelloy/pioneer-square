@@ -92,6 +92,7 @@ def test_create_worker_returns_id(client):
     insert_guild(db_url, "guild02")
     resp = test_client.post(
         "/guilds/guild02/workers",
+        headers=_auth(db_url),
         json={"repos": ["owner/repo-a"]},
     )
     assert resp.status_code == 200
@@ -104,7 +105,9 @@ def test_create_worker_returns_id(client):
 def test_create_worker_appears_in_list(client):
     test_client, db_url = client
     insert_guild(db_url, "guild03")
-    test_client.post("/guilds/guild03/workers", json={"repos": ["org/backend"]})
+    test_client.post(
+        "/guilds/guild03/workers", headers=_auth(db_url), json={"repos": ["org/backend"]}
+    )
     workers = _workers_for_guild(db_url, "guild03")
     assert len(workers) == 1
     assert isinstance(workers[0].guild_id, int)
@@ -119,7 +122,7 @@ def test_create_worker_does_not_insert_agent_row(client):
 
     test_client, db_url = client
     insert_guild(db_url, "guild03b")
-    resp = test_client.post("/guilds/guild03b/workers", json={"repos": []})
+    resp = test_client.post("/guilds/guild03b/workers", headers=_auth(db_url), json={"repos": []})
     assert resp.status_code == 200
     worker_id = resp.json()["id"]
 
@@ -131,13 +134,13 @@ def test_create_worker_does_not_insert_agent_row(client):
 def test_create_multiple_workers(client):
     test_client, db_url = client
     insert_guild(db_url, "guild04")
-    test_client.post("/guilds/guild04/workers", json={"repos": []})
-    test_client.post("/guilds/guild04/workers", json={"repos": ["x/y"]})
+    test_client.post("/guilds/guild04/workers", headers=_auth(db_url), json={"repos": []})
+    test_client.post("/guilds/guild04/workers", headers=_auth(db_url), json={"repos": ["x/y"]})
     assert len(_workers_for_guild(db_url, "guild04")) == 2
 
 
 def test_create_worker_attributes_to_user(client):
-    """Worker registration with `user` resolves to a users.id and stores it on workers.user_id."""
+    """Worker attribution comes from the registering member, not the body."""
 
     test_client, db_url = client
     insert_guild(db_url, "guildusr")
@@ -148,13 +151,14 @@ def test_create_worker_attributes_to_user(client):
         session.commit()
     resp = test_client.post(
         "/guilds/guildusr/workers",
+        headers=_auth(db_url),
         json={"repos": [], "user": "bobby"},
     )
     assert resp.status_code == 200
     worker_id = resp.json()["id"]
     with _sync_session(db_url) as session:
         user_id = session.scalar(select(col(Worker.user_id)).where(col(Worker.id) == worker_id))
-    assert user_id == "user-bob"
+    assert user_id == "gh-user-test"
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +167,11 @@ def test_create_worker_attributes_to_user(client):
 
 
 def _create_worker(test_client, guild_id: str) -> str:
-    resp = test_client.post(f"/guilds/{guild_id}/workers", json={"repos": []})
+    from _test_config import TEST_DATABASE_URL
+
+    resp = test_client.post(
+        f"/guilds/{guild_id}/workers", headers=_auth(TEST_DATABASE_URL), json={"repos": []}
+    )
     return resp.json()["id"]
 
 

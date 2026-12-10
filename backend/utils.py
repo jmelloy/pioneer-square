@@ -11,6 +11,7 @@ import hashlib
 import hmac
 import json
 import logging
+import math
 import random
 import re
 import string
@@ -185,7 +186,7 @@ def _b64url_decode(s: str) -> bytes:
 def verify_foreman_jwt(token: str, secret: str, guild_id: str) -> bool:
     """Return True iff *token* is a valid foreman JWT for *guild_id*.
 
-    Checks: HS256 signature, ``sub`` == ``"pioneer-foreman"``, ``guild_id``
+    Checks: HS256 signature, ``sub`` == ``"pioneer-foreman"``, ``slug``
     matches, and the token has not expired.  Returns False (never raises) on
     any validation failure so callers can safely fall through to other auth checks.
     """
@@ -199,13 +200,21 @@ def verify_foreman_jwt(token: str, secret: str, guild_id: str) -> bool:
         )
         if not hmac.compare_digest(expected_sig, parts[2]):
             return False
+        header = json.loads(_b64url_decode(parts[0]))
+        if header != {"alg": "HS256", "typ": "JWT"}:
+            return False
         payload = json.loads(_b64url_decode(parts[1]))
         if payload.get("sub") != _FOREMAN_JWT_SUB:
             return False
         if payload.get("slug") != guild_id:
             return False
         exp = payload.get("exp", 0)
-        if time.time() > exp:
+        if (
+            isinstance(exp, bool)
+            or not isinstance(exp, (int, float))
+            or not math.isfinite(exp)
+            or time.time() >= exp
+        ):
             return False
         return True
     except Exception:

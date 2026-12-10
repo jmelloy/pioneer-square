@@ -23,6 +23,10 @@ repos, run coding agents, and open GitHub PRs — presented as a pixel-art steam
 - 🐳 Docker Compose quickstart with PostgreSQL, backend + built SPA, optional worker/foreman/tools profiles
 - 🔔 Optional Discord notifications, Foreman chat mirror, and `/ps` commands
 
+WebSocket subscriptions require guild-scoped credentials. Manual workers now need
+`PIONEER_BOOTSTRAP_TOKEN` for enrollment; external proxies need
+`PIONEER_BACKEND_AUTH_TOKEN`. See [WebSocket authentication and rollout](docs/websocket-auth.md).
+
 ## Quickstart with Docker Compose
 
 ```bash

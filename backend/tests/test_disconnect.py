@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import database as database_module  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from helpers import _sync_session, insert_guild, insert_worker  # noqa: E402
+from helpers import _sync_session, insert_guild, insert_worker, worker_ws_headers  # noqa: E402
 from models import Agent, Worker  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlmodel import col  # noqa: E402
@@ -80,7 +80,9 @@ def test_worker_disconnect_marks_agent_and_worker_offline(client):
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
+    with test_client.websocket_connect(
+        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
+    ) as ws:
         # Join so the server knows this agent belongs to this connection.
         ws.send_json(
             {
@@ -129,9 +131,10 @@ def test_reconnect_does_not_get_clobbered_by_old_finally(client):
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(f"/ws/{guild_id}") as ws2:
+    headers = worker_ws_headers(db_url, worker_id)
+    with test_client.websocket_connect(f"/ws/{guild_id}", headers=headers) as ws2:
         # First connection joins as the agent.
-        with test_client.websocket_connect(f"/ws/{guild_id}") as ws1:
+        with test_client.websocket_connect(f"/ws/{guild_id}", headers=headers) as ws1:
             ws1.send_json(
                 {
                     "type": "join",
@@ -188,7 +191,9 @@ def test_worker_disconnect_without_prior_join_is_harmless(client):
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
     # Should complete without raising any exception.
-    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
+    with test_client.websocket_connect(
+        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
+    ) as ws:
         ws.send_json(
             {
                 "type": "worker-disconnect",
@@ -213,7 +218,9 @@ def test_abrupt_disconnect_marks_worker_offline(client):
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
+    with test_client.websocket_connect(
+        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
+    ) as ws:
         ws.send_json(
             {
                 "type": "join",

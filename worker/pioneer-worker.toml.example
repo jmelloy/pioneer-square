@@ -8,6 +8,10 @@ backend_url = "http://localhost:8000"
 # and paste the 6-char id here.
 guild_id = "abc123"
 
+# Self-registration requires an owner/member application login token.
+# Alternatively set PIONEER_BOOTSTRAP_TOKEN. Backend-spawned workers skip this.
+# bootstrap_token = "<member-login-token>"
+
 # Optional human-readable name shown in the UI. Auto-generated if absent.
 # worker_name = "Builder"
 
