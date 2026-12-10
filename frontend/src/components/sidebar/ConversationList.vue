@@ -205,6 +205,8 @@ watch(() => guildStore.currentGuild?.id, load)
 <style scoped>
 .conversation-list {
   flex: 1;
+  min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -325,7 +327,30 @@ watch(() => guildStore.currentGuild?.id, load)
 
 .rows {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+@media (max-width: 1024px) {
+  /* Leave room for rows even with filters open on a landscape phone. */
+  .toolbar-collapse {
+    max-height: 60%;
+  }
+
+  .toolbar-collapse > .list-toolbar {
+    overflow-y: auto;
+  }
+
+  .filter-btn,
+  .filter-select,
+  .conversation-search {
+    min-height: 44px;
+  }
+
+  .rows {
+    padding-bottom: 8px;
+  }
 }
 
 .empty-state {

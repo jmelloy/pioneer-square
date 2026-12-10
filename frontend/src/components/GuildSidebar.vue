@@ -85,6 +85,8 @@ watch(
 .sidebar {
   width: 360px;
   min-width: 360px;
+  min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -161,6 +163,14 @@ watch(
 
 .connection-status.connected .status-dot {
   animation: pulse 2s infinite;
+}
+
+@media (max-width: 1024px) {
+  .sidebar {
+    box-sizing: border-box;
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
 }
 
 @keyframes pulse {
