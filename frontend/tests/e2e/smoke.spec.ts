@@ -285,6 +285,114 @@ describeIfBrowser('browser smoke', () => {
     }
   }, 30_000)
 
+  it('keeps active conversation scrollback and reply controls usable on phones', async () => {
+    const conversationPage = await browser.newPage()
+    try {
+      const now = new Date().toISOString()
+      const conversation = {
+        id: 1,
+        name: `Active conversation ${'long-title-'.repeat(30)}`,
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      }
+      const messages = Array.from({ length: 45 }, (_, i) => ({
+        id: i + 1,
+        type: 'chat',
+        from: 'foreman',
+        conversationId: 1,
+        createdAt: now,
+        content: `Message ${i + 1}\n\n${'long-message-'.repeat(40)}\n\n\`\`\`\n${'code'.repeat(100)}\n\`\`\``,
+      }))
+      const guild = { id: 'active', name: 'Active conversation', agents: [] }
+      await conversationPage.addInitScript(() => {
+        localStorage.setItem('auth_token', 'test-token')
+        localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
+      })
+      await conversationPage.route('**/*', async (route) => {
+        const url = new URL(route.request().url())
+        let data: unknown
+        if (url.pathname === '/guilds') data = [guild]
+        else if (url.pathname === '/guilds/active') data = guild
+        else if (url.pathname.endsWith('/conversations/1/messages')) {
+          data =
+            route.request().method() === 'POST'
+              ? { id: 46, conversationId: 1, content: 'Phone reply', createdAt: now }
+              : messages
+        } else if (url.pathname.endsWith('/conversations/1')) data = conversation
+        else if (url.pathname.endsWith('/conversations')) data = [conversation]
+        else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
+        else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
+          data = []
+        if (data === undefined) await route.continue()
+        else await route.fulfill({ json: data })
+      })
+      for (const viewport of [
+        { width: 320, height: 568 },
+        { width: 390, height: 844 },
+        { width: 667, height: 375 },
+      ]) {
+        await conversationPage.setViewportSize(viewport)
+        await conversationPage.goto(`${baseUrl}/active`)
+        await conversationPage
+          .locator('.mobile-tab-bar')
+          .getByRole('button', { name: 'Tasks' })
+          .click()
+        await conversationPage.locator('.conversation-row .open-btn').click()
+        await conversationPage.locator('.conversation-tab').click()
+        await conversationPage.locator('.conversation-detail .chat-message').first().waitFor()
+        const metrics = await conversationPage.locator('.conversation-detail').evaluate((pane) => {
+          const scrollback = pane.querySelector('.chat-messages')!
+          scrollback.scrollTop = 0
+          const top = scrollback.scrollTop
+          scrollback.scrollTop = scrollback.scrollHeight
+          const input = pane.querySelector('.reply-input')!.getBoundingClientRect()
+          const send = pane.querySelector('.send-btn')!.getBoundingClientRect()
+          return {
+            top,
+            bottom: scrollback.scrollTop,
+            height: scrollback.clientHeight,
+            overflow: pane.scrollWidth - pane.clientWidth,
+            inputHeight: input.height,
+            sendHeight: send.height,
+            inputTop: input.top,
+            scrollbackBottom: scrollback.getBoundingClientRect().bottom,
+            inputBottom: input.bottom,
+            paneBottom: pane.getBoundingClientRect().bottom,
+            tabTop: document.querySelector('.mobile-tab-bar')!.getBoundingClientRect().top,
+            pageOverflow: document.documentElement.scrollHeight - window.innerHeight,
+          }
+        })
+        expect(metrics.top).toBe(0)
+        expect(metrics.bottom).toBeGreaterThan(0)
+        expect(metrics.height).toBeGreaterThan(30)
+        expect(metrics.overflow).toBeLessThanOrEqual(1)
+        expect(metrics.inputHeight).toBeGreaterThanOrEqual(44)
+        expect(metrics.sendHeight).toBeGreaterThanOrEqual(44)
+        expect(metrics.scrollbackBottom).toBeLessThanOrEqual(metrics.inputTop)
+        expect(metrics.inputBottom).toBeLessThanOrEqual(metrics.paneBottom)
+        expect(metrics.paneBottom).toBeLessThanOrEqual(metrics.tabTop)
+        expect(metrics.pageOverflow).toBeLessThanOrEqual(1)
+        await conversationPage.locator('.reply-input').fill('Phone reply')
+        await conversationPage.locator('.conversation-detail .send-btn').click()
+        await expect.poll(() => conversationPage.locator('.reply-input').inputValue()).toBe('')
+        expect(
+          await conversationPage.locator('.conversation-detail .chat-message').last().textContent(),
+        ).toContain('Phone reply')
+        if (process.env.MOBILE_SCREENSHOT_DIR) {
+          await conversationPage.screenshot({
+            path: path.join(
+              process.env.MOBILE_SCREENSHOT_DIR,
+              `active-conversation-${viewport.width}.png`,
+            ),
+          })
+        }
+      }
+    } finally {
+      await conversationPage.close()
+    }
+  }, 30_000)
+
   it('keeps workspace text readable and contained across phone and desktop widths', async () => {
     const now = new Date().toISOString()
     const conversation = {

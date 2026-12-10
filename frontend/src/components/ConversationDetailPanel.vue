@@ -2,79 +2,83 @@
   <div class="conversation-detail" :class="{ 'header-collapsed': headerCollapsed }">
     <div v-if="!conversation" class="empty-state">Loading conversation…</div>
     <template v-else>
-      <div class="pane-header">
-        <div class="pane-title">
-          <span class="title-icon">💬</span>
-          <span class="title-text">{{ conversation.name || conversation.id }}</span>
-        </div>
-        <div v-show="!headerCollapsed" class="pane-meta">
-          <code class="entity-id-chip">{{ conversation.id }}</code>
-          <span class="status-pill" :class="'status-' + conversation.status">
-            {{ conversationsStore.statusLabel(conversation.status) }}
-          </span>
+      <div class="conversation-heading">
+        <div class="pane-header">
+          <div class="pane-title">
+            <span class="title-icon">💬</span>
+            <span class="title-text">{{ conversation.name || conversation.id }}</span>
+          </div>
+          <div v-show="!headerCollapsed" class="pane-meta">
+            <code class="entity-id-chip">{{ conversation.id }}</code>
+            <span class="status-pill" :class="'status-' + conversation.status">
+              {{ conversationsStore.statusLabel(conversation.status) }}
+            </span>
+            <button
+              v-if="conversation.status !== 'closed'"
+              class="pixel-btn close-btn"
+              :disabled="acting"
+              @click="onClose"
+            >
+              Close
+            </button>
+          </div>
           <button
-            v-if="conversation.status !== 'closed'"
-            class="pixel-btn close-btn"
-            :disabled="acting"
-            @click="onClose"
+            class="header-toggle"
+            :aria-expanded="!headerCollapsed"
+            :title="headerCollapsed ? 'Expand header' : 'Collapse header'"
+            @click="toggleHeader"
           >
-            Close
+            <span class="header-toggle-chevron" :class="{ 'chevron-expanded': !headerCollapsed }"
+              >▼</span
+            >
           </button>
         </div>
-        <button
-          class="header-toggle"
-          :aria-expanded="!headerCollapsed"
-          :title="headerCollapsed ? 'Expand header' : 'Collapse header'"
-          @click="toggleHeader"
-        >
-          <span class="header-toggle-chevron" :class="{ 'chevron-expanded': !headerCollapsed }"
-            >▼</span
-          >
-        </button>
-      </div>
 
-      <div class="pane-subheader">
-        <span class="sub-time-group">
-          <span class="sub-time">created {{ formatRelative(conversation.created_at) }}</span>
-          <span class="sub-time">updated {{ formatRelative(conversation.updated_at) }}</span>
-        </span>
-      </div>
+        <div class="pane-subheader">
+          <span class="sub-time-group">
+            <span class="sub-time">created {{ formatRelative(conversation.created_at) }}</span>
+            <span class="sub-time">updated {{ formatRelative(conversation.updated_at) }}</span>
+          </span>
+        </div>
 
-      <div v-if="linkedTasks.length" class="pane-tasks">
-        <div v-for="task in linkedTasks" :key="task.id" class="linked-task">
-          <span class="linked-task-label">TASK</span>
-          <a
-            v-if="task.finished_at"
-            :href="`/task/${task.id}/log`"
-            class="linked-task-name"
-            :title="'View task log ' + task.id"
-            >{{ task.name || task.id }}</a
-          >
-          <a
-            v-else
-            href="#"
-            class="linked-task-name"
-            :title="'Open task ' + task.id"
-            @click.prevent="openTask(task.id)"
-            >{{ task.name || task.id }}</a
-          >
-          <span
-            class="linked-task-state"
-            :class="'task-color-' + tasksStore.stateColor(task.state)"
-            >{{ tasksStore.stateLabel(task.state) }}</span
-          >
-          <code v-if="task.branch" class="linked-task-branch">{{ task.branch }}</code>
-          <a
-            v-if="task.pr_url"
-            :href="task.pr_url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="linked-task-pr"
-            >PR ↗</a
-          >
+        <div v-if="linkedTasks.length" class="pane-tasks">
+          <div v-for="task in linkedTasks" :key="task.id" class="linked-task">
+            <span class="linked-task-label">TASK</span>
+            <a
+              v-if="task.finished_at"
+              :href="`/task/${task.id}/log`"
+              class="linked-task-name"
+              :title="'View task log ' + task.id"
+              >{{ task.name || task.id }}</a
+            >
+            <a
+              v-else
+              href="#"
+              class="linked-task-name"
+              :title="'Open task ' + task.id"
+              @click.prevent="openTask(task.id)"
+              >{{ task.name || task.id }}</a
+            >
+            <span
+              class="linked-task-state"
+              :class="'task-color-' + tasksStore.stateColor(task.state)"
+              >{{ tasksStore.stateLabel(task.state) }}</span
+            >
+            <code v-if="task.branch" class="linked-task-branch">{{ task.branch }}</code>
+            <a
+              v-if="task.pr_url"
+              :href="task.pr_url"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="linked-task-pr"
+              >PR ↗</a
+            >
+          </div>
+        </div>
+        <div v-else-if="tasksError" class="pane-tasks pane-tasks-error">
+          Task details unavailable
         </div>
       </div>
-      <div v-else-if="tasksError" class="pane-tasks pane-tasks-error">Task details unavailable</div>
 
       <div class="body chat-messages" ref="messagesEl">
         <button v-if="hasOlder" class="pixel-btn" :disabled="loadingOlder" @click="loadOlder">
@@ -535,10 +539,19 @@ watch(
 .conversation-detail {
   width: 100%;
   height: 100%;
+  min-width: 0;
+  min-height: 0;
+  max-width: 100%;
+  max-height: 100%;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: #080500;
+}
+
+.conversation-heading {
+  display: contents;
 }
 
 .empty-state {
@@ -1039,5 +1052,59 @@ watch(
 .close-btn:hover {
   background: rgba(255, 80, 80, 0.12);
   box-shadow: none;
+}
+
+@media (max-width: 1024px) {
+  .conversation-detail {
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+
+  /* Bound the header and composer so flex leaves room for scrollback at any viewport height. */
+  .conversation-heading {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    max-height: 35%;
+    overflow: auto;
+  }
+
+  .conversation-heading .pane-header {
+    padding: 8px 10px;
+  }
+
+  .conversation-detail .reply-row {
+    box-sizing: border-box;
+    max-height: 40%;
+    overflow-y: auto;
+    padding: 8px;
+  }
+
+  .reply-input-group {
+    flex-shrink: 0;
+    align-items: center;
+    min-width: 0;
+  }
+
+  .reply-input {
+    box-sizing: border-box;
+    height: 44px;
+    min-height: 44px;
+    padding: 8px;
+    font-size: max(16px, var(--text-input));
+  }
+
+  .send-btn,
+  .header-toggle {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .body.chat-messages {
+    max-width: 100%;
+    box-sizing: border-box;
+    overscroll-behavior-y: contain;
+    padding: 8px 10px;
+  }
 }
 </style>

@@ -301,7 +301,8 @@ watch(
   }
 
   .app-body {
-    margin-bottom: calc(52px + env(safe-area-inset-bottom));
+    /* Include the navigation's 2px border as well as its content and safe area. */
+    margin-bottom: calc(54px + env(safe-area-inset-bottom));
   }
 
   /* Let the header determine the available height, including when its navigation wraps. */
