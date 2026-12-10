@@ -284,8 +284,8 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
         return
     agent_id = msg.agentId
     agent_name = msg.agentName
-    agent_type = msg.agentType
-    worker_id = msg.workerId
+    agent_type = "worker" if ctx.principal.kind == "worker" else "foreman"
+    worker_id = ctx.principal.worker_id
     joined_at = datetime.now(UTC)
     is_external_foreman = agent_type == "foreman" and bool(msg.external)
     # Validate that the worker actually belongs to this guild before proceeding.
@@ -1360,8 +1360,8 @@ async def dispatch(ctx: WSContext, data: dict) -> None:
 
     Every registered handler's type is one of ``KNOWN_INBOUND_TYPES`` (a
     ``HANDLERS.keys() == KNOWN_INBOUND_TYPES`` test enforces this), so a frame
-    is parsed into its typed model exactly once and the handler receives that
-    model — never the raw dict. Malformed frames are dropped with a warning.
+    is parsed into its typed model and the handler receives that model — never
+    the raw dict. Malformed frames are dropped with a warning.
     Unknown types are dropped; server-only events must never be client-injectable.
     """
     msg_type = data.get("type") or ""
