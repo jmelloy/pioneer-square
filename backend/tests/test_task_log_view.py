@@ -26,9 +26,7 @@ def _auth(db_url: str, **kw) -> dict:
 
 
 def _create_task(test_client, guild_id: str, db_url: str) -> tuple[str, str]:
-    worker_id = test_client.post(
-        f"/guilds/{guild_id}/workers", headers=_auth(db_url), json={"repos": []}
-    ).json()["id"]
+    worker_id = test_client.post(f"/guilds/{guild_id}/workers", json={"repos": []}).json()["id"]
     resp = test_client.post(
         f"/guilds/{guild_id}/workers/{worker_id}/tasks",
         json={"description": "do the thing", "tool": "claude"},

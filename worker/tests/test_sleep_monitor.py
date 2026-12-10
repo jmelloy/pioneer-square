@@ -18,7 +18,6 @@ async def test_ws_client_waits_after_large_clock_gap(monkeypatch):
 
     client = WSClient(
         "ws://example.invalid",
-        auth_token="worker-secret",
         wake_gap_threshold=60.0,
         wake_grace_seconds=0.25,
     )
@@ -41,7 +40,7 @@ async def test_ws_client_connects_normally_without_clock_gap(monkeypatch):
     sleep_mock = AsyncMock()
     monkeypatch.setattr(ws_client_mod.asyncio, "sleep", sleep_mock)
 
-    client = WSClient("ws://example.invalid", auth_token="worker-secret")
+    client = WSClient("ws://example.invalid")
     fake_ws = AsyncMock()
     fake_ws.state = None
     fake_ws.closed = False

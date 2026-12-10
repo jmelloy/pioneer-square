@@ -30,8 +30,7 @@ import discord_notifier  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
 from foreman import triggers  # noqa: E402
-from helpers import browser_ws_url, insert_guild, insert_task, insert_worker, worker_ws_headers
-from starlette.websockets import WebSocketDisconnect  # noqa: E402
+from helpers import insert_guild, insert_task, insert_worker  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -87,9 +86,7 @@ def test_worker_online_notifies_foreman(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -140,9 +137,7 @@ def test_worker_graceful_offline_notifies_foreman(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -177,9 +172,7 @@ def test_abrupt_disconnect_notifies_foreman(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -215,9 +208,7 @@ def test_worker_online_does_not_notify_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -263,9 +254,7 @@ def test_worker_graceful_offline_does_not_notify_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -299,9 +288,7 @@ def test_abrupt_disconnect_does_not_notify_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -332,9 +319,7 @@ def test_task_complete_max_turns_notifies_foreman(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws_worker:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
             ws_worker.send_json(
                 {
                     "type": "join",
@@ -349,7 +334,18 @@ def test_task_complete_max_turns_notifies_foreman(client):
             ws_worker.receive_json()  # task-assigned replay
             ws_worker.receive_json()  # agent-joined broadcast
 
-            with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+            with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+                ws_obs.send_json(
+                    {
+                        "type": "join",
+                        "agentId": "a-nfy004-obs",
+                        "agentName": "Observer",
+                        "agentType": "browser",
+                    }
+                )
+                ws_obs.receive_json()  # agent-joined for observer
+                ws_worker.receive_json()  # observer's agent-joined broadcast to worker
+
                 ws_worker.send_json(
                     {
                         "type": "task-complete",
@@ -399,9 +395,7 @@ def test_task_complete_max_turns_does_not_truncate_last_text(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws_worker:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
             ws_worker.send_json(
                 {
                     "type": "join",
@@ -455,9 +449,7 @@ def test_task_complete_max_turns_caps_last_text_at_4000_chars(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws_worker:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
             ws_worker.send_json(
                 {
                     "type": "join",
@@ -515,9 +507,7 @@ def test_followup_done_max_turns_does_not_truncate_last_text(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws_worker:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
             ws_worker.send_json(
                 {
                     "type": "join",
@@ -569,9 +559,7 @@ def test_followup_done_max_turns_caps_last_text_at_4000_chars(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws_worker:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
             ws_worker.send_json(
                 {
                     "type": "join",
@@ -634,9 +622,7 @@ def test_task_update_failed_notifies_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify_existing_thread", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -685,9 +671,7 @@ def test_task_update_cancelled_notifies_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify_existing_thread", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -752,9 +736,7 @@ def test_task_update_error_notifies_discord_and_foreman(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify_existing_thread", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -819,9 +801,7 @@ def test_task_update_working_does_not_notify_discord(client):
         patch.object(triggers, "trigger_foreman", new=fake_trigger),
         patch.object(discord_notifier, "notify_existing_thread", new=AsyncMock()) as mock_notify,
     ):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",
@@ -860,6 +840,7 @@ def test_worker_online_not_sent_to_foreign_guild(client):
     guild_a = "nfy010"
     guild_b = "nfy011"
     worker_id = "w-nfy010"
+    agent_id = "a-nfy010"
 
     insert_guild(db_url, guild_a, owner_user_id=None)
     insert_guild(db_url, guild_b, owner_user_id=None)
@@ -869,11 +850,31 @@ def test_worker_online_not_sent_to_foreign_guild(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with pytest.raises(WebSocketDisconnect):
-            with test_client.websocket_connect(
-                f"/ws/{guild_b}", headers=worker_ws_headers(db_url, worker_id)
-            ):
-                pytest.fail("Foreign worker admitted")
+        # Worker mistakenly (or maliciously) connects to guild_b's WebSocket
+        with test_client.websocket_connect(f"/ws/{guild_b}") as ws:
+            ws.send_json(
+                {
+                    "type": "join",
+                    "agentId": agent_id,
+                    "agentName": "Foreign Worker",
+                    "agentType": "worker",
+                    "workerId": worker_id,
+                }
+            )
+            # No agent-joined broadcast expected (join is rejected)
+            ws.send_json({"type": "ping"})
+            ws.receive_json()  # pong
+
+            ws.send_json(
+                {
+                    "type": "worker-register",
+                    "workerId": worker_id,
+                    "repos": ["org/repo1"],
+                    "tools": ["claude"],
+                }
+            )
+            ws.send_json({"type": "ping"})
+            ws.receive_json()  # pong
 
     online = [(e, m) for e, m in triggered if e == "worker-online"]
     assert not online, (
@@ -889,6 +890,7 @@ def test_worker_offline_not_sent_to_foreign_guild_on_disconnect(client):
     guild_a = "nfy012"
     guild_b = "nfy013"
     worker_id = "w-nfy012"
+    agent_id = "a-nfy012"
 
     insert_guild(db_url, guild_a, owner_user_id=None)
     insert_guild(db_url, guild_b, owner_user_id=None)
@@ -898,11 +900,23 @@ def test_worker_offline_not_sent_to_foreign_guild_on_disconnect(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with pytest.raises(WebSocketDisconnect):
-            with test_client.websocket_connect(
-                f"/ws/{guild_b}", headers=worker_ws_headers(db_url, worker_id)
-            ):
-                pytest.fail("Foreign worker admitted")
+        # Worker connects to the wrong guild
+        with test_client.websocket_connect(f"/ws/{guild_b}") as ws:
+            ws.send_json(
+                {
+                    "type": "join",
+                    "agentId": agent_id,
+                    "agentName": "Foreign Worker",
+                    "agentType": "worker",
+                    "workerId": worker_id,
+                }
+            )
+            ws.send_json({"type": "ping"})
+            ws.receive_json()  # pong
+
+            ws.send_json({"type": "worker-disconnect", "workerId": worker_id})
+            ws.send_json({"type": "ping"})
+            ws.receive_json()  # pong
 
     offline = [(e, m) for e, m in triggered if e == "worker-offline"]
     assert not offline, (
@@ -924,9 +938,7 @@ def test_worker_online_fires_for_correct_guild(client):
     triggered, fake_trigger = _make_trigger_spy()
 
     with patch.object(triggers, "trigger_foreman", new=fake_trigger):
-        with test_client.websocket_connect(
-            f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-        ) as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             ws.send_json(
                 {
                     "type": "join",

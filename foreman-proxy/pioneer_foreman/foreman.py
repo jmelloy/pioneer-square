@@ -87,17 +87,12 @@ class Foreman:
 
     async def _run_connection(self) -> bool:
         """Connect once; return True if evicted, False on clean disconnect."""
-        if not self._config.backend_auth_token:
-            raise ValueError("External proxy requires PIONEER_BACKEND_AUTH_TOKEN")
         ws_url = self._config.ws_url
         logger.info("Connecting to backend at %s", ws_url)
         evicted = False
         send_lock = asyncio.Lock()
 
-        async with websockets.connect(
-            ws_url,
-            additional_headers={"Authorization": f"Bearer {self._config.backend_auth_token}"},
-        ) as ws:
+        async with websockets.connect(ws_url) as ws:
             logger.info("WebSocket connected to %s", ws_url)
 
             async def _send(message: dict) -> None:

@@ -21,13 +21,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import database as database_module  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from helpers import (  # noqa: E402
-    browser_ws_url,
-    insert_guild,
-    insert_task,
-    insert_worker,
-    worker_ws_headers,
-)
+from helpers import insert_guild, insert_task, insert_worker  # noqa: E402
 from models import TaskLog  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlmodel import col  # noqa: E402
@@ -89,11 +83,12 @@ def test_worker_only_terminal_output_uses_worker_id_only(client):
     guild_id, worker_id, agent_id = "gto-1", "w-gto1", "a-gto1"
     _insert_guild_worker(db_url, guild_id=guild_id, worker_id=worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs1")  # browser observer — no workerId needed
+            ws_worker.receive_json()  # drain observer join broadcast
+
             ws_worker.send_json(
                 {
                     "type": "terminal-output",
@@ -143,11 +138,12 @@ def test_task_scoped_agent_markdown_output_is_persisted(client):
     insert_task(db_url, guild_id, task_id, worker_id=worker_id, state="working")
     line = "Implemented the fix with `ruff` passing."
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs-md")
+            ws_worker.receive_json()  # drain observer join broadcast
+
             ws_worker.send_json(
                 {
                     "type": "terminal-output",
@@ -186,11 +182,12 @@ def test_terminal_output_level_is_persisted_and_broadcast(client):
     guild_id, worker_id, agent_id = "gto-2", "w-gto2", "a-gto2"
     _insert_guild_worker(db_url, guild_id=guild_id, worker_id=worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs2")
+            ws_worker.receive_json()  # drain observer join broadcast
+
             ws_worker.send_json(
                 {
                     "type": "terminal-output",

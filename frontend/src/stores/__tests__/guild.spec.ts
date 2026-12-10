@@ -57,11 +57,6 @@ class FakeWebSocket {
 describe('useGuildStore', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    useAuthStore().loginToken = 'member-token'
-    vi.stubGlobal(
-      'fetch',
-      vi.fn().mockResolvedValue({ ok: true, json: async () => ({ id: 'g-1' }) }),
-    )
     FakeWebSocket.instances = []
     vi.stubGlobal('WebSocket', FakeWebSocket as any)
     // Silence the chatty console output in expected error paths.
@@ -80,7 +75,7 @@ describe('useGuildStore', () => {
       const store = useGuildStore()
       store.connectWebSocket('g-1')
       expect(FakeWebSocket.instances).toHaveLength(1)
-      expect(FakeWebSocket.instances[0].url).toMatch(/^ws:\/\/.+\/ws\/g-1\?token=member-token$/)
+      expect(FakeWebSocket.instances[0].url).toMatch(/^ws:\/\/.+\/ws\/g-1$/)
     })
 
     it('appends the auth login token as a query param', () => {
@@ -123,40 +118,6 @@ describe('useGuildStore', () => {
       expect(store.reconnectAttempt).toBe(0)
       vi.useRealTimers()
     })
-  })
-
-  it('does not connect anonymously', () => {
-    useAuthStore().loginToken = ''
-    expect(useGuildStore().connectWebSocket('g-1')).toBeNull()
-    expect(FakeWebSocket.instances).toHaveLength(0)
-  })
-
-  it('closes the socket and stops retries on logout', () => {
-    vi.useFakeTimers()
-    const store = useGuildStore()
-    store.connectWebSocket('g-1')
-    const socket = FakeWebSocket.instances[0]
-    useAuthStore().loginToken = ''
-    expect(socket.closed).toBe(true)
-    socket.simulateClose({ wasClean: false })
-    vi.advanceTimersByTime(60_000)
-    expect(FakeWebSocket.instances).toHaveLength(1)
-    vi.useRealTimers()
-  })
-
-  it('stops retrying after a known authorization denial', async () => {
-    vi.useFakeTimers()
-    const store = useGuildStore()
-    store.connectWebSocket('g-1')
-    vi.mocked(fetch).mockResolvedValueOnce({
-      ok: false,
-      status: 403,
-      json: async () => ({ detail: 'Denied' }),
-    } as Response)
-    FakeWebSocket.instances[0].simulateClose({ wasClean: false, code: 1006 })
-    await vi.advanceTimersByTimeAsync(60_000)
-    expect(FakeWebSocket.instances).toHaveLength(1)
-    vi.useRealTimers()
   })
 
   describe('incoming WS messages', () => {
@@ -309,14 +270,13 @@ describe('useGuildStore', () => {
       vi.useRealTimers()
     })
 
-    it('reconnects with backoff after an unclean close', async () => {
+    it('reconnects with backoff after an unclean close', () => {
       vi.useFakeTimers()
       const store = useGuildStore()
       store.connectWebSocket('g-1')
       const ws = FakeWebSocket.instances[0]
 
       ws.simulateClose({ wasClean: false, code: 1006 })
-      await vi.advanceTimersByTimeAsync(0)
       expect(store.reconnectAttempt).toBe(1)
 
       // Backoff is randomized within [0, 1000ms] for attempt 1; advance well past that.

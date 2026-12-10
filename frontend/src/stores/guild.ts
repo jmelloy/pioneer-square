@@ -1,8 +1,8 @@
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { ref } from 'vue'
 import { useAuthStore } from './auth'
 import { useAgentsStore } from './agents'
-import { api, ApiError } from '../utils/api'
+import { api } from '../utils/api'
 import type { ChatMessage, Guild, WSFrame, WSInbound, WSOutbound } from '../types'
 import { WS_INBOUND_FIELDS } from '../types'
 
@@ -101,17 +101,7 @@ export const useGuildStore = defineStore('guild', () => {
     }
   }
 
-  watch(
-    () => useAuthStore().loginToken,
-    () => disconnectWebSocket(),
-    { flush: 'sync' },
-  )
-
-  function connectWebSocket(guildId: string): WebSocket | null {
-    if (!useAuthStore().loginToken) {
-      disconnectWebSocket()
-      return null
-    }
+  function connectWebSocket(guildId: string): WebSocket {
     manualClose = false
     if (reconnectTimer !== null) {
       clearTimeout(reconnectTimer)
@@ -130,10 +120,12 @@ export const useGuildStore = defineStore('guild', () => {
     try {
       const wsProto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
       const authStore = useAuthStore()
-      const tokenParam = `?token=${encodeURIComponent(authStore.loginToken)}`
+      const tokenParam = authStore.loginToken
+        ? `?token=${encodeURIComponent(authStore.loginToken)}`
+        : ''
       socket = new WebSocket(`${wsProto}//${window.location.host}/ws/${guildId}${tokenParam}`)
-    } catch {
-      console.error('Failed to construct WebSocket')
+    } catch (e) {
+      console.error('Failed to construct WebSocket', e)
       _scheduleReconnect(guildId)
       // Return a dummy that callers won't use; the real one will be wired up on retry.
       return ws as WebSocket
@@ -162,32 +154,25 @@ export const useGuildStore = defineStore('guild', () => {
         console.error('Error processing WS message', e)
       }
     }
-    socket.onclose = async (event) => {
+    socket.onclose = (event) => {
       if (socket !== ws) return
       isConnected.value = false
-      if (manualClose || !useAuthStore().loginToken || event.code === 4403) return
-      // Browsers hide pre-upgrade denial codes; use REST to distinguish revoked access.
-      try {
-        await api<Guild>(`/guilds/${guildId}`)
-      } catch (error) {
-        if (error instanceof ApiError && [401, 403, 404].includes(error.status)) return
-      }
-      if (socket !== ws || manualClose) return
+      if (manualClose) return
       if (!event.wasClean) {
         console.warn(`WebSocket closed (code=${event.code} reason=${event.reason || 'n/a'})`)
       }
       _scheduleReconnect(guildId)
     }
-    socket.onerror = () => {
+    socket.onerror = (event) => {
       if (socket !== ws) return
       isConnected.value = false
-      console.error('WebSocket transport error')
+      console.error('WebSocket error', event)
     }
     return socket
   }
 
   function _scheduleReconnect(guildId: string) {
-    if (manualClose || !useAuthStore().loginToken) return
+    if (manualClose) return
     if (reconnectAttempt.value >= MAX_RETRIES) {
       console.error(`WebSocket reconnect gave up after ${MAX_RETRIES} attempts`)
       return

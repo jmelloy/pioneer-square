@@ -288,25 +288,6 @@ def insert_worker(
         session.commit()
 
 
-def worker_ws_headers(db_url: str, worker_id: str) -> dict[str, str]:
-    """Provision a real credential for an existing test worker."""
-    token = "test-worker-" + secrets.token_hex(16)
-    with _sync_session(db_url) as session:
-        worker = session.get(Worker, worker_id)
-        assert worker is not None
-        token = worker.auth_token or token
-        worker.auth_token = token
-        session.add(worker)
-        session.commit()
-    return {"Authorization": f"Bearer {token}"}
-
-
-def browser_ws_url(db_url: str, guild_id: str) -> str:
-    user_id = "ws-observer"
-    insert_member(db_url, guild_id, user_id, role="viewer")
-    return f"/ws/{guild_id}?token={make_auth_token(db_url, user_id)}"
-
-
 def insert_agent(
     db_url: str,
     guild_id: str,

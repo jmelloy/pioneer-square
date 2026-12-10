@@ -2,10 +2,7 @@
 
 from __future__ import annotations
 
-import logging
-
 import logging_config
-import pytest
 
 _ECS_ENV_VARS = [
     "ECS_CONTAINER_METADATA_URI",
@@ -13,22 +10,6 @@ _ECS_ENV_VARS = [
     "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
     "AWS_EXECUTION_ENV",
 ]
-
-
-@pytest.mark.parametrize(
-    "url", ["/ws/guild?token=secret%20token", "/ws/guild?x=1&token=secret%20token&y=2"]
-)
-def test_upgrade_logs_redact_query_credentials(url):
-    record = logging.LogRecord(
-        "uvicorn.error", logging.INFO, "", 1, "WebSocket %s [accepted]", (url,), None
-    )
-    assert logging_config.RedactQueryTokens().filter(record)
-    assert "secret" not in record.getMessage()
-    assert "token=[REDACTED]" in record.getMessage()
-    config = logging_config.get_logging_config()
-    assert all(
-        "redact_query_tokens" in handler["filters"] for handler in config["handlers"].values()
-    )
 
 
 def _clear_ecs_env(monkeypatch):

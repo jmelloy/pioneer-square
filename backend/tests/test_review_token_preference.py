@@ -17,13 +17,9 @@ def review_task(client, monkeypatch, caplog):
     monkeypatch.setattr(auth.logger, "disabled", False)
     http, db_url = client
     insert_guild(db_url, "g-review-token", owner_user_id="review-token-owner")
-    owner_token = make_auth_token(db_url, user_id="review-token-owner", username="owner")
+    make_auth_token(db_url, user_id="review-token-owner", username="owner")
     make_auth_token(db_url, user_id="review-triggerer", username="triggerer")
-    worker = http.post(
-        "/guilds/g-review-token/workers",
-        headers={"Authorization": f"Bearer {owner_token}"},
-        json={"repos": ["owner/repo"]},
-    ).json()
+    worker = http.post("/guilds/g-review-token/workers", json={"repos": ["owner/repo"]}).json()
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
         guild.github_app_installation_id = "123"

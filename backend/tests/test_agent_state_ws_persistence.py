@@ -32,14 +32,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import database as database_module  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from helpers import (
-    _sync_session,
-    browser_ws_url,
-    insert_guild,
-    insert_task,
-    insert_worker,
-    worker_ws_headers,
-)
+from helpers import _sync_session, insert_guild, insert_task, insert_worker
 from models import (  # noqa: E402
     Agent,
     GithubToken,
@@ -123,11 +116,12 @@ def test_agent_state_persists_current_task_id(client):
     guild_id, worker_id, task_id, agent_id = "gas-1", "w-gas1", "t-gas1", "a-gas1"
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs1")
+            ws_worker.receive_json()  # drain obs's agent-joined broadcast
+
             ws_worker.send_json(
                 {
                     "type": "agent-state",
@@ -166,11 +160,12 @@ def test_agent_state_idle_clears_current_task_id(client):
     guild_id, worker_id, task_id, agent_id = "gas-2", "w-gas2", "t-gas2", "a-gas2"
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs2")
+            ws_worker.receive_json()
+
             # First put the slot into 'working' on a task.
             ws_worker.send_json(
                 {
@@ -216,11 +211,12 @@ def test_agent_state_explicit_task_id_null_clears(client):
     guild_id, worker_id, task_id, agent_id = "gas-3", "w-gas3", "t-gas3", "a-gas3"
     _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs3")
+            ws_worker.receive_json()
+
             ws_worker.send_json(
                 {
                     "type": "agent-state",
@@ -310,11 +306,12 @@ def test_guild_get_returns_current_task_id(client):
         )
         session.commit()
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs4")
+            ws_worker.receive_json()
+
             ws_worker.send_json(
                 {
                     "type": "agent-state",
@@ -367,11 +364,12 @@ def test_agent_idle_releases_task_lock(client):
         )
         session.commit()
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs5")
+            ws_worker.receive_json()  # drain obs's join broadcast
+
             # Seed the agent row with current_task_id so handle_agent_state
             # knows which lock to release when the idle signal arrives.
             ws_worker.send_json(
@@ -444,11 +442,12 @@ def test_error_state_releases_lock_and_drains_followups(client):
         )
         session.commit()
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws_worker:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
         _join_ws(ws_worker, agent_id, worker_id)
-        with test_client.websocket_connect(browser_ws_url(db_url, guild_id)) as ws_obs:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, "a-obs6")
+            ws_worker.receive_json()  # drain obs's join broadcast
+
             ws_worker.send_json(
                 {
                     "type": "task-update",

@@ -27,7 +27,6 @@ DEFAULT_CONFIG_NAME = "pioneer-foreman.toml"
 class Config:
     backend_url: str
     guild_id: str
-    backend_auth_token: str | None = None
     # LLM provider settings for the API proxy.
     model: str = "claude-sonnet-4-6"
     # Bedrock uses cross-region inference profiles, not plain model IDs, and those
@@ -235,10 +234,6 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
     return Config(
         backend_url=backend_url.rstrip("/"),
         guild_id=guild_id,
-        backend_auth_token=overrides.get("backend_auth_token")
-        or raw.get("backend_auth_token")
-        or os.environ.get("PIONEER_BACKEND_AUTH_TOKEN")
-        or None,
         model=model,
         bedrock_model=bedrock_model,
         api_key=api_key,

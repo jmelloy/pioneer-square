@@ -295,7 +295,7 @@ def test_broadcasts_to_websocket(client, avatar_url):
         session.commit()
 
     with patch.object(triggers, "trigger_foreman", new=AsyncMock()):
-        with test_client.websocket_connect(f"/ws/{guild_id}?token={token}") as ws:
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
             resp = test_client.post(
                 _url(guild_id, conv_id),
                 json={"content": "broadcast me"},

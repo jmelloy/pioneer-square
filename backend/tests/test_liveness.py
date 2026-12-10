@@ -26,13 +26,7 @@ import database as database_module  # noqa: E402
 import events as events_module  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from helpers import (  # noqa: E402
-    _sync_session,
-    insert_guild,
-    insert_worker,
-    truncate_all,
-    worker_ws_headers,
-)
+from helpers import _sync_session, insert_guild, insert_worker, truncate_all  # noqa: E402
 from helpers import create_db as _create_db
 from models import Agent, Guild, Lock, Task, Worker  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
@@ -101,9 +95,7 @@ def test_join_initialises_last_seen(client):
     _setup_guild_and_worker(db_url, guild_id, worker_id)
     before = datetime.now(UTC)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
         ws.send_json(
             {
                 "type": "join",
@@ -131,9 +123,7 @@ def test_ping_message_replies_pong_and_refreshes_worker_last_seen_only(client):
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
         ws.send_json(
             {
                 "type": "join",
@@ -175,9 +165,7 @@ def test_agent_scoped_frame_touches_agent_and_parent_but_not_siblings(client):
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
         for aid in (slot0, slot1):
             ws.send_json(
                 {
@@ -227,9 +215,7 @@ def test_sweeper_probes_stale_connected_worker_before_marking_offline(client, mo
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
         ws.send_json(
             {
                 "type": "join",
@@ -278,9 +264,7 @@ def test_sweeper_marks_stale_connected_worker_after_probe_timeout(client, monkey
 
     _setup_guild_and_worker(db_url, guild_id, worker_id)
 
-    with test_client.websocket_connect(
-        f"/ws/{guild_id}", headers=worker_ws_headers(db_url, worker_id)
-    ) as ws:
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
         ws.send_json(
             {
                 "type": "join",

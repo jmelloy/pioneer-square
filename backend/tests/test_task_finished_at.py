@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
-from _test_config import TEST_DATABASE_URL
 from helpers import (  # noqa: E402
     _sync_session,
     insert_conversation,
@@ -33,9 +32,7 @@ def _auth(db_url: str) -> dict:
 
 
 def _create_worker(test_client, guild_id: str) -> str:
-    return test_client.post(
-        f"/guilds/{guild_id}/workers", headers=_auth(TEST_DATABASE_URL), json={"repos": []}
-    ).json()["id"]
+    return test_client.post(f"/guilds/{guild_id}/workers", json={"repos": []}).json()["id"]
 
 
 def _create_task(test_client, guild_id: str, worker_id: str, desc: str, db_url: str) -> str:
