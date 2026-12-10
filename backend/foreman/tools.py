@@ -2771,6 +2771,26 @@ async def _handle_create_github_issue(inp: dict, ctx: ToolContext) -> tuple[str,
     return result_text, False
 
 
+async def _handle_edit_github_issue(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    repo = inp["repo"]
+    num = int(inp["issue_number"])
+    payload = {
+        key: inp[key] for key in ("title", "body", "labels", "state", "state_reason") if key in inp
+    }
+    issue = await _to_thread(
+        _gh_api_post, f"/repos/{repo}/issues/{num}", ctx.github_token, payload, method="PATCH"
+    )
+    try:
+        await github_cache.upsert_issue(ctx.db, repo, issue, conversation_id=ctx.conversation_id)
+    except Exception:
+        # The remote edit succeeded; a cache failure must not encourage retrying it.
+        await ctx.db.rollback()
+        logger.warning("Failed to cache edited issue %s#%s", repo, num, exc_info=True)
+    return json.dumps(
+        {"number": issue["number"], "url": issue["html_url"], "title": issue["title"]}
+    ), False
+
+
 async def _handle_get_pr_status(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     _, token, _ = ctx.guild_id, ctx.github_token, ctx.github_username
     repo = inp["repo"]
@@ -3373,6 +3393,7 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
         ForemanTool("list_github_prs", _CTX_GITHUB, _handle_list_github_prs),
         ForemanTool("claim_github_issue", _CTX_GITHUB, _handle_claim_github_issue),
         ForemanTool("create_github_issue", _CTX_GITHUB, _handle_create_github_issue),
+        ForemanTool("edit_github_issue", _CTX_GITHUB, _handle_edit_github_issue),
         ForemanTool("get_pr_status", _CTX_GITHUB, _handle_get_pr_status),
         ForemanTool("create_pr", _CTX_GITHUB, _handle_create_pr),
         ForemanTool("search_github_issues", _CTX_GITHUB, _handle_search_github_issues),

@@ -123,7 +123,7 @@ leaves the board immediately. Just call finalize_task with the right outcome.
 
 ## GitHub access
 You have direct GitHub access via list_github_issues, get_github_issue, list_github_prs,
-search_github_issues, create_github_issue, claim_github_issue, and get_pr_status
+search_github_issues, create_github_issue, edit_github_issue, claim_github_issue, and get_pr_status
 (reviews + check-runs + merged state for one PR).
 
 ## Opening a PR without a worker
