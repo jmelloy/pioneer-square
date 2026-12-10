@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import hmac
 import os
+from dataclasses import dataclass
 
 from database import get_db
 from fastapi import Depends, Header, HTTPException, Query
@@ -36,9 +37,69 @@ from sqlmodel import col, select
 http_bearer = HTTPBearer(auto_error=False)
 
 
+@dataclass(frozen=True)
+class WebSocketPrincipal:
+    kind: str
+    guild_pk: int
+    user_id: str | None = None
+    role: str | None = None
+    worker_id: str | None = None
+
+
+async def resolve_websocket_principal(
+    guild_id: str, authorization: str | None, query_token: str | None
+) -> WebSocketPrincipal:
+    """Resolve explicit browser, worker or proxy credentials; never use REST's OIDC fallback."""
+    from utils import verify_foreman_jwt
+
+    if authorization and query_token is not None:
+        raise ValueError("Conflicting credentials")
+    bearer = None
+    if authorization:
+        scheme, _, bearer = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not bearer or bearer != bearer.strip():
+            raise ValueError("Invalid credentials")
+    token = bearer or query_token
+    if not token:
+        raise ValueError("Authentication required")
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, guild_id)
+        if guild_pk is None:
+            raise ValueError("Invalid credentials")
+        if bearer:
+            key = os.environ.get("PIONEER_FOREMAN_KEY", "")
+            if key and verify_foreman_jwt(token, key, guild_id):
+                return WebSocketPrincipal("proxy", guild_pk)
+            worker = (
+                await db.exec(
+                    select(col(Worker.id)).where(
+                        col(Worker.guild_id) == guild_pk, col(Worker.auth_token) == token
+                    )
+                )
+            ).one_or_none()
+            if worker:
+                return WebSocketPrincipal("worker", guild_pk, worker_id=worker)
+        else:
+            user = (
+                await db.exec(
+                    select(col(UserSession.github_user_id)).where(col(UserSession.token) == token)
+                )
+            ).one_or_none()
+            if user:
+                role = await ensure_membership(db, guild_id, user)
+                if role in {"owner", "member", "viewer"}:
+                    return WebSocketPrincipal("browser", guild_pk, user_id=user, role=role)
+        raise ValueError("Invalid credentials")
+    finally:
+        await db.close()
+
+
 async def get_guild_pk(db, guild_id: str) -> int | None:
     """Return the integer PK (guilds.id) for *guild_id* (the slug), or None if not found."""
-    result = await db.exec(select(col(Guild.id)).where(col(Guild.slug) == guild_id))
+    result = await db.exec(
+        select(col(Guild.id)).where(col(Guild.slug) == guild_id, col(Guild.deleted_at).is_(None))
+    )
     return result.one_or_none()
 
 
@@ -70,7 +131,9 @@ async def ensure_membership(db, guild_id: str, user_id: str) -> str:
 
     res = await db.exec(
         select(col(GuildMember.role)).where(
-            col(GuildMember.guild_id) == guild_pk, col(GuildMember.user_id) == user_id
+            col(GuildMember.guild_id) == guild_pk,
+            col(GuildMember.user_id) == user_id,
+            col(GuildMember.deleted_at).is_(None),
         )
     )
     role = res.one_or_none()

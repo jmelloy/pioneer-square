@@ -1,5 +1,8 @@
 backend_url = "ws://localhost:8000"
 guild_id = "abc123"
+# Signed, expiring guild-scoped backend JWT; not a provider API key or signing secret.
+# Alternatively set PIONEER_BACKEND_AUTH_TOKEN. See docs/websocket-auth.md.
+# backend_auth_token = "<provisioned-token>"
 log_level = "INFO"
 
 [llm]

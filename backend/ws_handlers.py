@@ -20,12 +20,12 @@ from datetime import UTC, datetime
 from typing import Any
 
 import discord_notifier
+from auth_deps import WebSocketPrincipal
 from conversation_activity import publish_activity
 from db.github_events import link_task_context
 from events import (
     agent_owner_lock,
     agent_owners,
-    broadcast,
     broadcast_msg,
     foreman_connections,
     send_ws_message,
@@ -184,11 +184,82 @@ class WSContext:
     registered_worker_ids: set[str] = field(default_factory=set)
     ws_user_id: str | None = None
     guild_pk: int | None = None
+    principal: WebSocketPrincipal | None = None
 
 
 # ---------------------------------------------------------------------------
 # Handlers
 # ---------------------------------------------------------------------------
+
+
+async def authorize_message(ctx: WSContext, data: dict) -> bool:
+    """Check authority before liveness writes, registration, replay or dispatch."""
+    if not isinstance(data, dict) or ctx.principal is None:
+        return False
+    try:
+        msg = parse_inbound_message(data)
+    except (ValidationError, ValueError):
+        return False
+    principal = ctx.principal
+    if data.get("guildId") not in (None, ctx.guild_id):
+        return False
+    if msg.type == "ping" and principal.kind != "worker":
+        return True
+    if principal.kind == "browser":
+        if msg.type == "join":
+            return msg.agentType in {"foreman", "user"} and not msg.external and not msg.workerId
+        if msg.type in {"offer", "answer", "ice-candidate"}:
+            return True
+        if msg.type == "chat" and principal.role in {"owner", "member"}:
+            data["from"] = "user"
+            return True
+        return False
+    if principal.kind == "proxy":
+        if msg.type == "join":
+            return msg.agentType == "foreman" and bool(msg.external) and not msg.workerId
+        return (
+            msg.type in {"foreman-api-response", "foreman-disconnect"}
+            and foreman_connections.get(ctx.guild_id) is ctx.websocket
+        )
+    if msg.type not in {
+        "ping",
+        "join",
+        "worker-register",
+        "worker-disconnect",
+        "worker-pong",
+        "agent-state",
+        "terminal-output",
+        "task-update",
+        "task-rejected",
+        "task-complete",
+        "task-followup-done",
+        "needs-input",
+    }:
+        return False
+    worker_id = data.get("workerId")
+    if worker_id is not None and worker_id != principal.worker_id:
+        return False
+    # Supply omitted worker IDs from the credential, never from another agent's row.
+    data["workerId"] = principal.worker_id
+    agent_id = data.get("agentId")
+    if msg.type == "join":
+        if msg.agentType != "worker" or msg.external or not agent_id:
+            return False
+        agent = await ctx.db.get(Agent, agent_id)
+        if agent and (agent.guild_id != ctx.guild_pk or agent.worker_id != principal.worker_id):
+            return False
+    elif agent_id:
+        if agent_id not in ctx.joined_agents or agent_owners.get(agent_id) is not ctx.websocket:
+            return False
+    task_id = data.get("taskId")
+    if msg.type.startswith("task-") or msg.type == "needs-input":
+        if not task_id:
+            return False
+    if task_id:
+        task = await ctx.db.get(Task, task_id)
+        if not task or task.guild_id != ctx.guild_pk or task.worker_id != principal.worker_id:
+            return False
+    return True
 
 
 async def handle_ping(ctx: WSContext, msg: PingMsg) -> None:
@@ -206,10 +277,15 @@ async def handle_worker_pong(ctx: WSContext, msg: WorkerPongMsg) -> None:
 
 
 async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
+    if ctx.principal is None or not await authorize_message(ctx, msg.model_dump(by_alias=True)):
+        return
+    # Browser joins are a legacy UI label, not an agent or proxy registration.
+    if ctx.principal.kind == "browser":
+        return
     agent_id = msg.agentId
     agent_name = msg.agentName
-    agent_type = msg.agentType
-    worker_id = msg.workerId
+    agent_type = "worker" if ctx.principal.kind == "worker" else "foreman"
+    worker_id = ctx.principal.worker_id
     joined_at = datetime.now(UTC)
     is_external_foreman = agent_type == "foreman" and bool(msg.external)
     # Validate that the worker actually belongs to this guild before proceeding.
@@ -313,8 +389,12 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
                 "joined_at": stmt.excluded.joined_at,
                 "last_seen": stmt.excluded.last_seen,
             },
+            where=(col(Agent.guild_id) == ctx.guild_pk) & (col(Agent.worker_id) == worker_id),
         )
-        await ctx.db.exec(stmt)
+        registered = (await ctx.db.exec(stmt.returning(Agent.id))).one_or_none()
+        if registered is None:
+            await ctx.db.rollback()
+            return
         if agent_type == "worker" and worker_id:
             await ctx.db.exec(
                 update(Worker)
@@ -322,7 +402,7 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
                 .values(state="online", last_seen=joined_at)
             )
         await ctx.db.commit()
-    if agent_id:
+    if agent_id and not is_external_foreman:
         ctx.joined_agents.add(agent_id)
         if agent_type == "worker" and worker_id:
             ctx.registered_worker_ids.add(worker_id)
@@ -707,7 +787,6 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
     repos = msg.repos or []
     tools = msg.tools or []
     models = msg.models or {}
-    user_ident = msg.user
     provider = msg.provider or None
     tool = msg.tool or None
     hostname = msg.hostname or None
@@ -719,10 +798,6 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
         "tool": tool,
         "hostname": hostname,
     }
-    if user_ident:
-        resolved = await _resolve_user_identifier(ctx.db, user_ident)
-        if resolved:
-            update_vals["user_id"] = resolved
     await ctx.db.exec(
         update(Worker)
         .where(col(Worker.id) == worker_id, col(Worker.guild_id) == ctx.guild_pk)
@@ -1285,15 +1360,13 @@ async def dispatch(ctx: WSContext, data: dict) -> None:
 
     Every registered handler's type is one of ``KNOWN_INBOUND_TYPES`` (a
     ``HANDLERS.keys() == KNOWN_INBOUND_TYPES`` test enforces this), so a frame
-    is parsed into its typed model exactly once and the handler receives that
-    model — never the raw dict. Malformed frames are dropped with a warning.
-    Unhandled types fall through to a generic broadcast (legacy pass-through
-    behaviour).
+    is parsed into its typed model and the handler receives that model — never
+    the raw dict. Malformed frames are dropped with a warning.
+    Unknown types are dropped; server-only events must never be client-injectable.
     """
     msg_type = data.get("type") or ""
     handler = HANDLERS.get(msg_type)
     if handler is None:
-        await broadcast(ctx.guild_id, data)
         return
     try:
         msg = parse_inbound_message(data)

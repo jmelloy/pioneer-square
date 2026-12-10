@@ -42,6 +42,7 @@ async def test_register_skips_http_when_preassigned():
     assert not http_called, "_http should not be called when credentials are pre-assigned"
     assert worker.cfg.worker_id == "w-pre001"
     assert worker.cfg.auth_token == "tok-preassigned"
+    assert worker.ws.auth_token == "tok-preassigned"
 
 
 async def test_register_sets_worker_name_from_cfg_when_preassigned():
@@ -66,7 +67,7 @@ async def test_register_falls_back_to_worker_id_for_name():
 
 async def test_register_calls_http_when_no_preassigned_credentials():
     """Without pre-assigned credentials, _register() performs the normal HTTP call."""
-    cfg = _make_cfg()  # worker_id=None, auth_token=None
+    cfg = _make_cfg(bootstrap_token="member-login")
     worker = Worker(cfg)
 
     http_called = False
@@ -81,6 +82,7 @@ async def test_register_calls_http_when_no_preassigned_credentials():
         async def post(self, *args, **kwargs):
             nonlocal http_called
             http_called = True
+            assert kwargs["headers"] == {"Authorization": "Bearer member-login"}
             resp = MagicMock()
             resp.raise_for_status = lambda: None
             resp.json.return_value = {"id": "w-new001", "auth_token": "tok-new", "name": "New"}
@@ -92,3 +94,12 @@ async def test_register_calls_http_when_no_preassigned_credentials():
     assert http_called, "_http should be called when credentials are not pre-assigned"
     assert worker.cfg.worker_id == "w-new001"
     assert worker.cfg.auth_token == "tok-new"
+    assert worker.ws.auth_token == "tok-new"
+
+
+async def test_registration_without_bootstrap_token_fails_closed():
+    worker = Worker(_make_cfg())
+    with patch.object(worker, "_http", new=AsyncMock()) as http:
+        with pytest.raises(ValueError, match="PIONEER_BOOTSTRAP_TOKEN"):
+            await worker._register()
+        http.assert_not_called()
