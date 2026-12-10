@@ -239,14 +239,19 @@ describeIfBrowser('browser smoke', () => {
         await page.waitForTimeout(250) // Wait for the filter collapse transition.
         const metrics = await page.locator('.conversation-list').evaluate((list) => {
           const rows = list.querySelector('.rows')!
-          rows.scrollTop = rows.scrollHeight
+          const scroller = getComputedStyle(list).overflowY === 'auto' ? list : rows
+          scroller.scrollTop = scroller.scrollHeight
           const tabTop = document.querySelector('.mobile-tab-bar')!.getBoundingClientRect().top
           return {
             bottom: list.getBoundingClientRect().bottom,
             tabTop,
-            rowsHeight: rows.clientHeight,
-            scrolled: rows.scrollTop,
+            rowsHeight: scroller.clientHeight,
+            scrolled: scroller.scrollTop,
             pageOverflow: document.documentElement.scrollWidth - window.innerWidth,
+            pageVerticalOverflow: document.documentElement.scrollHeight - window.innerHeight,
+            lastRowBottom: list
+              .querySelector('.conversation-item:last-child')!
+              .getBoundingClientRect().bottom,
             rowHeight: list.querySelector('.conversation-row')!.getBoundingClientRect().height,
             openHeight: list.querySelector('.open-btn')!.getBoundingClientRect().height,
           }
@@ -255,6 +260,8 @@ describeIfBrowser('browser smoke', () => {
         expect(metrics.rowsHeight).toBeGreaterThan(44)
         expect(metrics.scrolled).toBeGreaterThan(0)
         expect(metrics.pageOverflow).toBeLessThanOrEqual(1)
+        expect(metrics.pageVerticalOverflow).toBeLessThanOrEqual(1)
+        expect(metrics.lastRowBottom).toBeLessThanOrEqual(metrics.bottom)
         expect(metrics.rowHeight).toBeGreaterThanOrEqual(44)
         expect(metrics.openHeight).toBeGreaterThanOrEqual(44)
         if (expanded) {

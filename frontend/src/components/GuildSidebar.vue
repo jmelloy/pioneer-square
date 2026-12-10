@@ -171,6 +171,12 @@ watch(
     padding-left: env(safe-area-inset-left);
     padding-right: env(safe-area-inset-right);
   }
+
+  .sidebar-footer {
+    box-sizing: border-box;
+    max-height: 25%;
+    overflow-y: auto;
+  }
 }
 
 @keyframes pulse {

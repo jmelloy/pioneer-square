@@ -333,22 +333,21 @@ watch(() => guildStore.currentGuild?.id, load)
 }
 
 @media (max-width: 1024px) {
-  /* Leave room for rows even with filters open on a landscape phone. */
-  .toolbar-collapse {
-    max-height: 60%;
-  }
-
-  .toolbar-collapse > .list-toolbar {
-    overflow-y: auto;
-  }
-
   .filter-btn,
   .filter-select,
   .conversation-search {
     min-height: 44px;
   }
 
+  /* Scroll filters with the rows so they cannot consume the whole phone viewport. */
+  .conversation-list {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
   .rows {
+    flex: 0 0 auto;
+    overflow: visible;
     padding-bottom: 8px;
   }
 }

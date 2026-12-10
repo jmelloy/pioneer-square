@@ -233,7 +233,6 @@ function open() {
 @media (max-width: 1024px) {
   .conversation-row {
     min-height: 44px;
-    padding: 10px 12px;
   }
 
   .open-btn {
