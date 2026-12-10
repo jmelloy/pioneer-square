@@ -230,6 +230,8 @@ function onIssueTabClick(event: MouseEvent, key: string) {
   cursor: pointer;
   font-family: var(--font-mono);
   font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   transition: all 0.15s;
 }
@@ -252,9 +254,11 @@ function onIssueTabClick(event: MouseEvent, key: string) {
 }
 .tab-label {
   font: 600 var(--text-small) / var(--leading-heading) var(--font-ui);
+  min-width: 0;
   max-width: 24ch;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .state-dot {
@@ -299,15 +303,6 @@ function onIssueTabClick(event: MouseEvent, key: string) {
   border-left: 1px solid rgba(0, 187, 170, 0.2);
   flex-shrink: 0;
   max-width: 32ch;
-  white-space: normal;
-}
-
-.conversation-tab .tab-label {
-  min-width: 0;
-  max-width: none;
-  overflow: visible;
-  overflow-wrap: anywhere;
-  text-overflow: clip;
 }
 
 .conversation-dot {
