@@ -69,7 +69,7 @@ Example response (IDs are illustrative):
 
 ```json
 {
-  "logs": [{"id": 4201, "timestamp": "2026-01-01T00:00:00Z", "line": "...", "detail": null}],
+  "logs": [{"id": "4201", "timestamp": "2026-01-01T00:00:00Z", "line": "...", "detail": null}],
   "older_cursor": "<opaque cursor or null>",
   "newer_cursor": "<opaque cursor or null>"
 }
