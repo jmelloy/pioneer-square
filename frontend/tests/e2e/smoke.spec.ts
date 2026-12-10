@@ -288,7 +288,21 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.overflow).toBeLessThanOrEqual(1)
       expect(metrics.titleOverflow).toBeLessThanOrEqual(1)
       await expectFullTitle('.conversation-detail .title-text')
-      await expectFullTitle('.conversation-tab .tab-label')
+      const tabLabel = page.locator('.conversation-tab .tab-label')
+      expect(await tabLabel.textContent()).toBe(conversation.name)
+      expect(await tabLabel.getAttribute('title')).toBe(conversation.name)
+      const tabMetrics = await tabLabel.evaluate((el) => ({
+        whiteSpace: getComputedStyle(el).whiteSpace,
+        overflow: getComputedStyle(el).overflow,
+        textOverflow: getComputedStyle(el).textOverflow,
+        horizontalOverflow: el.scrollWidth - el.clientWidth,
+        verticalOverflow: el.scrollHeight - el.clientHeight,
+      }))
+      expect(tabMetrics.whiteSpace).toBe('nowrap')
+      expect(tabMetrics.overflow).toBe('hidden')
+      expect(tabMetrics.textOverflow).toBe('ellipsis')
+      expect(tabMetrics.horizontalOverflow).toBeGreaterThan(0)
+      expect(tabMetrics.verticalOverflow).toBeLessThanOrEqual(1)
 
       if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
