@@ -986,7 +986,9 @@ async def _dispatch_due_poll() -> bool:
     if next_run is not None:
         await broadcast_msg(
             guild_id,
-            ForemanPollStatusMsg(nextCheckIn=max(0, (next_run - datetime.now(UTC)).total_seconds())),
+            ForemanPollStatusMsg(
+                nextCheckIn=max(0, (next_run - datetime.now(UTC)).total_seconds())
+            ),
         )
     return True
 
@@ -995,10 +997,12 @@ async def _poll_loop() -> None:
     """Recover persisted timers immediately, then dispatch due guilds."""
     from foreman.poll_schedule import ensure_schedule
 
+    seeded = False
     while True:
         try:
-            # Also covers new guilds and retries startup after a database outage.
-            await ensure_schedule(None, POLL_MIN_SECS)
+            if not seeded:
+                await ensure_schedule(None, POLL_MIN_SECS)
+                seeded = True
             while await _dispatch_due_poll():
                 pass
         except asyncio.CancelledError:
@@ -1030,13 +1034,7 @@ async def _conversation_naming_candidates(guild_id: str) -> list[dict]:
 
 
 async def _poll_loop_once(guild_id: str, interval: float) -> float:
-    """Run a single ``_poll_loop`` cycle for *guild_id*. Returns the next interval.
-
-    Split out from ``_poll_loop`` purely so tests can exercise one cycle's
-    logic (in particular the "skip narration when there's nothing to report"
-    guard, #1314) with a single direct ``await`` — no background task,
-    cancellation, or ``asyncio.sleep`` patching required.
-    """
+    """Run guild maintenance and dispatch a check; return the next durable backoff."""
     # Reload config each cycle so guild owners see changes without restarting.
     cfg = await _load_foreman_config(guild_id)
     poll_max = int(cfg.get("poll_max_interval", POLL_MAX_SECS))
@@ -1205,31 +1203,12 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
 
 
 def ensure_poll_loop(guild_id: str) -> None:
-    """Guarantee a poll loop exists for this guild WITHOUT touching its backoff.
-
-    For automated events (github webhooks post-debounce, worker connect/disconnect,
-    agent/task state updates) that already fired their own foreman run. They must
-    not reset the interval to the floor — during active development that pins the
-    poll at POLL_MIN_SECS and dominates token spend — but the safety-net loop still
-    has to be running. Never interrupts an existing loop's sleep, so the backoff
-    keeps growing naturally.
-    """
+    """Persist a missing guild schedule without changing an existing backoff."""
     spawn(_persist_poll_schedule(guild_id), name=f"foreman.poll-ensure:{guild_id}")
 
 
 def reset_foreman_poll(guild_id: str) -> None:
-    """Ensure a poll loop is running for this guild, resetting the backoff only when appropriate.
-
-    The backoff is only reset to POLL_MIN_SECS when the foreman was recently
-    active (made at least one tool call within the last POLL_MIN_SECS seconds).
-    If the foreman is idle, the existing loop is left undisturbed so the interval
-    continues to grow — spurious events from worker completions/state changes will
-    not spam the Claude API by repeatedly resetting the timer to 60 s.
-
-    If a foreman run is already in-flight for this guild, the call is a no-op:
-    the in-flight run was already triggered by foreman.triggers.trigger_foreman
-    and the poll loop will re-fire on its next tick anyway.
-    """
+    """Persist a timer reset only after recent activity, unless a run is in flight."""
     # Debounce: any in-flight run for this guild (regardless of user_id) means we
     # skip the reset entirely.  The run was already dispatched; another timer reset
     # would be wasteful and could mask the first run's backoff contribution.

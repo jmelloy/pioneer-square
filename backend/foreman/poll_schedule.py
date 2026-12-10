@@ -98,7 +98,9 @@ async def finish_poll(schedule: ForemanPollSchedule, interval: float) -> datetim
                     (unchanged, now + timedelta(seconds=interval)),
                     else_=ForemanPollSchedule.next_run_time,
                 ),
-                backoff_seconds=case((unchanged, interval), else_=ForemanPollSchedule.backoff_seconds),
+                backoff_seconds=case(
+                    (unchanged, interval), else_=ForemanPollSchedule.backoff_seconds
+                ),
                 claimed_at=None,
                 claimed_by=None,
             )
