@@ -939,10 +939,54 @@ async def handle_task_rejected(ctx: WSContext, msg: TaskRejectedMsg) -> None:
     reset_foreman_poll(ctx.guild_id)
 
 
+async def _lock_worker_task(
+    ctx: WSContext, msg: TaskUpdateMsg | TaskCompleteMsg | TaskFollowupDoneMsg
+) -> Task | None:
+    """Authorize against the credential and hold ownership through the mutation."""
+    principal = ctx.principal
+    if (
+        principal is not None
+        and principal.kind == "worker"
+        and principal.worker_id
+        and ctx.guild_pk is not None
+        and principal.guild_pk == ctx.guild_pk
+        and msg.workerId in (None, principal.worker_id)
+        and msg.taskId
+    ):
+        result = await ctx.db.exec(
+            select(Task)
+            .where(
+                col(Task.id) == msg.taskId,
+                col(Task.guild_id) == ctx.guild_pk,
+                col(Task.worker_id) == principal.worker_id,
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        task = result.one_or_none()
+        if task is not None:
+            msg.workerId = principal.worker_id
+            return task
+    logger.warning(
+        "Security rejection: unauthorized %s guild=%s worker=%s task=%s",
+        msg.type,
+        ctx.guild_id,
+        principal.worker_id if principal else None,
+        msg.taskId,
+    )
+    return None
+
+
 async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
-    task_id = msg.taskId
-    if not task_id:
+    task = await _lock_worker_task(ctx, msg)
+    if task is None:
         return
+    task_id = task.id
+    task_update = update(Task).where(
+        col(Task.id) == task_id,
+        col(Task.guild_id) == ctx.guild_pk,
+        col(Task.worker_id) == ctx.principal.worker_id,
+    )
     # ``model_fields_set`` distinguishes "field omitted" from "explicitly sent
     # null" the same way ``src in data`` did against the raw dict.
     fields_set = msg.model_fields_set
@@ -975,15 +1019,13 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
         terminal_state = update_values.get("state") in TERMINAL_STATES
         persisted_values = {key: value for key, value in update_values.items() if key != "state"}
         if persisted_values:
-            await ctx.db.exec(
-                update(Task).where(col(Task.id) == task_id).values(**persisted_values)
-            )
+            await ctx.db.exec(task_update.values(**persisted_values))
         if "state" in update_values and not terminal_state:
             # Keep the guard in SQL so a concurrent finalization cannot be undone.
             await ctx.db.exec(
-                update(Task)
-                .where(col(Task.id) == task_id, col(Task.state).notin_(TERMINAL_STATES))
-                .values(state=update_values["state"])
+                task_update.where(col(Task.state).notin_(TERMINAL_STATES)).values(
+                    state=update_values["state"]
+                )
             )
             saved = (
                 await ctx.db.exec(
@@ -1007,7 +1049,7 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
             msg.finishedAt = res.finished_at.isoformat() if res.finished_at else None
             if res.task is not None:
                 msg.state = res.task.state
-        await ctx.db.commit()
+    await ctx.db.commit()
     await broadcast_msg(ctx.guild_id, msg, exclude=ctx.websocket)
     if "state" in update_values:
         # Worker-driven task state update is automated — ensure the loop, no reset.
@@ -1036,16 +1078,9 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
         stop_reason_msg = msg.stopReason or ""
         last_text_msg = msg.lastText or ""
         pr_url_msg = msg.prUrl or ""
-        task_row = (
-            await ctx.db.exec(
-                select(Task.name, Task.description, Task.issue_repo, Task.issue_number).where(
-                    col(Task.id) == task_id
-                )
-            )
-        ).one_or_none()
-        task_label = ((task_row[0] or task_row[1] or task_id) if task_row else task_id)[:80]
-        issue_repo = task_row[2] if task_row else None
-        issue_number = task_row[3] if task_row else None
+        task_label = (task.name or task.description or task_id)[:80]
+        issue_repo = task.issue_repo
+        issue_number = task.issue_number
 
         description_parts = [
             f"Worker `{worker_id_msg}` reported task `{task_id}` ({task_label}) as {state_label}."
@@ -1081,7 +1116,7 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
     # notify the foreman so it can decide how to handle them.
     if update_values.get("state") == "error" and task_id:
         worker_id_upd = msg.workerId or "a worker"
-        task_uid = await _task_user_id(ctx.db, task_id)
+        task_uid = task.user_id
         human_msg = triggers.format_task_error_message(
             worker_id_upd,
             task_id,
@@ -1101,7 +1136,15 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
 
 
 async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
-    task_id = msg.taskId
+    task = await _lock_worker_task(ctx, msg)
+    if task is None:
+        return
+    task_id = task.id
+    task_update = update(Task).where(
+        col(Task.id) == task_id,
+        col(Task.guild_id) == ctx.guild_pk,
+        col(Task.worker_id) == ctx.principal.worker_id,
+    )
     worker_id_msg = msg.workerId or ""
     desc = msg.description or ""
     branch = msg.branch or ""
@@ -1114,15 +1157,11 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
         # task-update may have already moved the task to awaiting-review, so
         # the state guard below would be a no-op, but these still need writing.
         if session_id:
-            await ctx.db.exec(
-                update(Task).where(col(Task.id) == task_id).values(session_id=session_id)
-            )
+            await ctx.db.exec(task_update.values(session_id=session_id))
         if pr_url:
             pr_number_val, pr_repo_val = _parse_pr_url(pr_url)
             await ctx.db.exec(
-                update(Task)
-                .where(col(Task.id) == task_id)
-                .values(pr_url=pr_url, pr_number=pr_number_val, pr_repo=pr_repo_val)
+                task_update.values(pr_url=pr_url, pr_number=pr_number_val, pr_repo=pr_repo_val)
             )
         reported_state = msg.state
         next_state = (
@@ -1130,11 +1169,7 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
             if reported_state in {"awaiting-review", "awaiting-foreman-review"}
             else ("awaiting-review" if pr_url else "awaiting-foreman-review")
         )
-        await ctx.db.exec(
-            update(Task)
-            .where(col(Task.id) == task_id, col(Task.state) == "working")
-            .values(state=next_state)
-        )
+        await ctx.db.exec(task_update.where(col(Task.state) == "working").values(state=next_state))
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_url:
             await link_task_context(ctx.db, task_id)
@@ -1171,7 +1206,7 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
     if not task_id:
         return
 
-    task_uid = await _task_user_id(ctx.db, task_id)
+    task_uid = task.user_id
     foreman_message = triggers.format_task_complete_message(
         worker_id_msg, task_id, desc, branch, pr_url, stop_reason, last_text
     )
@@ -1187,16 +1222,22 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
 
 
 async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) -> None:
-    task_id = msg.taskId
+    task = await _lock_worker_task(ctx, msg)
+    if task is None:
+        return
+    task_id = task.id
+    task_update = update(Task).where(
+        col(Task.id) == task_id,
+        col(Task.guild_id) == ctx.guild_pk,
+        col(Task.worker_id) == ctx.principal.worker_id,
+    )
     worker_id_msg = msg.workerId or ""
     stop_reason = msg.stopReason
     last_text_fud = msg.lastText or ""
     session_id_fud = msg.sessionId or None
     if task_id:
         if session_id_fud:
-            await ctx.db.exec(
-                update(Task).where(col(Task.id) == task_id).values(session_id=session_id_fud)
-            )
+            await ctx.db.exec(task_update.values(session_id=session_id_fud))
         pr_url_fud = msg.prUrl or ""
         pr_update: dict = {}
         if pr_url_fud:
@@ -1210,30 +1251,17 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
         )
         # Move to the worker-reported post-run state unless task is already terminal.
         await ctx.db.exec(
-            update(Task)
-            .where(col(Task.id) == task_id, col(Task.state).not_in(list(TERMINAL_STATES)))
-            .values(**pr_update, state=next_state_fud)
+            task_update.where(col(Task.state).not_in(list(TERMINAL_STATES))).values(
+                **pr_update, state=next_state_fud
+            )
         )
         if pr_update:
             await ctx.db.exec(
-                update(Task)
-                .where(col(Task.id) == task_id, col(Task.state).in_(list(TERMINAL_STATES)))
-                .values(**pr_update)
+                task_update.where(col(Task.state).in_(list(TERMINAL_STATES))).values(**pr_update)
             )
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_update:
             await link_task_context(ctx.db, task_id)
-        await ctx.db.commit()
-    await broadcast_msg(ctx.guild_id, msg, exclude=ctx.websocket)
-    if not task_id:
-        return
-
-    # Drain the task's Discord stream buffer so this follow-up's tail output
-    # lands promptly; a later follow-up re-creates the buffer on demand.
-    spawn(
-        discord_notifier.flush_task_stream(task_id),
-        name=f"discord.stream-flush:{task_id}",
-    )
 
     # Collect and drain any follow-up requests that were queued while the task
     # was locked, then re-trigger the foreman with their instructions so it can
@@ -1249,9 +1277,15 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
         event_ids = [r[0] for r in rows if r[0] is not None]
         queued_payloads = [_load_event_payload(r[1]) for r in rows]
         await ctx.db.exec(delete(TaskEvent).where(col(TaskEvent.id).in_(event_ids)))
-        await ctx.db.commit()
+    # Keep the ownership lock until queued-event cleanup is committed too.
+    await ctx.db.commit()
+    await broadcast_msg(ctx.guild_id, msg, exclude=ctx.websocket)
+    spawn(
+        discord_notifier.flush_task_stream(task_id),
+        name=f"discord.stream-flush:{task_id}",
+    )
 
-    task_uid = await _task_user_id(ctx.db, task_id)
+    task_uid = task.user_id
 
     human_msg = triggers.format_followup_done_message(
         worker_id_msg,

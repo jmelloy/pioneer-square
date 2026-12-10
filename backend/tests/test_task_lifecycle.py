@@ -24,7 +24,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 import database as database_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
-from auth_deps import get_guild_pk  # noqa: E402
+from auth_deps import WebSocketPrincipal, get_guild_pk  # noqa: E402
 from database import get_db  # noqa: E402
 from helpers import (  # noqa: E402
     _sync_session,
@@ -172,7 +172,11 @@ async def test_worker_update_applies_archival_policy(
     try:
         guild_pk = await get_guild_pk(db, "g-worker-archive")
         ctx = ws_handlers.WSContext(
-            websocket=Mock(), guild_id="g-worker-archive", guild_pk=guild_pk, db=db
+            websocket=Mock(),
+            guild_id="g-worker-archive",
+            guild_pk=guild_pk,
+            db=db,
+            principal=WebSocketPrincipal("worker", guild_pk, worker_id="w-1"),
         )
         await ws_handlers.handle_task_update(
             ctx, TaskUpdateMsg(taskId="t-worker-archive", workerId="w-1", state=state)
@@ -221,8 +225,13 @@ async def test_late_worker_progress_preserves_terminal_task(
         payload["state"] = progress_state
     db = await get_db()
     try:
+        guild_pk = await get_guild_pk(db, guild)
         ctx = ws_handlers.WSContext(
-            websocket=Mock(), guild_id=guild, guild_pk=await get_guild_pk(db, guild), db=db
+            websocket=Mock(),
+            guild_id=guild,
+            guild_pk=guild_pk,
+            db=db,
+            principal=WebSocketPrincipal("worker", guild_pk, worker_id="w-1"),
         )
         await ws_handlers.handle_task_update(ctx, TaskUpdateMsg(**payload))
     finally:
@@ -242,6 +251,197 @@ async def test_late_worker_progress_preserves_terminal_task(
     else:
         assert "state" not in broadcast.model_fields_set
     ws_handlers.triggers.trigger_foreman.assert_not_awaited()
+
+
+# ---------------------------------------------------------------------------
+# Authenticated worker ownership
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture()
+def worker_handler_effects(monkeypatch):
+    from unittest.mock import AsyncMock, Mock
+
+    import ws_handlers
+
+    effects = {}
+    for name in ("broadcast_msg", "link_task_context", "finalize_task", "maybe_post_plan_comment"):
+        effects[name] = AsyncMock()
+        monkeypatch.setattr(ws_handlers, name, effects[name])
+    for name in ("ensure_poll_loop", "reset_foreman_poll"):
+        effects[name] = Mock()
+        monkeypatch.setattr(ws_handlers, name, effects[name])
+    effects["trigger_foreman"] = AsyncMock()
+    monkeypatch.setattr(ws_handlers.triggers, "trigger_foreman", effects["trigger_foreman"])
+    effects["spawn"] = Mock(side_effect=lambda coro, **kwargs: coro.close())
+    monkeypatch.setattr(ws_handlers, "spawn", effects["spawn"])
+    return effects
+
+
+@pytest.mark.parametrize("kind", ["update", "complete", "followup_done"])
+@pytest.mark.parametrize(
+    "rejection",
+    [
+        "cross-guild",
+        "wrong-worker",
+        "unassigned",
+        "unknown",
+        "missing-task",
+        "anonymous",
+        "browser",
+        "proxy",
+        "missing-worker",
+        "wrong-principal-guild",
+        "spoofed-worker",
+    ],
+)
+async def test_worker_task_handler_rejects_without_side_effects(
+    db_url, worker_handler_effects, monkeypatch, kind, rejection
+):
+    from unittest.mock import AsyncMock, Mock
+
+    import ws_handlers
+    import ws_types
+    from sqlalchemy import update
+
+    _seed(db_url, "g-owner", "t-owned")
+    insert_guild(db_url, "g-other")
+    insert_worker(db_url, "g-owner", "w-2", state="idle")
+    _hold_lock(db_url, "t-owned")
+    _queue_event(db_url, "t-owned")
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, "g-owner")
+        ctx_pk = await get_guild_pk(db, "g-other") if rejection == "cross-guild" else guild_pk
+        principal = WebSocketPrincipal("worker", ctx_pk, worker_id="w-1")
+        if rejection in {"browser", "proxy"}:
+            principal = WebSocketPrincipal(rejection, ctx_pk)
+        elif rejection == "missing-worker":
+            principal = WebSocketPrincipal("worker", ctx_pk)
+        elif rejection == "wrong-principal-guild":
+            principal = WebSocketPrincipal("worker", ctx_pk + 100, worker_id="w-1")
+        elif rejection == "anonymous":
+            principal = None
+        # A cached pre-dispatch read must not authorize a subsequently reassigned task.
+        cached = await db.get(Task, "t-owned")
+        if rejection in {"wrong-worker", "unassigned"}:
+            with _sync_session(db_url) as session:
+                session.execute(
+                    update(Task)
+                    .where(Task.id == "t-owned")
+                    .values(worker_id=None if rejection == "unassigned" else "w-2")
+                )
+                session.commit()
+        with _sync_session(db_url) as session:
+            before = (
+                session.execute(select(Task).where(Task.id == "t-owned")).scalar_one().model_dump()
+            )
+        ctx = ws_handlers.WSContext(
+            websocket=Mock(),
+            guild_id="g-other" if rejection == "cross-guild" else "g-owner",
+            guild_pk=ctx_pk,
+            db=db,
+            principal=principal,
+        )
+        cls = {
+            "update": ws_types.TaskUpdateMsg,
+            "complete": ws_types.TaskCompleteMsg,
+            "followup_done": ws_types.TaskFollowupDoneMsg,
+        }[kind]
+        msg = cls(
+            taskId=""
+            if rejection == "missing-task"
+            else "unknown"
+            if rejection == "unknown"
+            else "t-owned",
+            workerId="w-2" if rejection == "spoofed-worker" else "w-1",
+            state="error",
+            branch="attack",
+            prUrl="https://github.com/org/repo/pull/99",
+            sessionId="attack",
+        )
+        warning = Mock()
+        monkeypatch.setattr(ws_handlers.logger, "warning", warning)
+        db.exec = AsyncMock(wraps=db.exec)
+        db.commit = AsyncMock(wraps=db.commit)
+        await getattr(ws_handlers, f"handle_task_{kind}")(ctx, msg)
+        assert cached is not None
+        assert not any(call.args[0].is_dml for call in db.exec.call_args_list)
+        db.commit.assert_not_awaited()
+    finally:
+        await db.close()
+    with _sync_session(db_url) as session:
+        after = session.execute(select(Task).where(Task.id == "t-owned")).scalar_one().model_dump()
+    assert after == before
+    assert _counts(db_url, "t-owned") == (1, 1)
+    for effect in worker_handler_effects.values():
+        effect.assert_not_called()
+    warning.assert_called_once()
+    assert "Security rejection: unauthorized" in warning.call_args.args[0]
+
+
+@pytest.mark.parametrize("kind", ["update", "complete", "followup_done"])
+@pytest.mark.parametrize("state", ["awaiting-review", "awaiting-foreman-review"])
+async def test_worker_task_handler_accepts_owner(db_url, worker_handler_effects, kind, state):
+    from unittest.mock import Mock
+
+    import ws_handlers
+    import ws_types
+
+    _seed(db_url, "g-owner", "t-owned", user_id="initiator")
+    _hold_lock(db_url, "t-owned")
+    _queue_event(db_url, "t-owned")
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, "g-owner")
+        ctx = ws_handlers.WSContext(
+            websocket=Mock(),
+            guild_id="g-owner",
+            guild_pk=guild_pk,
+            db=db,
+            principal=WebSocketPrincipal("worker", guild_pk, worker_id="w-1"),
+        )
+        cls = {
+            "update": ws_types.TaskUpdateMsg,
+            "complete": ws_types.TaskCompleteMsg,
+            "followup_done": ws_types.TaskFollowupDoneMsg,
+        }[kind]
+        await getattr(ws_handlers, f"handle_task_{kind}")(
+            ctx,
+            cls(
+                taskId="t-owned",
+                state=state,
+                branch="safe",
+                prUrl="https://github.com/org/repo/pull/42",
+                sessionId="session",
+            ),
+        )
+    finally:
+        await db.close()
+    with _sync_session(db_url) as session:
+        task = session.execute(select(Task).where(Task.id == "t-owned")).scalar_one()
+        assert task.state == state
+        assert task.pr_number == 42
+        assert task.pr_repo == "org/repo"
+        if kind == "update":
+            assert task.branch == "safe"
+        else:
+            assert task.session_id == "session"
+    assert (
+        _counts(db_url, "t-owned")
+        == {
+            "update": (1, 1),
+            "complete": (0, 1),
+            "followup_done": (0, 0),
+        }[kind]
+    )
+    worker_handler_effects["broadcast_msg"].assert_awaited_once()
+    msg = worker_handler_effects["broadcast_msg"].call_args.args[1]
+    assert msg.workerId == "w-1"
+    if kind != "update":
+        assert worker_handler_effects["trigger_foreman"].call_args.kwargs["user_id"] == "initiator"
+    if kind == "followup_done":
+        assert "later" in worker_handler_effects["trigger_foreman"].call_args.args[2]
 
 
 # ---------------------------------------------------------------------------
