@@ -171,7 +171,7 @@ async def get_guild_logs(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Get task_logs filtered by worker_id, agent_id, or task_id."""
+    """Get logs for a guild-owned task, worker, or agent, including retained history."""
     if not (worker_id or agent_id or task_id):
         raise HTTPException(status_code=400, detail="Specify worker_id, agent_id, or task_id")
     guild_pk = await get_guild_pk(db, guild_id)

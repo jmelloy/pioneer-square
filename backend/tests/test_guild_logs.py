@@ -13,6 +13,7 @@ from helpers import (
     make_auth_token,
 )
 from models import Task, TaskLog
+from sqlalchemy import delete
 
 
 @pytest.fixture
@@ -23,7 +24,11 @@ def logs(client):
     objects = []
     now = datetime.now(UTC)
     for guild in guilds:
-        insert_guild(db_url, guild, owner_user_id="gh-user-test" if guild == guilds[0] else None)
+        insert_guild(
+            db_url,
+            guild,
+            owner_user_id="gh-user-test" if guild == guilds[0] else f"foreign-owner-{prefix}",
+        )
         ids = {kind: f"{kind}-{guild}" for kind in ("task", "worker", "agent")}
         insert_worker(db_url, guild, ids["worker"], state="offline")
         insert_agent(db_url, guild, ids["agent"], worker_id=ids["worker"], state="offline")
@@ -121,8 +126,6 @@ def test_orphaned_logs_do_not_authorize_access(logs, kind):
 def test_owned_object_without_logs_returns_empty_list(logs, kind):
     http, db_url, url, headers, (own, _) = logs
     with _sync_session(db_url) as session:
-        from sqlalchemy import delete
-
         session.execute(delete(TaskLog).where(TaskLog.worker_id == own["worker"]))
         session.commit()
     response = http.get(url, params={f"{kind}_id": own[kind]}, headers=headers)
