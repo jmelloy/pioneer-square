@@ -248,7 +248,23 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.horizontalOverflow).toBeLessThanOrEqual(1)
       expect(metrics.verticalOverflow).toBeLessThanOrEqual(1)
     }
-    await expectFullTitle('.conversation-name')
+    const expectTruncatedTitle = async (selector: string) => {
+      const title = page.locator(selector)
+      expect(await title.textContent()).toBe(conversation.name)
+      const metrics = await title.evaluate((el) => ({
+        whiteSpace: getComputedStyle(el).whiteSpace,
+        overflow: getComputedStyle(el).overflow,
+        textOverflow: getComputedStyle(el).textOverflow,
+        horizontalOverflow: el.scrollWidth - el.clientWidth,
+        verticalOverflow: el.scrollHeight - el.clientHeight,
+      }))
+      expect(metrics.whiteSpace).toBe('nowrap')
+      expect(metrics.overflow).toBe('hidden')
+      expect(metrics.textOverflow).toBe('ellipsis')
+      expect(metrics.horizontalOverflow).toBeGreaterThan(0)
+      expect(metrics.verticalOverflow).toBeLessThanOrEqual(1)
+    }
+    await expectTruncatedTitle('.conversation-name')
     await page.locator('.conversation-row .open-btn').click()
     await page.locator('.conversation-tab').click()
     await page.locator('.conversation-detail .msg-content h1').waitFor()
@@ -257,7 +273,7 @@ describeIfBrowser('browser smoke', () => {
       await page.setViewportSize({ width, height: 900 })
       if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
-      await expectFullTitle('.conversation-name')
+      await expectTruncatedTitle('.conversation-name')
       if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Work' }).click()
       const metrics = await page.locator('.conversation-detail').evaluate((pane) => {
@@ -288,21 +304,10 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.overflow).toBeLessThanOrEqual(1)
       expect(metrics.titleOverflow).toBeLessThanOrEqual(1)
       await expectFullTitle('.conversation-detail .title-text')
-      const tabLabel = page.locator('.conversation-tab .tab-label')
-      expect(await tabLabel.textContent()).toBe(conversation.name)
-      expect(await tabLabel.getAttribute('title')).toBe(conversation.name)
-      const tabMetrics = await tabLabel.evaluate((el) => ({
-        whiteSpace: getComputedStyle(el).whiteSpace,
-        overflow: getComputedStyle(el).overflow,
-        textOverflow: getComputedStyle(el).textOverflow,
-        horizontalOverflow: el.scrollWidth - el.clientWidth,
-        verticalOverflow: el.scrollHeight - el.clientHeight,
-      }))
-      expect(tabMetrics.whiteSpace).toBe('nowrap')
-      expect(tabMetrics.overflow).toBe('hidden')
-      expect(tabMetrics.textOverflow).toBe('ellipsis')
-      expect(tabMetrics.horizontalOverflow).toBeGreaterThan(0)
-      expect(tabMetrics.verticalOverflow).toBeLessThanOrEqual(1)
+      await expectTruncatedTitle('.conversation-tab .tab-label')
+      expect(await page.locator('.conversation-tab .tab-label').getAttribute('title')).toBe(
+        conversation.name,
+      )
 
       if (width <= 1024)
         await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
