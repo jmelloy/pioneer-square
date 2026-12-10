@@ -18,11 +18,13 @@ from foreman import triggers
 from github_labels import finalize_issue_phase
 from lock_service import LockService
 from models import (
+    Agent,
     Conversation,
     ConversationTask,
     Guild,
     Task,
     TaskLog,
+    Worker,
     task_conversation_id,
     task_in_conversation,
 )
@@ -169,12 +171,33 @@ async def get_guild_logs(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Get task_logs filtered by worker_id, agent_id, or task_id."""
+    """Get logs for a guild-owned task, worker, or agent, including retained history."""
     if not (worker_id or agent_id or task_id):
         raise HTTPException(status_code=400, detail="Specify worker_id, agent_id, or task_id")
-    result = await db.exec(select(col(Guild.slug)).where(col(Guild.slug) == guild_id))
-    if not result.one_or_none():
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
+    # Authorize only the effective filter, preserving task > worker > agent precedence.
+    if task_id:
+        result = await db.exec(
+            select(col(Task.id)).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
+        )
+        if not result.one_or_none():
+            raise HTTPException(status_code=404, detail="Task not found")
+    elif worker_id:
+        result = await db.exec(
+            select(col(Worker.id)).where(
+                col(Worker.id) == worker_id, col(Worker.guild_id) == guild_pk
+            )
+        )
+        if not result.one_or_none():
+            raise HTTPException(status_code=404, detail="Worker not found")
+    else:
+        result = await db.exec(
+            select(col(Agent.id)).where(col(Agent.id) == agent_id, col(Agent.guild_id) == guild_pk)
+        )
+        if not result.one_or_none():
+            raise HTTPException(status_code=404, detail="Agent not found")
     stmt = select(
         col(TaskLog.timestamp),
         col(TaskLog.line),
