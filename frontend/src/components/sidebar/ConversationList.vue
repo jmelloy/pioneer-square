@@ -205,6 +205,8 @@ watch(() => guildStore.currentGuild?.id, load)
 <style scoped>
 .conversation-list {
   flex: 1;
+  min-height: 0;
+  max-height: 100%;
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -325,7 +327,29 @@ watch(() => guildStore.currentGuild?.id, load)
 
 .rows {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior-y: contain;
+}
+
+@media (max-width: 1024px) {
+  .filter-btn,
+  .filter-select,
+  .conversation-search {
+    min-height: 44px;
+  }
+
+  /* Scroll filters with the rows so they cannot consume the whole phone viewport. */
+  .conversation-list {
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+  }
+
+  .rows {
+    flex: 0 0 auto;
+    overflow: visible;
+    padding-bottom: 8px;
+  }
 }
 
 .empty-state {

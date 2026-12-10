@@ -230,6 +230,18 @@ function open() {
   border-color: var(--color-brass);
 }
 
+@media (max-width: 1024px) {
+  .conversation-row {
+    min-height: 44px;
+  }
+
+  .open-btn {
+    min-height: 44px;
+    min-width: 44px;
+    padding: 4px 8px;
+  }
+}
+
 @keyframes pulse {
   0%,
   100% {
