@@ -6,6 +6,7 @@ import logging
 import os
 import time
 import urllib.parse
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -86,8 +87,8 @@ POLL_MAX_SECS = 86400  # maximum poll interval: 24 hours
 # the sweep from re-hitting the GitHub API for the same row every poll tick.
 _GITHUB_CACHE_REFRESH_STALE_SECS = 300
 
-# Per-guild background poll task registry
-_poll_tasks: dict[str, "asyncio.Task[None]"] = {}
+# Each backend has one dispatcher; schedule and lease state live in PostgreSQL.
+_POLL_INSTANCE_ID = uuid.uuid4().hex
 
 
 # Per-guild run state, used to serialise foreman runs.  If a run is already in
@@ -965,39 +966,46 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
         await db.close()
 
 
-async def _poll_loop(guild_id: str) -> None:
-    """Background loop: check non-terminal tasks and trigger the foreman if any are found.
+async def _dispatch_due_poll() -> bool:
+    from foreman.poll_schedule import CLAIM_SECONDS, claim_due, finish_poll
 
-    Interval doubles each cycle from POLL_MIN_SECS up to POLL_MAX_SECS (or per-guild
-    overrides). Cancelled (via reset_foreman_poll) whenever a significant event arrives.
-    Runs for every guild regardless of whether an external foreman is connected —
-    each tick is dispatched through ``run_foreman_ai``, which routes it to whichever
-    foreman (embedded or external) currently owns this guild. The foreman-poll-status
-    broadcast is sent after each poll so the UI can display the countdown to the
-    *next* check.
+    claimed = await claim_due(_POLL_INSTANCE_ID)
+    if claimed is None:
+        return False
+    schedule, guild_id = claimed
+    interval = min(schedule.backoff_seconds * 2, POLL_MAX_SECS)
+    try:
+        # Stop work before the lease can expire and another backend can take over.
+        async with asyncio.timeout(CLAIM_SECONDS - 30):
+            interval = await _poll_loop_once(guild_id, schedule.backoff_seconds)
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        logger.exception("guild=%s poll failed", guild_id)
+    next_run = await finish_poll(schedule, interval)
+    if next_run is not None:
+        await broadcast_msg(
+            guild_id,
+            ForemanPollStatusMsg(nextCheckIn=max(0, (next_run - datetime.now(UTC)).total_seconds())),
+        )
+    return True
 
-    The scheduling wrapper (sleep/cancellation/backoff bookkeeping) lives
-    here; the actual per-cycle work is in ``_poll_loop_once`` so it can be
-    awaited directly in a test without any of this loop's task/cancellation
-    machinery.
-    """
-    interval = POLL_MIN_SECS
+
+async def _poll_loop() -> None:
+    """Recover persisted timers immediately, then dispatch due guilds."""
+    from foreman.poll_schedule import ensure_schedule
+
     while True:
         try:
-            await asyncio.sleep(interval)
-        except asyncio.CancelledError:
-            return
-
-        # Bail if this task was superseded by a reset.
-        if asyncio.current_task() is not _poll_tasks.get(guild_id):
-            return
-
-        try:
-            interval = await _poll_loop_once(guild_id, interval)
+            # Also covers new guilds and retries startup after a database outage.
+            await ensure_schedule(None, POLL_MIN_SECS)
+            while await _dispatch_due_poll():
+                pass
         except asyncio.CancelledError:
             raise
         except Exception:
-            logger.exception("guild=%s _poll_loop iteration failed", guild_id)
+            logger.exception("Foreman poll dispatcher failed")
+        await asyncio.sleep(5)
 
 
 async def _conversation_naming_candidates(guild_id: str) -> list[dict]:
@@ -1193,8 +1201,6 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
             guild_id,
         )
 
-    # Announce next check interval so the UI can display a countdown.
-    await broadcast_msg(guild_id, ForemanPollStatusMsg(nextCheckIn=next_interval))
     return next_interval
 
 
@@ -1208,10 +1214,7 @@ def ensure_poll_loop(guild_id: str) -> None:
     has to be running. Never interrupts an existing loop's sleep, so the backoff
     keeps growing naturally.
     """
-    existing = _poll_tasks.get(guild_id)
-    if existing is None or existing.done():
-        task = spawn(_poll_loop(guild_id), name=f"foreman.poll-loop:{guild_id}")
-        _poll_tasks[guild_id] = task
+    spawn(_persist_poll_schedule(guild_id), name=f"foreman.poll-ensure:{guild_id}")
 
 
 def reset_foreman_poll(guild_id: str) -> None:
@@ -1235,18 +1238,18 @@ def reset_foreman_poll(guild_id: str) -> None:
         logger.debug("guild=%s reset_foreman_poll: run in-flight, skipping timer reset", guild_id)
         return
 
-    if _guild_active_recently(guild_id):
-        # Foreman was active recently — cancel and restart at the minimum interval
-        # so the next check happens in POLL_MIN_SECS.
-        old = _poll_tasks.pop(guild_id, None)
-        if old and not old.done():
-            old.cancel()
-        task = spawn(_poll_loop(guild_id), name=f"foreman.poll-loop:{guild_id}")
-        _poll_tasks[guild_id] = task
-    else:
-        # Foreman is idle — only start a loop if none exists; do not interrupt
-        # the current loop's sleep so the backoff continues to grow naturally.
-        ensure_poll_loop(guild_id)
+    spawn(
+        _persist_poll_schedule(guild_id, reset=_guild_active_recently(guild_id)),
+        name=f"foreman.poll-reset:{guild_id}",
+    )
+
+
+async def _persist_poll_schedule(guild_id: str, *, reset: bool = False) -> None:
+    from foreman.poll_schedule import ensure_schedule
+
+    await ensure_schedule(guild_id, POLL_MIN_SECS, reset=reset)
+    if reset:
+        await broadcast_msg(guild_id, ForemanPollStatusMsg(nextCheckIn=POLL_MIN_SECS))
 
 
 async def _fetch_online_workers(db, guild_id: str) -> list[dict]:
