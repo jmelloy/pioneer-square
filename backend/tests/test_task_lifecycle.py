@@ -191,6 +191,59 @@ async def test_worker_update_applies_archival_policy(
         assert "later" in message
 
 
+@pytest.mark.parametrize("outcome", sorted(TERMINAL_STATES))
+@pytest.mark.parametrize("progress_state", ["working", "pending", "awaiting-review", None])
+async def test_late_worker_progress_preserves_terminal_task(
+    db_url, monkeypatch, outcome, progress_state
+):
+    from unittest.mock import AsyncMock, Mock
+
+    import ws_handlers
+    from ws_types import TaskUpdateMsg
+
+    task_id = "t-late-progress"
+    guild = "g-late-progress"
+    _seed(db_url, guild, task_id)
+    _hold_lock(db_url, task_id)
+    _queue_event(db_url, task_id)
+    await _finalize(db_url, guild, task_id, outcome)
+    original = _read(db_url, task_id)
+    assert original[0] == outcome
+    assert original[1] is not None
+    assert _counts(db_url, task_id) == (0, 0)
+
+    monkeypatch.setattr(ws_handlers, "broadcast_msg", AsyncMock())
+    monkeypatch.setattr(ws_handlers, "ensure_poll_loop", Mock())
+    monkeypatch.setattr(ws_handlers.triggers, "trigger_foreman", AsyncMock())
+    monkeypatch.setattr(ws_handlers, "spawn", lambda coro, **kwargs: coro.close())
+    payload = {"taskId": task_id, "branch": "late-branch", "worktreePath": "/tmp/late"}
+    if progress_state is not None:
+        payload["state"] = progress_state
+    db = await get_db()
+    try:
+        ctx = ws_handlers.WSContext(
+            websocket=Mock(), guild_id=guild, guild_pk=await get_guild_pk(db, guild), db=db
+        )
+        await ws_handlers.handle_task_update(ctx, TaskUpdateMsg(**payload))
+    finally:
+        await db.close()
+
+    assert _read(db_url, task_id) == original
+    assert _counts(db_url, task_id) == (0, 0)
+    with _sync_session(db_url) as session:
+        saved = session.execute(
+            select(Task.branch, Task.worktree_path).where(col(Task.id) == task_id)
+        ).one()
+    assert saved == ("late-branch", "/tmp/late")
+    broadcast = ws_handlers.broadcast_msg.call_args.args[1]
+    if progress_state is not None:
+        assert broadcast.state == outcome
+        assert broadcast.finishedAt == original[1].isoformat()
+    else:
+        assert "state" not in broadcast.model_fields_set
+    ws_handlers.triggers.trigger_foreman.assert_not_awaited()
+
+
 # ---------------------------------------------------------------------------
 # finalize_task
 # ---------------------------------------------------------------------------

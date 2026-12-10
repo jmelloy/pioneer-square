@@ -898,15 +898,27 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
         queued_payloads = [_load_event_payload(payload) for payload in result.all()]
     if update_values:
         terminal_state = update_values.get("state") in TERMINAL_STATES
-        persisted_values = {
-            key: value
-            for key, value in update_values.items()
-            if key != "state" or not terminal_state
-        }
+        persisted_values = {key: value for key, value in update_values.items() if key != "state"}
         if persisted_values:
             await ctx.db.exec(
                 update(Task).where(col(Task.id) == task_id).values(**persisted_values)
             )
+        if "state" in update_values and not terminal_state:
+            # Keep the guard in SQL so a concurrent finalization cannot be undone.
+            await ctx.db.exec(
+                update(Task)
+                .where(col(Task.id) == task_id, col(Task.state).notin_(TERMINAL_STATES))
+                .values(state=update_values["state"])
+            )
+            saved = (
+                await ctx.db.exec(
+                    select(Task.state, Task.finished_at).where(col(Task.id) == task_id)
+                )
+            ).one_or_none()
+            if saved is not None and saved.state in TERMINAL_STATES:
+                msg.state = saved.state
+                msg.finishedAt = saved.finished_at.isoformat() if saved.finished_at else None
+                update_values.pop("state")
         if "prUrl" in fields_set:
             await link_task_context(ctx.db, task_id)
         if terminal_state:
