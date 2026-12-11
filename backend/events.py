@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_BROADCAST_SEND_TIMEOUT_SECONDS = 5.0
+
 
 def _json_default(obj: Any) -> Any:
     if isinstance(obj, (datetime, date)):
@@ -70,15 +72,19 @@ async def broadcast(guild_id: str, message: dict, exclude: WebSocket | None = No
     """Broadcast a message to all connections in a guild."""
     if guild_id not in connections:
         return
+    peers = [ws for ws in list(connections[guild_id]) if ws is not exclude]
     # Serialize once before iterating — let TypeError propagate immediately so
     # serialization bugs are visible rather than silently evicting connections.
     data = ws_dumps(message)
     dead = []
-    for ws in connections[guild_id]:
-        if ws is exclude:
-            continue
+    timed_out = []
+    for ws in peers:
         try:
-            await ws.send_text(data)
+            await asyncio.wait_for(ws.send_text(data), timeout=_BROADCAST_SEND_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:  # noqa: UP041 — explicitly handle wait_for timeouts
+            logger.warning("broadcast: send timed out for %s guild=%s", ws, guild_id)
+            dead.append(ws)
+            timed_out.append(ws)
         except (WebSocketDisconnect, RuntimeError, OSError) as exc:
             logger.warning("broadcast: send failed for %s guild=%s: %s", ws, guild_id, exc)
             dead.append(ws)
@@ -86,7 +92,14 @@ async def broadcast(guild_id: str, message: dict, exclude: WebSocket | None = No
             logger.warning("Unexpected error evicting WebSocket: %s", exc, exc_info=True)
             dead.append(ws)
     for ws in dead:
-        connections[guild_id].remove(ws)
+        guild_connections = connections.get(guild_id, [])
+        if ws in guild_connections:
+            guild_connections.remove(ws)
+    for ws in timed_out:
+        try:
+            await asyncio.wait_for(ws.close(), timeout=2.0)
+        except Exception:
+            logger.debug("broadcast: close failed for %s guild=%s", ws, guild_id, exc_info=True)
 
 
 async def send_ws_message(ws: WebSocket, message: "_WS") -> None:
