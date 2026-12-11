@@ -170,6 +170,18 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
         )
 
 
+class ForemanPollSchedule(SQLModel, table=True):
+    __tablename__ = "foreman_poll_schedules"  # type: ignore[assignment]
+    __table_args__ = (Index("ix_foreman_poll_due", "next_run_time", "claimed_at"),)
+
+    guild_id: int = Field(foreign_key="guilds.id", primary_key=True, ondelete="CASCADE")
+    next_run_time: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    backoff_seconds: float
+    claimed_by: str | None = None
+    claimed_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    revision: int = 0
+
+
 class Agent(SQLModel, table=True):
     __tablename__ = "agents"  # type: ignore[assignment]
     __table_args__ = (Index("ix_agents_guild_id_state", "guild_id", "state"),)
