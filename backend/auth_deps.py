@@ -104,9 +104,9 @@ def require_member(*allowed_roles: str):
 async def authorize_worker_or_member(guild_id: str, token: str | None) -> str:  # noqa: C901
     """Validate *token* against worker auth_tokens or member login_tokens.
 
-    Returns ``"worker:<worker_id>"`` or ``"user:<github_user_id>"`` so callers
-    can audit-log the principal. Raises 401/403/404 (matching require_member's
-    contract) on failure.
+    Returns a worker/user/foreman principal, or ``oidc:[issuer,subject]`` (JSON)
+    after an explicit guild grant, so audit logs retain the issuer-scoped identity.
+    Raises 401/403/404 (matching require_member's contract) on failure.
     """
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required")

@@ -66,7 +66,7 @@ class OIDCConfig:
     def from_env(cls) -> OIDCConfig:
         try:
             grants = json.loads(os.environ.get("OIDC_GUILD_GRANTS", "[]"))
-        except ValueError as exc:
+        except (ValueError, RecursionError) as exc:
             raise ValueError("OIDC_GUILD_GRANTS must be a JSON list") from exc
         config = cls(
             issuer=os.environ.get("OIDC_ISSUER") or None,
@@ -116,7 +116,7 @@ def _decode_jwt_parts(token: str) -> tuple[dict, dict, bytes, bytes]:
         header = json.loads(_b64url_decode(parts[0]))
         payload = json.loads(_b64url_decode(parts[1]))
         signature = _b64url_decode(parts[2])
-    except (ValueError, UnicodeError) as exc:
+    except (ValueError, UnicodeError, RecursionError) as exc:
         raise ValueError("Could not decode JWT") from exc
     if not isinstance(header, dict) or not isinstance(payload, dict):
         raise ValueError("JWT header and payload must be JSON objects")

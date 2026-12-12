@@ -242,6 +242,16 @@ def test_unknown_kid_does_not_fall_back(identity):
         )
 
 
+def test_missing_kid_requires_unambiguous_key(identity):
+    priv, claims, jwk, fetch = identity
+    claims["nbf"] = time.time() - 1
+    token = _make_jwt(claims, priv, {"alg": "EdDSA"})
+    assert validate_oidc_token(token, OIDCConfig.from_env()) == claims
+    fetch.return_value = [jwk, {**jwk, "kid": "another-key"}]
+    with pytest.raises(ValueError, match="No suitable key"):
+        validate_oidc_token(token, OIDCConfig.from_env())
+
+
 def test_invalid_signature(identity):
     _, claims, _, _ = identity
     with pytest.raises(ValueError, match="signature is invalid"):
@@ -284,6 +294,15 @@ def test_bad_jwks_response(raw):
     opener.open.return_value.__enter__.return_value.read.return_value = raw
     with patch("urllib.request.build_opener", return_value=opener), pytest.raises(ValueError):
         _fetch_jwks(ISSUER + "/.well-known/jwks.json")
+
+
+def test_valid_jwks_response_is_bounded():
+    opener = MagicMock()
+    response = opener.open.return_value.__enter__.return_value
+    response.read.return_value = b'{"keys": []}'
+    with patch("urllib.request.build_opener", return_value=opener):
+        assert _fetch_jwks(ISSUER) == []
+    response.read.assert_called_once_with(_MAX_JWKS_BYTES + 1)
 
 
 def test_jwks_redirects_disabled():
@@ -391,6 +410,38 @@ def test_real_token_cannot_cross_guild_boundary(client, identity, monkeypatch, r
         assert test_client.get(url.format("g-oidc-a"), headers=headers).status_code == 200
         assert test_client.get(url.format("g-oidc-b"), headers=headers).status_code == 403
         assert test_client.get(url.format("g-unknown"), headers=headers).status_code == 404
+
+
+@pytest.mark.parametrize("part", ["header", "payload", "grants"])
+def test_nested_json_is_controlled_failure(identity, monkeypatch, part):
+    nested = "[" * 2000 + "0" + "]" * 2000
+    if part == "grants":
+        monkeypatch.setenv("OIDC_GUILD_GRANTS", nested)
+        with pytest.raises(ValueError):
+            OIDCConfig.from_env()
+    else:
+        parts = [_b64url(b"{}"), _b64url(b"{}"), "AA"]
+        parts[0 if part == "header" else 1] = _b64url(nested.encode())
+        with pytest.raises(ValueError):
+            validate_oidc_token(".".join(parts), OIDCConfig.from_env())
+    identity[3].assert_not_called()
+
+
+def test_native_auth_ignores_unusable_optional_oidc(client, identity, monkeypatch):
+    test_client, db_url = client
+    insert_guild(db_url, "g-oidc-native")
+    member_token = make_auth_token(db_url)
+    worker = test_client.post(
+        "/guilds/g-oidc-native/workers", json={"repos": ["owner/repo"]}
+    ).json()
+    monkeypatch.setenv("OIDC_ISSUER", "http://not-trusted")
+    monkeypatch.setenv("OIDC_GUILD_GRANTS", "invalid-json")
+    for token in (member_token, worker["auth_token"]):
+        response = test_client.get(
+            "/guilds/g-oidc-native/webhook-secret", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 200
+    identity[3].assert_not_called()
 
 
 def test_attribution_and_denial_statuses(client, identity, monkeypatch):
