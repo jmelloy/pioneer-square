@@ -25,6 +25,8 @@ Helper:
 from __future__ import annotations
 
 import hmac
+import json
+import logging
 import os
 
 from database import get_db
@@ -102,9 +104,9 @@ def require_member(*allowed_roles: str):
 async def authorize_worker_or_member(guild_id: str, token: str | None) -> str:  # noqa: C901
     """Validate *token* against worker auth_tokens or member login_tokens.
 
-    Returns ``"worker:<worker_id>"`` or ``"user:<github_user_id>"`` so callers
-    can audit-log the principal. Raises 401/403/404 (matching require_member's
-    contract) on failure.
+    Returns a worker/user/foreman principal, or ``oidc:[issuer,subject]`` (JSON)
+    after an explicit guild grant, so audit logs retain the issuer-scoped identity.
+    Raises 401/403/404 (matching require_member's contract) on failure.
     """
     if not token:
         raise HTTPException(status_code=401, detail="Authentication required")
@@ -150,10 +152,12 @@ async def authorize_worker_or_member(guild_id: str, token: str | None) -> str:  
             try:
                 config = OIDCConfig.from_env()
                 payload = validate_oidc_token(token, config)
-                sub = payload.get("sub") or "oidc-agent"
-                return f"oidc:{sub}"
-            except ValueError:
-                pass
+            except ValueError as exc:
+                logging.getLogger(__name__).info("OIDC authentication rejected: %s", exc)
+            else:
+                if not config.permits_guild(payload["iss"], payload["sub"], guild_id):
+                    raise HTTPException(status_code=403, detail="OIDC identity has no guild grant")
+                return "oidc:" + json.dumps([payload["iss"], payload["sub"]], separators=(",", ":"))
 
         raise HTTPException(status_code=401, detail="Invalid credentials")
     finally:
