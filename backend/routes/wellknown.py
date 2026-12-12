@@ -230,15 +230,19 @@ class AgentCard(_CamelModel):
     security_requirements: list[dict] | None = None
 
 
-def _oidc_security_schemes(base_url: str) -> tuple[dict | None, list[dict] | None]:
+def _oidc_security_schemes() -> tuple[dict | None, list[dict] | None]:
     """Return (securitySchemes, security) when OIDC is enabled, else (None, None)."""
     # Imported lazily to avoid triggering foreman/__init__ circular imports.
     from foreman.oidc import OIDCConfig, is_a2a_receiver_enabled
 
     if not is_a2a_receiver_enabled():
         return None, None
-    config = OIDCConfig.from_env()
-    issuer = config.issuer or base_url
+    try:
+        config = OIDCConfig.from_env()
+        config.validate()
+    except ValueError:
+        return None, None
+    issuer = config.issuer
     return (
         {
             "oidc": {
@@ -340,7 +344,7 @@ def _build_agent_card(
             }
         ]
     else:
-        security_schemes, security = _oidc_security_schemes(base_url)
+        security_schemes, security = _oidc_security_schemes()
 
     return AgentCard(
         name=guild_name,

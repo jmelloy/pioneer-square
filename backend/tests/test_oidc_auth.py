@@ -1,480 +1,471 @@
-"""Tests for OIDC authentication and A2A receiver enablement.
-
-All network calls are mocked — no real HTTP is issued.
-"""
+"""Issuer/key authority and guild authorization regression tests; no live HTTP."""
 
 from __future__ import annotations
 
 import base64
 import json
-import os
-import sys
 import time
-from unittest.mock import patch
+import urllib.error
+import urllib.request
+from unittest.mock import MagicMock, patch
 
 import pytest
-
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-sys.path.insert(0, os.path.dirname(__file__))
-
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from foreman.oidc import (
+    _MAX_JWKS_BYTES,
     OIDCConfig,
-    _b64url_decode,
     _decode_jwt_parts,
-    _verify_ed25519,
+    _fetch_jwks,
+    _NoRedirect,
     is_a2a_receiver_enabled,
     validate_oidc_token,
 )
 from helpers import insert_guild, make_auth_token
 
-# ---------------------------------------------------------------------------
-# Helpers — create Ed25519 keys and sign JWTs without an external library
-# ---------------------------------------------------------------------------
+ISSUER = "https://auth.example.com/tenant"
+AUDIENCE = "pioneer-square"
 
 
 def _b64url(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
 
 
-def _make_ed25519_keypair():
-    """Return (private_key, public_key) as cryptography objects."""
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-
-    priv = Ed25519PrivateKey.generate()
-    return priv, priv.public_key()
-
-
-def _public_key_to_jwk(pub, kid: str = "test-key-1") -> dict:
-    from cryptography.hazmat.primitives import serialization
-
-    raw = pub.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
-    return {"kty": "OKP", "crv": "Ed25519", "x": _b64url(raw), "kid": kid}
-
-
-def _make_jwt(payload: dict, priv, kid: str = "test-key-1") -> str:
-    """Produce a compact EdDSA JWT signed with *priv*."""
-    header = {"alg": "EdDSA", "kid": kid}
-    h = _b64url(json.dumps(header, separators=(",", ":")).encode())
-    p = _b64url(json.dumps(payload, separators=(",", ":")).encode())
+def _make_jwt(payload, priv, header=None):
+    header = {"alg": "EdDSA", "kid": "test-key"} if header is None else header
+    h = _b64url(json.dumps(header).encode())
+    p = _b64url(json.dumps(payload).encode())
     signing_input = f"{h}.{p}".encode()
-    sig = priv.sign(signing_input)
-    return f"{h}.{p}.{_b64url(sig)}"
+    return f"{h}.{p}.{_b64url(priv.sign(signing_input))}"
 
 
-# ---------------------------------------------------------------------------
-# is_a2a_receiver_enabled
-# ---------------------------------------------------------------------------
+@pytest.fixture
+def identity(monkeypatch):
+    monkeypatch.setenv("A2A_RECEIVER_ENABLED", "true")
+    monkeypatch.setenv("OIDC_ISSUER", ISSUER)
+    monkeypatch.setenv("OIDC_AUDIENCE", AUDIENCE)
+    monkeypatch.setenv("OIDC_GUILD_GRANTS", "[]")
+    priv = Ed25519PrivateKey.generate()
+    raw = priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+    jwk = {"kty": "OKP", "crv": "Ed25519", "kid": "test-key", "x": _b64url(raw)}
+    claims = {"iss": ISSUER, "sub": "external-agent", "aud": AUDIENCE, "exp": time.time() + 300}
+    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]) as fetch:
+        yield priv, claims, jwk, fetch
+
+
+def _grant(monkeypatch, **overrides):
+    grant = {"issuer": ISSUER, "subject": "external-agent", "guilds": ["g-oidc-a"]}
+    grant.update(overrides)
+    monkeypatch.setenv("OIDC_GUILD_GRANTS", json.dumps([grant]))
 
 
 @pytest.mark.parametrize(
-    "env_val, expected",
+    "value,expected",
+    [("true", True), ("TRUE", True), ("1", True), ("yes", True), ("false", False), ("", False)],
+)
+def test_receiver_flag(monkeypatch, value, expected):
+    monkeypatch.setenv("A2A_RECEIVER_ENABLED", value)
+    assert is_a2a_receiver_enabled() is expected
+
+
+def test_config_defaults_when_disabled(monkeypatch):
+    for key in ("A2A_RECEIVER_ENABLED", "OIDC_ISSUER", "OIDC_AUDIENCE", "OIDC_GUILD_GRANTS"):
+        monkeypatch.delenv(key, raising=False)
+    config = OIDCConfig.from_env()
+    assert config.audience == AUDIENCE
+    assert config.guild_grants == []
+    with pytest.raises(ValueError, match="OIDC_ISSUER"):
+        config.validate()
+
+
+@pytest.mark.parametrize(
+    "issuer",
     [
-        ("true", True),
-        ("True", True),
-        ("TRUE", True),
-        ("1", True),
-        ("yes", True),
-        ("false", False),
-        ("0", False),
-        ("no", False),
-        ("", False),
-        (None, False),
+        None,
+        "",
+        " ",
+        "http://auth.example.com",
+        "https:///path",
+        "https://user:pass@auth.example.com",
+        "https://auth.example.com?",
+        "https://auth.example.com#",
+        "https://auth.example.com:bad",
+        "https://auth.example.com/\npath",
+        "https://auth.example.com\\evil",
     ],
 )
-def test_is_a2a_receiver_enabled(env_val, expected, monkeypatch):
-    if env_val is None:
-        monkeypatch.delenv("A2A_RECEIVER_ENABLED", raising=False)
+def test_bad_issuer_configuration(identity, monkeypatch, issuer):
+    priv, claims, _, fetch = identity
+    if issuer is None:
+        monkeypatch.delenv("OIDC_ISSUER")
     else:
-        monkeypatch.setenv("A2A_RECEIVER_ENABLED", env_val)
-    assert is_a2a_receiver_enabled() == expected
-
-
-# ---------------------------------------------------------------------------
-# OIDCConfig.from_env
-# ---------------------------------------------------------------------------
-
-
-def test_oidc_config_defaults(monkeypatch):
-    monkeypatch.delenv("OIDC_ISSUER", raising=False)
-    monkeypatch.delenv("OIDC_AUDIENCE", raising=False)
-    cfg = OIDCConfig.from_env()
-    assert cfg.issuer is None
-    assert cfg.audience == "pioneer-square"
-
-
-def test_oidc_config_from_env(monkeypatch):
-    monkeypatch.setenv("OIDC_ISSUER", "https://auth.example.com")
-    monkeypatch.setenv("OIDC_AUDIENCE", "my-service")
-    cfg = OIDCConfig.from_env()
-    assert cfg.issuer == "https://auth.example.com"
-    assert cfg.audience == "my-service"
-
-
-def test_oidc_config_empty_issuer_treated_as_none(monkeypatch):
-    monkeypatch.setenv("OIDC_ISSUER", "")
-    cfg = OIDCConfig.from_env()
-    assert cfg.issuer is None
-
-
-# ---------------------------------------------------------------------------
-# JWT parsing helpers
-# ---------------------------------------------------------------------------
-
-
-def test_decode_jwt_parts_rejects_non_jwt():
-    with pytest.raises(ValueError, match="3 dot-separated"):
-        _decode_jwt_parts("not.a.valid.jwt.token.with.too.many.parts")
-
-
-def test_decode_jwt_parts_rejects_bad_base64():
+        monkeypatch.setenv("OIDC_ISSUER", issuer)
     with pytest.raises(ValueError):
-        _decode_jwt_parts("!!!!.!!!!.!!!!")
+        OIDCConfig.from_env()
+    with pytest.raises(ValueError):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig(issuer, AUDIENCE))
+    fetch.assert_not_called()
 
 
-def test_decode_jwt_parts_returns_correct_types():
-    priv, pub = _make_ed25519_keypair()
-    payload = {"sub": "u1", "iss": "https://example.com", "exp": int(time.time()) + 300}
-    token = _make_jwt(payload, priv)
-    header, claims, signing_input, signature = _decode_jwt_parts(token)
-    assert header["alg"] == "EdDSA"
-    assert claims["sub"] == "u1"
-    assert isinstance(signing_input, bytes)
-    assert isinstance(signature, bytes)
+@pytest.mark.parametrize("audience", ["", "  ", None])
+def test_bad_audience_configuration(identity, monkeypatch, audience):
+    priv, claims, _, fetch = identity
+    with pytest.raises(ValueError, match="OIDC_AUDIENCE"):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig(ISSUER, audience))
+    monkeypatch.setenv("OIDC_AUDIENCE", audience or "")
+    with pytest.raises(ValueError):
+        OIDCConfig.from_env()
+    fetch.assert_not_called()
 
 
-# ---------------------------------------------------------------------------
-# validate_oidc_token — success paths
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("aud", [AUDIENCE, ["other", AUDIENCE]])
+def test_valid_token_uses_only_trusted_key_url(identity, aud):
+    priv, claims, _, fetch = identity
+    claims["aud"] = aud
+    header = {"alg": "EdDSA", "kid": "test-key", "jku": "http://127.0.0.1/keys"}
+    assert validate_oidc_token(_make_jwt(claims, priv, header), OIDCConfig.from_env()) == claims
+    fetch.assert_called_once_with(f"{ISSUER}/.well-known/jwks.json")
 
 
-def test_validate_oidc_token_valid_ed25519(monkeypatch):
-    """A correctly signed EdDSA token passes validation."""
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "agent-x",
-        "iss": "https://auth.example.com",
-        "aud": "pioneer-square",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer="https://auth.example.com", audience="pioneer-square")
-
-    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]):
-        result = validate_oidc_token(token, cfg)
-
-    assert result["sub"] == "agent-x"
-    assert result["iss"] == "https://auth.example.com"
+@pytest.mark.parametrize(
+    "issuer",
+    [
+        "https://attacker.example.com",
+        "http://127.0.0.1",
+        "http://169.254.169.254",
+        ISSUER + "/",
+        ISSUER.upper(),
+    ],
+)
+def test_untrusted_issuer_never_fetches(identity, issuer):
+    priv, claims, _, fetch = identity
+    claims["iss"] = issuer
+    with pytest.raises(ValueError, match="Unexpected issuer"):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
+    fetch.assert_not_called()
 
 
-def test_validate_oidc_token_any_issuer_when_config_issuer_none(monkeypatch):
-    """When config.issuer is None, any iss value is accepted."""
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u2",
-        "iss": "https://whatever.example.com",
-        "aud": "pioneer-square",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]):
-        result = validate_oidc_token(token, cfg)
-
-    assert result["sub"] == "u2"
+@pytest.mark.parametrize("claim", ["iss", "sub", "exp", "aud"])
+def test_missing_required_claim(identity, claim):
+    priv, claims, _, fetch = identity
+    del claims[claim]
+    with pytest.raises(ValueError):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
+    fetch.assert_not_called()
 
 
-def test_validate_oidc_token_audience_as_list(monkeypatch):
-    """Token aud as a list containing the expected audience passes."""
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u3",
-        "iss": "https://auth.example.com",
-        "aud": ["other-service", "pioneer-square"],
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]):
-        result = validate_oidc_token(token, cfg)
-
-    assert result["sub"] == "u3"
-
-
-def test_validate_oidc_token_no_aud_claim_passes(monkeypatch):
-    """Token without an aud claim skips the audience check."""
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u4",
-        "iss": "https://auth.example.com",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]):
-        result = validate_oidc_token(token, cfg)
-
-    assert result["sub"] == "u4"
-
-
-# ---------------------------------------------------------------------------
-# validate_oidc_token — failure paths
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "claim,value",
+    [
+        ("iss", None),
+        ("iss", []),
+        ("sub", None),
+        ("sub", ""),
+        ("sub", {}),
+        ("sub", " "),
+        ("exp", None),
+        ("exp", True),
+        ("exp", "9999999999"),
+        ("exp", []),
+        ("exp", float("nan")),
+        ("exp", float("inf")),
+        ("exp", 0),
+        ("aud", None),
+        ("aud", []),
+        ("aud", {}),
+        ("aud", ""),
+        ("aud", "other"),
+        ("aud", [AUDIENCE, 42]),
+        ("aud", [AUDIENCE, ""]),
+        ("nbf", None),
+        ("nbf", True),
+        ("nbf", "0"),
+        ("nbf", float("nan")),
+        ("nbf", 9999999999),
+    ],
+)
+def test_malformed_claims_fail_before_fetch(identity, claim, value):
+    priv, claims, _, fetch = identity
+    claims[claim] = value
+    with pytest.raises(ValueError):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
+    fetch.assert_not_called()
 
 
-def test_validate_rejects_expired_token():
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u5",
-        "iss": "https://auth.example.com",
-        "exp": int(time.time()) - 10,  # already expired
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
+def test_expiry_boundary(identity):
+    priv, claims, _, fetch = identity
+    claims["exp"] = 1000
     with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
+        patch("foreman.oidc.time.time", return_value=1000),
         pytest.raises(ValueError, match="expired"),
     ):
-        validate_oidc_token(token, cfg)
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
+    fetch.assert_not_called()
 
 
-def test_validate_rejects_wrong_issuer():
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u6",
-        "iss": "https://wrong.example.com",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer="https://correct.example.com", audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
-        pytest.raises(ValueError, match="Unexpected issuer"),
-    ):
-        validate_oidc_token(token, cfg)
+@pytest.mark.parametrize("header,payload", [([], {}), ({}, []), (None, {}), ({}, None)])
+def test_json_parts_must_be_objects(header, payload):
+    token = f"{_b64url(json.dumps(header).encode())}.{_b64url(json.dumps(payload).encode())}.AA"
+    with pytest.raises(ValueError):
+        _decode_jwt_parts(token)
 
 
-def test_validate_rejects_wrong_audience():
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u7",
-        "iss": "https://auth.example.com",
-        "aud": "other-service",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
-        pytest.raises(ValueError, match="Audience"),
-    ):
-        validate_oidc_token(token, cfg)
+@pytest.mark.parametrize("token", ["", "not.a.jwt.token", "!!!!.!!!!.!!!!", "a.b.c"])
+def test_malformed_tokens(identity, token):
+    with pytest.raises(ValueError):
+        validate_oidc_token(token, OIDCConfig.from_env())
+    identity[3].assert_not_called()
 
 
-def test_validate_rejects_invalid_signature():
-    priv, pub = _make_ed25519_keypair()
-    priv2, _pub2 = _make_ed25519_keypair()
-    # Sign with priv but validate against pub (which is paired with priv, not priv2)
-    # Corrupt the signature by signing with a different key
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "u8",
-        "iss": "https://auth.example.com",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv2)  # signed with wrong key
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
-        pytest.raises(ValueError, match="[Ii]nvalid"),
-    ):
-        validate_oidc_token(token, cfg)
+@pytest.mark.parametrize(
+    "header",
+    [
+        {"alg": "none"},
+        {"alg": "RS256"},
+        {"alg": []},
+        {"alg": "EdDSA", "kid": []},
+        {"alg": "EdDSA", "kid": ""},
+    ],
+)
+def test_invalid_header(identity, header):
+    priv, claims, _, fetch = identity
+    with pytest.raises(ValueError):
+        validate_oidc_token(_make_jwt(claims, priv, header), OIDCConfig.from_env())
+    fetch.assert_not_called()
 
 
-def test_validate_rejects_missing_iss():
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {"sub": "u9", "exp": int(time.time()) + 300}  # no iss
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
-        pytest.raises(ValueError, match="'iss'"),
-    ):
-        validate_oidc_token(token, cfg)
+def test_unknown_kid_does_not_fall_back(identity):
+    priv, claims, _, _ = identity
+    with pytest.raises(ValueError, match="No suitable key"):
+        validate_oidc_token(
+            _make_jwt(claims, priv, {"alg": "EdDSA", "kid": "unknown"}), OIDCConfig.from_env()
+        )
 
 
-def test_validate_rejects_jwks_fetch_failure():
-    priv, _ = _make_ed25519_keypair()
-    payload = {"sub": "u10", "iss": "https://auth.example.com", "exp": int(time.time()) + 300}
-    token = _make_jwt(payload, priv)
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", side_effect=OSError("connection refused")),
-        pytest.raises(ValueError, match="Could not fetch JWKS"),
-    ):
-        validate_oidc_token(token, cfg)
+def test_missing_kid_requires_unambiguous_key(identity):
+    priv, claims, jwk, fetch = identity
+    claims["nbf"] = time.time() - 1
+    token = _make_jwt(claims, priv, {"alg": "EdDSA"})
+    assert validate_oidc_token(token, OIDCConfig.from_env()) == claims
+    fetch.return_value = [jwk, {**jwk, "kid": "another-key"}]
+    with pytest.raises(ValueError, match="No suitable key"):
+        validate_oidc_token(token, OIDCConfig.from_env())
 
 
-def test_validate_rejects_unsupported_algorithm():
-    """Tokens using RS256 (not EdDSA) are rejected."""
-    # Build a fake RS256-headered JWT (signature won't be real but we'll mock JWKS)
-    header = {"alg": "RS256", "kid": "k1"}
-    payload = {"sub": "u11", "iss": "https://auth.example.com", "exp": int(time.time()) + 300}
-    h = _b64url(json.dumps(header, separators=(",", ":")).encode())
-    p = _b64url(json.dumps(payload, separators=(",", ":")).encode())
-    token = f"{h}.{p}.fakesig"
-    cfg = OIDCConfig(issuer=None, audience="pioneer-square")
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[{"kid": "k1", "kty": "RSA"}]),
-        pytest.raises(ValueError, match="Unsupported"),
-    ):
-        validate_oidc_token(token, cfg)
+def test_invalid_signature(identity):
+    _, claims, _, _ = identity
+    with pytest.raises(ValueError, match="signature is invalid"):
+        validate_oidc_token(_make_jwt(claims, Ed25519PrivateKey.generate()), OIDCConfig.from_env())
 
 
-# ---------------------------------------------------------------------------
-# AgentCard security scheme inclusion
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("kty", "RSA"),
+        ("crv", "X25519"),
+        ("alg", "RS256"),
+        ("use", "enc"),
+        ("key_ops", ["sign"]),
+        ("key_ops", "verify"),
+        ("x", None),
+        ("x", "bad"),
+    ],
+)
+def test_incompatible_key(identity, field, value):
+    priv, claims, jwk, _ = identity
+    jwk[field] = value
+    with pytest.raises(ValueError, match="Invalid"):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
 
 
-def test_agent_card_no_oidc_scheme_when_receiver_disabled(client, monkeypatch):
-    """When A2A_RECEIVER_ENABLED is unset, securitySchemes is absent from the card."""
-    monkeypatch.delenv("A2A_RECEIVER_ENABLED", raising=False)
-    test_client, _ = client
-    resp = test_client.get("/.well-known/agent.json")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "securitySchemes" not in data
-    assert "security" not in data
+def test_fetch_failure_is_auth_failure(identity):
+    priv, claims, _, fetch = identity
+    fetch.side_effect = OSError("connection refused")
+    with pytest.raises(ValueError, match="Could not fetch JWKS"):
+        validate_oidc_token(_make_jwt(claims, priv), OIDCConfig.from_env())
 
 
-def test_agent_card_includes_oidc_scheme_when_receiver_enabled(client, monkeypatch):
-    """When A2A_RECEIVER_ENABLED=true, securitySchemes contains the oidc entry."""
-    monkeypatch.setenv("A2A_RECEIVER_ENABLED", "true")
-    monkeypatch.delenv("OIDC_ISSUER", raising=False)
-    test_client, _ = client
-    resp = test_client.get("/.well-known/agent.json")
-    assert resp.status_code == 200
-    data = resp.json()
-    assert "securitySchemes" in data
-    assert "oidc" in data["securitySchemes"]
-    oidc_scheme = data["securitySchemes"]["oidc"]
-    assert oidc_scheme["type"] == "openIdConnect"
-    assert "openIdConnectUrl" in oidc_scheme
-    assert "security" in data
-    assert data["security"] == [{"oidc": []}]
+@pytest.mark.parametrize(
+    "raw",
+    [b"not json", b"[]", b"{}", b'{"keys": {}}', b'{"keys": [null]}', b" " * (_MAX_JWKS_BYTES + 1)],
+)
+def test_bad_jwks_response(raw):
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.read.return_value = raw
+    with patch("urllib.request.build_opener", return_value=opener), pytest.raises(ValueError):
+        _fetch_jwks(ISSUER + "/.well-known/jwks.json")
 
 
-def test_agent_card_oidc_uses_configured_issuer(client, monkeypatch):
-    """When OIDC_ISSUER is set, openIdConnectUrl is derived from it."""
-    monkeypatch.setenv("A2A_RECEIVER_ENABLED", "true")
-    monkeypatch.setenv("OIDC_ISSUER", "https://auth.example.com")
-    test_client, _ = client
-    resp = test_client.get("/.well-known/agent.json")
-    assert resp.status_code == 200
-    data = resp.json()
-    oidc_url = data["securitySchemes"]["oidc"]["openIdConnectUrl"]
-    assert oidc_url.startswith("https://auth.example.com")
+def test_valid_jwks_response_is_bounded():
+    opener = MagicMock()
+    response = opener.open.return_value.__enter__.return_value
+    response.read.return_value = b'{"keys": []}'
+    with patch("urllib.request.build_opener", return_value=opener):
+        assert _fetch_jwks(ISSUER) == []
+    response.read.assert_called_once_with(_MAX_JWKS_BYTES + 1)
 
 
-# ---------------------------------------------------------------------------
-# authorize_worker_or_member — OIDC path (integration with auth_deps)
-# ---------------------------------------------------------------------------
+def test_jwks_redirects_disabled():
+    # Exercise urllib's real redirect handler, without making a network request.
+    opener = urllib.request.build_opener(_NoRedirect())
+    req = urllib.request.Request(ISSUER)
+    headers = {"Location": "http://127.0.0.1/keys"}
+    with pytest.raises(urllib.error.HTTPError):
+        opener.error("http", req, MagicMock(), 302, "Found", headers)
+    with patch("urllib.request.build_opener", return_value=opener) as build:
+        with patch.object(
+            opener, "open", side_effect=urllib.error.HTTPError(ISSUER, 302, "Found", headers, None)
+        ) as open_mock:
+            with pytest.raises(urllib.error.HTTPError):
+                _fetch_jwks(ISSUER)
+            open_mock.assert_called_once()
+            assert open_mock.call_args.kwargs == {"timeout": 10}
+        assert isinstance(build.call_args.args[0], _NoRedirect)
 
 
-@pytest.mark.asyncio
-async def test_oidc_token_accepted_when_receiver_enabled(monkeypatch):
-    """authorize_worker_or_member returns oidc:<sub> for a valid OIDC token."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    import auth_deps
-
-    monkeypatch.setenv("A2A_RECEIVER_ENABLED", "true")
-    monkeypatch.setenv("OIDC_AUDIENCE", "pioneer-square")
-    monkeypatch.delenv("OIDC_ISSUER", raising=False)
-
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "external-agent-1",
-        "iss": "https://auth.example.com",
-        "aud": "pioneer-square",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-
-    # exec() is awaited; one_or_none() is synchronous on the result.
-    # Use MagicMock for the exec result so one_or_none returns None (not a coroutine).
-    exec_result = MagicMock()
-    exec_result.one_or_none.return_value = None
-
-    mock_db = AsyncMock()
-    mock_db.exec.return_value = exec_result
-
-    async def fake_get_db():
-        return mock_db
-
-    monkeypatch.setattr("auth_deps.get_db", fake_get_db)
-    monkeypatch.setattr("auth_deps.get_guild_pk", AsyncMock(return_value=1))
-
-    with patch("foreman.oidc._fetch_jwks", return_value=[jwk]):
-        result = await auth_deps.authorize_worker_or_member("g-test", token)
-
-    assert result == "oidc:external-agent-1"
+@pytest.mark.parametrize(
+    "grants",
+    [
+        "not-json",
+        "null",
+        "{}",
+        "[null]",
+        "[{}]",
+        '[{"issuer":"http://bad", "subject":"agent", "guilds":[]}]',
+        '[{"issuer":"https://auth.example.com", "subject":"", "guilds":[]}]',
+        '[{"issuer":"https://auth.example.com", "subject":"agent", "guilds":"*"}]',
+        '[{"issuer":"https://auth.example.com", "subject":"agent", "guilds":["*"]}]',
+    ],
+)
+def test_invalid_grants_configuration(identity, monkeypatch, grants):
+    monkeypatch.setenv("OIDC_GUILD_GRANTS", grants)
+    with pytest.raises(ValueError):
+        OIDCConfig.from_env()
 
 
-@pytest.mark.asyncio
-async def test_oidc_token_rejected_when_receiver_disabled(monkeypatch):
-    """When A2A_RECEIVER_ENABLED is off, OIDC tokens are rejected with 401."""
-    from unittest.mock import AsyncMock, MagicMock
+@pytest.mark.parametrize(
+    "overrides", [{}, {"subject": "different"}, {"issuer": "https://other.example.com"}]
+)
+def test_grants_match_entire_identity(identity, monkeypatch, overrides):
+    _grant(monkeypatch, **overrides)
+    config = OIDCConfig.from_env()
+    assert config.permits_guild(ISSUER, "external-agent", "g-oidc-a") == (not overrides)
+    assert not config.permits_guild(ISSUER, "external-agent", "g-oidc-b")
 
-    import auth_deps
+
+@pytest.mark.parametrize(
+    "config_change", ["disabled", "missing-issuer", "empty-audience", "bad-grants", "valid"]
+)
+def test_discovery_only_advertises_usable_trust(client, identity, monkeypatch, config_change):
+    from routes.wellknown import _oidc_security_schemes
+
+    if config_change == "disabled":
+        monkeypatch.delenv("A2A_RECEIVER_ENABLED")
+    elif config_change == "missing-issuer":
+        monkeypatch.delenv("OIDC_ISSUER")
+    elif config_change == "empty-audience":
+        monkeypatch.setenv("OIDC_AUDIENCE", "")
+    elif config_change == "bad-grants":
+        monkeypatch.setenv("OIDC_GUILD_GRANTS", "null")
+    schemes, security = _oidc_security_schemes()
+    response = client[0].get("/.well-known/agent.json")
+    assert response.status_code == 200
+    assert ("oidc" in response.json().get("securitySchemes", {})) == (config_change == "valid")
+    if config_change == "valid":
+        assert schemes["oidc"]["openIdConnectUrl"] == ISSUER + "/.well-known/openid-configuration"
+        assert security == [{"oidc": []}]
+    else:
+        assert (schemes, security) == (None, None)
+
+
+@pytest.mark.parametrize("route", ["query", "path", "mcp"])
+def test_real_token_cannot_cross_guild_boundary(client, identity, monkeypatch, route):
+    test_client, db_url = client
+    insert_guild(db_url, "g-oidc-a")
+    insert_guild(db_url, "g-oidc-b")
+    make_auth_token(db_url)
+    _grant(monkeypatch)
+    priv, claims, _, _ = identity
+    claims["guild"] = "g-oidc-b"  # A caller's guild claim cannot provision membership.
+    token = _make_jwt(claims, priv)
+    headers = {"Authorization": f"Bearer {token}"}
+    if route == "query":
+        url = "/auth/github/token?guild_id={}"
+    elif route == "path":
+        url = "/guilds/{}/webhook-secret"
+    if route == "mcp":
+        for guild, status in [("g-oidc-a", 200), ("g-oidc-b", 403), ("g-unknown", 404)]:
+            response = test_client.post(
+                "/mcp",
+                headers=headers,
+                json={
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {"name": "list_tasks", "arguments": {"guild_id": guild}},
+                },
+            )
+            assert response.status_code == status
+    else:
+        assert test_client.get(url.format("g-oidc-a"), headers=headers).status_code == 200
+        assert test_client.get(url.format("g-oidc-b"), headers=headers).status_code == 403
+        assert test_client.get(url.format("g-unknown"), headers=headers).status_code == 404
+
+
+@pytest.mark.parametrize("part", ["header", "payload", "grants"])
+def test_nested_json_is_controlled_failure(identity, monkeypatch, part):
+    nested = "[" * 2000 + "0" + "]" * 2000
+    if part == "grants":
+        monkeypatch.setenv("OIDC_GUILD_GRANTS", nested)
+        with pytest.raises(ValueError):
+            OIDCConfig.from_env()
+    else:
+        parts = [_b64url(b"{}"), _b64url(b"{}"), "AA"]
+        parts[0 if part == "header" else 1] = _b64url(nested.encode())
+        with pytest.raises(ValueError):
+            validate_oidc_token(".".join(parts), OIDCConfig.from_env())
+    identity[3].assert_not_called()
+
+
+def test_native_auth_ignores_unusable_optional_oidc(client, identity, monkeypatch):
+    test_client, db_url = client
+    insert_guild(db_url, "g-oidc-native")
+    member_token = make_auth_token(db_url)
+    worker = test_client.post(
+        "/guilds/g-oidc-native/workers", json={"repos": ["owner/repo"]}
+    ).json()
+    monkeypatch.setenv("OIDC_ISSUER", "http://not-trusted")
+    monkeypatch.setenv("OIDC_GUILD_GRANTS", "invalid-json")
+    for token in (member_token, worker["auth_token"]):
+        response = test_client.get(
+            "/guilds/g-oidc-native/webhook-secret", headers={"Authorization": f"Bearer {token}"}
+        )
+        assert response.status_code == 200
+    identity[3].assert_not_called()
+
+
+def test_attribution_and_denial_statuses(client, identity, monkeypatch):
+    import asyncio
+
+    from auth_deps import authorize_worker_or_member
     from fastapi import HTTPException
 
-    monkeypatch.delenv("A2A_RECEIVER_ENABLED", raising=False)
-
-    priv, pub = _make_ed25519_keypair()
-    jwk = _public_key_to_jwk(pub)
-    payload = {
-        "sub": "external-agent-2",
-        "iss": "https://auth.example.com",
-        "aud": "pioneer-square",
-        "exp": int(time.time()) + 300,
-    }
-    token = _make_jwt(payload, priv)
-
-    exec_result = MagicMock()
-    exec_result.one_or_none.return_value = None
-
-    mock_db = AsyncMock()
-    mock_db.exec.return_value = exec_result
-
-    async def fake_get_db():
-        return mock_db
-
-    monkeypatch.setattr("auth_deps.get_db", fake_get_db)
-    monkeypatch.setattr("auth_deps.get_guild_pk", AsyncMock(return_value=1))
-
-    with (
-        patch("foreman.oidc._fetch_jwks", return_value=[jwk]),
-        pytest.raises(HTTPException) as exc_info,
-    ):
-        await auth_deps.authorize_worker_or_member("g-test", token)
-
-    assert exc_info.value.status_code == 401
+    _, db_url = client
+    insert_guild(db_url, "g-oidc-a")
+    priv, claims, _, fetch = identity
+    token = _make_jwt(claims, priv)
+    _grant(monkeypatch)
+    principal = asyncio.run(authorize_worker_or_member("g-oidc-a", token))
+    assert json.loads(principal.removeprefix("oidc:")) == [ISSUER, claims["sub"]]
+    for config, expected in [("[]", 403), ("null", 401)]:
+        monkeypatch.setenv("OIDC_GUILD_GRANTS", config)
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(authorize_worker_or_member("g-oidc-a", token))
+        assert exc.value.status_code == expected
+    monkeypatch.setenv("A2A_RECEIVER_ENABLED", "false")
+    fetch.reset_mock()
+    for credential in (token, None, "malformed"):
+        with pytest.raises(HTTPException) as exc:
+            asyncio.run(authorize_worker_or_member("g-oidc-a", credential))
+        assert exc.value.status_code == 401
+    fetch.assert_not_called()
