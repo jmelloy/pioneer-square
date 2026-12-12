@@ -56,7 +56,6 @@ services:
       GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-https://pioneer-square.melloy.life/auth/github/callback}
       FRONTEND_URL: ${FRONTEND_URL:-https://pioneer-square.melloy.life}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
       # GitHub App identity — mints installation tokens so comments/commits
       # attribute to the bot. Per-guild installation ids live in the DB.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
