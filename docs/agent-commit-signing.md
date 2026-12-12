@@ -53,7 +53,9 @@ them.
 
 When App signing is available, the command stages all non-ignored work in that
 repository, including deletions, and combines unpublished local commits into
-**one commit per checkpoint**. Merge ancestry is retained, both for an in-progress
+**one commit per checkpoint**. Original titles and bodies from unpublished
+first-parent commits are retained in order, followed by the checkpoint message
+and Pioneer trailers. Merge ancestry is retained, both for an in-progress
 merge and for unpublished local merge commits. An ancestry-only merge is published
 even when it does not change the tree. It verifies App authorship/signature and
 the exact Git tree before advancing the remote ref. It then moves local HEAD using

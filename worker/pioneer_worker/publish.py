@@ -513,6 +513,13 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                 raise PublishError(
                     "GitHub tree differs from the local snapshot; refusing publication"
                 )
+        # Preserve messages from the local commits being combined, not earlier checkpoints.
+        originals = await _git(
+            ["log", "--reverse", "--first-parent", "--format=%B", "-z", f"{parent}..{source}"],
+            cwd=cwd,
+        )
+        messages = [text.rstrip("\n") for text in originals.decode().split("\0") if text]
+        messages.append(message.rstrip())
         made = await api(
             "POST",
             f"/repos/{repo}/git/commits",
@@ -522,7 +529,7 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                 # GitHub signs only when it picks the identities: any explicit
                 # author/committer yields reason=unsigned. The App bot authors,
                 # web-flow commits, and the triggering user is credited as co-author.
-                "message": message.rstrip() + "\n\n" + co_author + marker,
+                "message": "\n\n".join(messages) + "\n\n" + co_author + marker,
             },
         )
         logger.info(

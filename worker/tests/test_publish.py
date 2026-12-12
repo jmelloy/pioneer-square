@@ -220,16 +220,31 @@ async def test_publishes_exact_snapshot_and_continues(publisher):
     assert len(server.commits) == 2
 
 
-async def test_existing_local_commits_become_one_checkpoint(publisher):
+@pytest.mark.parametrize("count", [1, 2])
+async def test_existing_local_commits_become_one_checkpoint(publisher, count):
     root, server, context = publisher
-    for number in range(2):
+    messages = [
+        f"Fix café {number}\n\nOriginal body {number}.\n\nMore detail.\n\nRefs: #1638"
+        for number in range(count)
+    ]
+    for number, message in enumerate(messages):
         (root / "original.txt").write_text(str(number))
         git(root, "add", ".")
-        git(root, "commit", "-m", f"local {number}")
+        git(root, "commit", "-m", message)
     old = git(root, "rev-parse", "HEAD")
     await publish.publish_checkpoint(root, context, "combined checkpoint")
     assert git(root, "rev-parse", "HEAD^") == server.base
     assert git(root, "reflog", "show", "--format=%H", "HEAD").splitlines()[1] == old
+    published_message = git(root, "log", "-1", "--format=%B")
+    assert published_message.startswith("\n\n".join([*messages, "combined checkpoint"]) + "\n\n")
+    assert f"Pioneer-Task: {context.task_id}\n" in published_message
+    assert f"Pioneer-Source: {old}\n" in published_message
+
+    (root / "original.txt").write_text("next snapshot")
+    await publish.publish_checkpoint(root, context, "next checkpoint")
+    next_message = git(root, "log", "-1", "--format=%B")
+    assert next_message.startswith("next checkpoint\n\nPioneer-Task:")
+    assert all(message not in next_message for message in messages)
 
 
 @pytest.mark.parametrize("committed", [False, True])
