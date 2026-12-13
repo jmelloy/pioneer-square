@@ -123,7 +123,6 @@ resource "aws_ecs_task_definition" "backend" {
           DATABASE_URL              = aws_ssm_parameter.database_url
           GITHUB_CLIENT_ID          = aws_ssm_parameter.secret["github_client_id"]
           GITHUB_CLIENT_SECRET      = aws_ssm_parameter.secret["github_client_secret"]
-          GITHUB_TOKEN              = aws_ssm_parameter.secret["github_token"]
           GITHUB_APP_PRIVATE_KEY    = aws_ssm_parameter.secret["github_app_private_key"]
           GITHUB_APP_WEBHOOK_SECRET = aws_ssm_parameter.secret["github_app_webhook_secret"]
           ANTHROPIC_API_KEY         = aws_ssm_parameter.secret["anthropic_api_key"]
