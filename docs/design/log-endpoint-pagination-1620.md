@@ -1,7 +1,12 @@
 # Log endpoint pagination (#1620)
 
-Implementation notes for issue #1620. The design document referenced in the task
-was absent from the implementation checkout.
+Implementation notes for issue #1620. The referenced proposed design was absent
+from this checkout; it was later located on planning branch
+`1620/plan-log-endpoint-memory-optimization-1620-t-x6lyfx` at `a52bd455`.
+This implementation follows the explicit task request for automatic forward
+pagination, a 1000-row default, and `next_cursor`, rather than that proposal's
+manual newest-first navigation and opaque bidirectional cursors. It does not
+implement the proposal's separate bounded-browser/live-tail redesign.
 
 ## API
 
@@ -28,6 +33,10 @@ the last returned row, not the lookahead row. Equal or delayed timestamps do not
 change traversal order. Appends between page requests with IDs above the cursor
 remain eligible, including appends older than the current page by timestamp.
 Pages are live reads, not a fixed snapshot or a subscription to future output.
+PostgreSQL sequence allocation is not commit ordering: a transaction can reserve
+a lower ID and commit after a reader advances past it. Restarting traversal after
+writers finish retrieves such late commits. Exactly-once snapshot/export semantics
+across overlapping write transactions are not provided by this keyset API.
 
 Authorization and ownership checks run on every request, before the log query.
 Cursors convey no access rights. Guild filter precedence remains task, then
