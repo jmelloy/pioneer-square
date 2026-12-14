@@ -39,7 +39,7 @@ describe('guild switch request isolation', () => {
       start: () => useTasksStore().fetchTaskLogs('old', 'old-task'),
       clear: () => useTasksStore().clearTasks(),
       read: () => useTasksStore().taskLogs,
-      response: [{ line: 'old log', timestamp: '2026-01-01T00:00:00Z' }],
+      response: { logs: [{ line: 'old log', timestamp: '2026-01-01T00:00:00Z' }], next_cursor: 42 },
       empty: {},
     },
     {
@@ -47,7 +47,7 @@ describe('guild switch request isolation', () => {
       start: () => useAgentsStore().fetchWorkerLogs('old', 'old-worker'),
       clear: () => useAgentsStore().clearAgents(),
       read: () => useAgentsStore().workerLogs,
-      response: [{ line: 'old log', timestamp: '2026-01-01T00:00:00Z' }],
+      response: { logs: [{ line: 'old log', timestamp: '2026-01-01T00:00:00Z' }], next_cursor: 42 },
       empty: {},
     },
     {

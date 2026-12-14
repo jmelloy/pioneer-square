@@ -75,6 +75,23 @@ def test_returns_metadata_and_logs(client):
     assert task["updated_at"] == body["logs"][-1]["timestamp"]
 
 
+def test_updated_at_tracks_latest_log_not_page_tail(client):
+    test_client, db_url = client
+    insert_guild(db_url, "gtl-pages")
+    task_id, worker_id = _create_task(test_client, "gtl-pages", db_url)
+    _add_logs(db_url, task_id, worker_id)
+    url = f"/api/task/{task_id}/log"
+    headers = _auth(db_url)
+    first = test_client.get(url, params={"limit": 1}, headers=headers).json()
+    second = test_client.get(
+        url, params={"limit": 1, "cursor": first["next_cursor"]}, headers=headers
+    ).json()
+    assert [row["line"] for row in first["logs"]] == ["first line"]
+    assert [row["line"] for row in second["logs"]] == ["second line"]
+    assert first["task"]["updated_at"] == second["logs"][0]["timestamp"]
+    assert second["next_cursor"] is None
+
+
 def test_updated_at_falls_back_to_created_at_without_logs(client):
     test_client, db_url = client
     insert_guild(db_url, "gtl02")

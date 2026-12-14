@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useGuildStore } from './guild'
 import { useUiStore } from './ui'
 import { api } from '../utils/api'
+import { logPages } from '../utils/logPages'
 import { isVisibleLogEntry } from '../utils/logs'
 import type { LogEntry, Task, TaskState, WSInbound } from '../types'
 
@@ -60,20 +61,15 @@ export const useTasksStore = defineStore('tasks', () => {
   async function fetchTaskLogs(guildId: string, taskId: string) {
     const generation = guildGeneration
     try {
-      const raw = await api<
-        Array<{ line: string; timestamp: string; detail?: unknown; level?: unknown }>
-      >(`/guilds/${guildId}/tasks/${taskId}/logs`)
-      const logs: LogEntry[] = raw
-        .map((r) => ({
-          line: r.line,
-          timestamp: r.timestamp,
-          detail: (r.detail as LogEntry['detail']) || null,
-          level: (r.level as LogEntry['level']) || null,
-        }))
-        .filter(isVisibleLogEntry)
-      if (generation !== guildGeneration) return []
-      taskLogs.value[taskId] = logs
-      return logs
+      let firstPage = true
+      for await (const raw of logPages<LogEntry>(`/guilds/${guildId}/tasks/${taskId}/logs`)) {
+        if (generation !== guildGeneration) return []
+        const logs = raw.filter(isVisibleLogEntry)
+        if (firstPage) taskLogs.value[taskId] = logs
+        else taskLogs.value[taskId].push(...logs)
+        firstPage = false
+      }
+      return taskLogs.value[taskId]
     } catch (e) {
       console.error('Failed to fetch task logs', e)
       return []

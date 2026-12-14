@@ -158,7 +158,7 @@ def test_get_task_logs_accessible_after_finish(client):
     _set_finished_at(db_url, task_id, datetime.now(UTC))
     resp = test_client.get(f"/guilds/gsd03/tasks/{task_id}/logs", headers=_auth(db_url))
     assert resp.status_code == 200
-    assert resp.json() == []
+    assert resp.json() == {"logs": [], "next_cursor": None}
     insert_guild(db_url, "gsd03-other")
     assert (
         test_client.get(

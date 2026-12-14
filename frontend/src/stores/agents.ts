@@ -5,6 +5,7 @@ import { useUiStore } from './ui'
 import { api } from '../utils/api'
 import { formatWorkerId } from '../utils/format'
 import { isVisibleLogEntry } from '../utils/logs'
+import { logPages } from '../utils/logPages'
 import type {
   Agent,
   AgentActivity,
@@ -263,9 +264,14 @@ export const useAgentsStore = defineStore('agents', () => {
   async function fetchWorkerLogs(guildId: string, workerId: string) {
     const generation = guildGeneration
     try {
-      const raw = await api<RawLog[]>(`/guilds/${guildId}/logs?worker_id=${workerId}`)
-      if (generation !== guildGeneration) return
-      workerLogs.value[workerId] = raw.map(_toLogEntry).filter(isVisibleLogEntry)
+      let firstPage = true
+      for await (const raw of logPages<RawLog>(`/guilds/${guildId}/logs?worker_id=${workerId}`)) {
+        if (generation !== guildGeneration) return
+        const logs = raw.map(_toLogEntry).filter(isVisibleLogEntry)
+        if (firstPage) workerLogs.value[workerId] = logs
+        else workerLogs.value[workerId].push(...logs)
+        firstPage = false
+      }
     } catch (e) {
       console.error('Failed to fetch worker logs', e)
     }
@@ -274,12 +280,16 @@ export const useAgentsStore = defineStore('agents', () => {
   async function fetchAgentLogs(guildId: string, agentId: string) {
     const generation = guildGeneration
     try {
-      const raw = await api<RawLog[]>(`/guilds/${guildId}/logs?agent_id=${agentId}`)
-      if (generation !== guildGeneration) return
-      const agent = agents.value.find((a) => a.id === agentId)
-      if (agent) {
+      let firstPage = true
+      for await (const raw of logPages<RawLog>(`/guilds/${guildId}/logs?agent_id=${agentId}`)) {
+        if (generation !== guildGeneration) return
+        const agent = agents.value.find((a) => a.id === agentId)
+        if (!agent) return
         const historical = raw.map(_toLogEntry).filter(isVisibleLogEntry)
-        agent.logs = historical.length > 2000 ? historical.slice(-2000) : historical
+        if (firstPage) agent.logs = historical
+        else agent.logs.push(...historical)
+        agent.logs = agent.logs.slice(-2000)
+        firstPage = false
       }
     } catch (e) {
       console.error('Failed to fetch agent logs', e)

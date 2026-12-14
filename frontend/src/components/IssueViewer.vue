@@ -248,6 +248,7 @@ import { renderMarkdown } from '../utils/markdown'
 import { vArtifacts } from '../utils/artifacts'
 import { formatRelative } from '../utils/format'
 import { isVisibleLogEntry } from '../utils/logs'
+import { logPages } from '../utils/logPages'
 import IssueForemanPane from './IssueForemanPane.vue'
 
 const props = defineProps<{
@@ -315,17 +316,11 @@ async function toggleTask(taskId: string) {
   if (!guildId) return
   taskLogsFetching.value = new Set(taskLogsFetching.value).add(taskId)
   try {
-    const raw = await api<
-      Array<{ line: string; timestamp: string; detail?: unknown; level?: unknown }>
-    >(`/guilds/${guildId}/tasks/${taskId}/logs`)
-    taskLogsMap.value[taskId] = raw
-      .map((r) => ({
-        line: r.line,
-        timestamp: r.timestamp,
-        detail: (r.detail as LogEntry['detail']) || null,
-        level: (r.level as LogEntry['level']) || null,
-      }))
-      .filter(isVisibleLogEntry)
+    taskLogsMap.value[taskId] = []
+    for await (const raw of logPages<LogEntry>(`/guilds/${guildId}/tasks/${taskId}/logs`)) {
+      if (guildStore.currentGuild?.id !== guildId) return
+      taskLogsMap.value[taskId].push(...raw.filter(isVisibleLogEntry))
+    }
   } catch (e) {
     console.error('Failed to fetch task logs', e)
     taskLogsMap.value[taskId] = []
