@@ -34,12 +34,12 @@ class Config:
     # Bearer token issued by the backend at registration; required for fetching
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
     # after _register and held in memory only.  Also supplied via
-    # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker.
+    # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker. Without a
+    # worker_id, this must instead be a member login token authorizing enrollment.
     auth_token: str | None = None
     github_token: str | None = None
-    # Identity of the human this worker runs on behalf of.
-    # Either a numeric GitHub user id (text) or a github_login.
-    # The backend resolves it to a users.id row and stores workers.user_id.
+    # Legacy attribution hint (GitHub id/login). Enrollment now attributes the
+    # worker to the authenticated member or approving owner on the backend.
     user: str | None = None
     repos_dir: str = "src"
     work_dir: str = "worktrees"

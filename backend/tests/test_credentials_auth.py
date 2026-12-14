@@ -13,16 +13,17 @@ import sys
 from datetime import UTC, datetime
 
 sys.path.insert(0, os.path.dirname(__file__))
-from helpers import _sync_session, insert_guild
+from helpers import _sync_session, insert_guild, insert_member, make_auth_token
 from models import GithubToken, Guild, Task
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col  # noqa: E402
 
 
-def _register_worker(test_client, guild_id: str) -> dict:
+def _register_worker(test_client, db_url: str, guild_id: str) -> dict:
     resp = test_client.post(
         f"/guilds/{guild_id}/workers",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
         json={"repos": ["owner/repo"]},
     )
     assert resp.status_code == 200, resp.text
@@ -59,6 +60,29 @@ def _seed_github_token(db_url: str, user_id: str = "gh-user-test") -> None:
         session.commit()
 
 
+def test_enrollment_requires_authorized_member(client):
+    test_client, db_url = client
+    insert_guild(db_url, "g-enrollment-auth")
+    path = "/guilds/g-enrollment-auth/workers"
+    assert test_client.post(path, json={}).status_code == 401
+    assert (
+        test_client.get("/auth/github/token", params={"guild_id": "g-enrollment-auth"}).status_code
+        == 401
+    )
+    outsider = make_auth_token(db_url, user_id="enrollment-outsider")
+    assert (
+        test_client.post(path, json={}, headers={"Authorization": f"Bearer {outsider}"}).status_code
+        == 403
+    )
+    worker = _register_worker(test_client, db_url, "g-enrollment-auth")
+    assert (
+        test_client.post(
+            path, json={}, headers={"Authorization": f"Bearer {worker['auth_token']}"}
+        ).status_code
+        == 401
+    )
+
+
 # ---------------------------------------------------------------------------
 # /auth/github/token GET
 # ---------------------------------------------------------------------------
@@ -76,7 +100,7 @@ def test_get_github_token_accepts_worker_token(client):
     test_client, db_url = client
     insert_guild(db_url, "g-gh")
     _seed_github_token(db_url)
-    worker = _register_worker(test_client, "g-gh")
+    worker = _register_worker(test_client, db_url, "g-gh")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-gh"},
@@ -92,7 +116,7 @@ def test_get_github_token_uses_guild_members_owner(client):
     # insert_guild adds owner "gh-user-test" to guild_members; make_auth_token creates their token
     insert_guild(db_url, "g-gm-tok")
     _seed_github_token(db_url)  # ensures gh-user-test has a github_tokens row
-    worker = _register_worker(test_client, "g-gm-tok")
+    worker = _register_worker(test_client, db_url, "g-gm-tok")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-gm-tok"},
@@ -149,7 +173,7 @@ def test_get_github_token_task_id_returns_triggering_user_token(client):
         )
         session.commit()
     _insert_task(db_url, "g-task-tok", "t-trig1", user_id="gh-triggerer")
-    worker = _register_worker(test_client, "g-task-tok")
+    worker = _register_worker(test_client, db_url, "g-task-tok")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-task-tok", "task_id": "t-trig1"},
@@ -172,7 +196,7 @@ def test_get_github_token_task_id_falls_back_when_no_user_token(client):
                 col(GithubToken.github_user_id) == "gh-user-test"
             )
         )
-    worker = _register_worker(test_client, "g-task-fb")
+    worker = _register_worker(test_client, db_url, "g-task-fb")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-task-fb", "task_id": "t-nouser"},
@@ -202,8 +226,8 @@ def test_get_github_token_no_owner_in_guild_members(client):
         )
         session.execute(stmt)
         session.commit()
-    # Register a worker (bypasses membership check via auth_token)
-    worker = _register_worker(test_client, "g-noowner")
+    insert_member(db_url, "g-noowner", "gh-user-test", role="member")
+    worker = _register_worker(test_client, db_url, "g-noowner")
     resp = test_client.get(
         "/auth/github/token",
         params={"guild_id": "g-noowner"},

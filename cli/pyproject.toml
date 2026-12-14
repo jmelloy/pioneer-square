@@ -32,6 +32,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+dnsid = ["dnsid>=0.39.1,<0.40"]
 test = [
     "pytest>=8.0",
     "pytest-asyncio>=0.23",
