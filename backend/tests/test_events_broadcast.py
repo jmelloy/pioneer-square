@@ -67,8 +67,9 @@ async def test_two_broadcasts_preserve_order_without_retrying_stalled_peer(peers
     assert stalled.send_count == 1
 
 
-async def test_stalled_close_is_bounded_and_happens_after_delivery(peers, monkeypatch):
-    stalled, healthy = Peer(stall_send=True, stall_close=True), Peer()
+@pytest.mark.parametrize("error", [None, RuntimeError("send failed")])
+async def test_stalled_close_is_bounded_and_happens_after_delivery(peers, monkeypatch, error):
+    stalled, healthy = Peer(stall_send=error is None, stall_close=True, error=error), Peer()
     peers.extend([stalled, healthy])
     wait_for = asyncio.wait_for
     close_timeouts = []
@@ -106,7 +107,7 @@ async def test_existing_dead_peer_handling_removes_only_failed_socket(peers, err
 
     assert peers == [healthy]
     assert healthy.messages == [{"type": "ping"}]
-    assert not failed.close_started.is_set()
+    assert failed.close_started.is_set()
 
 
 async def test_mutation_during_broadcast_keeps_original_recipients(peers):
