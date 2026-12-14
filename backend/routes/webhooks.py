@@ -28,7 +28,7 @@ from conversation_activity import github_activity, github_activity_author, publi
 from database import get_db_dep
 from db import github_cache
 from db.github_events import link_task_context
-from events import broadcast_msg
+from events import broadcast, broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from foreman.conversation_service import ensure_conversation
 from foreman.runner import ensure_poll_loop, run_foreman_ai
@@ -57,7 +57,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from task_lifecycle import TERMINAL_STATES, finalize_closed_issue, finalize_task
 from util.tasks import spawn
-from ws_types import ChatMsg, GithubEventMsg
+from ws_types import ChatMsg, GithubEventMsg, TaskUpdateMsg
 
 logger = logging.getLogger(__name__)
 
@@ -875,6 +875,7 @@ async def process_github_delivery(
         db, guild_pk, repo, lookup_number, issue=is_issue, head_branch=head_branch
     )
     task_id = task_row.id if task_row else None
+    task_pr_url_updated = False
     if (
         task_row
         and not is_issue
@@ -889,6 +890,7 @@ async def process_github_delivery(
             updates["pr_url"] = pr_url
         await db.exec(update(Task).where(col(Task.id) == task_id).values(**updates))
         await link_task_context(db, task_id)
+        task_pr_url_updated = bool(pr_url)
     task_user_id = task_row.user_id if task_row else None
     task_conversation_id = task_row.conversation_id if task_row else None
     model = GithubIssue if is_issue else GithubPullRequest
@@ -1034,6 +1036,15 @@ async def process_github_delivery(
             event_type,
         )
         return Response(status_code=202)
+
+    if task_pr_url_updated:
+        # github-event does not patch task state in already-open tabs.
+        await broadcast(
+            guild_id,
+            TaskUpdateMsg(taskId=task_id, prUrl=pr_url).model_dump(
+                by_alias=True, exclude_none=True
+            ),
+        )
 
     # Keep the local github_issues/github_pull_requests cache current (#864),
     # stamping conversation_id (#1277) from the same task lookup used for the
