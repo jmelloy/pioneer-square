@@ -116,6 +116,56 @@ async def test_task_id_suffix_routes_first_delivery_without_inventing_context(
             assert attached[0].repo == "owner/repo"
 
 
+@pytest.mark.parametrize("action", ["opened", "synchronize"])
+def test_webhook_pr_binding_updates_an_already_open_tab(client, action):
+    http, db_url = client
+    truncate_all(db_url)
+    slug = "g-live-branch"
+    insert_guild(db_url, slug)
+    insert_task(
+        db_url,
+        slug,
+        "t-live01",
+        issue_repo="owner/repo",
+        branch="feature-t-live01",
+        state="working",
+    )
+    _set_webhook_secret(db_url, slug, "branch-secret")
+    pr_url = "https://github.com/owner/repo/pull/4032"
+    body = json.dumps(
+        {
+            "action": action,
+            "repository": {"full_name": "owner/repo"},
+            "sender": {"login": "developer"},
+            "pull_request": {
+                "number": 4032,
+                "html_url": pr_url,
+                "head": {"ref": "feature-t-live01"},
+            },
+        }
+    ).encode()
+
+    with http.websocket_connect(f"/ws/{slug}") as socket:
+        response = http.post(
+            f"/webhooks/github/{slug}",
+            content=body,
+            headers=_signed_headers("branch-secret", body, event="pull_request", delivery="live"),
+        )
+        assert response.status_code == 202, response.text
+        frames = []
+        while True:
+            frame = socket.receive_json()
+            frames.append(frame)
+            if frame["type"] == "github-event":
+                break
+        assert any(
+            frame["type"] == "task-update"
+            and frame["taskId"] == "t-live01"
+            and frame["prUrl"] == pr_url
+            for frame in frames
+        ), frames
+
+
 @pytest.mark.parametrize(
     "case",
     [
