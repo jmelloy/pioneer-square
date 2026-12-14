@@ -116,12 +116,14 @@ async def test_task_id_suffix_routes_first_delivery_without_inventing_context(
             assert attached[0].repo == "owner/repo"
 
 
-@pytest.mark.parametrize("action", ["opened", "synchronize"])
-def test_webhook_pr_binding_updates_an_already_open_tab(client, action):
+@pytest.mark.parametrize("action", ["opened", "synchronize", "closed"])
+@pytest.mark.parametrize("has_context", [False, True])
+def test_webhook_pr_binding_updates_an_already_open_tab(client, action, has_context):
     http, db_url = client
     truncate_all(db_url)
     slug = "g-live-branch"
     insert_guild(db_url, slug)
+    conversation_id = insert_conversation(db_url, slug) if has_context else None
     insert_task(
         db_url,
         slug,
@@ -129,6 +131,7 @@ def test_webhook_pr_binding_updates_an_already_open_tab(client, action):
         issue_repo="owner/repo",
         branch="feature-t-live01",
         state="working",
+        conversation_id=conversation_id,
     )
     _set_webhook_secret(db_url, slug, "branch-secret")
     pr_url = "https://github.com/owner/repo/pull/4032"
@@ -140,12 +143,17 @@ def test_webhook_pr_binding_updates_an_already_open_tab(client, action):
             "pull_request": {
                 "number": 4032,
                 "html_url": pr_url,
+                "merged": action == "closed",
                 "head": {"ref": "feature-t-live01"},
             },
         }
     ).encode()
 
-    with http.websocket_connect(f"/ws/{slug}") as socket:
+    with (
+        patch.object(webhooks, "_debounce_queue") as queue,
+        http.websocket_connect(f"/ws/{slug}") as socket,
+    ):
+        queue.schedule = AsyncMock()
         response = http.post(
             f"/webhooks/github/{slug}",
             content=body,
@@ -158,12 +166,17 @@ def test_webhook_pr_binding_updates_an_already_open_tab(client, action):
             frames.append(frame)
             if frame["type"] == "github-event":
                 break
-        assert any(
-            frame["type"] == "task-update"
-            and frame["taskId"] == "t-live01"
-            and frame["prUrl"] == pr_url
-            for frame in frames
-        ), frames
+        pr_patch = next((frame for frame in frames if frame.get("prUrl") == pr_url), None)
+        assert pr_patch == {"type": "task-update", "taskId": "t-live01", "prUrl": pr_url}
+        if has_context:
+            assert any(
+                frame["type"] == "chat" and frame.get("conversationId") == conversation_id
+                for frame in frames
+            ), frames
+        if action == "closed":
+            assert any(
+                frame["type"] == "task-update" and frame.get("state") == "done" for frame in frames
+            ), frames
 
 
 @pytest.mark.parametrize(
