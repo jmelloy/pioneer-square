@@ -9,11 +9,12 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Annotated
 
 from auth_deps import ensure_membership, get_guild_pk, require_member, require_user
 from database import get_db_dep
 from events import broadcast_msg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from foreman import triggers
 from github_labels import finalize_issue_phase
 from lock_service import LockService
@@ -42,6 +43,9 @@ from ws_types import (
 
 router = APIRouter()
 
+LogCursor = Annotated[int, Query(ge=0, le=9223372036854775807)]
+LogLimit = Annotated[int, Query(ge=1, le=1000)]
+
 
 class FollowupCreate(BaseModel):
     instructions: str
@@ -55,23 +59,33 @@ class TaskMessageCreate(BaseModel):
     message: str
 
 
-async def _fetch_log_rows(db: AsyncSession, task_id: str) -> list[dict]:
-    """Return every saved log line for *task_id*, oldest first, with `data` decoded."""
-    result = await db.exec(
+async def _fetch_log_rows(db: AsyncSession, task_id: str, cursor: int, limit: int) -> dict:
+    """Return one insertion-ordered page with decoded log details."""
+    return await _fetch_log_page(
+        db,
         select(
+            col(TaskLog.id),
             col(TaskLog.timestamp),
             col(TaskLog.line),
             col(TaskLog.worker_id),
             col(TaskLog.agent_id),
             col(TaskLog.data),
             col(TaskLog.level),
-        )
-        .where(col(TaskLog.task_id) == task_id)
-        .order_by(col(TaskLog.id).asc())
+        ).where(col(TaskLog.task_id) == task_id),
+        cursor,
+        limit,
     )
+
+
+async def _fetch_log_page(db: AsyncSession, stmt, cursor: int, limit: int) -> dict:
+    result = await db.exec(
+        stmt.where(col(TaskLog.id) > cursor).order_by(col(TaskLog.id).asc()).limit(limit + 1)
+    )
+    fetched = result.all()
     rows = []
-    for r in result.all():
+    for r in fetched[:limit]:
         row = dict(r._mapping)
+        row.pop("id")
         raw = row.pop("data", None)
         if raw:
             try:
@@ -79,7 +93,7 @@ async def _fetch_log_rows(db: AsyncSession, task_id: str) -> list[dict]:
             except Exception:
                 pass
         rows.append(row)
-    return rows
+    return {"logs": rows, "next_cursor": fetched[limit - 1].id if len(fetched) > limit else None}
 
 
 @router.get("/guilds/{guild_id}/tasks")
@@ -144,6 +158,8 @@ async def list_guild_tasks(
 async def get_task_logs(
     guild_id: str,
     task_id: str,
+    cursor: LogCursor = 0,
+    limit: LogLimit = 1000,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
@@ -159,7 +175,7 @@ async def get_task_logs(
     )
     if not result.one_or_none():
         raise HTTPException(status_code=404, detail="Task not found")
-    return await _fetch_log_rows(db, task_id)
+    return await _fetch_log_rows(db, task_id, cursor, limit)
 
 
 @router.get("/guilds/{guild_id}/logs")
@@ -168,6 +184,8 @@ async def get_guild_logs(
     worker_id: str | None = None,
     agent_id: str | None = None,
     task_id: str | None = None,
+    cursor: LogCursor = 0,
+    limit: LogLimit = 1000,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
@@ -199,6 +217,7 @@ async def get_guild_logs(
         if not result.one_or_none():
             raise HTTPException(status_code=404, detail="Agent not found")
     stmt = select(
+        col(TaskLog.id),
         col(TaskLog.timestamp),
         col(TaskLog.line),
         col(TaskLog.worker_id),
@@ -213,19 +232,7 @@ async def get_guild_logs(
         stmt = stmt.where(col(TaskLog.worker_id) == worker_id, col(TaskLog.task_id).is_(None))
     else:
         stmt = stmt.where(col(TaskLog.agent_id) == agent_id)
-    stmt = stmt.order_by(col(TaskLog.id).asc())
-    result = await db.exec(stmt)
-    rows = []
-    for r in result.all():
-        row = dict(r._mapping)
-        raw = row.pop("data", None)
-        if raw:
-            try:
-                row["detail"] = json.loads(raw)
-            except Exception:
-                pass
-        rows.append(row)
-    return rows
+    return await _fetch_log_page(db, stmt, cursor, limit)
 
 
 @router.post("/guilds/{guild_id}/tasks/{task_id}/followup")
@@ -556,10 +563,12 @@ async def redirect_task_endpoint(
 @router.get("/api/task/{task_id}/log")
 async def get_task_log_page(
     task_id: str,
+    cursor: LogCursor = 0,
+    limit: LogLimit = 1000,
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Task metadata + full log output for the shareable ``/task/{id}/log`` view.
+    """Task metadata + one log page for the shareable ``/task/{id}/log`` view.
 
     Guild-less on purpose: task ids are globally unique, so a commit message can
     link straight to ``/task/t-abc123/log`` without knowing the guild. Membership
@@ -578,10 +587,16 @@ async def get_task_log_page(
     task, guild_slug = row
     await ensure_membership(db, guild_slug, github_user_id)
 
-    logs = await _fetch_log_rows(db, task_id)
-    # tasks has no updated_at column; the newest log line is the best proxy for
-    # "last activity" and is what the viewer shows.
-    updated_at = logs[-1]["timestamp"] if logs else task.created_at
+    page = await _fetch_log_rows(db, task_id, cursor, limit)
+    # Last activity must not depend on which page the viewer is reading.
+    updated_at = (
+        await db.exec(
+            select(col(TaskLog.timestamp))
+            .where(col(TaskLog.task_id) == task_id)
+            .order_by(col(TaskLog.id).desc())
+            .limit(1)
+        )
+    ).first() or task.created_at
 
     return {
         "task": {
@@ -602,5 +617,5 @@ async def get_task_log_page(
             "issue_title": task.issue_title,
             "pr_url": task.pr_url,
         },
-        "logs": logs,
+        **page,
     }

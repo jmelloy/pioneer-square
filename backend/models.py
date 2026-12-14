@@ -723,6 +723,11 @@ class GuildInvite(SQLModel, table=True):
 
 class TaskLog(SQLModel, table=True):
     __tablename__ = "task_logs"  # type: ignore[assignment]
+    __table_args__ = (
+        Index("ix_task_logs_task_id_id", "task_id", "id"),
+        Index("ix_task_logs_worker_id_id", "worker_id", "id"),
+        Index("ix_task_logs_agent_id_id", "agent_id", "id"),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     task_id: str | None = Field(default=None, foreign_key="tasks.id", index=True)

@@ -42,6 +42,7 @@ import LogList from '../components/log-pane/LogList.vue'
 import { useAuthStore } from '../stores/auth'
 import { useGitHubStore } from '../stores/github'
 import { api, ApiError } from '../utils/api'
+import type { LogPage } from '../utils/logPages'
 import type { LogEntry } from '../types'
 
 interface TaskMeta {
@@ -118,9 +119,16 @@ function signIn() {
 
 async function load() {
   try {
-    const data = await api<{ task: TaskMeta; logs: LogEntry[] }>(`/api/task/${taskId.value}/log`)
-    task.value = data.task
-    logs.value = data.logs
+    let cursor: number | null = null
+    do {
+      const data: LogPage<LogEntry> & { task: TaskMeta } = await api(
+        `/api/task/${taskId.value}/log${cursor === null ? '' : `?cursor=${cursor}`}`,
+      )
+      task.value = data.task
+      logs.value.push(...data.logs)
+      loading.value = false
+      cursor = data.next_cursor
+    } while (cursor !== null)
   } catch (e: unknown) {
     const status = e instanceof ApiError ? e.status : 0
     needsLogin.value = status === 401
