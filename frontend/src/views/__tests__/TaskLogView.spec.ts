@@ -28,7 +28,7 @@ const LOGS = [
   { line: 'opened a PR', timestamp: '2026-01-01T01:00:00Z' },
 ]
 
-function mockFetch(status = 200, body: unknown = { task: TASK, logs: LOGS }) {
+function mockFetch(status = 200, body: unknown = { task: TASK, logs: LOGS, next_cursor: null }) {
   return vi.spyOn(globalThis, 'fetch').mockResolvedValue({
     ok: status >= 200 && status < 300,
     status,
@@ -67,6 +67,21 @@ describe('TaskLogView', () => {
     expect(text).toContain('opened a PR')
     // Timestamps come from LogLine's formatClock (HH:MM:SS).
     expect(text).toMatch(/\d{2}:\d{2}:\d{2}/)
+  })
+
+  it('loads every page from the stable permalink endpoint', async () => {
+    const fetchMock = mockFetch(200, { task: TASK, logs: [LOGS[1]], next_cursor: null })
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ task: TASK, logs: [LOGS[0]], next_cursor: 42 }),
+    } as Response)
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain('cloning repo')
+    expect(wrapper.text()).toContain('opened a PR')
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/task/t-abc123/log?cursor=42')
   })
 
   it('links the issue and the PR', async () => {
