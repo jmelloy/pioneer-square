@@ -724,11 +724,20 @@ watch(
 .title-editor input {
   min-width: 0;
   max-width: 100%;
+  background: var(--color-bg);
+  border: 2px solid var(--color-brass-dark);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  padding: 8px 10px;
+}
+
+.title-editor input:focus {
+  border-color: var(--color-brass);
 }
 
 .title-editor [role='alert'] {
   flex-basis: 100%;
-  color: var(--accent-red);
+  color: var(--color-red);
 }
 
 .title-icon {
