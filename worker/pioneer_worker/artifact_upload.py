@@ -11,11 +11,13 @@ import json
 import logging
 import mimetypes
 import tempfile
+from html import escape
 from pathlib import Path
 from time import monotonic
 from urllib.parse import quote
 
 import httpx
+import mistune
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,38 @@ mimetypes.add_type("text/markdown", ".md")  # not in every platform's mime table
 MAX_BYTES = 10 * 1024 * 1024
 MAX_FILES = 10
 DEBOUNCE_SECONDS = 5
+GENERATED_HTML = "<!doctype html>\n<!-- Pioneer Markdown artifact -->\n"
+MARKDOWN = mistune.create_markdown(escape=True, plugins=["table", "strikethrough"])
+
+
+def render_markdown(source: Path, data: bytes) -> Path | None:
+    """Refresh the HTML sibling without overwriting an independently authored report."""
+    target = source.with_suffix(".html")
+    try:
+        existing = target.read_bytes() if target.exists() else None
+        if existing is not None and not existing.startswith(GENERATED_HTML.encode()):
+            logger.warning("Artifact %s already exists; Markdown rendering skipped", target.name)
+            return None
+        body = MARKDOWN(data.decode("utf-8"))
+        document = (
+            GENERATED_HTML
+            + '<html lang="en"><head><meta charset="utf-8">'
+            + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            + f"<title>{escape(source.stem)}</title>"
+            + "<style>body{max-width:72ch;margin:2rem auto;padding:0 1rem;"
+            + "font:16px/1.6 system-ui}pre{overflow:auto}img{max-width:100%}"
+            + "table{border-collapse:collapse}th,td{border:1px solid #aaa;padding:.4rem}</style>"
+            + f"</head><body>{body}</body></html>\n"
+        ).encode("utf-8")
+        if len(document) > MAX_BYTES:
+            logger.warning("Rendered artifact %s exceeds size limit; skipped", target.name)
+            return None
+        if existing != document:
+            target.write_bytes(document)
+        return target
+    except (OSError, ValueError) as exc:
+        logger.warning("Markdown artifact %s rendering failed: %s", source.name, exc)
+        return None
 
 
 def artifact_dir(task_id: str) -> Path:
@@ -66,11 +100,18 @@ class ArtifactSync:
         """Upload changed, quiet files. Return whether any files are still settling."""
         pending = False
         try:
-            files = sorted(
+            candidates = sorted(
                 p
                 for p in self.directory.iterdir()
                 if p.is_file() and p.suffix.lower() in ARTIFACT_EXTS
-            )[:MAX_FILES]
+            )
+            companions = {p.with_suffix(".html") for p in candidates if p.suffix.lower() == ".md"}
+            # Generated companions do not consume the agent's source-file allowance.
+            files = [p for p in candidates if p not in companions][:MAX_FILES]
+            selected_companions = {
+                p.with_suffix(".html") for p in files if p.suffix.lower() == ".md"
+            }
+            files.extend(p for p in candidates if p in selected_companions)
         except FileNotFoundError:
             return False
         except OSError as exc:
@@ -103,6 +144,11 @@ class ArtifactSync:
                         continue
                     if len(data) > MAX_BYTES:
                         continue
+                    if p.suffix.lower() == ".md":
+                        companion = render_markdown(p, data)
+                        if companion is not None and companion not in files:
+                            files.append(companion)
+                            pending = True
                     digest = hashlib.sha256(data).hexdigest()
                     if self.hashes.get(p.name) != digest:
                         ctype = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
