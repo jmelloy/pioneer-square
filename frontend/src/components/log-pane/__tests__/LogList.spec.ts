@@ -28,6 +28,58 @@ function thinkingLog(text: string): LogEntry {
   }
 }
 
+describe('assistant response messages', () => {
+  function chunk(text: string, messageId = 'message-1', second = 0): LogEntry {
+    return {
+      line: text.trim() || '\n',
+      timestamp: `2026-01-01T00:00:0${second}Z`,
+      detail: { toolType: 'assistant_message', messageId, text },
+    }
+  }
+
+  it('streams one Markdown response with one timestamp and a real table', async () => {
+    const logs = [chunk('**Yes—all three.**\n')]
+    const wrapper = mount(LogList, { props: { logs } })
+    expect(wrapper.findAll('.log-time')).toHaveLength(1)
+    await wrapper.setProps({
+      logs: [
+        ...logs,
+        chunk('\n', 'message-1', 1),
+        chunk('| Environment | Count |\n', 'message-1', 2),
+        chunk('|---|---:|\n', 'message-1', 3),
+        chunk('| Development | 6106 |\n', 'message-1', 4),
+        chunk('\nZero backlog.', 'message-1', 5),
+      ],
+    })
+    expect(wrapper.findAll('.log-time')).toHaveLength(1)
+    expect(wrapper.find('table').exists()).toBe(true)
+    expect(wrapper.find('td').text()).toBe('Development')
+    expect(wrapper.find('strong').text()).toBe('Yes—all three.')
+    expect(wrapper.find('.log-text p').text()).toBe('Zero backlog.')
+    expect(wrapper.find('.log-expand-icon').exists()).toBe(false)
+    expect(logs[0]!.line).toBe('**Yes—all three.**')
+  })
+
+  it('keeps separate responses and worker status entries separate', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          chunk('First'),
+          { ...textLog('[pi] Waiting for your next message…'), level: 'worker' },
+          chunk('Second', 'message-2'),
+        ],
+      },
+    })
+    expect(wrapper.findAll('.log-time')).toHaveLength(3)
+    expect(wrapper.text()).toContain('Waiting for your next message')
+  })
+
+  it('leaves historical logs without message IDs unchanged', () => {
+    const wrapper = mount(LogList, { props: { logs: [textLog('First'), textLog('Second')] } })
+    expect(wrapper.findAll('.log-time')).toHaveLength(2)
+  })
+})
+
 describe('LogList turn grouping', () => {
   it('renders plain lines normally when there are no tool calls', () => {
     const logs = [textLog('hello'), textLog('world')]

@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 from collections.abc import Awaitable, Callable
+from uuid import uuid4
 
 from .log_format import strip_worktree_prefix
 from .runner_types import RunRequest, RunResult, StopReason  # pyright: ignore[reportMissingImports]
@@ -333,18 +334,18 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
             return None, None, last_text
         if ame.get("type") == "text_delta":
             delta = ame.get("delta", "")
-            return (delta if delta.strip() else None), None, last_text + delta
+            return (delta or None), None, last_text + delta
         if ame.get("type") == "text_end":
             full = ame.get("content", "")
             delta = full[len(last_text) :]
-            return (delta if delta.strip() else None), None, full
+            return (delta or None), None, full
         full = ""
         for blk in event.get("message", {}).get("content", []):
             if isinstance(blk, dict) and blk.get("type") == "text":
                 full += blk.get("text", "")
         if full:
             delta = full[len(last_text) :]
-            return (delta if delta.strip() else None), None, full
+            return (delta or None), None, full
         return None, None, last_text
     if t == "tool_execution_start":
         name = event.get("toolName", "")
@@ -386,7 +387,7 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
                 full += blk.get("text", "")
         if full:
             delta = full[len(last_text) :]
-            return (delta if delta.strip() else None), None, full
+            return (delta or None), None, full
     if t == "agent_start":
         return "[pi] agent started", None, last_text
     if not t or t in {
@@ -555,11 +556,18 @@ async def _run_pi_once(
         # we buffer and emit only at newline boundaries so each terminal-output
         # message is a complete line rather than a single word.
         _text_buf = ""
+        message_id = str(uuid4())
+
+        async def _emit_assistant_text(text: str) -> None:
+            await emit(
+                text.rstrip("\n") or "\n",
+                {"toolType": "assistant_message", "messageId": message_id, "text": text},
+            )
 
         async def _flush_text_buf() -> None:
             nonlocal _text_buf
-            if _text_buf.strip():
-                await emit(_text_buf.strip())
+            if _text_buf:
+                await _emit_assistant_text(_text_buf)
             _text_buf = ""
 
         async def _read_stdout_line() -> bytes | asyncio.LimitOverrunError:
@@ -602,6 +610,10 @@ async def _run_pi_once(
                 await emit(line_str)
                 continue
             etype = event.get("type")
+            if etype == "message_start" and event.get("message", {}).get("role") == "assistant":
+                await _flush_text_buf()
+                message_id = str(uuid4())
+                accumulated = ""
             if etype == "extension_ui_request":
                 handle.register_ui_request(event)
 
@@ -688,17 +700,18 @@ async def _run_pi_once(
                     _text_buf += text
                 while "\n" in _text_buf:
                     pos = _text_buf.index("\n")
-                    line = _text_buf[:pos]
-                    if line.strip():
-                        await emit(line)
+                    await _emit_assistant_text(_text_buf[: pos + 1])
                     _text_buf = _text_buf[pos + 1 :]
             else:
                 # Non-streaming event: flush any buffered text first so ordering
                 # is preserved, then emit the formatted summary line.
                 await _flush_text_buf()
                 if text:
-                    await emit(text, detail)
-            if etype == "message_update" and accumulated.strip():
+                    if etype == "message_end" and detail is None:
+                        await _emit_assistant_text(text)
+                    else:
+                        await emit(text, detail)
+            if etype in ("message_update", "message_end") and accumulated.strip():
                 last_text = accumulated
             # We only send a single prompt; pi RPC mode stays alive waiting
             # for more stdin after the run completes, so stop reading once the

@@ -397,7 +397,10 @@ async def test_run_pi_auto_emits_thinking_and_progress_details(tmp_path) -> None
     thinking_index = next(
         i for i, (_, d) in enumerate(emitted) if d and d.get("toolType") == "thinking"
     )
-    assert emitted[thinking_index - 1] == ("Answer", None)
+    answer, detail = emitted[thinking_index - 1]
+    assert answer == "Answer"
+    assert detail["toolType"] == "assistant_message"
+    assert detail["text"] == "Answer"
     assert emitted[thinking_index][1]["fullText"] == "Check edge cases"
     assert any(d and d.get("output") == "Tests running" for _, d in emitted)
     assert any(d and d.get("event", {}).get("type") == "auto_retry_start" for _, d in emitted)
