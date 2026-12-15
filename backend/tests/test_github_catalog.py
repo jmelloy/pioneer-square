@@ -1,12 +1,13 @@
 """Repository discovery uses only guild-bound installations or the caller's stored OAuth token."""
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from helpers import _sync_session, make_auth_token
-from models import Guild
-from sqlalchemy import update
+from models import Guild, Worker
+from sqlalchemy import select, update
 from test_github_app_webhooks import bind
 
 
@@ -78,6 +79,43 @@ def test_repository_installations_pagination_and_filtering(client, monkeypatch):
     assert len(seen) == 3
     assert all(request.url.host == "api.github.com" for request in seen)
     assert "installation-" not in response.text
+
+
+@pytest.mark.parametrize("installations", [["42"], []])
+def test_worker_catalog_uses_guild_credentials(client, monkeypatch, installations):
+    slug = "catalog-worker-app" if installations else "catalog-worker-oauth"
+    http, _ = setup(client, slug, installations)
+    setup(client, "catalog-other", ["99"])
+    token = f"worker-token-{slug}"
+    with _sync_session(client[1]) as db:
+        guild_pk = db.scalar(select(Guild.id).where(Guild.slug == slug))
+        db.add(
+            Worker(
+                id=f"w-{slug}",
+                guild_id=guild_pk,
+                auth_token=token,
+                created_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr("routes.github_catalog.get_app_installation_token", lambda _: "app-token")
+
+    def github(request):
+        if installations:
+            assert request.url.path == "/installation/repositories"
+            assert request.headers["authorization"] == "Bearer app-token"
+            return httpx.Response(200, json={"repositories": [{"full_name": "team/a"}]})
+        assert request.url.path == "/user/repos"
+        assert request.headers["authorization"] == "Bearer gh_tok_fake"
+        return httpx.Response(200, json=[{"full_name": "team/a"}])
+
+    mock_github(monkeypatch, github)
+    headers = {"Authorization": f"Bearer {token}"}
+    response = http.get(f"/api/guilds/{slug}/repositories", headers=headers)
+    assert response.status_code == 200
+    assert response.json()[0]["full_name"] == "team/a"
+    assert http.get("/api/guilds/catalog-other/repositories", headers=headers).status_code == 401
 
 
 def test_oauth_only_catalog_uses_stored_credentials(client, monkeypatch):

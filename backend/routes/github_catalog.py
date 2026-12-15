@@ -6,12 +6,12 @@ import asyncio
 from urllib.parse import parse_qsl
 
 import httpx
-from auth_deps import require_member
+from auth_deps import require_member, require_worker_or_member_path
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException
 from github_app_auth import get_app_installation_token
 from github_errors import github_http_error
-from models import Guild
+from models import Guild, GuildMember
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -49,7 +49,7 @@ async def _pages(client: httpx.AsyncClient, path: str, token: str, key: str | No
 @router.get("/api/guilds/{guild_id}/repositories")
 async def list_repositories(
     guild_id: str,
-    user_id: str = Depends(require_member()),
+    principal: str = Depends(require_worker_or_member_path),
     db: AsyncSession = Depends(get_db_dep),
 ):
     guild = await _guild(db, guild_id)
@@ -69,6 +69,21 @@ async def list_repositories(
                             "installation_id": installation_id,
                         }
             else:
+                if principal.startswith("user:"):
+                    user_id = principal.removeprefix("user:")
+                else:
+                    user_id = (
+                        await db.exec(
+                            select(col(GuildMember.user_id))
+                            .where(
+                                col(GuildMember.guild_id) == guild.id,
+                                col(GuildMember.role) == "owner",
+                            )
+                            .limit(1)
+                        )
+                    ).one_or_none()
+                    if not user_id:
+                        raise HTTPException(404, "No GitHub account linked to this guild")
                 token = await _get_github_token(user_id, db)
                 for repo in await _pages(
                     client,
