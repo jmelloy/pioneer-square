@@ -92,7 +92,7 @@ describe('worker actions', () => {
       provider: '',
     })
     expect(open).toHaveBeenCalledWith('t-new')
-    expect(wrapper.find('input.prompt-input').element.value).toBe('')
+    expect(wrapper.find<HTMLInputElement>('input.prompt-input').element.value).toBe('')
   })
 
   it('disables starting when all slots are occupied and reacts when one becomes free', async () => {
@@ -114,7 +114,7 @@ describe('worker actions', () => {
     await wrapper.find('.run-btn').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Agent is already running')
-    expect(wrapper.find('input.prompt-input').element.value).toBe('Help me')
+    expect(wrapper.find<HTMLInputElement>('input.prompt-input').element.value).toBe('Help me')
     expect(open).not.toHaveBeenCalled()
     expect(wrapper.find('.run-btn').attributes('disabled')).toBeUndefined()
   })
