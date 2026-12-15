@@ -19,13 +19,21 @@ export function piEventSummary(detail?: LogDetail | null): string | undefined {
           `Status (${piUiText(event.statusKey)})`,
           piUiText(event.statusText) || 'cleared',
         )
+      if (event.method === 'setWidget' && typeof event.widgetKey === 'string')
+        return join(
+          `Widget (${piUiText(event.widgetKey)})`,
+          event.widgetLines === undefined ||
+            (Array.isArray(event.widgetLines) && !event.widgetLines.length)
+            ? 'cleared'
+            : 'updated',
+        )
       if (['select', 'confirm', 'input', 'editor'].includes(String(event.method)))
         return join(`Pi dialog (${event.method})`, piUiText(event.title))
       return undefined
     case 'extension_ui_resolved':
       return event.status === 'answered' ? 'Pi dialog answered' : 'Pi dialog unavailable or expired'
     case 'tool_execution_update':
-      return join(`${text(event.toolName) || 'Tool'} running`, detail.output?.slice(0, 160) ?? '')
+      return `${text(event.toolName) || 'Tool'} output`
     case 'auto_retry_start':
       return join(
         'Retrying',

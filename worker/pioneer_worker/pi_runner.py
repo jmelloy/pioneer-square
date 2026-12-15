@@ -358,6 +358,8 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
         else:
             summary = f"▶ {name}({json.dumps(inp)[:80]})"
         detail = {"toolType": "tool_use", "name": name, "input": inp}
+        if isinstance(event.get("toolCallId"), str) and event["toolCallId"]:
+            detail["toolCallId"] = event["toolCallId"]
         return summary, detail, last_text
     if t == "tool_execution_update":
         output = _result_text(event.get("partialResult", {})).strip()
@@ -367,15 +369,17 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
             last_text,
         )
     if t == "tool_execution_end":
-        out = _result_text(event.get("result", {})).strip()
-        if not out:
-            return None, None, last_text
+        out = _result_text(event.get("result", {})).strip() or "(no output)"
         lines = out.split("\n")
         preview = lines[0][:120]
         if len(lines) > 1:
             preview += f" (+{len(lines) - 1} lines)"
         prefix = "  ✗ " if event.get("isError") else "  → "
-        detail = {"toolType": "tool_result", "output": out}
+        detail = {"toolType": "tool_result", "output": out, "is_error": bool(event.get("isError"))}
+        if isinstance(event.get("toolCallId"), str) and event["toolCallId"]:
+            detail["toolCallId"] = event["toolCallId"]
+        if isinstance(event.get("toolName"), str):
+            detail["name"] = event["toolName"]
         return f"{prefix}{preview}", detail, last_text
     if t == "message_end" and event.get("message", {}).get("role") == "assistant":
         # If a provider/version only emits the finalized assistant message,

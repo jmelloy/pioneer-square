@@ -76,6 +76,7 @@ import { vArtifacts } from '../../utils/artifacts'
 import { formatClock } from '../../utils/format'
 import { claudeEventSummary } from '../../utils/claudeEventSummary'
 import { piEventSummary } from '../../utils/piEventSummary'
+import { shellToolSummary } from '../../utils/shellToolSummary'
 import { piExtensionUi } from '../../utils/piExtensionUi'
 import type { LogEntry } from '../../types'
 
@@ -116,7 +117,11 @@ function linkify(text: string): string {
 const eventSummary = computed(() => {
   if (props.log.detail?.toolType === 'tool_result' && props.log.detail.is_error === true)
     return `✗ Tool failed · ${props.log.line}`
-  return claudeEventSummary(props.log.detail) ?? piEventSummary(props.log.detail)
+  return (
+    shellToolSummary(props.log.detail) ??
+    claudeEventSummary(props.log.detail) ??
+    piEventSummary(props.log.detail)
+  )
 })
 
 const isMarkdownLine = computed(() => {
