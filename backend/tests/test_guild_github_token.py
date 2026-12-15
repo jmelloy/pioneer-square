@@ -137,6 +137,47 @@ async def test_review_dispatch_requests_app_first_even_for_human(db_session, mon
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["list_github_issues", "get_github_issue", "search_github_issues"])
+async def test_issue_reads_prefer_app_for_human(db_session, monkeypatch, name):
+    from types import SimpleNamespace
+
+    insert_guild(db_session, "g1")
+    lookup = AsyncMock(return_value=("app-token", "pioneer-square[bot]"))
+    handler = AsyncMock(return_value=("issues", False))
+    monkeypatch.setattr(tools, "_guild_github_token", lookup)
+    monkeypatch.setitem(
+        tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_GITHUB, handler)
+    )
+    tool = SimpleNamespace(name=name, id="issue-call", input={})
+
+    result = await tools._exec_one_tool("g1", tool, user_id="member-1")
+
+    assert result["content"] == "issues"
+    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True)
+    assert handler.call_args.args[1].github_token == "app-token"
+
+
+@pytest.mark.asyncio
+async def test_issue_writes_keep_human_credentials(db_session, monkeypatch):
+    from types import SimpleNamespace
+
+    insert_guild(db_session, "g1")
+    lookup = AsyncMock(return_value=("human-token", "member-login"))
+    handler = AsyncMock(return_value=("created", False))
+    name = "create_github_issue"
+    monkeypatch.setattr(tools, "_guild_github_token", lookup)
+    monkeypatch.setitem(
+        tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_GITHUB, handler)
+    )
+
+    await tools._exec_one_tool(
+        "g1", SimpleNamespace(name=name, id="write-call", input={}), user_id="member-1"
+    )
+
+    lookup.assert_awaited_once_with("g1", "member-1")
+
+
+@pytest.mark.asyncio
 async def test_unknown_guild_returns_none(db_session):
     creds = await _guild_github_token("no-such-guild", user_id="whoever")
 

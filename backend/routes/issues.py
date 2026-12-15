@@ -21,6 +21,7 @@ import httpx
 from auth_deps import require_member, require_user
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Query
+from github_errors import github_http_error
 from models import GithubIssue, GithubPullRequest, GithubToken, Guild
 from pydantic import BaseModel
 from sqlalchemy import func, or_
@@ -40,7 +41,13 @@ async def _get_github_token(github_user_id: str, db: AsyncSession) -> str:
     )
     token = result.one_or_none()
     if not token:
-        raise HTTPException(status_code=401, detail="No GitHub token on file — please log in")
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "github_reconnect_required",
+                "message": "No GitHub token on file. Reconnect GitHub.",
+            },
+        )
     return token
 
 
@@ -231,19 +238,13 @@ async def get_issue(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}", headers=headers
         )
         if not issue_res.is_success:
-            raise HTTPException(
-                status_code=issue_res.status_code,
-                detail=f"GitHub error: {issue_res.text[:200]}",
-            )
+            raise github_http_error(issue_res)
         comments_res = await client.get(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=100",
             headers=headers,
         )
         if not comments_res.is_success:
-            raise HTTPException(
-                status_code=comments_res.status_code,
-                detail=f"GitHub error: {comments_res.text[:200]}",
-            )
+            raise github_http_error(comments_res)
     return {"issue": issue_res.json(), "comments": comments_res.json()}
 
 
@@ -265,7 +266,7 @@ async def post_comment(
             json={"body": body.body},
         )
     if not res.is_success:
-        raise HTTPException(status_code=res.status_code, detail=f"GitHub error: {res.text[:200]}")
+        raise github_http_error(res)
     return res.json()
 
 
@@ -290,5 +291,5 @@ async def update_issue(
             json=payload,
         )
     if not res.is_success:
-        raise HTTPException(status_code=res.status_code, detail=f"GitHub error: {res.text[:200]}")
+        raise github_http_error(res)
     return res.json()
