@@ -408,8 +408,9 @@ async def _guild_github_token(
     prefer the GitHub App installation token when configured — so automated
     comments/reviews are attributed to the App identity — and fall back to
     the guild owner's token when the App isn't configured or has no token on
-    file. Automated reviews set *prefer_app* to try the App first even when
-    triggered by a human, falling back to that human on missing/failed App auth.
+    file. Issue reads and automated reviews set *prefer_app* to try the App
+    first even when triggered by a human, falling back to that human on
+    missing/failed App auth.
     """
     from auth_deps import get_guild_pk
 
@@ -431,7 +432,7 @@ async def _guild_github_token(
                 if not prefer_app:
                     raise
                 logger.warning(
-                    "guild=%s review App token lookup failed (%s)",
+                    "guild=%s App token lookup failed (%s)",
                     guild_id,
                     type(exc).__name__,
                 )
@@ -440,7 +441,7 @@ async def _guild_github_token(
                 return (app_token, get_app_slug())
             if prefer_app:
                 logger.warning(
-                    "guild=%s review has no App token; falling back to human credentials", guild_id
+                    "guild=%s has no App token; falling back to human credentials", guild_id
                 )
 
         if user_id is not None:
@@ -3457,7 +3458,13 @@ async def _exec_one_tool(
                 logger.info("Executing GitHub tool %s with input %s", tu.name, inp)
                 creds = (
                     await _guild_github_token(guild_id, user_id, prefer_app=True)
-                    if tu.name == "review_pr_internal"
+                    if tu.name
+                    in {
+                        "review_pr_internal",
+                        "list_github_issues",
+                        "get_github_issue",
+                        "search_github_issues",
+                    }
                     else await _guild_github_token(guild_id, user_id)
                 )
                 if not creds:

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import type { AuthUser } from '../types'
+import type { GitHubAuthorizationProblem } from '../utils/githubAuthorization'
 
 const API_BASE = (import.meta.env.VITE_API_BASE as string) ?? ''
 
@@ -17,6 +18,7 @@ function _readStoredUser(): AuthUser | null {
 export const useAuthStore = defineStore('auth', () => {
   const loginToken = ref<string>(localStorage.getItem('auth_token') || '')
   const user = ref<AuthUser | null>(_readStoredUser())
+  const githubAuthorization = ref<GitHubAuthorizationProblem | null>(null)
 
   const isLoggedIn = computed(() => !!loginToken.value && !!user.value)
 
@@ -45,6 +47,7 @@ export const useAuthStore = defineStore('auth', () => {
     const userId = params.get('gh_user_id')
     if (!token || !login) return false
 
+    githubAuthorization.value = null
     loginToken.value = token
     user.value = { id: userId, login, name: name || login, avatar_url: avatar || '' }
     localStorage.setItem('auth_token', token)
@@ -95,6 +98,7 @@ export const useAuthStore = defineStore('auth', () => {
         headers: authHeaders(),
       }).catch(() => {})
     }
+    githubAuthorization.value = null
     loginToken.value = ''
     user.value = null
     localStorage.removeItem('auth_token')
@@ -103,6 +107,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   return {
     loginToken,
+    githubAuthorization,
     user,
     isLoggedIn,
     authHeaders,

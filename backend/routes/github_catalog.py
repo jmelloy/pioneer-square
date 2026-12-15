@@ -10,6 +10,7 @@ from auth_deps import require_member
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException
 from github_app_auth import get_app_installation_token
+from github_errors import github_http_error
 from models import Guild
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
@@ -76,6 +77,10 @@ async def list_repositories(
                 ):
                     repositories[repo["full_name"].casefold()] = {**repo, "installation_id": None}
     except httpx.HTTPError as exc:
+        if isinstance(exc, httpx.HTTPStatusError) and not guild.app_installation_ids:
+            error = github_http_error(exc.response)
+            if isinstance(error.detail, dict):
+                raise error from exc
         raise HTTPException(
             502, "GitHub repository discovery failed; check installation access or retry"
         ) from exc
@@ -112,6 +117,9 @@ async def list_projects(
                             "kind": kind,
                         }
             except httpx.HTTPStatusError as exc:
+                error = github_http_error(exc.response)
+                if isinstance(error.detail, dict):
+                    raise error from exc
                 if exc.response.status_code not in (403, 404, 410):
                     raise
 
@@ -162,6 +170,10 @@ async def list_projects(
             for repo in repos:
                 await classic(f"/repos/{repo}/projects", repo.split("/")[0], "repo")
         except httpx.HTTPError as exc:
+            if isinstance(exc, httpx.HTTPStatusError):
+                error = github_http_error(exc.response)
+                if isinstance(error.detail, dict):
+                    raise error from exc
             raise HTTPException(
                 502, "GitHub project discovery failed; check access or retry"
             ) from exc

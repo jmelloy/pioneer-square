@@ -4,6 +4,7 @@ import { api } from '../utils/api'
 import { useUiStore } from './ui'
 import { useGuildStore } from './guild'
 import { useAuthStore } from './auth'
+import { githubAuthorizationProblem } from '../utils/githubAuthorization'
 import type { GitHubIssue, GitHubProject, GitHubRepo } from '../types'
 
 const GH_API = 'https://api.github.com'
@@ -17,6 +18,11 @@ function ghHeaders(token: string): Record<string, string> {
 
 // Turns a failed GitHub response into a message the user can act on.
 async function ghError(res: Response, what: string): Promise<Error> {
+  const authorization = githubAuthorizationProblem(res.status, res.headers.get('x-github-sso'))
+  if (authorization) {
+    useAuthStore().githubAuthorization = authorization
+    return new Error(authorization.message)
+  }
   const limited =
     res.status === 429 || (res.status === 403 && res.headers.get('x-ratelimit-remaining') === '0')
   if (limited) {

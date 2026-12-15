@@ -27,6 +27,65 @@ describe('useGitHubStore', () => {
     expect(store.selectedRepos).toEqual([archived.full_name])
   })
 
+  it('reports direct GitHub SSO failures in persistent authorization state', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        new Response('', {
+          status: 403,
+          headers: { 'X-GitHub-SSO': 'required; url=https://github.com/orgs/example/sso' },
+        }),
+      ),
+    )
+    const store = useGitHubStore()
+    store.token = 'token'
+
+    await expect(store.fetchSubIssues('example/repo', 1)).rejects.toThrow('SSO')
+    expect(useAuthStore().githubAuthorization?.authorizationUrl).toBe(
+      'https://github.com/orgs/example/sso',
+    )
+  })
+
+  it('reports backend GitHub authorization failures without invalidating the app session', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            detail: { code: 'github_reconnect_required', message: 'Reconnect GitHub.' },
+          },
+          { status: 401 },
+        ),
+      ),
+    )
+    const auth = useAuthStore()
+    auth.loginToken = 'app-session'
+
+    await expect(useGitHubStore().fetchIssueDetail('example', 'repo', 1)).rejects.toThrow(
+      'Reconnect GitHub.',
+    )
+    expect(auth.githubAuthorization?.code).toBe('github_reconnect_required')
+    expect(auth.loginToken).toBe('app-session')
+  })
+
+  it('does not mistake an app-session 401 for a GitHub authorization failure', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            detail: 'Invalid session',
+          },
+          { status: 401 },
+        ),
+      ),
+    )
+    await expect(useGitHubStore().fetchIssueDetail('example', 'repo', 1)).rejects.toThrow(
+      'Invalid session',
+    )
+    expect(useAuthStore().githubAuthorization).toBeNull()
+  })
+
   describe('fetchIssues', () => {
     const gh = (id: number) => ({
       id,
