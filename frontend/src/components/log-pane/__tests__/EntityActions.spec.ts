@@ -4,6 +4,7 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { useAgentsStore } from '../../../stores/agents'
 import { useUiStore } from '../../../stores/ui'
 import { useTasksStore } from '../../../stores/tasks'
+import { useGuildStore } from '../../../stores/guild'
 import EntityActions from '../EntityActions.vue'
 
 vi.mock('../../../composables/useModels', () => ({
@@ -24,6 +25,59 @@ function workerPanel() {
   })
   return { wrapper, agents, run, open }
 }
+
+function interactivePanel(kind: 'agent' | 'task' = 'agent') {
+  useGuildStore().currentGuild = { id: 'guild-1' }
+  const message = vi.spyOn(useTasksStore(), 'messageTask').mockResolvedValue({})
+  const wrapper = mount(EntityActions, {
+    props: {
+      kind,
+      id: kind === 'agent' ? 'a-1' : 't-1',
+      entityState: 'working',
+      taskId: 't-1',
+      taskState: 'working',
+      taskType: 'interactive',
+      taskWorkerId: 'w-1',
+    },
+  })
+  return { wrapper, message }
+}
+
+describe('interactive session controls', () => {
+  it('hides launch controls while keeping message and close controls', () => {
+    const { wrapper } = interactivePanel()
+    expect(wrapper.find('.run-bar').exists()).toBe(false)
+    expect(wrapper.find('textarea').exists()).toBe(true)
+    expect(wrapper.text()).toContain('Close')
+  })
+
+  it.each(['agent', 'task'] as const)('sends with Return in the %s pane', async (kind) => {
+    const { wrapper, message } = interactivePanel(kind)
+    await wrapper.find('textarea').setValue('  Next question  ')
+    await wrapper.find('textarea').trigger('keydown', { key: 'Enter' })
+    await flushPromises()
+    expect(message).toHaveBeenCalledWith('guild-1', 't-1', 'Next question')
+    expect(wrapper.find('textarea').element.value).toBe('')
+  })
+
+  it.each([{ shiftKey: true }, { isComposing: true }])(
+    'does not send with newline or composition input: %j',
+    async (modifiers) => {
+      const { wrapper, message } = interactivePanel()
+      await wrapper.find('textarea').setValue('Next question')
+      const event = new KeyboardEvent('keydown', {
+        key: 'Enter',
+        bubbles: true,
+        cancelable: true,
+        ...modifiers,
+      })
+      wrapper.find('textarea').element.dispatchEvent(event)
+      await flushPromises()
+      expect(message).not.toHaveBeenCalled()
+      expect(event.defaultPrevented).toBe(false)
+    },
+  )
+})
 
 describe('worker actions', () => {
   it('starts an interactive session on a free slot and opens its task', async () => {

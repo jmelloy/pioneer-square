@@ -1,6 +1,9 @@
 <template>
   <!-- Workers and agent slots share the interactive task flow. -->
-  <div v-if="kind === 'agent' || kind === 'worker'" class="actions-panel">
+  <div
+    v-if="kind === 'worker' || (kind === 'agent' && !(isInteractive && taskState === 'working'))"
+    class="actions-panel"
+  >
     <div class="actions-header">INTERACTIVE SESSION</div>
     <div v-if="kind === 'worker'" class="slot-status">
       {{
@@ -190,7 +193,7 @@
           class="redirect-input"
           placeholder="Send a message to this interactive session…"
           rows="2"
-          @keydown.ctrl.enter="sendTaskMessage"
+          @keydown.enter="handleMessageEnter"
         />
       </div>
       <div class="redirect-actions">
@@ -652,6 +655,12 @@ async function cancelTaskAction() {
   } finally {
     taskCancelling.value = false
   }
+}
+
+function handleMessageEnter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  void sendTaskMessage()
 }
 
 async function sendTaskMessage() {
