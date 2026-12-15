@@ -43,7 +43,7 @@ from models import (
     Task,
     link_conversation_entity,
 )
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, literal_column
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -125,6 +125,14 @@ async def ensure_issue_conversations(
 
 class ConversationRename(BaseModel):
     name: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        name = " ".join(name.split())
+        if not name or len(name) > 48:
+            raise ValueError("Conversation names must contain 1–48 characters.")
+        return name
 
 
 class ConversationBindingCreate(BaseModel):
