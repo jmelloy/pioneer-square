@@ -99,8 +99,8 @@ REPO_REFRESH_INTERVAL_SECONDS = 20 * 60
 # backend prefers minting GitHub App installation tokens, which GitHub expires
 # after an hour; a worker process is designed to run for days (see
 # WORKTREE_TTL_SECONDS), so without a periodic re-fetch the cached token goes
-# stale partway through the worker's life and every `gh` CLI call, idle repo
-# pull, and repo-list refresh relying on it starts failing. Well under an
+# stale partway through the worker's life and every `gh` CLI call and idle repo
+# pull relying on it starts failing. Well under an
 # hour to leave margin. Task-scoped push/PR tokens are unaffected — those are
 # already re-fetched fresh per task by _task_github_token.
 GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 45 * 60
@@ -364,8 +364,8 @@ class Worker:
         long-lived worker keeps a valid token — see
         GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS. Unlike the startup path, this
         unconditionally overwrites both self.cfg.github_token and the
-        GITHUB_TOKEN env var so `gh` CLI calls, idle repo pulls, and repo-list
-        refreshes all pick up the new token immediately.
+        GITHUB_TOKEN env var so `gh` CLI calls and idle repo pulls
+        pick up the new token immediately.
         """
         self._last_github_token_refresh = asyncio.get_event_loop().time()
         try:
@@ -1587,7 +1587,7 @@ class Worker:
         self.worktrees.touch(task_id)
 
     async def _refresh_github_repos(self) -> None:
-        """Fetch repos accessible to the GitHub token and update the registered list.
+        """Fetch the guild's repository catalog and update the registered list.
 
         Static config repos are always included. If cfg.org is set, org repos
         from the API are appended (case-insensitive prefix match on owner).
@@ -1595,15 +1595,16 @@ class Worker:
         the static config. If the merged set differs from the current broadcast
         list the backend is notified via worker-register.
         """
-        if not self.cfg.github_token:
-            return
         orgs = self.cfg.orgs
         if not orgs:
             # No org configured — nothing to expand; static repos are already broadcast.
             self._last_repo_refresh = asyncio.get_event_loop().time()
             return
         try:
-            api_repos = await github_pr.fetch_accessible_repos(self.cfg.github_token)
+            async with await self._http(authed=True) as client:
+                response = await client.get(f"/api/guilds/{self.cfg.guild_id}/repositories")
+                response.raise_for_status()
+                api_repos = [repo["full_name"] for repo in response.json()]
         except Exception as exc:
             logger.warning("GitHub repo refresh failed for org(s) %s: %s", ",".join(orgs), exc)
             if self._joined:
@@ -1763,10 +1764,7 @@ class Worker:
                 and now - self._last_github_token_refresh > GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS
             ):
                 await self._refresh_github_token()
-            if (
-                self.cfg.github_token
-                and now - self._last_repo_refresh > REPO_REFRESH_INTERVAL_SECONDS
-            ):
+            if now - self._last_repo_refresh > REPO_REFRESH_INTERVAL_SECONDS:
                 await self._refresh_github_repos()
             all_idle = all(s.current_claude is None for s in self.agents)
             if self.task_queue.empty() and all_idle:

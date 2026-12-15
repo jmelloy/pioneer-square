@@ -1,10 +1,9 @@
 """Tests for GitHub repo-list refresh logic.
 
 Covers:
-  - fetch_accessible_repos: pagination, short last page, network error
   - _refresh_github_repos: merges API repos with static config, updates backend
   - _refresh_github_repos: no-op when list is unchanged
-  - _refresh_github_repos: skips when no GitHub token
+  - _refresh_github_repos: uses guild authentication without a GitHub token
   - Periodic refresh triggered by _idle_puller when interval elapses
 """
 
@@ -39,67 +38,30 @@ def _make_worker(**kwargs) -> Worker:
     return worker
 
 
-# ---------------------------------------------------------------------------
-# fetch_accessible_repos
-# ---------------------------------------------------------------------------
-
-
 @pytest.mark.asyncio
-async def test_fetch_accessible_repos_single_page():
-    """Returns full_name strings from a single-page response."""
-    from pioneer_worker.github_pr import fetch_accessible_repos
+async def test_refresh_uses_guild_catalog_without_github_token():
+    worker = _make_worker(org="owner", auth_token="worker-token")
+    response = MagicMock()
+    response.json.return_value = [{"full_name": "owner/repo", "installation_id": "42"}]
+    client = AsyncMock()
+    client.get.return_value = response
+    client.__aenter__.return_value = client
+    with patch.object(worker, "_http", new=AsyncMock(return_value=client)) as http:
+        await worker._refresh_github_repos()
 
-    page_data = [{"full_name": "owner/repo1"}, {"full_name": "owner/repo2"}]
-
-    with patch("asyncio.to_thread", new=AsyncMock(return_value=page_data)):
-        repos = await fetch_accessible_repos("ghp_token")
-
-    assert repos == ["owner/repo1", "owner/repo2"]
-
-
-@pytest.mark.asyncio
-async def test_fetch_accessible_repos_pagination():
-    """Fetches a second page when the first page is full (100 items)."""
-    from pioneer_worker.github_pr import fetch_accessible_repos
-
-    page1 = [{"full_name": f"owner/repo{i}"} for i in range(100)]
-    page2 = [{"full_name": "owner/repo100"}, {"full_name": "owner/repo101"}]
-    call_count = 0
-
-    async def fake_to_thread(fn, *args):
-        nonlocal call_count
-        call_count += 1
-        return page1 if call_count == 1 else page2
-
-    with patch("asyncio.to_thread", side_effect=fake_to_thread):
-        repos = await fetch_accessible_repos("ghp_token")
-
-    assert len(repos) == 102
-    assert call_count == 2
+    http.assert_awaited_once_with(authed=True)
+    client.get.assert_awaited_once_with("/api/guilds/test-guild/repositories")
+    response.raise_for_status.assert_called_once()
+    assert worker._broadcast_repos == ["owner/repo"]
 
 
-@pytest.mark.asyncio
-async def test_fetch_accessible_repos_network_error_returns_empty():
-    """Returns empty list (not an exception) when the API call fails."""
-    from pioneer_worker.github_pr import fetch_accessible_repos
-
-    with patch("asyncio.to_thread", new=AsyncMock(side_effect=OSError("timeout"))):
-        repos = await fetch_accessible_repos("ghp_token")
-
-    assert repos == []
-
-
-@pytest.mark.asyncio
-async def test_fetch_accessible_repos_skips_missing_full_name():
-    """Entries without full_name are silently skipped."""
-    from pioneer_worker.github_pr import fetch_accessible_repos
-
-    page_data = [{"full_name": "owner/repo1"}, {"id": 99}, {"full_name": "owner/repo2"}]
-
-    with patch("asyncio.to_thread", new=AsyncMock(return_value=page_data)):
-        repos = await fetch_accessible_repos("ghp_token")
-
-    assert repos == ["owner/repo1", "owner/repo2"]
+def _catalog(worker, repos):
+    response = MagicMock()
+    response.json.return_value = [{"full_name": repo} for repo in repos]
+    client = AsyncMock()
+    client.get.return_value = response
+    client.__aenter__.return_value = client
+    return patch.object(worker, "_http", new=AsyncMock(return_value=client))
 
 
 # ---------------------------------------------------------------------------
@@ -118,10 +80,7 @@ async def test_refresh_merges_new_api_repos():
 
     api_repos = ["owner/repo1", "owner/repo2", "owner/repo3"]
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=api_repos),
-    ):
+    with _catalog(worker, api_repos):
         await worker._refresh_github_repos()
 
     # cfg.repos stays as the static config — only _broadcast_repos expands
@@ -144,10 +103,7 @@ async def test_refresh_preserves_static_order():
 
     api_repos = ["owner/a-repo", "owner/z-repo", "owner/new-repo"]
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=api_repos),
-    ):
+    with _catalog(worker, api_repos):
         await worker._refresh_github_repos()
 
     # cfg.repos stays as the static config — only _broadcast_repos expands
@@ -168,10 +124,7 @@ async def test_refresh_filters_out_other_org_repos():
 
     api_repos = ["myorg/repo1", "myorg/repo2", "otherorg/repo3", "unrelated/thing"]
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=api_repos),
-    ):
+    with _catalog(worker, api_repos):
         await worker._refresh_github_repos()
 
     assert worker.cfg.repos == ["myorg/repo1"]
@@ -190,10 +143,7 @@ async def test_refresh_filters_multiple_orgs():
 
     api_repos = ["myorg/repo2", "otherorg/repo3", "unrelated/thing"]
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=api_repos),
-    ):
+    with _catalog(worker, api_repos):
         await worker._refresh_github_repos()
 
     assert worker._broadcast_repos == ["myorg/repo1", "myorg/repo2", "otherorg/repo3"]
@@ -207,10 +157,7 @@ async def test_refresh_noop_when_no_org():
         github_token="ghp_token",
     )
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=["owner/repo1", "owner/repo2", "owner/extra"]),
-    ) as mock_fetch:
+    with _catalog(worker, ["owner/repo1", "owner/repo2", "owner/extra"]) as mock_fetch:
         await worker._refresh_github_repos()
 
     mock_fetch.assert_not_awaited()
@@ -230,10 +177,7 @@ async def test_refresh_noop_when_list_unchanged():
 
     api_repos = ["owner/repo1", "owner/repo2"]
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=api_repos),
-    ):
+    with _catalog(worker, api_repos):
         await worker._refresh_github_repos()
 
     worker._send.assert_not_awaited()
@@ -241,19 +185,14 @@ async def test_refresh_noop_when_list_unchanged():
 
 
 @pytest.mark.asyncio
-async def test_refresh_skips_when_no_token():
-    """_refresh_github_repos does nothing when github_token is not set."""
-    worker = _make_worker(repos=["owner/repo1"], github_token=None)
-
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=["owner/repo1", "owner/extra"]),
-    ) as mock_fetch:
+async def test_refresh_preserves_repos_on_backend_error():
+    worker = _make_worker(repos=["owner/repo1"], org="owner")
+    with patch.object(worker, "_http", side_effect=OSError("backend unavailable")):
         await worker._refresh_github_repos()
 
-    mock_fetch.assert_not_awaited()
     worker._send.assert_not_awaited()
-    assert worker.cfg.repos == ["owner/repo1"]
+    assert worker._broadcast_repos == ["owner/repo1"]
+    assert worker._last_repo_refresh == 0.0
 
 
 @pytest.mark.asyncio
@@ -263,10 +202,7 @@ async def test_refresh_sets_last_refresh_timestamp():
 
     assert worker._last_repo_refresh == 0.0
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=["owner/repo1"]),
-    ):
+    with _catalog(worker, ["owner/repo1"]):
         await worker._refresh_github_repos()
 
     assert worker._last_repo_refresh > 0.0
@@ -277,10 +213,7 @@ async def test_refresh_noop_when_api_returns_empty():
     """Empty API response is treated as a transient error — config unchanged."""
     worker = _make_worker(repos=["owner/existing"], org="owner", github_token="ghp_token")
 
-    with patch(
-        "pioneer_worker.worker.github_pr.fetch_accessible_repos",
-        new=AsyncMock(return_value=[]),
-    ):
+    with _catalog(worker, []):
         await worker._refresh_github_repos()
 
     worker._send.assert_not_awaited()
@@ -294,11 +227,8 @@ async def test_refresh_noop_when_api_returns_empty():
 
 @pytest.mark.asyncio
 async def test_idle_puller_triggers_refresh_after_interval():
-    """_idle_puller calls _refresh_github_repos when the interval has elapsed."""
-    worker = _make_worker(
-        repos=["owner/repo1"],
-        github_token="ghp_token",
-    )
+    """Catalog refresh does not require a worker-side GitHub token."""
+    worker = _make_worker(repos=["owner/repo1"])
     worker._fetch_pending_tasks = AsyncMock(return_value=[])
     worker._refresh_github_repos = AsyncMock()
 
