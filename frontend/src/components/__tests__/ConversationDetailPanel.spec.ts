@@ -75,6 +75,93 @@ describe('ConversationDetailPanel reply', () => {
     wrapper.unmount()
   })
 
+  it('edits a title and updates the shared conversation on save', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    const input = wrapper.get<HTMLInputElement>('[aria-label="Conversation title"]')
+    expect(input.element.value).toBe(CONVERSATION.name)
+    expect(input.attributes('maxlength')).toBe('48')
+    await input.setValue('  Release   planning  ')
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION, name: 'Release planning' })
+    await wrapper.get('.title-editor').trigger('submit')
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42', {
+      method: 'PATCH',
+      json: { name: 'Release planning' },
+    })
+    expect(wrapper.get('.title-text').text()).toBe('Release planning')
+    expect(conversationsStore.conversations[0]?.name).toBe('Release planning')
+    wrapper.unmount()
+  })
+
+  it.each(['', '   ', 'x'.repeat(49)])('rejects an invalid title %j', async (name) => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue(name)
+    const calls = apiMock.mock.calls.length
+    await wrapper.get('.title-editor').trigger('submit')
+    expect(apiMock.mock.calls).toHaveLength(calls)
+    expect(wrapper.get('.title-editor [type="submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#conversation-title-error').text()).toContain('1–48')
+    wrapper.unmount()
+  })
+
+  it('accepts a 48-character title and blocks duplicate submissions', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue('x'.repeat(48))
+    let resolveRename!: (value: unknown) => void
+    apiMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRename = resolve
+      }),
+    )
+    const calls = apiMock.mock.calls.length
+    await wrapper.get('.title-editor').trigger('submit')
+    await wrapper.get('.title-editor').trigger('submit')
+    expect(apiMock.mock.calls).toHaveLength(calls + 1)
+    expect(wrapper.get('.title-editor input').attributes('disabled')).toBeDefined()
+    resolveRename({ ...CONVERSATION, name: 'x'.repeat(48) })
+    await flushPromises()
+    expect(wrapper.get('.title-text').text()).toBe('x'.repeat(48))
+    wrapper.unmount()
+  })
+
+  it('keeps the draft and shows an error when renaming fails', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue('New title')
+    apiMock.mockRejectedValueOnce(new Error('Network error'))
+    await wrapper.get('.title-editor').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('#conversation-title-error').text()).toBe('Failed to rename conversation')
+    expect(wrapper.get<HTMLInputElement>('.title-editor input').element.value).toBe('New title')
+    expect(conversationsStore.conversations[0]?.name).toBe(CONVERSATION.name)
+    await wrapper.get('.title-editor [type="button"]').trigger('click')
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
+    expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
+    wrapper.unmount()
+  })
+
+  it('cancels title editing with Escape and when switching conversations', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('.title-editor input').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    conversationsStore.conversations.push({ ...CONVERSATION, id: 43 })
+    apiMock.mockResolvedValue([])
+    await wrapper.setProps({ id: 43 })
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('disables send while input is empty', async () => {
     const { wrapper } = mountPanel()
     await flushPromises()

@@ -6,7 +6,12 @@
         <div class="pane-header">
           <div class="pane-title">
             <span class="title-icon">💬</span>
-            <form v-if="editingTitle" class="title-editor" @submit.prevent="saveTitle" @keydown.esc.prevent="cancelTitleEdit">
+            <form
+              v-if="editingTitle"
+              class="title-editor"
+              @submit.prevent="saveTitle"
+              @keydown.esc.prevent="cancelTitleEdit"
+            >
               <input
                 ref="titleInput"
                 v-model="titleDraft"
@@ -16,13 +21,35 @@
                 maxlength="48"
                 :disabled="savingTitle"
               />
-              <button class="pixel-btn" type="submit" :disabled="savingTitle || !!titleValidationError">Save</button>
-              <button class="pixel-btn" type="button" :disabled="savingTitle" @click="cancelTitleEdit">Cancel</button>
-              <span id="conversation-title-error" role="alert">{{ titleError || titleValidationError }}</span>
+              <button
+                class="pixel-btn"
+                type="submit"
+                :disabled="savingTitle || !!titleValidationError"
+              >
+                Save
+              </button>
+              <button
+                class="pixel-btn"
+                type="button"
+                :disabled="savingTitle"
+                @click="cancelTitleEdit"
+              >
+                Cancel
+              </button>
+              <span id="conversation-title-error" role="alert">{{
+                titleError || titleValidationError
+              }}</span>
             </form>
             <template v-else>
               <span class="title-text">{{ conversation.name || conversation.id }}</span>
-              <button class="pixel-btn" aria-label="Edit conversation title" :disabled="savingTitle" @click="editTitle">✎</button>
+              <button
+                class="pixel-btn"
+                aria-label="Edit conversation title"
+                :disabled="savingTitle"
+                @click="editTitle"
+              >
+                ✎
+              </button>
             </template>
           </div>
           <div v-show="!headerCollapsed" class="pane-meta">
