@@ -6,7 +6,7 @@
       @click="isExpandable && $emit('toggle')"
     >
       <span class="log-time">{{ formatTime(log.timestamp) }}</span>
-      <span
+      <div
         class="log-text"
         :class="[
           lineClass,
@@ -14,7 +14,7 @@
         ]"
         v-html="renderedLine"
         v-artifacts
-      ></span>
+      ></div>
       <span v-if="isExpandable" class="log-expand-icon">{{ expanded ? '▲' : '▼' }}</span>
     </div>
     <div v-if="isExpandable && expanded" class="log-detail">
@@ -76,6 +76,7 @@ import { vArtifacts } from '../../utils/artifacts'
 import { formatClock } from '../../utils/format'
 import { claudeEventSummary } from '../../utils/claudeEventSummary'
 import { piEventSummary } from '../../utils/piEventSummary'
+import { shellToolSummary } from '../../utils/shellToolSummary'
 import { piExtensionUi } from '../../utils/piExtensionUi'
 import type { LogEntry } from '../../types'
 
@@ -87,7 +88,7 @@ const toolName = computed(() => props.log.detail?.name?.toLowerCase())
 
 const isExpandable = computed(() => {
   const log = props.log
-  if (!log.detail?.toolType) return false
+  if (!log.detail?.toolType || log.detail.toolType === 'assistant_message') return false
   if (log.detail.toolType === 'thinking') return log.detail.input !== log.detail.summary
   if (log.detail.toolType === 'tool_result') {
     // Pi truncates even short results and long single lines; compare against the preview.
@@ -116,7 +117,11 @@ function linkify(text: string): string {
 const eventSummary = computed(() => {
   if (props.log.detail?.toolType === 'tool_result' && props.log.detail.is_error === true)
     return `✗ Tool failed · ${props.log.line}`
-  return claudeEventSummary(props.log.detail) ?? piEventSummary(props.log.detail)
+  return (
+    shellToolSummary(props.log.detail) ??
+    claudeEventSummary(props.log.detail) ??
+    piEventSummary(props.log.detail)
+  )
 })
 
 const isMarkdownLine = computed(() => {
@@ -124,6 +129,7 @@ const isMarkdownLine = computed(() => {
   const log = props.log
   const line = log.line
   if (!line) return false
+  if (log.detail?.toolType === 'assistant_message') return true
   // Tool glyphs are intrinsic plain-text formatting from Claude's own output.
   if (
     line.startsWith('▶') ||

@@ -24,7 +24,24 @@ describe('Pi extension UI payloads', () => {
 
 describe('piEventSummary', () => {
   it.each([
-    [{ type: 'tool_execution_update', toolName: 'bash' }, 'bash running'],
+    [{ type: 'tool_execution_update', toolName: 'bash' }, 'bash output'],
+    [
+      { type: 'extension_ui_request', method: 'setWidget', widgetKey: 'test' },
+      'Widget (test) · cleared',
+    ],
+    [
+      { type: 'extension_ui_request', method: 'setWidget', widgetKey: 'test', widgetLines: [] },
+      'Widget (test) · cleared',
+    ],
+    [
+      {
+        type: 'extension_ui_request',
+        method: 'setWidget',
+        widgetKey: 'test',
+        widgetLines: ['line'],
+      },
+      'Widget (test) · updated',
+    ],
     [
       { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, errorMessage: 'overloaded' },
       'Retrying · attempt 1/3 · overloaded',

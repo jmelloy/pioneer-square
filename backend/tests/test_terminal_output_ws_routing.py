@@ -7,6 +7,7 @@ carry both workerId and agentId so the frontend can render both views.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 
@@ -174,6 +175,61 @@ def test_task_scoped_agent_markdown_output_is_persisted(client):
     assert row.line == line
     assert row.level is None
     assert row.data is None
+
+
+@pytest.mark.parametrize("populated", [True, False])
+def test_pi_widget_payload_is_persisted_and_broadcast_without_field_loss(client, populated):
+    test_client, db_url = client
+    suffix = "set" if populated else "clr"
+    guild_id, worker_id, agent_id, task_id = (
+        f"gto-{suffix}",
+        f"w-widget-{suffix}",
+        f"a-widget-{suffix}",
+        f"t-widget-{suffix}",
+    )
+    _insert_guild_worker(db_url, guild_id=guild_id, worker_id=worker_id)
+    insert_task(db_url, guild_id, task_id, worker_id=worker_id, state="working")
+    event = {
+        "type": "extension_ui_request",
+        "id": "widget-1",
+        "method": "setWidget",
+        "widgetKey": "subagent-async",
+    }
+    if populated:
+        event.update(
+            widgetLines=["First", "  indented"],
+            widgetPlacement="belowEditor",
+            futureField={"preserve": True},
+        )
+    detail = {"toolType": "pi_json", "event": event}
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
+        _join_ws(ws_worker, agent_id, worker_id)
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, f"a-observer-{suffix}")
+            ws_worker.receive_json()
+            ws_worker.send_json(
+                {
+                    "type": "terminal-output",
+                    "workerId": worker_id,
+                    "agentId": agent_id,
+                    "taskId": task_id,
+                    "line": "[pi-json] extension_ui_request",
+                    "detail": detail,
+                }
+            )
+            msg = ws_obs.receive_json()
+            assert msg["type"] == "terminal-output"
+            assert msg["detail"] == detail
+            from helpers import _sync_session
+
+            with _sync_session(db_url) as session:
+                stored = session.execute(
+                    select(col(TaskLog.data))
+                    .where(col(TaskLog.task_id) == task_id)
+                    .order_by(col(TaskLog.id).desc())
+                    .limit(1)
+                ).scalar_one()
+    assert json.loads(stored) == detail
 
 
 def test_terminal_output_level_is_persisted_and_broadcast(client):

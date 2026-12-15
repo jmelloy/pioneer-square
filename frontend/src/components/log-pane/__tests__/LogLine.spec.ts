@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import LogLine from '../LogLine.vue'
 import type { LogEntry } from '../../../types'
+import shellCalls from './fixtures/shell-calls.json'
 
 // LogLine hydrates artifact:// links via the guild store.
 beforeEach(() => setActivePinia(createPinia()))
@@ -14,6 +15,82 @@ function makeLog(overrides: Partial<LogEntry> = {}): LogEntry {
     ...overrides,
   }
 }
+
+describe('shell command previews', () => {
+  it.each(shellCalls)(
+    'shows a compact $runner preview without losing the full command',
+    (fixture) => {
+      const wrapper = mount(LogLine, {
+        props: {
+          expanded: true,
+          log: makeLog({
+            line: fixture.legacyPreview,
+            detail: {
+              toolType: 'tool_use',
+              name: fixture.name,
+              input: { command: fixture.command },
+            },
+          }),
+        },
+      })
+      const preview = wrapper.find('.log-text').text()
+      expect(preview).not.toContain('\n')
+      expect(preview).toContain('…')
+      expect(preview).toContain(`${fixture.command.split('\n').length} lines`)
+      expect(wrapper.find('.log-detail-body').element.textContent).toBe(fixture.command)
+    },
+  )
+
+  it('marks truncated single-line commands', () => {
+    const wrapper = mount(LogLine, {
+      props: {
+        expanded: false,
+        log: makeLog({
+          line: '▶ bash: truncated',
+          detail: {
+            toolType: 'tool_use',
+            name: 'bash',
+            input: { command: 'echo ' + 'word '.repeat(80) },
+          },
+        }),
+      },
+    })
+    expect(wrapper.find('.log-text').text()).toMatch(/…$/)
+    expect(wrapper.find('.log-text').text().length).toBeLessThan(150)
+  })
+})
+
+describe('Pi widget events', () => {
+  it.each([false, true])(
+    'keeps the complete widget event available (populated=%s)',
+    (populated) => {
+      const event = {
+        type: 'extension_ui_request',
+        id: 'widget-1',
+        method: 'setWidget',
+        widgetKey: 'subagent-async',
+        ...(populated
+          ? {
+              widgetLines: ['First', '  indented'],
+              widgetPlacement: 'belowEditor',
+              futureField: { preserve: true },
+            }
+          : {}),
+      }
+      const wrapper = mount(LogLine, {
+        props: {
+          expanded: true,
+          log: makeLog({
+            line: '[pi-json] extension_ui_request',
+            detail: { toolType: 'pi_json', event },
+          }),
+        },
+      })
+      expect(wrapper.find('.log-text').text()).toContain(populated ? 'updated' : 'cleared')
+      expect(JSON.parse(wrapper.find('.log-detail-raw').text())).toEqual(event)
+    },
+  )
+})
 
 describe('LogLine fallback JSON viewer', () => {
   it('is expandable for unknown toolTypes', () => {
@@ -192,7 +269,7 @@ describe('LogLine Pi tools', () => {
     const event = { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' }
     const log = makeLog({ detail: { toolType: 'pi_json', event, output: 'Running tests' } })
     const wrapper = mount(LogLine, { props: { log, expanded: true } })
-    expect(wrapper.find('.log-text').text()).toBe('bash running · Running tests')
+    expect(wrapper.find('.log-text').text()).toBe('bash output')
     expect(JSON.parse(wrapper.find('.log-detail-body').text())).toEqual(event)
   })
 })

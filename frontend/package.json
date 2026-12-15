@@ -9,12 +9,13 @@
   "scripts": {
     "dev": "vite",
     "build": "vue-tsc -b && vite build",
-    "type-check": "vue-tsc --noEmit",
+    "type-check": "vue-tsc -b",
     "preview": "vite preview",
     "lint": "eslint . --fix",
     "lint:check": "eslint .",
     "format": "prettier --write \"src/**/*.{ts,js,vue,json,css,md}\"",
     "format:check": "prettier --check \"src/**/*.{ts,js,vue,json,css,md}\"",
+    "logs:replay": "node scripts/replay-task-logs.js",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"

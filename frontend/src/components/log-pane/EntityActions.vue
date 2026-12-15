@@ -1,7 +1,17 @@
 <template>
-  <!-- Agent: run bar for starting an interactive task -->
-  <div v-if="kind === 'agent'" class="actions-panel">
-    <div class="actions-header">ACTIONS</div>
+  <!-- Workers and agent slots share the interactive task flow. -->
+  <div
+    v-if="kind === 'worker' || (kind === 'agent' && !(isInteractive && taskState === 'working'))"
+    class="actions-panel"
+  >
+    <div class="actions-header">INTERACTIVE SESSION</div>
+    <div v-if="kind === 'worker'" class="slot-status">
+      {{
+        freeWorkerAgents.length
+          ? `${freeWorkerAgents.length} free agent slots`
+          : 'No free agent slots'
+      }}
+    </div>
     <div class="run-bar">
       <select v-model="runTool" class="tool-select" :disabled="isRunning" @change="runModel = ''">
         <option value="claude">claude</option>
@@ -38,17 +48,17 @@
         v-model="runPrompt"
         class="prompt-input"
         :placeholder="promptPlaceholder"
-        :disabled="isRunning"
+        :disabled="runDisabled"
         @keydown.enter.exact="handleRun"
       />
       <button
         v-if="!isRunning"
         class="pixel-btn run-btn"
-        :disabled="!runPrompt.trim()"
+        :disabled="!runPrompt.trim() || runDisabled"
         @click="handleRun"
         title="Start interactive task"
       >
-        ▶ RUN
+        {{ startingRun ? '…' : '▶ RUN' }}
       </button>
       <button v-else class="pixel-btn stop-btn" @click="handleStop" title="Stop agent">
         ■ STOP
@@ -57,39 +67,12 @@
     <div v-if="runError" class="action-error">{{ runError }}</div>
   </div>
 
-  <!-- Worker: message/shutdown + expandable advanced actions -->
+  <!-- Worker task management and shutdown. -->
   <div v-if="kind === 'worker'" class="actions-panel">
-    <div class="action-row">
-      <input
-        v-model="messageInput"
-        class="prompt-input"
-        placeholder="Send a message to this worker…"
-        @keydown.enter.exact="handleSendMessage"
-      />
-      <button
-        class="pixel-btn icon-btn message-btn"
-        :disabled="!messageInput.trim() || sendingMessage"
-        @click="handleSendMessage"
-        title="Send message to worker"
-      >
-        {{ sendingMessage ? '…' : '↩' }}
-      </button>
-      <button
-        class="pixel-btn icon-btn shutdown-btn"
-        :disabled="workerState === 'offline' || shuttingDown"
-        @click="handleShutdown"
-        title="Send graceful shutdown signal (operator-initiated)"
-      >
-        {{ shuttingDown ? '…' : '⏻' }}
-      </button>
-    </div>
-
-    <div v-if="actionError" class="action-error">{{ actionError }}</div>
-
-    <div class="expand-toggle" @click="expanded = !expanded">
+    <button class="expand-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
       <span class="expand-chevron">{{ expanded ? '▼' : '▶' }}</span>
-      <span class="expand-label">MORE ACTIONS</span>
-    </div>
+      <span class="expand-label">WORKER ACTIONS</span>
+    </button>
 
     <div v-if="expanded" class="expanded-actions">
       <div class="action-section">
@@ -123,7 +106,7 @@
         <div v-if="assignError" class="action-error">{{ assignError }}</div>
       </div>
 
-      <div class="action-section">
+      <div v-if="workerTasks.length" class="action-section">
         <div class="section-header">SEND FOLLOWUP</div>
         <select v-model="followupTaskId" class="task-select">
           <option value="">— select task —</option>
@@ -147,7 +130,7 @@
         <div v-if="followupError" class="action-error">{{ followupError }}</div>
       </div>
 
-      <div class="action-section">
+      <div v-if="activeWorkerTasks.length" class="action-section">
         <div class="section-header">REDIRECT TASK</div>
         <select v-model="redirectTaskId" class="task-select">
           <option value="">— select task —</option>
@@ -171,7 +154,7 @@
         <div v-if="workerRedirectError" class="action-error">{{ workerRedirectError }}</div>
       </div>
 
-      <div class="action-section">
+      <div v-if="cancellableTasks.length" class="action-section">
         <div class="section-header">CANCEL TASK</div>
         <select v-model="cancelTaskId" class="task-select">
           <option value="">— select task —</option>
@@ -188,6 +171,14 @@
         </button>
         <div v-if="workerCancelError" class="action-error">{{ workerCancelError }}</div>
       </div>
+      <button
+        class="pixel-btn shutdown-btn"
+        :disabled="workerState === 'offline' || shuttingDown"
+        @click="handleShutdown"
+      >
+        {{ shuttingDown ? '…' : '⏻ Shut down worker' }}
+      </button>
+      <div v-if="actionError" class="action-error">{{ actionError }}</div>
     </div>
   </div>
 
@@ -202,7 +193,7 @@
           class="redirect-input"
           placeholder="Send a message to this interactive session…"
           rows="2"
-          @keydown.ctrl.enter="sendTaskMessage"
+          @keydown.enter="handleMessageEnter"
         />
       </div>
       <div class="redirect-actions">
@@ -338,8 +329,24 @@ const runPrompt = ref('')
 const runModel = ref('')
 const runProvider = ref('')
 const runError = ref('')
+const startingRun = ref(false)
 
-const isRunning = computed(() => ['working', 'thinking', 'busy'].includes(props.entityState ?? ''))
+const freeWorkerAgents = computed(() =>
+  agentsStore.agents.filter(
+    (agent) =>
+      agent.workerId === props.id && ['idle', 'error'].includes(agent.state) && !agent.taskId,
+  ),
+)
+const isRunning = computed(
+  () => props.kind === 'agent' && ['working', 'thinking', 'busy'].includes(props.entityState ?? ''),
+)
+const runDisabled = computed(
+  () =>
+    startingRun.value ||
+    isRunning.value ||
+    (props.kind === 'worker' &&
+      (props.entityState === 'offline' || !freeWorkerAgents.value.length)),
+)
 
 const promptPlaceholder = computed(() => `Start an interactive ${runTool.value} task…`)
 
@@ -361,14 +368,17 @@ const toolModels = computed(() => {
 })
 
 onMounted(() => {
-  if (props.kind === 'agent') modelsStore.loadModels()
+  if (props.kind === 'agent' || props.kind === 'worker') modelsStore.loadModels()
 })
 
 async function handleRun() {
-  if (!runPrompt.value.trim() || isRunning.value) return
+  if (!runPrompt.value.trim() || runDisabled.value) return
+  const agentId = props.kind === 'worker' ? freeWorkerAgents.value[0]?.id : props.id
+  if (!agentId) return
+  startingRun.value = true
   runError.value = ''
   try {
-    const result = await agentsStore.runAgent(props.id, {
+    const result = await agentsStore.runAgent(agentId, {
       tool: runTool.value,
       prompt: runPrompt.value.trim(),
       model: runModel.value.trim(),
@@ -380,6 +390,8 @@ async function handleRun() {
     }
   } catch (e: unknown) {
     runError.value = e instanceof Error ? e.message : String(e)
+  } finally {
+    startingRun.value = false
   }
 }
 
@@ -393,13 +405,11 @@ async function handleStop() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Worker: message/shutdown + expandable advanced actions              */
+/* Worker: task management and shutdown                                */
 /* ------------------------------------------------------------------ */
 
 const workerState = computed(() => props.entityState)
 
-const messageInput = ref('')
-const sendingMessage = ref(false)
 const shuttingDown = ref(false)
 const actionError = ref('')
 
@@ -425,13 +435,9 @@ const cancelTaskId = ref('')
 const workerCancelling = ref(false)
 const workerCancelError = ref('')
 
-const WORKER_TERMINAL_STATES = new Set(['done', 'failed', 'cancelled', 'error'])
-
 const workerTasks = computed(() => tasksStore.liveTasks.filter((t) => t.worker_id === props.id))
 
-const activeWorkerTasks = computed(() =>
-  workerTasks.value.filter((t) => !WORKER_TERMINAL_STATES.has(t.state)),
-)
+const activeWorkerTasks = computed(() => workerTasks.value.filter((t) => t.state === 'working'))
 
 const cancellableTasks = computed(() =>
   workerTasks.value.filter(
@@ -450,22 +456,6 @@ function _injectChat(content: string) {
 
 function _workerLabel() {
   return agentsStore.workerDisplayName(props.id)
-}
-
-async function handleSendMessage() {
-  const msg = messageInput.value.trim()
-  if (!msg || sendingMessage.value) return
-  sendingMessage.value = true
-  actionError.value = ''
-  try {
-    await agentsStore.messageWorker(props.id, msg)
-    _injectChat(`[Foreman] Sent message to ${_workerLabel()}: '${msg}'`)
-    messageInput.value = ''
-  } catch (e: unknown) {
-    actionError.value = e instanceof Error ? e.message : String(e)
-  } finally {
-    sendingMessage.value = false
-  }
 }
 
 async function handleShutdown() {
@@ -667,6 +657,12 @@ async function cancelTaskAction() {
   }
 }
 
+function handleMessageEnter(event: KeyboardEvent) {
+  if (event.shiftKey || event.isComposing) return
+  event.preventDefault()
+  void sendTaskMessage()
+}
+
 async function sendTaskMessage() {
   const text = messageText.value.trim()
   if (!text || messaging.value) return
@@ -848,13 +844,6 @@ async function sendRedirect() {
   overflow-wrap: anywhere;
 }
 
-.action-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-
 .section-input {
   width: 100%;
   flex: unset;
@@ -879,23 +868,8 @@ async function sendRedirect() {
   font-style: italic;
 }
 
-.icon-btn {
-  padding: 5px 10px;
-  flex-shrink: 0;
-  min-width: 44px;
-}
-
-.message-btn {
-  color: var(--color-teal);
-  border-color: var(--color-teal);
-}
-.message-btn:not(:disabled):hover {
-  background: rgba(0, 187, 170, 0.12);
-  box-shadow: 0 0 8px rgba(0, 187, 170, 0.3);
-}
-.message-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
+.slot-status {
+  color: var(--color-text-dim);
 }
 
 .shutdown-btn {
@@ -913,6 +887,9 @@ async function sendRedirect() {
 
 /* Expand toggle */
 .expand-toggle {
+  background: none;
+  border: 0;
+  font: inherit;
   display: flex;
   min-height: 44px;
   align-items: center;
