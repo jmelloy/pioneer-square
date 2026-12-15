@@ -1,0 +1,14 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "frontend",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "cd frontend && BACKEND_URL=http://localhost:8056 npx vite --port 5199 --strictPort"
+      ],
+      "port": 5199
+    }
+  ]
+}
