@@ -194,3 +194,20 @@ async def test_stop_dispatches_docker_for_container_ids():
 
     fake_client.containers.get.assert_called_once_with("abcdef012345")
     fake_container.kill.assert_called_once()
+
+
+async def test_start_worker_ecs_falls_back_when_spot_unavailable(ecs_env, monkeypatch):
+    monkeypatch.setenv("ECS_WORKER_CAPACITY_PROVIDER", "FARGATE_SPOT")
+    monkeypatch.setenv("ECS_WORKER_FALLBACK_CAPACITY_PROVIDER", "FARGATE")
+    client = MagicMock()
+    client.run_task.side_effect = [
+        {"tasks": [], "failures": [{"reason": "CAPACITY"}]},
+        {"tasks": [{"taskArn": TASK_ARN}], "failures": []},
+    ]
+    monkeypatch.setattr(worker_runtime, "_get_ecs_client", lambda: client)
+    spawned = await worker_runtime._start_worker_ecs(env={}, guild_id="abc123")
+    assert spawned.handle == TASK_ARN
+    first, second = (c.kwargs for c in client.run_task.call_args_list)
+    assert first["capacityProviderStrategy"] == [{"capacityProvider": "FARGATE_SPOT", "weight": 1}]
+    assert second["capacityProviderStrategy"] == [{"capacityProvider": "FARGATE", "weight": 1}]
+    assert "placementStrategy" not in first

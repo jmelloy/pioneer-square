@@ -86,12 +86,14 @@ resource "aws_ecs_task_definition" "backend" {
         { name = "AWS_DEFAULT_REGION", value = local.region },
         # Worker dispatch via ECS RunTask (backend/worker_runtime.py): the
         # first two select ECS mode; the capacity provider keeps spawned
-        # workers on the same ASG-backed ECS cluster as every other task; the
+        # workers on Fargate Spot, retrying on On-Demand Fargate when Spot is
+        # unavailable; the
         # subnet/SG pair is the awsvpc network configuration each spawned
         # worker task launches with.
         { name = "ECS_CLUSTER_NAME", value = aws_ecs_cluster.main.name },
         { name = "ECS_WORKER_TASK_DEFINITION", value = "${local.name_prefix}-worker" },
-        { name = "ECS_WORKER_CAPACITY_PROVIDER", value = aws_ecs_capacity_provider.asg.name },
+        { name = "ECS_WORKER_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
+        { name = "ECS_WORKER_FALLBACK_CAPACITY_PROVIDER", value = "FARGATE" },
         { name = "ECS_WORKER_SUBNETS", value = join(",", aws_subnet.private[*].id) },
         { name = "ECS_WORKER_SECURITY_GROUPS", value = aws_security_group.ecs_tasks.id },
         # The embedded foreman (backend/foreman/runner.py) makes LLM calls from
@@ -359,7 +361,7 @@ resource "aws_ecs_service" "foreman" {
 
 resource "aws_ecs_task_definition" "worker" {
   family                   = "${local.name_prefix}-worker"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = var.worker_cpu
   memory                   = var.worker_memory
@@ -371,9 +373,10 @@ resource "aws_ecs_task_definition" "worker" {
     cpu_architecture        = "ARM64"
   }
 
-  # Cloned repos + git worktrees live on the ECS capacity instance's root EBS
-  # volume (var.ecs_capacity_root_volume_gib). Fargate-only ephemeral_storage
-  # is intentionally not set for this EC2 task definition.
+  # Cloned repos + git worktrees live on Fargate task ephemeral storage.
+  ephemeral_storage {
+    size_in_gib = var.worker_ephemeral_storage_gib
+  }
 
   container_definitions = jsonencode([
     {
