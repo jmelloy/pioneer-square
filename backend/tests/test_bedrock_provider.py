@@ -40,6 +40,8 @@ from foreman.providers.bedrock import (
         "moonshot.kimi-k2-instruct",
         "moonshotai.kimi-k2-instruct",
         "ap.moonshotai.kimi-k2-instruct",
+        "zai.glm-5.3",
+        "us.zai.glm-5.3",
     ],
 )
 def test_is_native_bedrock_model_true(model):
@@ -310,7 +312,8 @@ def _clear_client_cache():
     bedrock_mod._clients.clear()
 
 
-async def test_bedrock_native_client_create_success(monkeypatch):
+@pytest.mark.parametrize("model", ["amazon.nova-pro-v1:0", "zai.glm-5.3", "us.zai.glm-5.3"])
+async def test_bedrock_native_client_create_success(monkeypatch, model):
     fake_boto_client = MagicMock()
     fake_boto_client.converse.return_value = {
         "output": {"message": {"content": [{"text": "hello from nova"}]}},
@@ -326,7 +329,7 @@ async def test_bedrock_native_client_create_success(monkeypatch):
         fake_boto3.Session.return_value = fake_session
         client = BedrockNativeClient(region="us-east-1", extra_env={})
         raw = await client.messages.with_raw_response.create(
-            model="amazon.nova-pro-v1:0",
+            model=model,
             max_tokens=100,
             system=[{"type": "text", "text": "be helpful"}],
             messages=[{"role": "user", "content": "hi"}],
@@ -341,8 +344,12 @@ async def test_bedrock_native_client_create_success(monkeypatch):
 
     fake_boto_client.converse.assert_called_once()
     call_kwargs = fake_boto_client.converse.call_args.kwargs
-    assert call_kwargs["modelId"] == "amazon.nova-pro-v1:0"
+    assert call_kwargs["modelId"] == model
     assert call_kwargs["inferenceConfig"] == {"maxTokens": 100}
+    if model in {"zai.glm-5.3", "us.zai.glm-5.3"}:
+        assert call_kwargs["additionalModelRequestFields"] == {"reasoning_effort": "high"}
+    else:
+        assert "additionalModelRequestFields" not in call_kwargs
 
 
 async def test_bedrock_native_client_uses_bearer_token(monkeypatch):
