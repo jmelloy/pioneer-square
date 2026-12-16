@@ -1,8 +1,8 @@
 """Private-S3 archive for Foreman API audit payloads.
 
 ``api_request_log`` keeps queryable metadata (attribution, token usage, timestamps) in
-Postgres. The bulky request (system + messages + extra) and response bodies are gzip-compressed
-JSON objects in a private S3 bucket; rows hold only object references.
+Postgres, including the provider's unmodified usage JSON. Normalized and raw provider request
+and response bodies are separate gzip-compressed JSON objects in private S3, with inline fallback.
 
 Configuration (credentials from the standard boto3 chain / ECS task role):
 
@@ -216,12 +216,45 @@ async def archive_response(
     return {"response": response}
 
 
+async def archive_provider_payloads(
+    *, guild_pk: int | None, payloads: dict, request_object_key: str | None = None
+) -> dict[str, Any]:
+    """Archive provider JSON separately so existing normalized payload readers stay compatible."""
+    cfg = load_config()
+    values: dict[str, Any] = {}
+    directory = request_object_key.rsplit("/", 1)[0] if request_object_key else None
+    if cfg is not None and directory is None:
+        directory = build_key(cfg, guild_pk, "request").rsplit("/", 1)[0]
+    for kind in ("raw_request", "raw_response"):
+        body = payloads.get(kind)
+        if body is None:
+            continue
+        if cfg is not None:
+            try:
+                ref = await put_payload(cfg, f"{directory}/{kind}.json.gz", body)
+                values.update(
+                    {
+                        f"{kind}_object_key": ref.key,
+                        f"{kind}_object_bytes": ref.size_bytes,
+                        f"{kind}_sha256": ref.sha256,
+                    }
+                )
+                continue
+            except AuditUploadError:
+                logger.error("audit %s archival failed; storing inline", kind, exc_info=True)
+        values[kind] = body
+    response = payloads.get("raw_response")
+    if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+        values["raw_usage"] = response["usage"]
+    return values
+
+
 async def read_payloads(row: Any, *, guild_pk: int | None, include_response: bool = True) -> dict:
     """Lazily load a row's payloads (S3 first, legacy inline columns as fallback).
 
     ``guild_pk`` is the caller's guild; rows belonging to another guild (or with no guild) are
-    refused. Returns ``{"system", "messages", "extra", "response"}``; a payload whose object has
-    expired yields ``None`` plus an entry in ``"expired"``.
+    refused. Returns normalized payloads, raw provider bodies, and raw usage; an expired object
+    yields ``None`` plus an entry in ``"expired"``.
     """
     if row.guild_id is None or row.guild_id != guild_pk:
         raise AuditAccessDenied("api_request_log row belongs to a different guild")
@@ -230,12 +263,23 @@ async def read_payloads(row: Any, *, guild_pk: int | None, include_response: boo
         "messages": row.messages,
         "extra": row.extra,
         "response": row.response,
+        "raw_request": getattr(row, "raw_request", None),
+        "raw_response": getattr(row, "raw_response", None) if include_response else None,
+        "raw_usage": getattr(row, "raw_usage", None),
         "expired": [],
     }
     cfg = load_config()
-    wanted = [("request", row.request_object_key)]
+    wanted = [
+        ("request", row.request_object_key),
+        ("raw_request", getattr(row, "raw_request_object_key", None)),
+    ]
     if include_response:
-        wanted.append(("response", row.response_object_key))
+        wanted.extend(
+            [
+                ("response", row.response_object_key),
+                ("raw_response", getattr(row, "raw_response_object_key", None)),
+            ]
+        )
     for kind, key in wanted:
         if not key:
             continue  # legacy row: inline columns already populated
@@ -251,7 +295,7 @@ async def read_payloads(row: Any, *, guild_pk: int | None, include_response: boo
             out["messages"] = data.get("messages")
             out["extra"] = data.get("extra")
         else:
-            out["response"] = data
+            out[kind] = data
     return out
 
 
@@ -267,6 +311,7 @@ _METADATA_FIELDS = (
     "output_tokens",
     "cache_read_tokens",
     "cache_write_tokens",
+    "raw_usage",
     "stop_reason",
     "task_id",
     "conversation_id",
@@ -275,6 +320,8 @@ _METADATA_FIELDS = (
     "trigger",
     "request_object_bytes",
     "response_object_bytes",
+    "raw_request_object_bytes",
+    "raw_response_object_bytes",
 )
 
 

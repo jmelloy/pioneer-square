@@ -3,6 +3,41 @@
 from __future__ import annotations
 
 import pytest
+from foreman.provider_audit import capture_provider_payloads
+
+
+@pytest.mark.parametrize("ok", [True, False])
+async def test_proxy_preserves_raw_payloads_on_success_and_failure(monkeypatch, ok):
+    import foreman.proxy as proxy
+    from ws_types import ForemanApiResponseMsg
+
+    ws = object()
+    monkeypatch.setitem(proxy.foreman_connections, "audit-guild", ws)
+    raw_request = {"modelId": "kimi", "messages": []}
+    raw_response = {"usage": {"cacheReadInputTokens": 80}, "provider_extension": True}
+
+    async def send(target, request):
+        proxy.resolve_foreman_api_response(
+            ForemanApiResponseMsg(
+                requestId=request.requestId,
+                guildId="audit-guild",
+                ok=ok,
+                response={"content": []} if ok else None,
+                error=None if ok else "failed",
+                rawRequest=raw_request,
+                rawResponse=raw_response,
+            ).model_dump()
+        )
+
+    monkeypatch.setattr(proxy, "send_ws_message", send)
+    with capture_provider_payloads() as payloads:
+        kwargs = {"model": "kimi", "max_tokens": 10, "system": [], "messages": [], "tools": []}
+        if ok:
+            await proxy.call_foreman_api_proxy("audit-guild", **kwargs)
+        else:
+            with pytest.raises(proxy.ForemanProxyError):
+                await proxy.call_foreman_api_proxy("audit-guild", **kwargs)
+    assert payloads == {"raw_request": raw_request, "raw_response": raw_response}
 
 
 async def test_call_foreman_api_proxy_roundtrip(monkeypatch):

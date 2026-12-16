@@ -48,6 +48,7 @@ from foreman.prompt import (
     build_system_blocks,
     build_system_prompt,
 )
+from foreman.provider_audit import capture_provider_payloads
 from foreman.proxy import call_foreman_api_proxy, has_foreman_proxy
 from foreman.run import ForemanRun, RealToolExecutor, RunConfig
 from github_labels import READY_LABELS, ensure_ps_labels
@@ -394,17 +395,21 @@ class RealLLM:
             trigger=self.trigger,
             conversation_id=self.conversation_id,
         )
-        llm_result = await _call_llm(
-            self.guild_id,
-            client=self.client,
-            provider=self.provider,
-            model=self.model,
-            max_tokens=max_tokens,
-            system_blocks=system_blocks,
-            messages=messages,
-            tools=tools,
-            tool_choice=tool_choice,
-        )
+        with capture_provider_payloads() as payloads:
+            try:
+                llm_result = await _call_llm(
+                    self.guild_id,
+                    client=self.client,
+                    provider=self.provider,
+                    model=self.model,
+                    max_tokens=max_tokens,
+                    system_blocks=system_blocks,
+                    messages=messages,
+                    tools=tools,
+                    tool_choice=tool_choice,
+                )
+            finally:
+                await _save_provider_payloads(api_log_id, payloads)
         resp = llm_result.response
         usage = resp.usage
         input_tokens = getattr(usage, "input_tokens", 0) or 0
@@ -638,6 +643,34 @@ async def _create_api_request_log(
         return log.id
     finally:
         await db.close()
+
+
+async def _save_provider_payloads(log_id: int, payloads: dict) -> None:
+    if not payloads:
+        return
+    from sqlalchemy import update as sa_update
+
+    try:
+        db = await get_db()
+        try:
+            log = (
+                await db.exec(select(ApiRequestLog).where(col(ApiRequestLog.id) == log_id))
+            ).first()
+            if log is None:
+                return
+            values = await api_audit_store.archive_provider_payloads(
+                guild_pk=log.guild_id,
+                payloads=payloads,
+                request_object_key=log.request_object_key,
+            )
+            await db.exec(
+                sa_update(ApiRequestLog).where(col(ApiRequestLog.id) == log_id).values(**values)
+            )
+            await db.commit()
+        finally:
+            await db.close()
+    except Exception:
+        logger.exception("Could not save provider audit payloads for request %s", log_id)
 
 
 async def _complete_api_request_log(

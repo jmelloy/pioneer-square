@@ -43,6 +43,19 @@ from typing import Any
 import httpx
 
 try:
+    from foreman.provider_audit import (
+        record_http_exchange,
+        record_provider_request,
+        record_provider_response,
+    )
+except ImportError:  # pragma: no cover - standalone proxy import layout
+    from backend.foreman.provider_audit import (
+        record_http_exchange,
+        record_provider_request,
+        record_provider_response,
+    )
+
+try:
     # Absolute import works when backend/ itself is on sys.path (embedded
     # backend, worker); the standalone foreman proxy prepends the repo root
     # instead, under which this module has no top-level name of its own — fall
@@ -347,8 +360,8 @@ def converse_response_to_anthropic(response: dict[str, Any], model: str) -> dict
         "usage": {
             "input_tokens": usage.get("inputTokens", 0) or 0,
             "output_tokens": usage.get("outputTokens", 0) or 0,
-            "cache_read_input_tokens": 0,
-            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": usage.get("cacheReadInputTokens", 0) or 0,
+            "cache_creation_input_tokens": usage.get("cacheWriteInputTokens", 0) or 0,
         },
     }
 
@@ -450,8 +463,15 @@ class BedrockNativeClient:
 
         client = _get_client(self._region, self._profile, self._extra_env)
 
+        record_provider_request(request)
         with track_api_call("bedrock", model, method="Converse") as call:
-            response = await asyncio.to_thread(client.converse, **request)
+            try:
+                response = await asyncio.to_thread(client.converse, **request)
+            except Exception as exc:
+                if isinstance(getattr(exc, "response", None), dict):
+                    record_provider_response(exc.response)
+                raise
+            record_provider_response(response)
             usage = response.get("usage") or {}
             call.status_code = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode", 200)
             call.input_tokens = usage.get("inputTokens")
@@ -624,9 +644,13 @@ def responses_output_to_anthropic(response: dict[str, Any], model: str) -> dict[
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
-            "input_tokens": usage.get("input_tokens", 0) or 0,
+            "input_tokens": (usage.get("input_tokens", 0) or 0)
+            - ((usage.get("input_tokens_details") or {}).get("cached_tokens", 0) or 0),
             "output_tokens": usage.get("output_tokens", 0) or 0,
-            "cache_read_input_tokens": 0,
+            "cache_read_input_tokens": (usage.get("input_tokens_details") or {}).get(
+                "cached_tokens", 0
+            )
+            or 0,
             "cache_creation_input_tokens": 0,
         },
     }
@@ -767,10 +791,12 @@ class BedrockResponsesClient:
             body=payload,
         )
 
+        record_provider_request(body)
         with track_api_call("bedrock-mantle", model, method="POST /v1/responses") as call:
             async with httpx.AsyncClient(timeout=120.0) as http_client:
                 http_response = await http_client.post(url, content=payload, headers=headers)
                 call.status_code = http_response.status_code
+                record_http_exchange(http_response)
                 http_response.raise_for_status()
                 response_json = http_response.json()
             usage = response_json.get("usage") or {}
