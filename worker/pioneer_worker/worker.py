@@ -12,6 +12,7 @@ import signal
 import socket
 import string
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import cast
 
 import anyio
@@ -272,22 +273,23 @@ class Worker:
             )
             return
 
-        async with await self._http() as client:
-            resp = await client.post(
-                f"/guilds/{self.cfg.guild_id}/workers",
-                json={
-                    "repos": self.cfg.repos,
-                    "org": self.cfg.org,
-                    "github_token": None,
-                    "hostname": self._hostname(),
-                    "user": self.cfg.user,
-                },
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            wid = payload["id"]
-            self.cfg.auth_token = payload.get("auth_token")
-            self._worker_name = payload.get("name") or wid
+        data = {
+            "repos": self.cfg.repos,
+            "org": self.cfg.org,
+            "github_token": None,
+            "hostname": self._hostname(),
+            "user": self.cfg.user,
+        }
+        if os.environ.get("DNSID_API_KEY") and not self.cfg.auth_token:
+            payload = await self._enroll_dnsid(data)
+        else:
+            async with await self._http(authed=True) as client:
+                resp = await client.post(f"/guilds/{self.cfg.guild_id}/workers", json=data)
+                resp.raise_for_status()
+                payload = resp.json()
+        wid = payload["id"]
+        self.cfg.auth_token = payload.get("auth_token")
+        self._worker_name = payload.get("name") or wid
         self.cfg.worker_id = wid
         if not self.cfg.auth_token:
             logger.warning(
@@ -339,6 +341,41 @@ class Worker:
                     )
         except Exception as exc:
             logger.warning("Usage report for task %s failed: %s", task_id, exc)
+
+    async def _enroll_dnsid(self, data: dict) -> dict:
+        from .dnsid_enrollment import mint_enrollment_token, provision_identity
+
+        server = os.environ.get("DNSID_SERVER", "https://app.dnsid.ai").rstrip("/")
+        # Enrollment credentials must not be inherited by task subprocesses.
+        api_key = os.environ.pop("DNSID_API_KEY")
+        directory = Path(self.cfg.work_dir) / ".dnsid"
+        async with await self._http() as client:
+            response = await client.get(f"/guilds/{self.cfg.guild_id}/worker-enrollment-config")
+            response.raise_for_status()
+            config = response.json()
+            domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
+            logger.info("DNSid identity %s requesting enrollment in %s", domain, self.cfg.guild_id)
+            token = None
+            refresh_at = 0.0
+            while True:
+                now = asyncio.get_running_loop().time()
+                if token is None or now >= refresh_at:
+                    issued = await asyncio.to_thread(
+                        mint_enrollment_token, directory, domain, config
+                    )
+                    token = issued.access_token
+                    refresh_at = now + max(1, (issued.expires_in or 60) - 30)
+                response = await client.post(
+                    f"/guilds/{self.cfg.guild_id}/worker-enrollments",
+                    json=data,
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if payload["status"] == "approved":
+                    return payload
+                logger.info("Enrollment %s pending guild owner approval", payload["id"])
+                await asyncio.sleep(10)
 
     async def _fetch_github_token_if_needed(self) -> None:
         """Startup entry point: fetch a token from the backend only if none is configured.

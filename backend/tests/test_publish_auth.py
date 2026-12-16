@@ -16,7 +16,11 @@ def publication(client, monkeypatch):
     test_client, db_url = client
     slug = "g-publish"
     insert_guild(db_url, slug)
-    worker = test_client.post(f"/guilds/{slug}/workers", json={"repos": ["owner/repo"]}).json()
+    worker = test_client.post(
+        f"/guilds/{slug}/workers",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+        json={"repos": ["owner/repo"]},
+    ).json()
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == slug))
         guild.github_app_installation_id = "123"
@@ -68,8 +72,12 @@ def test_publication_rejects_invalid_repository(publication, repo):
 
 
 def test_publication_accepts_other_guild_worker(publication):
-    client, _, _, mint = publication
-    worker = client.post("/guilds/g-publish/workers", json={"repos": ["owner/repo"]}).json()
+    client, db_url, _, mint = publication
+    worker = client.post(
+        "/guilds/g-publish/workers",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+        json={"repos": ["owner/repo"]},
+    ).json()
     response = client.get(
         "/auth/github/publish-token",
         params={"guild_id": "g-publish", "task_id": "t-publish", "repo": "owner/repo"},
@@ -134,7 +142,11 @@ def test_publication_ignores_legacy_task_parameter(publication):
 def test_publication_rejects_cross_guild_worker(publication):
     client, db_url, _, mint = publication
     insert_guild(db_url, "g-publish-other")
-    worker = client.post("/guilds/g-publish-other/workers", json={"repos": ["owner/repo"]}).json()
+    worker = client.post(
+        "/guilds/g-publish-other/workers",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+        json={"repos": ["owner/repo"]},
+    ).json()
     response = client.get(
         "/auth/github/publish-token",
         params={"guild_id": "g-publish", "repo": "owner/repo"},

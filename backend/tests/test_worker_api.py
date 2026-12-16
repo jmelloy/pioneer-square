@@ -92,6 +92,7 @@ def test_create_worker_returns_id(client):
     insert_guild(db_url, "guild02")
     resp = test_client.post(
         "/guilds/guild02/workers",
+        headers=_auth(db_url),
         json={"repos": ["owner/repo-a"]},
     )
     assert resp.status_code == 200
@@ -104,7 +105,9 @@ def test_create_worker_returns_id(client):
 def test_create_worker_appears_in_list(client):
     test_client, db_url = client
     insert_guild(db_url, "guild03")
-    test_client.post("/guilds/guild03/workers", json={"repos": ["org/backend"]})
+    test_client.post(
+        "/guilds/guild03/workers", headers=_auth(db_url), json={"repos": ["org/backend"]}
+    )
     workers = _workers_for_guild(db_url, "guild03")
     assert len(workers) == 1
     assert isinstance(workers[0].guild_id, int)
@@ -119,7 +122,7 @@ def test_create_worker_does_not_insert_agent_row(client):
 
     test_client, db_url = client
     insert_guild(db_url, "guild03b")
-    resp = test_client.post("/guilds/guild03b/workers", json={"repos": []})
+    resp = test_client.post("/guilds/guild03b/workers", headers=_auth(db_url), json={"repos": []})
     assert resp.status_code == 200
     worker_id = resp.json()["id"]
 
@@ -131,13 +134,13 @@ def test_create_worker_does_not_insert_agent_row(client):
 def test_create_multiple_workers(client):
     test_client, db_url = client
     insert_guild(db_url, "guild04")
-    test_client.post("/guilds/guild04/workers", json={"repos": []})
-    test_client.post("/guilds/guild04/workers", json={"repos": ["x/y"]})
+    test_client.post("/guilds/guild04/workers", headers=_auth(db_url), json={"repos": []})
+    test_client.post("/guilds/guild04/workers", headers=_auth(db_url), json={"repos": ["x/y"]})
     assert len(_workers_for_guild(db_url, "guild04")) == 2
 
 
 def test_create_worker_attributes_to_user(client):
-    """Worker registration with `user` resolves to a users.id and stores it on workers.user_id."""
+    """Worker attribution comes from the authenticated member, not an untrusted user field."""
 
     test_client, db_url = client
     insert_guild(db_url, "guildusr")
@@ -148,13 +151,14 @@ def test_create_worker_attributes_to_user(client):
         session.commit()
     resp = test_client.post(
         "/guilds/guildusr/workers",
+        headers=_auth(db_url),
         json={"repos": [], "user": "bobby"},
     )
     assert resp.status_code == 200
     worker_id = resp.json()["id"]
     with _sync_session(db_url) as session:
         user_id = session.scalar(select(col(Worker.user_id)).where(col(Worker.id) == worker_id))
-    assert user_id == "user-bob"
+    assert user_id == "gh-user-test"
 
 
 # ---------------------------------------------------------------------------
@@ -162,15 +166,17 @@ def test_create_worker_attributes_to_user(client):
 # ---------------------------------------------------------------------------
 
 
-def _create_worker(test_client, guild_id: str) -> str:
-    resp = test_client.post(f"/guilds/{guild_id}/workers", json={"repos": []})
+def _create_worker(test_client, db_url: str, guild_id: str) -> str:
+    resp = test_client.post(
+        f"/guilds/{guild_id}/workers", headers=_auth(db_url), json={"repos": []}
+    )
     return resp.json()["id"]
 
 
 def test_list_tasks_empty(client):
     test_client, db_url = client
     insert_guild(db_url, "guild05")
-    worker_id = _create_worker(test_client, "guild05")
+    worker_id = _create_worker(test_client, db_url, "guild05")
     resp = test_client.get(f"/guilds/guild05/workers/{worker_id}/tasks")
     assert resp.status_code == 200
     assert resp.json() == []
@@ -190,7 +196,7 @@ def test_assign_task_unknown_worker(client):
 def test_assign_task_returns_pending(client):
     test_client, db_url = client
     insert_guild(db_url, "guild07")
-    worker_id = _create_worker(test_client, "guild07")
+    worker_id = _create_worker(test_client, db_url, "guild07")
 
     resp = test_client.post(
         f"/guilds/guild07/workers/{worker_id}/tasks",
@@ -207,7 +213,7 @@ def test_assign_task_returns_pending(client):
 def test_assign_task_appears_in_list(client):
     test_client, db_url = client
     insert_guild(db_url, "guild08")
-    worker_id = _create_worker(test_client, "guild08")
+    worker_id = _create_worker(test_client, db_url, "guild08")
     headers = _auth(db_url)
 
     test_client.post(
@@ -236,7 +242,7 @@ def test_assign_task_stamps_conversation_id(client, monkeypatch):
     broadcast = AsyncMock()
     monkeypatch.setattr("routes.workers.broadcast_msg", broadcast)
     insert_guild(db_url, "guildconv1")
-    worker_id = _create_worker(test_client, "guildconv1")
+    worker_id = _create_worker(test_client, db_url, "guildconv1")
 
     resp = test_client.post(
         f"/guilds/guildconv1/workers/{worker_id}/tasks",
@@ -258,7 +264,7 @@ def test_assign_task_reuses_same_conversation_for_same_user(client):
     """Two manual assignments by the same user attach to the same conversation."""
     test_client, db_url = client
     insert_guild(db_url, "guildconv2")
-    worker_id = _create_worker(test_client, "guildconv2")
+    worker_id = _create_worker(test_client, db_url, "guildconv2")
     headers = _auth(db_url)
 
     first = test_client.post(
@@ -297,7 +303,7 @@ def test_message_worker_forwards_the_task_id(client, monkeypatch):
     """
     test_client, db_url = client
     insert_guild(db_url, "guild-msg")
-    worker_id = _create_worker(test_client, "guild-msg")
+    worker_id = _create_worker(test_client, db_url, "guild-msg")
 
     broadcasts: list = []
 
@@ -325,7 +331,7 @@ def test_message_worker_without_a_task_id_still_sends(client, monkeypatch):
     """Back-compat: the UI's per-worker message box has no task to name."""
     test_client, db_url = client
     insert_guild(db_url, "guild-msg2")
-    worker_id = _create_worker(test_client, "guild-msg2")
+    worker_id = _create_worker(test_client, db_url, "guild-msg2")
 
     broadcasts: list = []
 
@@ -349,7 +355,7 @@ def test_shutdown_worker_signals_and_disables(client, monkeypatch):
     """The shutdown endpoint broadcasts a worker-shutdown signal and disables the worker."""
     test_client, db_url = client
     insert_guild(db_url, "guild-shutdown")
-    worker_id = _create_worker(test_client, "guild-shutdown")
+    worker_id = _create_worker(test_client, db_url, "guild-shutdown")
 
     broadcasts: list = []
 
@@ -1062,8 +1068,8 @@ def test_guild_task_list(client):
     """GET /guilds/{id}/tasks lists tasks across all workers in the guild."""
     test_client, db_url = client
     insert_guild(db_url, "guild09")
-    w1 = _create_worker(test_client, "guild09")
-    w2 = _create_worker(test_client, "guild09")
+    w1 = _create_worker(test_client, db_url, "guild09")
+    w2 = _create_worker(test_client, db_url, "guild09")
     headers = _auth(db_url)
 
     test_client.post(

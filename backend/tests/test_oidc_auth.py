@@ -432,7 +432,9 @@ def test_native_auth_ignores_unusable_optional_oidc(client, identity, monkeypatc
     insert_guild(db_url, "g-oidc-native")
     member_token = make_auth_token(db_url)
     worker = test_client.post(
-        "/guilds/g-oidc-native/workers", json={"repos": ["owner/repo"]}
+        "/guilds/g-oidc-native/workers",
+        headers={"Authorization": f"Bearer {member_token}"},
+        json={"repos": ["owner/repo"]},
     ).json()
     monkeypatch.setenv("OIDC_ISSUER", "http://not-trusted")
     monkeypatch.setenv("OIDC_GUILD_GRANTS", "invalid-json")

@@ -76,6 +76,18 @@ Optional:
 - `[github] token` — inline token, or `"env:VAR"` to read from the environment.
   Required to push and open PRs against private repos.
 
+### Enrollment authorization
+
+Manual registration requires a guild member's Pioneer login token in
+`PIONEER_AUTH_TOKEN`. Backend-spawned workers already receive their worker ID and
+token and need no changes. Anonymous registration no longer issues credentials.
+
+For optional self-service signup, set `DNSID_API_KEY` and optionally `DNSID_SERVER`
+(default `https://app.dnsid.ai`). A guild owner must approve the verified DNSid
+identity before it can receive credentials or tasks. See
+[worker enrollment](../docs/worker-enrollment.md) for SDK installation, backend
+configuration, approval calls, and persistent identity storage.
+
 ## Run
 
 ```bash
