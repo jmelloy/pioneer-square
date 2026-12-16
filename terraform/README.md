@@ -40,6 +40,13 @@ and `ecs_capacity_root_volume_gib`. Keep `ecs_capacity_min_size >= 1` for the ba
 managed scaling can add instances for extra service tasks, migrations, Metabase, and
 on-demand workers.
 
+### Task CPU and memory monitoring
+
+See the [Container Insights operations runbook](../docs/ecs-container-insights.md)
+for cluster-scoped enhanced observability, agent checks, and CloudWatch verification.
+The separately named `eco` cluster must be located in its owning account and IaC;
+this module's `${local.name_prefix}-cluster` is not assumed to be that cluster.
+
 ### On-demand worker dispatch (Fargate Spot)
 
 In docker-compose, the `backend` container spawns one `worker` container per spawn request
