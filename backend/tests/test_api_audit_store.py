@@ -153,6 +153,30 @@ async def test_response_archived_and_metadata_updated(s3):
     assert json.loads(gzip.decompress(s3.objects[params["response_object_key"]]))["content"]
 
 
+async def test_response_reuses_request_directory_after_date_and_prefix_change(s3, monkeypatch):
+    request_key = "old-prefix/3/2026/01/01/12345678123456781234567812345678/request.json.gz"
+    monkeypatch.setenv("PIONEER_AUDIT_PREFIX", "new-prefix")
+    cols = await store.archive_response(
+        guild_pk=3, response={"ok": True}, request_object_key=request_key
+    )
+    assert cols["response_object_key"] == request_key.replace(
+        "/request.json.gz", "/response.json.gz"
+    )
+
+
+async def test_response_archived_when_request_upload_failed(s3):
+    s3.fail_puts = 3
+    request_session = _session()
+    await _create(request_session)
+    row = request_session.added[0]
+    assert row.request_object_key is None
+    cols = await store.archive_response(
+        guild_pk=row.guild_id, response={"ok": True}, request_object_key=row.request_object_key
+    )
+    assert store.decode_payload(s3.objects[cols["response_object_key"]]) == {"ok": True}
+    assert row.messages == MESSAGES
+
+
 async def test_archival_disabled_stores_inline(no_s3):
     session = _session()
     await _create(session)
