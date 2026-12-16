@@ -792,6 +792,16 @@ class ApiRequestLog(SQLModel, table=True):
     messages: list | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     # LEGACY inline: response body from Anthropic (model_dump() of the SDK Message object).
     response: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # Provider JSON before normalization; bulky bodies use S3 with inline fallback.
+    raw_usage: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_request: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_request_object_key: str | None = None
+    raw_request_object_bytes: int | None = None
+    raw_request_sha256: str | None = None
+    raw_response: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_response_object_key: str | None = None
+    raw_response_object_bytes: int | None = None
+    raw_response_sha256: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None

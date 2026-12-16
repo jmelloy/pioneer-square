@@ -384,3 +384,117 @@ async def test_backfill_upload_failure_keeps_inline_data(s3):
 def test_model_has_reference_columns():
     for c in ("request_object_key", "response_object_key", "request_sha256", "response_sha256"):
         assert c in ApiRequestLog.model_fields
+
+
+PROVIDER_PAYLOADS = {
+    "raw_request": {"modelId": "kimi", "messages": [], "inferenceConfig": {"maxTokens": 10}},
+    "raw_response": {"usage": {"cacheReadInputTokens": 80}, "provider_extension": True},
+}
+
+
+async def test_provider_payloads_round_trip_separately_from_normalized(s3):
+    row = await _archived_row(s3)
+    values = await store.archive_provider_payloads(
+        guild_pk=3, payloads=PROVIDER_PAYLOADS, request_object_key=row.request_object_key
+    )
+    for key, value in values.items():
+        setattr(row, key, value)
+    assert values["raw_usage"] == {"cacheReadInputTokens": 80}
+    for kind in ("raw_request", "raw_response"):
+        assert kind not in values
+        key = values[f"{kind}_object_key"]
+        assert key == row.request_object_key.replace("/request.json.gz", f"/{kind}.json.gz")
+        assert store.decode_payload(s3.objects[key]) == PROVIDER_PAYLOADS[kind]
+        assert len(values[f"{kind}_sha256"]) == 64
+    out = await store.read_payloads(row, guild_pk=3)
+    assert out["response"] == {"ok": True}
+    assert out["raw_response"] == PROVIDER_PAYLOADS["raw_response"]
+    assert out["raw_request"] == PROVIDER_PAYLOADS["raw_request"]
+    s3.get_calls.clear()
+    out = await store.read_payloads(row, guild_pk=3, include_response=False)
+    assert out["raw_response"] is None
+    assert row.raw_response_object_key not in s3.get_calls
+
+
+async def test_provider_payloads_fall_back_inline(no_s3):
+    values = await store.archive_provider_payloads(guild_pk=3, payloads=PROVIDER_PAYLOADS)
+    assert values == {**PROVIDER_PAYLOADS, "raw_usage": {"cacheReadInputTokens": 80}}
+
+
+async def test_provider_upload_failure_preserves_payloads_inline(s3):
+    s3.fail_puts = 99
+    values = await store.archive_provider_payloads(guild_pk=3, payloads=PROVIDER_PAYLOADS)
+    assert values == {**PROVIDER_PAYLOADS, "raw_usage": {"cacheReadInputTokens": 80}}
+
+
+async def test_runner_saves_provider_usage_and_references(s3):
+    row = ApiRequestLog(id=7, model="kimi", guild_id=3)
+    session = _session(first_value=row)
+    with patch.object(runner, "get_db", AsyncMock(return_value=session)):
+        await runner._save_provider_payloads(7, PROVIDER_PAYLOADS)
+    params = session.exec.await_args_list[-1].args[0].compile().params
+    assert params["raw_usage"] == {"cacheReadInputTokens": 80}
+    assert params["raw_request_object_key"] in s3.objects
+    assert params["raw_response_object_key"] in s3.objects
+
+
+async def test_native_cache_usage_reaches_log_and_raw_archive(s3, monkeypatch):
+    from foreman.providers.bedrock import BedrockNativeClient
+
+    response = {
+        "output": {"message": {"content": [{"text": "<think>reasoning</think>answer"}]}},
+        "usage": {
+            "inputTokens": 2,
+            "outputTokens": 5,
+            "cacheReadInputTokens": 80,
+            "cacheWriteInputTokens": 20,
+            "cacheDetails": [{"ttl": "5m", "cacheReadInputTokens": 80}],
+        },
+    }
+    client = MagicMock()
+    client.converse.return_value = response
+    monkeypatch.setattr("foreman.providers.bedrock._get_client", lambda *args: client)
+    monkeypatch.setattr(runner, "has_foreman_proxy", lambda guild: False)
+    row = ApiRequestLog(id=7, model="kimi", guild_id=3)
+    session = _session(first_value=row)
+    monkeypatch.setattr(runner, "get_db", AsyncMock(return_value=session))
+    monkeypatch.setattr(runner, "_create_api_request_log", AsyncMock(return_value=7))
+    llm = runner.RealLLM(
+        "guild",
+        None,
+        None,
+        "chat",
+        BedrockNativeClient("us-east-1"),
+        "bedrock",
+        "moonshotai.kimi-k2.5",
+    )
+    result = await llm.call(system_blocks=[], messages=[], tools=[])
+    assert result.content[0].text == "answer"
+    updates = [call.args[0].compile().params for call in session.exec.await_args_list]
+    raw = next(params for params in updates if "raw_usage" in params)
+    normalized = next(params for params in updates if "cache_read_tokens" in params)
+    assert raw["raw_usage"] == response["usage"]
+    assert normalized["cache_read_tokens"] == 80
+    assert normalized["cache_write_tokens"] == 20
+    assert store.decode_payload(s3.objects[raw["raw_response_object_key"]]) == response
+    assert (
+        store.decode_payload(s3.objects[raw["raw_request_object_key"]])
+        == client.converse.call_args.kwargs
+    )
+
+
+async def test_runner_preserves_provider_request_when_call_fails(monkeypatch):
+    from foreman.provider_audit import record_provider_request
+
+    async def fail(*args, **kwargs):
+        record_provider_request(PROVIDER_PAYLOADS["raw_request"])
+        raise RuntimeError("provider unavailable")
+
+    save = AsyncMock()
+    monkeypatch.setattr(runner, "_create_api_request_log", AsyncMock(return_value=7))
+    monkeypatch.setattr(runner, "_call_llm", fail)
+    monkeypatch.setattr(runner, "_save_provider_payloads", save)
+    llm = runner.RealLLM("guild", None, None, "chat", None, "bedrock", "kimi")
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        await llm.call(system_blocks=[], messages=[], tools=[])
+    save.assert_awaited_once_with(7, {"raw_request": PROVIDER_PAYLOADS["raw_request"]})

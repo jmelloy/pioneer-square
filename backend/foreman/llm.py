@@ -30,6 +30,19 @@ from uuid import uuid4
 import httpx
 
 try:
+    from foreman.provider_audit import (
+        record_http_exchange,
+        record_http_request,
+        record_provider_request,
+    )
+except ImportError:  # pragma: no cover - standalone proxy import layout
+    from backend.foreman.provider_audit import (
+        record_http_exchange,
+        record_http_request,
+        record_provider_request,
+    )
+
+try:
     # Absolute import works when backend/ itself is on sys.path (embedded
     # backend, worker). The standalone foreman proxy only prepends the repo
     # root (see foreman-proxy/pioneer_foreman/config.py), under which this
@@ -513,8 +526,18 @@ async def call_anthropic(
 
     provider = "bedrock" if "Bedrock" in type(client).__name__ else "anthropic"
     with track_api_call(provider, model, method="messages.create") as call:
-        raw = await client.messages.with_raw_response.create(**kwargs)
+        try:
+            raw = await client.messages.with_raw_response.create(**kwargs)
+        except Exception as exc:
+            if isinstance(getattr(exc, "request", None), httpx.Request):
+                record_http_request(exc.request)
+            if isinstance(getattr(exc, "response", None), httpx.Response):
+                record_http_exchange(exc.response)
+            raise
         parsed = raw.parse()
+        http_response = getattr(raw, "http_response", None)
+        if isinstance(http_response, httpx.Response):
+            record_http_exchange(http_response)
         call.status_code = 200
         usage = getattr(parsed, "usage", None)
         if usage is not None:
@@ -686,9 +709,13 @@ def openai_response_to_anthropic(raw: dict[str, Any], model: str) -> dict[str, A
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
-            "input_tokens": usage.get("prompt_tokens", 0) or 0,
+            "input_tokens": (usage.get("prompt_tokens", 0) or 0)
+            - ((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0),
             "output_tokens": usage.get("completion_tokens", 0) or 0,
-            "cache_read_input_tokens": 0,
+            "cache_read_input_tokens": (usage.get("prompt_tokens_details") or {}).get(
+                "cached_tokens", 0
+            )
+            or 0,
             "cache_creation_input_tokens": 0,
         },
     }
@@ -736,9 +763,11 @@ async def call_openai_compatible(
         headers["Authorization"] = f"Bearer {api_key}"
 
     url = f"{base_url.rstrip('/')}/chat/completions"
+    record_provider_request(body)
     with track_api_call(provider, url, method="POST") as call:
         response = await client.post(url, json=body, headers=headers)
         call.status_code = response.status_code
+        record_http_exchange(response)
         response.raise_for_status()
         response_json = response.json()
         usage = response_json.get("usage") or {}

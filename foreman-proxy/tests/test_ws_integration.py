@@ -9,6 +9,11 @@ from unittest.mock import patch
 from pioneer_foreman.config import Config
 from pioneer_foreman.foreman import Foreman
 
+try:
+    from foreman.provider_audit import record_provider_request, record_provider_response
+except ImportError:
+    from backend.foreman.provider_audit import record_provider_request, record_provider_response
+
 
 def _make_config(**kwargs) -> Config:
     return Config(
@@ -135,6 +140,8 @@ async def test_ws_api_request_sends_response():
 
     async def fake_run_api_request(data, config):
         assert data["requestId"] == "req-1"
+        record_provider_request({"modelId": "proxy-model"})
+        record_provider_response({"usage": {"cacheReadInputTokens": 80}})
         return result
 
     with (
@@ -152,6 +159,8 @@ async def test_ws_api_request_sends_response():
             "guildId": "test123",
             "ok": True,
             **result,
+            "rawRequest": {"modelId": "proxy-model"},
+            "rawResponse": {"usage": {"cacheReadInputTokens": 80}},
         }
     ]
 
@@ -169,6 +178,7 @@ async def test_ws_api_request_error_sends_error_response():
     ws = MockWebSocket([request, {"type": "foreman-evicted", "reason": "done"}])
 
     async def fake_run_api_request(data, config):
+        record_provider_request({"modelId": "failed-model"})
         raise RuntimeError("provider failed")
 
     with (
@@ -183,3 +193,4 @@ async def test_ws_api_request_error_sends_error_response():
     assert responses[0]["requestId"] == "req-err"
     assert responses[0]["ok"] is False
     assert "provider failed" in responses[0]["error"]
+    assert responses[0]["rawRequest"] == {"modelId": "failed-model"}

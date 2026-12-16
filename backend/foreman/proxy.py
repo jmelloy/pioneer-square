@@ -17,6 +17,7 @@ from uuid import uuid4
 
 from events import foreman_connections, send_ws_message
 from fastapi import WebSocket
+from foreman.provider_audit import record_provider_request, record_provider_response
 from ws_types import ForemanApiRequestMsg
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,10 @@ async def call_foreman_api_proxy(
     finally:
         _pending_requests.pop(request_id, None)
 
+    if isinstance(data.get("rawRequest"), dict):
+        record_provider_request(data["rawRequest"])
+    if isinstance(data.get("rawResponse"), dict):
+        record_provider_response(data["rawResponse"])
     if not data.get("ok", True):
         raise ForemanProxyError(data.get("error") or "foreman API proxy returned an error")
     response = data.get("response")

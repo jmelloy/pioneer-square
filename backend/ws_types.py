@@ -548,6 +548,8 @@ class ForemanApiResponseMsg(_WS):
     apiRequestId: str | None = None
     provider: str | None = None
     model: str | None = None
+    rawRequest: dict[str, Any] | None = None
+    rawResponse: dict[str, Any] | None = None
 
 
 # ---------------------------------------------------------------------------
