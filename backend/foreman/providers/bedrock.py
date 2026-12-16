@@ -73,9 +73,11 @@ _NATIVE_MODEL_PREFIXES = (
     "moonshot.kimi",
     "moonshotai.kimi",
     "zai.glm-5.3",
+    "openai.gpt-6.1-terra",
+    "openai.gpt-6-luna",
 )
 
-_REGION_PREFIX_RE = re.compile(r"^(?:us|eu|ap)\.")
+_REGION_PREFIX_RE = re.compile(r"^(?:us|eu|ap|global)\.")
 
 
 def is_native_bedrock_model(model: str) -> bool:
@@ -424,6 +426,11 @@ class BedrockNativeClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: dict[str, Any] | None = None,
     ) -> _RawConverseResponse:
+        # These models require inference profiles rather than on-demand foundation IDs.
+        model = {
+            "openai.gpt-6.1-terra": "us.openai.gpt-6.1-terra",
+            "openai.gpt-6-luna": "us.openai.gpt-6-luna",
+        }.get(model, model)
         system_blocks, converse_messages = anthropic_messages_to_converse(system, messages)
         request: dict[str, Any] = {
             "modelId": model,
@@ -636,7 +643,7 @@ def _responses_api_auth_headers(
     aws_profile: str | None,
     method: str,
     url: str,
-    body: dict[str, Any],
+    body: bytes,
 ) -> dict[str, str]:
     """Build auth headers for a bedrock-mantle request.
 
@@ -686,7 +693,7 @@ def _responses_api_auth_headers(
             "bedrock-mantle Responses API endpoint."
         )
 
-    aws_request = AWSRequest(method=method, url=url, data=json.dumps(body), headers=headers)
+    aws_request = AWSRequest(method=method, url=url, data=body, headers=headers)
     SigV4Auth(credentials, "bedrock", region).add_auth(aws_request)
     headers.update(dict(aws_request.headers.items()))
     return headers
@@ -749,18 +756,20 @@ class BedrockResponsesClient:
                 body["tool_choice"] = responses_choice
 
         url = f"{_mantle_base_url(self._region)}/responses"
+        # Sign and send the same bytes; re-encoding JSON invalidates the SigV4 payload hash.
+        payload = json.dumps(body).encode("utf-8")
         headers = _responses_api_auth_headers(
             region=self._region,
             extra_env=self._extra_env,
             aws_profile=self._aws_profile,
             method="POST",
             url=url,
-            body=body,
+            body=payload,
         )
 
         with track_api_call("bedrock-mantle", model, method="POST /v1/responses") as call:
             async with httpx.AsyncClient(timeout=120.0) as http_client:
-                http_response = await http_client.post(url, json=body, headers=headers)
+                http_response = await http_client.post(url, content=payload, headers=headers)
                 call.status_code = http_response.status_code
                 http_response.raise_for_status()
                 response_json = http_response.json()
