@@ -40,15 +40,16 @@ and `ecs_capacity_root_volume_gib`. Keep `ecs_capacity_min_size >= 1` for the ba
 managed scaling can add instances for extra service tasks, migrations, Metabase, and
 on-demand workers.
 
-### On-demand worker dispatch (ECS on ASG capacity)
+### On-demand worker dispatch (Fargate Spot)
 
 In docker-compose, the `backend` container spawns one `worker` container per spawn request
 via the Docker socket. In AWS, the backend dispatches workers with `ecs:RunTask` instead:
 `backend/worker_runtime.py` switches to ECS mode when `ECS_CLUSTER_NAME` and
 `ECS_WORKER_TASK_DEFINITION` are set. Terraform also injects
-`ECS_WORKER_CAPACITY_PROVIDER`, `ECS_WORKER_SUBNETS`, and `ECS_WORKER_SECURITY_GROUPS`, so
-spawned worker tasks run on the shared ASG-backed ECS capacity provider with their own
-awsvpc task ENI.
+`ECS_WORKER_CAPACITY_PROVIDER` (`FARGATE_SPOT`), `ECS_WORKER_FALLBACK_CAPACITY_PROVIDER`
+(`FARGATE`), `ECS_WORKER_SUBNETS`, and `ECS_WORKER_SECURITY_GROUPS`. Spawned workers run as
+Fargate tasks (2 vCPU / 8 GB by default) on Spot; if RunTask places no task on Spot the
+backend retries on On-Demand Fargate.
 
 Spawned worker tasks connect back to the backend through the ALB (`WORKER_BACKEND_URL`) and
 carry per-spawn configuration as container env overrides. Credentials are fetched per guild

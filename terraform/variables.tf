@@ -237,22 +237,22 @@ variable "bedrock_assume_role_arns" {
 # the backend spawns one worker container per task via the Docker socket
 # (backend/foreman/tools.py, backend/routes/workers.py). In AWS, this task
 # definition is launched on demand via the ECS RunTask API (ecs:RunTask — see
-# iam.tf) and placed on the ASG-backed ECS capacity provider.
+# iam.tf) and placed on Fargate Spot (falling back to On-Demand Fargate).
 
 variable "worker_cpu" {
-  description = "ECS task CPU units for on-demand worker tasks."
+  description = "Fargate task CPU units for on-demand worker tasks (2048 = 2 vCPU)."
   type        = number
-  default     = 768
+  default     = 2048
 }
 
 variable "worker_memory" {
-  description = "ECS task memory (MiB) for on-demand worker tasks."
+  description = "Fargate task memory (MiB) for on-demand worker tasks (8192 = 8 GB)."
   type        = number
-  default     = 3072
+  default     = 8192
 }
 
 variable "worker_ephemeral_storage_gib" {
-  description = "Deprecated for EC2-backed ECS worker tasks. Worker repos and worktrees now live on the ECS capacity instance root volume."
+  description = "Fargate ephemeral storage (GiB) for worker repos and worktrees."
   type        = number
   default     = 40
 }
