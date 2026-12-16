@@ -72,6 +72,7 @@ _NATIVE_MODEL_PREFIXES = (
     "amazon.titan",
     "moonshot.kimi",
     "moonshotai.kimi",
+    "zai.glm-5.3",
 )
 
 _REGION_PREFIX_RE = re.compile(r"^(?:us|eu|ap)\.")
@@ -429,6 +430,8 @@ class BedrockNativeClient:
             "messages": converse_messages,
             "inferenceConfig": {"maxTokens": max_tokens},
         }
+        if _REGION_PREFIX_RE.sub("", model.lower()) == "zai.glm-5.3":
+            request["additionalModelRequestFields"] = {"reasoning_effort": "high"}
         if system_blocks:
             request["system"] = system_blocks
         if tools:
