@@ -780,7 +780,7 @@ class ApiRequestLog(SQLModel, table=True):
     # Payloads live in private S3 (see api_audit_store.py); the *_object_* columns are the
     # references. The inline JSON columns below are LEGACY: populated only for rows written
     # before archival, or when S3 is unconfigured / an upload failed. Readers fall back to them.
-    request_object_key: str | None = None  # gzip JSON {system, messages, extra}
+    request_object_key: str | None = None  # gzip JSON {system, messages, extra, conversation_id}
     request_object_bytes: int | None = None
     request_sha256: str | None = None
     response_object_key: str | None = None  # gzip JSON of the response body
@@ -797,6 +797,8 @@ class ApiRequestLog(SQLModel, table=True):
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
     stop_reason: str | None = None
+    # Conversation whose context was sent in this API call; absent for maintenance runs.
+    conversation_id: int | None = Field(default=None, foreign_key="conversations.id")
     # Task this API call was made on behalf of (nullable; foreman may handle multiple tasks).
     task_id: str | None = Field(default=None, foreign_key="tasks.id")
     # Guild this call was made for (int FK to guilds.id; nullable — pre-existing

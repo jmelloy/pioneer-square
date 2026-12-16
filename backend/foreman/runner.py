@@ -369,6 +369,7 @@ class RealLLM:
     client: Any
     provider: str
     model: str
+    conversation_id: int | None = None
 
     async def call(
         self,
@@ -391,6 +392,7 @@ class RealLLM:
             guild_id=self.guild_id,
             user_id=self.user_id,
             trigger=self.trigger,
+            conversation_id=self.conversation_id,
         )
         llm_result = await _call_llm(
             self.guild_id,
@@ -601,6 +603,7 @@ async def _create_api_request_log(
     guild_id: str | None = None,
     user_id: str | None = None,
     trigger: str | None = None,
+    conversation_id: int | None = None,
 ) -> int:
     """Insert an api_request_log row before making the Anthropic API call.
 
@@ -611,7 +614,11 @@ async def _create_api_request_log(
         guild_pk = await get_guild_pk(db, guild_id) if guild_id else None
         # Payload goes to S3 (inline fallback on failure); never raises into the LLM path.
         payload_cols = await api_audit_store.archive_request(
-            guild_pk=guild_pk, system=system_blocks, messages=messages, extra=extra
+            guild_pk=guild_pk,
+            system=system_blocks,
+            messages=messages,
+            extra=extra,
+            conversation_id=conversation_id,
         )
         log = ApiRequestLog(
             created_at=datetime.now(UTC),
@@ -621,6 +628,7 @@ async def _create_api_request_log(
             guild_id=guild_pk,
             user_id=user_id,
             trigger=trigger,
+            conversation_id=conversation_id,
         )
         db.add(log)
         await db.commit()
@@ -648,13 +656,13 @@ async def _complete_api_request_log(
 
     db = await get_db()
     try:
-        guild_pk = (
-            await db.exec(
-                select(col(ApiRequestLog.guild_id)).where(col(ApiRequestLog.id) == log_id)
-            )
-        ).first()
+        log = (await db.exec(select(ApiRequestLog).where(col(ApiRequestLog.id) == log_id))).first()
+        if log is None:
+            return
         payload_cols = await api_audit_store.archive_response(
-            guild_pk=guild_pk, response=response_dict
+            guild_pk=log.guild_id,
+            response=response_dict,
+            request_object_key=log.request_object_key,
         )
         await db.exec(
             sa_update(ApiRequestLog)
@@ -1702,6 +1710,7 @@ async def _run_foreman_ai(
                 client=client,
                 provider=effective_provider,
                 model=foreman_model,
+                conversation_id=conversation_id,
             ),
             tools=RealToolExecutor(),
             journal=TurnJournal(

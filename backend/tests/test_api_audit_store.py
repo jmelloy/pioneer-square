@@ -87,7 +87,15 @@ async def _create(session):
         patch.object(runner, "get_guild_pk", AsyncMock(return_value=3)),
     ):
         return await runner._create_api_request_log(
-            "m", SYSTEM, MESSAGES, EXTRA, task_id=None, guild_id="g1", user_id="u", trigger="chat"
+            "m",
+            SYSTEM,
+            MESSAGES,
+            EXTRA,
+            task_id=None,
+            guild_id="g1",
+            user_id="u",
+            trigger="chat",
+            conversation_id=42,
         )
 
 
@@ -106,7 +114,9 @@ async def test_request_archived_to_s3_not_inline(s3):
         "system": SYSTEM,
         "messages": MESSAGES,
         "extra": EXTRA,
+        "conversation_id": 42,
     }
+    assert row.conversation_id == 42
     assert row.request_object_bytes == len(body)
     assert len(row.request_sha256) == 64
     assert s3.put_calls[0]["ServerSideEncryption"] == "AES256"
@@ -115,7 +125,12 @@ async def test_request_archived_to_s3_not_inline(s3):
 
 
 async def test_response_archived_and_metadata_updated(s3):
-    session = _session(first_value=3)
+    from uuid import UUID
+
+    request_session = _session()
+    await _create(request_session)
+    row = request_session.added[0]
+    session = _session(first_value=row)
     with patch.object(runner, "get_db", AsyncMock(return_value=session)):
         await runner._complete_api_request_log(
             7,
@@ -129,10 +144,37 @@ async def test_response_archived_and_metadata_updated(s3):
         )
     stmt = session.exec.await_args_list[-1].args[0]
     params = stmt.compile().params
-    assert params["response_object_key"].endswith("/response.json.gz")
+    assert params["response_object_key"] == row.request_object_key.replace(
+        "/request.json.gz", "/response.json.gz"
+    )
+    UUID(row.request_object_key.split("/")[-2])
     assert params["input_tokens"] == 5 and params["stop_reason"] == "end_turn"
     assert "response" not in params
     assert json.loads(gzip.decompress(s3.objects[params["response_object_key"]]))["content"]
+
+
+async def test_response_reuses_request_directory_after_date_and_prefix_change(s3, monkeypatch):
+    request_key = "old-prefix/3/2026/01/01/12345678123456781234567812345678/request.json.gz"
+    monkeypatch.setenv("PIONEER_AUDIT_PREFIX", "new-prefix")
+    cols = await store.archive_response(
+        guild_pk=3, response={"ok": True}, request_object_key=request_key
+    )
+    assert cols["response_object_key"] == request_key.replace(
+        "/request.json.gz", "/response.json.gz"
+    )
+
+
+async def test_response_archived_when_request_upload_failed(s3):
+    s3.fail_puts = 3
+    request_session = _session()
+    await _create(request_session)
+    row = request_session.added[0]
+    assert row.request_object_key is None
+    cols = await store.archive_response(
+        guild_pk=row.guild_id, response={"ok": True}, request_object_key=row.request_object_key
+    )
+    assert store.decode_payload(s3.objects[cols["response_object_key"]]) == {"ok": True}
+    assert row.messages == MESSAGES
 
 
 async def test_archival_disabled_stores_inline(no_s3):
@@ -141,6 +183,7 @@ async def test_archival_disabled_stores_inline(no_s3):
     row = session.added[0]
     assert row.system == SYSTEM and row.messages == MESSAGES and row.extra == EXTRA
     assert row.request_object_key is None
+    assert row.conversation_id == 42
 
 
 # --- failure / retry ------------------------------------------------------------------
@@ -178,7 +221,9 @@ async def _archived_row(s3, guild_id=3):
     session = _session()
     await _create(session)
     row = session.added[0]
-    resp = await store.archive_response(guild_pk=3, response={"ok": True})
+    resp = await store.archive_response(
+        guild_pk=3, response={"ok": True}, request_object_key=row.request_object_key
+    )
     for k, v in resp.items():
         setattr(row, k, v)
     row.guild_id = guild_id
@@ -287,6 +332,7 @@ async def test_backfill_is_idempotent(s3):
         SimpleNamespace(
             id=i,
             guild_id=3,
+            conversation_id=42,
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
             system=SYSTEM,
             messages=MESSAGES,
@@ -301,6 +347,12 @@ async def test_backfill_is_idempotent(s3):
     assert await store.backfill_legacy_rows(db) == 2
     assert all(r.system is None and r.response is None for r in rows)
     assert all(r.request_object_key in s3.objects for r in rows)
+    for row in rows:
+        assert row.response_object_key == row.request_object_key.replace(
+            "/request.json.gz", "/response.json.gz"
+        )
+        assert store.decode_payload(s3.objects[row.request_object_key])["conversation_id"] == 42
+    assert rows[0].request_object_key != rows[1].request_object_key
     puts = len(s3.put_calls)
     assert await store.backfill_legacy_rows(db) == 0
     assert len(s3.put_calls) == puts
@@ -314,6 +366,7 @@ async def test_backfill_upload_failure_keeps_inline_data(s3):
     row = SimpleNamespace(
         id=1,
         guild_id=3,
+        conversation_id=None,
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
         system=SYSTEM,
         messages=MESSAGES,
