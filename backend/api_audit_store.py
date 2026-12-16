@@ -157,7 +157,12 @@ async def get_payload(cfg: AuditConfig, key: str) -> Any:
 
 
 async def archive_request(
-    *, guild_pk: int | None, system: list, messages: list, extra: dict | None
+    *,
+    guild_pk: int | None,
+    system: list,
+    messages: list,
+    extra: dict | None,
+    conversation_id: int | None = None,
 ) -> dict[str, Any]:
     """Return ``ApiRequestLog`` column values for a request payload.
 
@@ -170,7 +175,12 @@ async def archive_request(
             ref = await put_payload(
                 cfg,
                 build_key(cfg, guild_pk, "request"),
-                {"system": system, "messages": messages, "extra": extra or None},
+                {
+                    "system": system,
+                    "messages": messages,
+                    "extra": extra or None,
+                    "conversation_id": conversation_id,
+                },
             )
             return {
                 "request_object_key": ref.key,
@@ -182,12 +192,20 @@ async def archive_request(
     return {"system": system, "messages": messages, "extra": extra or None}
 
 
-async def archive_response(*, guild_pk: int | None, response: dict) -> dict[str, Any]:
+async def archive_response(
+    *, guild_pk: int | None, response: dict, request_object_key: str | None = None
+) -> dict[str, Any]:
     """Return ``ApiRequestLog`` column values for a response payload (see ``archive_request``)."""
     cfg = load_config()
     if cfg is not None:
         try:
-            ref = await put_payload(cfg, build_key(cfg, guild_pk, "response"), response)
+            # Reuse the full directory so UUID and date stay paired across midnight/config changes.
+            key = (
+                request_object_key.rsplit("/", 1)[0] + "/response.json.gz"
+                if request_object_key
+                else build_key(cfg, guild_pk, "response")
+            )
+            ref = await put_payload(cfg, key, response)
             return {
                 "response_object_key": ref.key,
                 "response_object_bytes": ref.size_bytes,
@@ -251,6 +269,7 @@ _METADATA_FIELDS = (
     "cache_write_tokens",
     "stop_reason",
     "task_id",
+    "conversation_id",
     "guild_id",
     "user_id",
     "trigger",
@@ -311,12 +330,18 @@ async def backfill_legacy_rows(db: Any, *, batch_size: int = 100) -> int:
     done = 0
     for row in rows:
         values: dict[str, Any] = {}
+        request_key = build_key(cfg, row.guild_id, "request", row.created_at)
         try:
             if row.system is not None or row.messages is not None:
                 ref = await put_payload(
                     cfg,
-                    build_key(cfg, row.guild_id, "request", row.created_at),
-                    {"system": row.system, "messages": row.messages, "extra": row.extra},
+                    request_key,
+                    {
+                        "system": row.system,
+                        "messages": row.messages,
+                        "extra": row.extra,
+                        "conversation_id": row.conversation_id,
+                    },
                 )
                 values |= {
                     "request_object_key": ref.key,
@@ -328,7 +353,7 @@ async def backfill_legacy_rows(db: Any, *, batch_size: int = 100) -> int:
                 }
             if row.response is not None:
                 ref = await put_payload(
-                    cfg, build_key(cfg, row.guild_id, "response", row.created_at), row.response
+                    cfg, request_key.rsplit("/", 1)[0] + "/response.json.gz", row.response
                 )
                 values |= {
                     "response_object_key": ref.key,
