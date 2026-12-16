@@ -36,6 +36,28 @@ updates:
         # See: https://github.com/jmelloy/pioneer-square/issues/950
         versions: [">=7.0.0"]
 
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      docker-dependencies:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker-compose
+    directories:
+      - /
+      - /.github
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      compose-dependencies:
+        patterns:
+          - "*"
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

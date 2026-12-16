@@ -200,7 +200,7 @@ services:
     restart: unless-stopped
 
   pgweb:
-    image: metabase/metabase:latest
+    image: metabase/metabase:latest@sha256:2b831a247088e69134069729a6a0d22cce4ccda3611b68d891072a47d7ee392a
     profiles: [ "tools" ]
     ports:
       - "${PGWEB_PORT:-8081}:3000"

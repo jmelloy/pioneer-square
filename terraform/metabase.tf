@@ -21,15 +21,15 @@ variable "metabase_desired_count" {
 }
 
 variable "metabase_image" {
-  # ponytail: floating tag. A restart could pull a newer Metabase — fine for an
-  # on-demand tool. Pin to a specific vX.Y.Z if a surprise upgrade ever bites.
-  description = "Metabase container image."
+  description = "Metabase container image override. Defaults to the Dependabot-managed Compose image."
   type        = string
-  default     = "metabase/metabase:latest"
+  default     = null
 }
 
 locals {
   metabase_fqdn = "metabase.${var.domain_name}"
+  # Keep local and ECS deployments on the same Dependabot-managed image.
+  metabase_image = coalesce(var.metabase_image, yamldecode(file("${path.module}/../docker-compose.yml")).services.pgweb.image)
 }
 
 # --- TLS: its own cert (a SAN on the prod cert would force that single cert to
@@ -140,7 +140,7 @@ resource "aws_ecs_task_definition" "metabase" {
   container_definitions = jsonencode([
     {
       name      = "metabase"
-      image     = var.metabase_image
+      image     = local.metabase_image
       essential = true
 
       portMappings = [{ containerPort = 3000, protocol = "tcp" }]
