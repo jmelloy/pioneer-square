@@ -70,7 +70,6 @@ from ws_types import (
     TaskFollowupMsg,
     TaskRedirectMsg,
     TaskUpdateMsg,
-    WorkerMessageMsg,
     WorkerShutdownMsg,
     WorkerStateMsg,
 )
@@ -2396,25 +2395,6 @@ async def _handle_finalize_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]
     return result_text, False
 
 
-async def _handle_message_worker(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
-    guild_id, _, _, _ = ctx.guild_id, ctx.guild_pk, ctx.db, ctx.user_id
-    wid = inp["worker_id"]
-    msg = inp["message"]
-    target_task_id = inp.get("task_id")
-    await ctx.events.emit_terminal_line(guild_id, wid, f"[foreman] {msg}")
-    await ctx.events.broadcast_msg(
-        guild_id,
-        WorkerMessageMsg(workerId=wid, message=msg, taskId=target_task_id),
-    )
-    if target_task_id:
-        return f"Message sent to {wid} for task {target_task_id}.", False
-    return (
-        f"Message sent to {wid}. Without a task_id the worker only delivers it "
-        "when exactly one of its agents is running.",
-        False,
-    )
-
-
 async def _handle_redirect_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     guild_id, guild_pk, db, _ = ctx.guild_id, ctx.guild_pk, ctx.db, ctx.user_id
     task_id = inp["task_id"]
@@ -3382,7 +3362,6 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
         ForemanTool("assign_task", _CTX_DB, _handle_assign_task),
         ForemanTool("send_followup", _CTX_DB, _handle_send_followup),
         ForemanTool("finalize_task", _CTX_DB, _handle_finalize_task),
-        ForemanTool("message_worker", _CTX_DB, _handle_message_worker),
         ForemanTool("redirect_task", _CTX_DB, _handle_redirect_task),
         ForemanTool("cancel_task", _CTX_DB, _handle_cancel_task),
         ForemanTool("shutdown_worker", _CTX_DB, _handle_shutdown_worker),
