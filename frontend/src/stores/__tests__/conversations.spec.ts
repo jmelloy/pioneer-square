@@ -73,7 +73,7 @@ describe('useConversationsStore', () => {
       expect(store.conversations).toEqual([])
     })
 
-    it.each(['fetchConversation', 'closeConversation'] as const)(
+    it.each(['fetchConversation', 'closeConversation', 'renameConversation'] as const)(
       'ignores an old guild %s response after switching guilds',
       async (action) => {
         const store = useConversationsStore()
@@ -83,7 +83,7 @@ describe('useConversationsStore', () => {
             resolveOld = resolve
           }),
         )
-        const oldRequest = store[action]('dnsid', oldConversation.id)
+        const oldRequest = store[action]('dnsid', oldConversation.id, 'New title')
 
         store.clearConversations()
         apiMock.mockResolvedValueOnce([newConversation])

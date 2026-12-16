@@ -87,6 +87,16 @@ export const useConversationsStore = defineStore('conversations', () => {
     }
   }
 
+  async function renameConversation(guildId: string, conversationId: number, name: string) {
+    const generation = guildGeneration
+    const conversation = await api<Conversation>(
+      `/api/guilds/${guildId}/conversations/${conversationId}`,
+      { method: 'PATCH', json: { name } },
+    )
+    if (generation === guildGeneration) _upsertConversation(conversation)
+    return conversation
+  }
+
   async function closeConversation(guildId: string, conversationId: number) {
     const generation = guildGeneration
     const conversation = await api<Conversation>(
@@ -192,6 +202,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     fetchConversation,
     fetchConversationMessages,
     closeConversation,
+    renameConversation,
     postConversationMessage,
     clearConversations,
     handleWebSocketMessage,

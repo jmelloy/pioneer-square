@@ -6,7 +6,51 @@
         <div class="pane-header">
           <div class="pane-title">
             <span class="title-icon">💬</span>
-            <span class="title-text">{{ conversation.name || conversation.id }}</span>
+            <form
+              v-if="editingTitle"
+              class="title-editor"
+              @submit.prevent="saveTitle"
+              @keydown.esc.prevent="cancelTitleEdit"
+            >
+              <input
+                ref="titleInput"
+                v-model="titleDraft"
+                aria-label="Conversation title"
+                :aria-invalid="!!titleValidationError"
+                aria-describedby="conversation-title-error"
+                maxlength="48"
+                :disabled="savingTitle"
+              />
+              <button
+                class="pixel-btn"
+                type="submit"
+                :disabled="savingTitle || !!titleValidationError"
+              >
+                Save
+              </button>
+              <button
+                class="pixel-btn"
+                type="button"
+                :disabled="savingTitle"
+                @click="cancelTitleEdit"
+              >
+                Cancel
+              </button>
+              <span id="conversation-title-error" role="alert">{{
+                titleError || titleValidationError
+              }}</span>
+            </form>
+            <template v-else>
+              <span class="title-text">{{ conversation.name || conversation.id }}</span>
+              <button
+                class="pixel-btn"
+                aria-label="Edit conversation title"
+                :disabled="savingTitle"
+                @click="editTitle"
+              >
+                ✎
+              </button>
+            </template>
           </div>
           <div v-show="!headerCollapsed" class="pane-meta">
             <code class="entity-id-chip">{{ conversation.id }}</code>
@@ -254,6 +298,56 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
+
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
+const savingTitle = ref(false)
+const titleError = ref<string | null>(null)
+const normalizedTitle = computed(() => titleDraft.value.replace(/\s+/gu, ' ').trim())
+const titleValidationError = computed(() =>
+  !normalizedTitle.value || normalizedTitle.value.length > 48
+    ? 'Use 1–48 characters for the title.'
+    : null,
+)
+
+async function editTitle() {
+  titleDraft.value = conversation.value?.name || ''
+  titleError.value = null
+  editingTitle.value = true
+  await nextTick()
+  titleInput.value?.focus()
+  titleInput.value?.select()
+}
+
+function cancelTitleEdit() {
+  if (savingTitle.value) return
+  editingTitle.value = false
+  titleError.value = null
+}
+
+async function saveTitle() {
+  const guildId = guildStore.currentGuild?.id
+  if (!guildId || savingTitle.value || titleValidationError.value) return
+  const conversationId = props.id
+  savingTitle.value = true
+  titleError.value = null
+  try {
+    await conversationsStore.renameConversation(guildId, conversationId, normalizedTitle.value)
+    if (props.id === conversationId && guildStore.currentGuild?.id === guildId)
+      editingTitle.value = false
+  } catch (e) {
+    if (props.id === conversationId && guildStore.currentGuild?.id === guildId)
+      titleError.value = e instanceof ApiError ? e.message : 'Failed to rename conversation'
+  } finally {
+    savingTitle.value = false
+  }
+}
+
+watch([() => props.id, () => guildStore.currentGuild?.id], () => {
+  editingTitle.value = false
+  titleError.value = null
+})
 
 const tasksError = ref(false)
 const conversationTasks = ref<Task[]>([])
@@ -617,6 +711,33 @@ watch(
 
 .header-toggle-chevron.chevron-expanded {
   transform: rotate(0deg);
+}
+
+.title-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.title-editor input {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-bg);
+  border: 2px solid var(--color-brass-dark);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  padding: 8px 10px;
+}
+
+.title-editor input:focus {
+  border-color: var(--color-brass);
+}
+
+.title-editor [role='alert'] {
+  flex-basis: 100%;
+  color: var(--color-red);
 }
 
 .title-icon {

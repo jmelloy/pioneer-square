@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
@@ -68,6 +69,21 @@ async def _guild_pk(guild_id: str) -> int:
         pk = await get_guild_pk(db, guild_id)
     assert pk is not None
     return pk
+
+
+class TestConversationRenameValidation:
+    @pytest.mark.parametrize("name", ["", "   \n\t", "x" * 49, "😀" * 49])
+    def test_rejects_invalid_names(self, name):
+        with pytest.raises(ValidationError, match="1–48 characters"):
+            ConversationRename(name=name)
+
+    @pytest.mark.parametrize("name", ["x", "x" * 48, "😀" * 48])
+    def test_accepts_valid_names(self, name):
+        assert ConversationRename(name=name).name == name
+
+    def test_normalizes_whitespace_before_validation(self):
+        assert ConversationRename(name="  Deploy\n pipeline \t").name == "Deploy pipeline"
+        assert ConversationRename(name="  " + "x" * 48 + "  ").name == "x" * 48
 
 
 class TestRenameConversationRoute:
