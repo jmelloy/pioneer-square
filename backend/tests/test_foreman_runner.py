@@ -41,6 +41,7 @@ def _mock_session() -> AsyncMock:
     result.one_or_none = MagicMock(return_value=None)
     result.scalars = MagicMock(return_value=AsyncMock())
     session.execute = AsyncMock(return_value=result)
+    session.exec = AsyncMock(return_value=result)
     return session
 
 
@@ -49,11 +50,26 @@ def _mock_session() -> AsyncMock:
 # ---------------------------------------------------------------------------
 
 
+def test_removed_worker_tool_is_unavailable():
+    from foreman.tools import exec_tools
+    from foreman.tools_schema import FOREMAN_TOOLS
+
+    assert "message_worker" not in {tool["name"] for tool in FOREMAN_TOOLS}
+    tu = _mock_tool_use("message_worker", "toolu_removed", {"worker_id": "w-1", "message": "hi"})
+
+    with patch("foreman.tools.get_db", new=AsyncMock()) as get_db:
+        results = _run(exec_tools("guild1", [tu]))
+
+    assert results[0]["is_error"] is True
+    assert "Unknown tool: 'message_worker'" in results[0]["content"]
+    get_db.assert_not_awaited()
+
+
 def test_exec_tools_result_has_required_keys():
     """Every result block must contain type, tool_use_id, and a string content."""
     from foreman.tools import exec_tools
 
-    tu = _mock_tool_use("message_worker", "toolu_abc123", {"worker_id": "w-1", "message": "hello"})
+    tu = _mock_tool_use("get_task_status", "toolu_abc123", {"task_id": "t-missing"})
 
     with (
         patch("foreman.tools.get_db", AsyncMock(return_value=_mock_session())),
@@ -74,7 +90,7 @@ def test_exec_tools_tool_use_id_matches_input():
     from foreman.tools import exec_tools
 
     specific_id = "toolu_specific_xyz_999"
-    tu = _mock_tool_use("message_worker", specific_id, {"worker_id": "w-1", "message": "ping"})
+    tu = _mock_tool_use("get_task_status", specific_id, {"task_id": "t-missing"})
 
     with (
         patch("foreman.tools.get_db", AsyncMock(return_value=_mock_session())),
@@ -109,7 +125,7 @@ def test_exec_tools_no_is_error_on_success():
     """Successful results must NOT include is_error (or have it False)."""
     from foreman.tools import exec_tools
 
-    tu = _mock_tool_use("message_worker", "toolu_ok", {"worker_id": "w-1", "message": "hi"})
+    tu = _mock_tool_use("get_task_status", "toolu_ok", {"task_id": "t-missing"})
 
     with (
         patch("foreman.tools.get_db", AsyncMock(return_value=_mock_session())),
@@ -163,9 +179,7 @@ def test_exec_tools_multiple_tools_all_returned():
     from foreman.tools import exec_tools
 
     ids = ["toolu_first", "toolu_second", "toolu_third"]
-    tus = [
-        _mock_tool_use("message_worker", id_, {"worker_id": "w-1", "message": "m"}) for id_ in ids
-    ]
+    tus = [_mock_tool_use("get_task_status", id_, {"task_id": "t-missing"}) for id_ in ids]
 
     with (
         patch("foreman.tools.get_db", AsyncMock(return_value=_mock_session())),
@@ -196,7 +210,7 @@ def test_exec_tools_partial_failure_still_returns_all():
 
     tus = [
         _mock_tool_use("finalize_task", "toolu_fail", {"task_id": "t-bad"}),
-        _mock_tool_use("message_worker", "toolu_ok", {"worker_id": "w-1", "message": "ok"}),
+        _mock_tool_use("get_task_status", "toolu_ok", {"task_id": "t-missing"}),
     ]
 
     with (
