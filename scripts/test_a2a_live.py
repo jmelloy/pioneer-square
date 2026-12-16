@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Live integration test for A2A agent calls and the dnsid-py library.
+"""Live integration test for A2A agent calls.
 
 Tests:
   - code-review-agent at https://agent.meyers.life (always attempted)
-  - dnsid-py library (resolve, sign, verify operations)
 
 Exit codes:
   0  All reachable agents/tools passed
@@ -16,7 +15,6 @@ Usage:
 from __future__ import annotations
 
 import json
-import os
 import sys
 import urllib.error
 import urllib.request
@@ -43,11 +41,6 @@ def _result(label: str, passed: bool, detail: str = "") -> dict:
         line += f" — {detail}"
     print(line)
     return {"label": label, "passed": passed, "detail": detail}
-
-
-def _skip(label: str, reason: str) -> dict:
-    print(f"[SKIP] {label} — {reason}")
-    return {"label": label, "passed": True, "skipped": True, "detail": reason}
 
 
 # ---------------------------------------------------------------------------
@@ -86,95 +79,22 @@ def test_review_agent(agent_url: str) -> list[dict]:
     return results
 
 
-def test_dnsid_py() -> list[dict]:
-    results: list[dict] = []
-    print("\n=== dnsid-py library ===")
-
-    # 1. resolve — look up a well-known domain
-    try:
-        sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "backend"))
-        from foreman.tools import _dnsid_resolve
-
-        out = _dnsid_resolve("dnsid.pioneer-square.melloy.life")
-        ok = out.get("ok") is True and "fqdn" in out
-        results.append(_result("resolve dnsid.pioneer-square.melloy.life", ok, str(out)[:120]))
-    except Exception as exc:
-        results.append(_result("resolve dnsid.pioneer-square.melloy.life", False, str(exc)))
-
-    # 2. sign — requires DNSID_PRIVATE_KEY_PEM env var; skip if not set
-    pem = os.environ.get("DNSID_PRIVATE_KEY_PEM", "")
-    if not pem:
-        results.append(
-            _skip("sign (no DNSID_PRIVATE_KEY_PEM)", "set DNSID_PRIVATE_KEY_PEM to test")
-        )
-    else:
-        try:
-            import time
-
-            from foreman.auth import _dnsid_sign_sync
-
-            claims = {
-                "iss": "dnsid.pioneer-square.melloy.life",
-                "sub": "dnsid.pioneer-square.melloy.life",
-                "aud": "test-aud",
-                "exp": int(time.time()) + 300,
-            }
-            jwt_token = _dnsid_sign_sync(claims, pem)
-            ok = isinstance(jwt_token, str) and jwt_token.count(".") == 2
-            results.append(_result("sign with PEM key", ok, jwt_token[:80]))
-        except Exception as exc:
-            results.append(_result("sign with PEM key", False, str(exc)))
-
-    # 3. verify — skip if no PEM key (nothing to sign with)
-    if not pem:
-        results.append(
-            _skip("verify (no DNSID_PRIVATE_KEY_PEM)", "set DNSID_PRIVATE_KEY_PEM to test")
-        )
-    else:
-        try:
-            import time
-
-            from foreman.auth import _dnsid_sign_sync
-            from foreman.tools import _dnsid_verify
-
-            claims = {
-                "iss": "dnsid.pioneer-square.melloy.life",
-                "sub": "dnsid.pioneer-square.melloy.life",
-                "aud": "test-aud",
-                "exp": int(time.time()) + 300,
-            }
-            jwt_token = _dnsid_sign_sync(claims, pem)
-            out = _dnsid_verify(jwt_token, "test-aud")
-            ok = out.get("ok") is True and out.get("iss") == "dnsid.pioneer-square.melloy.life"
-            results.append(_result("verify signed token", ok, str(out)[:120]))
-        except Exception as exc:
-            results.append(_result("verify signed token", False, str(exc)))
-
-    return results
-
-
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
 
 
 def main() -> int:
-    all_results: list[dict] = []
-
-    all_results.extend(test_review_agent(REVIEW_AGENT_URL))
-    all_results.extend(test_dnsid_py())
-
-    non_skip = [r for r in all_results if not r.get("skipped")]
-    passed = sum(1 for r in non_skip if r["passed"])
-    failed = sum(1 for r in non_skip if not r["passed"])
-    skipped = sum(1 for r in all_results if r.get("skipped"))
+    all_results = test_review_agent(REVIEW_AGENT_URL)
+    passed = sum(1 for r in all_results if r["passed"])
+    failed = sum(1 for r in all_results if not r["passed"])
 
     print(f"\n{'=' * 50}")
-    print(f"Results: {passed} passed, {failed} failed, {skipped} skipped")
+    print(f"Results: {passed} passed, {failed} failed")
 
     if failed:
         print("\nFailed checks:")
-        for r in non_skip:
+        for r in all_results:
             if not r["passed"]:
                 print(f"  - {r['label']}: {r.get('detail', '')}")
         return 1

@@ -84,18 +84,6 @@ This is the explicit legacy compatibility path for pre-1.0 agents. The
 dedicated `A2AClient` uses DNSid verification, `message/send`, and RFC 9421
 signatures whenever `DNSID_CONFIG_DIR` is configured.
 
-### `dnsid` — verification-only DNSid operations
-
-The `dnsid` tool calls the `dnsid-py` Python library directly.
-
-| Command   | Required params          | Optional params   | Description |
-|-----------|--------------------------|-------------------|-------------|
-| `resolve` | `fqdn`                   | —                 | Fully verify DNS, key roles, status, and lifecycle evidence |
-| `verify`  | `jwt`, `expected_aud`    | `expected_nonce`  | Verify a JWT and its issuer through `JoseProfile` |
-
-Arbitrary signing is deliberately not an LLM tool. Application code constructs
-and signs the narrow A2A HTTP request profile.
-
 ## Known agents
 
 ### code-review-agent

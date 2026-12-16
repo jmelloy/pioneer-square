@@ -1160,65 +1160,6 @@ async def maybe_dismiss_stale_changes_requested_review(
 # ---------------------------------------------------------------------------
 
 
-def _dnsid_resolve(fqdn: str) -> dict:
-    """Fully verify a domain with the configured dnsid-py IdentityManager."""
-    from foreman.dnsid_identity import get_dnsid_runtime
-
-    runtime = get_dnsid_runtime()
-    if runtime is None:
-        raise RuntimeError("dnsid resolve: DNSID_CONFIG_DIR is not configured")
-    verified = runtime.manager.verify_domain(fqdn)
-    return {
-        "ok": True,
-        "fqdn": verified.domain,
-        "governance_id": verified.record.gi,
-        "status": verified.cached_state(),
-        "dnssec_state": verified.dnssec_state.name,
-        "verified_at": verified.verified_at.isoformat(),
-        "expiry": verified.expiry().isoformat(),
-    }
-
-
-def _dnsid_verify(jwt_token: str, expected_aud: str, expected_nonce: str | None = None) -> dict:
-    """Verify a JWT and its issuer through dnsid-py's JoseProfile."""
-    from dnsid.jose import JoseProfile
-    from foreman.dnsid_identity import get_dnsid_runtime
-
-    runtime = get_dnsid_runtime()
-    if runtime is None:
-        raise RuntimeError("dnsid verify: DNSID_CONFIG_DIR is not configured")
-    verified = JoseProfile.from_identity_manager(runtime.manager).verify_jwt(jwt_token)
-    from foreman.oidc import _decode_jwt_parts
-
-    _, payload, _, _ = _decode_jwt_parts(jwt_token)
-    aud = payload.get("aud")
-    audiences = [aud] if isinstance(aud, str) else list(aud or [])
-    if expected_aud not in audiences:
-        raise RuntimeError("dnsid verify: audience mismatch")
-    if expected_nonce and payload.get("nonce") != expected_nonce:
-        raise RuntimeError("dnsid verify: nonce mismatch")
-    return {"ok": True, "iss": verified.domain, **payload}
-
-
-async def _run_dnsid(command: str, inp: dict) -> dict:
-    """Run a dnsid operation using the dnsid-py library."""
-    if command == "resolve":
-        fqdn = inp.get("fqdn", "")
-        if not fqdn:
-            raise ValueError("dnsid resolve requires fqdn")
-        return await _to_thread(_dnsid_resolve, fqdn)
-    elif command == "verify":
-        jwt_token = inp.get("jwt", "")
-        expected_aud = inp.get("expected_aud", "")
-        if not jwt_token:
-            raise ValueError("dnsid verify requires jwt")
-        if not expected_aud:
-            raise ValueError("dnsid verify requires expected_aud")
-        return await _to_thread(_dnsid_verify, jwt_token, expected_aud, inp.get("expected_nonce"))
-    else:
-        raise ValueError(f"Unknown dnsid command: {command!r}")
-
-
 async def _message_discord_bot(inp: dict, db) -> tuple[str, bool]:
     """Send a message to a Discord bot user (see ``message_discord_bot`` in
     ``foreman/tools_schema.py``). Returns ``(result_text, is_error)``."""
@@ -3284,19 +3225,6 @@ async def _handle_analyze_epic(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 
 
-async def _handle_dnsid(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
-    logger.info("dnsid tool: input=%s", inp)
-    command = inp.get("command", "")
-    if not command:
-        return "dnsid requires command (resolve or verify)", True
-    try:
-        return json.dumps(await _run_dnsid(command, inp)), False
-    except (ValueError, RuntimeError) as exc:
-        return str(exc), True
-    except Exception as exc:
-        return f"dnsid {command} failed: {exc}", True
-
-
 async def _handle_call_agent(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     logger.info("call_agent: input=%s", inp)
     agent_url = (inp.get("agent_url") or "").rstrip("/")
@@ -3400,7 +3328,6 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
         ForemanTool("search_github_issues", _CTX_GITHUB, _handle_search_github_issues),
         ForemanTool("review_pr_internal", _CTX_GITHUB, _handle_review_pr_internal),
         ForemanTool("analyze_epic", _CTX_GITHUB, _handle_analyze_epic),
-        ForemanTool("dnsid", _CTX_NONE, _handle_dnsid),
         ForemanTool("call_agent", _CTX_NONE, _handle_call_agent),
     ]
 }

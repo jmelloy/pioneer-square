@@ -644,40 +644,6 @@ FOREMAN_TOOLS = [
         },
     },
     {
-        "name": "dnsid",
-        "description": (
-            "Verify a DNSid principal or a DNSid-signed JWT through the configured "
-            "dnsid-py IdentityManager. Signing is intentionally not exposed to the model."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "enum": ["resolve", "verify"],
-                    "description": "Subcommand to run.",
-                },
-                "fqdn": {
-                    "type": "string",
-                    "description": "resolve: FQDN to look up, e.g. 'example.com'.",
-                },
-                "jwt": {
-                    "type": "string",
-                    "description": "verify: compact JWT string to verify.",
-                },
-                "expected_aud": {
-                    "type": "string",
-                    "description": "verify: required — aud claim must contain this value.",
-                },
-                "expected_nonce": {
-                    "type": "string",
-                    "description": "verify: optional — nonce claim must equal this value.",
-                },
-            },
-            "required": ["command"],
-        },
-    },
-    {
         "name": "call_agent",
         "description": (
             "Call a skill on a remote A2A-compatible HTTP agent. "
