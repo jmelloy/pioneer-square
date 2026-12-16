@@ -299,7 +299,12 @@ async def _start_worker_ecs(*, env: dict[str, str], guild_id: str) -> SpawnedWor
     )
 
     tasks = response.get("tasks") or []
-    if not tasks and capacity_provider and fallback_provider and fallback_provider != capacity_provider:
+    if (
+        not tasks
+        and capacity_provider
+        and fallback_provider
+        and fallback_provider != capacity_provider
+    ):
         logger.warning(
             "RunTask placed no task on %s (%s); retrying on %s",
             capacity_provider,
