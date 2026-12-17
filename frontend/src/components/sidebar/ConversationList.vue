@@ -41,26 +41,34 @@
     <div class="rows">
       <div v-if="loading || searching" class="empty-state">Loading…</div>
       <div v-else-if="searchError" class="empty-state" role="alert">{{ searchError }}</div>
-      <div v-else-if="filteredConversations.length === 0" class="empty-state">
+      <div v-else-if="sidebarEntries.length === 0" class="empty-state">
         {{
           search.trim() || conversationsStore.conversations.length
             ? 'No matching conversations.'
             : 'No conversations yet. Send a message to the Foreman to start one.'
         }}
       </div>
-      <ConversationListRow
-        v-for="conversation in filteredConversations"
-        :key="conversation.id"
-        :conversation="conversation"
-        :tasks="tasksByConversation.get(conversation.id)"
-      />
+      <template v-for="entry in sidebarEntries" :key="entry.key">
+        <TaskTreeRow
+          v-if="entry.task"
+          :task="{ ...entry.task, children: [] }"
+          :depth="0"
+          conversation-entry
+          :context="conversationContext(entry.task)"
+        />
+        <ConversationListRow
+          v-else
+          :conversation="entry.conversation!"
+          :tasks="tasksByConversation.get(entry.conversation!.id)"
+        />
+      </template>
       <div v-if="showUngrouped" class="ungrouped">
         <div class="ungrouped-header" @click="ungroupedOpen = !ungroupedOpen">
           <span class="collapse-icon">{{ ungroupedOpen ? '▾' : '▸' }}</span>
           Ungrouped tasks
         </div>
         <template v-if="ungroupedOpen">
-          <TaskTreeRow v-for="task in tree!.ungrouped" :key="task.id" :task="task" :depth="0" />
+          <TaskTreeRow v-for="task in ungroupedTasks" :key="task.id" :task="task" :depth="0" />
         </template>
       </div>
     </div>
@@ -73,7 +81,13 @@ import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore } from '../../stores/conversations'
 import { useTasksStore } from '../../stores/tasks'
 import { api } from '../../utils/api'
-import type { Conversation, ConversationStatus, TaskTreeData, TaskTreeNode } from '../../types'
+import type {
+  Conversation,
+  ConversationStatus,
+  Task,
+  TaskTreeData,
+  TaskTreeNode,
+} from '../../types'
 import ConversationListRow from './ConversationListRow.vue'
 import TaskTreeRow from './TaskTreeRow.vue'
 
@@ -117,18 +131,78 @@ const filteredConversations = computed(() =>
       (conversation) =>
         !timeRange.value ||
         Date.now() - new Date(conversation.updated_at).getTime() <= timeRange.value * 3_600_000,
-    )
-    .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id - a.id)
-    .slice(0, limit.value || undefined),
+    ),
 )
+
+const interactiveTasks = computed(() =>
+  tasksStore.liveTasks.filter((task) => task.task_type === 'interactive'),
+)
+
+const sidebarEntries = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  const tasks = interactiveTasks.value.filter(
+    (task) =>
+      (!statusFilter.value || statusFilter.value === 'active') &&
+      (!query ||
+        [task.name, task.description, task.id, conversationContext(task)].some((text) =>
+          text?.toLowerCase().includes(query),
+        )) &&
+      (!timeRange.value ||
+        (task.created_at &&
+          Date.now() - Date.parse(task.created_at) <= timeRange.value * 3_600_000)),
+  )
+  return [
+    ...filteredConversations.value.map((conversation) => ({
+      key: `conversation-${conversation.id}`,
+      conversation,
+      task: undefined,
+      date: conversation.updated_at,
+    })),
+    ...tasks.map((task) => ({
+      key: task.id,
+      task,
+      conversation: undefined,
+      date: task.created_at ?? '',
+    })),
+  ]
+    .sort(
+      (a, b) =>
+        Date.parse(b.date) - Date.parse(a.date) ||
+        b.key.localeCompare(a.key, undefined, { numeric: true }),
+    )
+    .slice(0, limit.value || undefined)
+})
+
+function conversationContext(task: Task): string {
+  const ids = task.conversation_ids ?? (task.conversation_id == null ? [] : [task.conversation_id])
+  return ids
+    .map(
+      (id) =>
+        conversationsStore.conversations.find((conversation) => conversation.id === id)?.name ||
+        `Conversation ${id}`,
+    )
+    .join(', ')
+}
+
+// Keep nested navigation unless the interactive session is visible at the top level.
+function withoutPromotedTasks(tasks: TaskTreeNode[]): TaskTreeNode[] {
+  return tasks.flatMap((task) => {
+    const children = withoutPromotedTasks(task.children)
+    return sidebarEntries.value.some((entry) => entry.task?.id === task.id)
+      ? children
+      : [{ ...task, children }]
+  })
+}
 
 const tasksByConversation = computed(
   () =>
-    new Map<number, TaskTreeNode[]>(tree.value?.conversations.map((c) => [c.id, c.tasks]) ?? []),
+    new Map<number, TaskTreeNode[]>(
+      tree.value?.conversations.map((c) => [c.id, withoutPromotedTasks(c.tasks)]) ?? [],
+    ),
 )
-
+const ungroupedTasks = computed(() => withoutPromotedTasks(tree.value?.ungrouped ?? []))
 const showUngrouped = computed(
-  () => !!tree.value?.ungrouped.length && !statusFilter.value && !search.value.trim(),
+  () => !!ungroupedTasks.value.length && !statusFilter.value && !search.value.trim(),
 )
 
 async function fetchTree() {

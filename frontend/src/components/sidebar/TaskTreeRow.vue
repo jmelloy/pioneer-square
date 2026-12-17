@@ -6,9 +6,14 @@
         selected: isSelected,
         'has-indent': depth > 0,
         'issue-root-row': isIssueRoot,
+        'conversation-entry': conversationEntry,
       }"
       :style="{ paddingLeft: `min(${10 + depth * 14}px, 20%)` }"
-      @click="uiStore.selectTask(task.id)"
+      role="button"
+      tabindex="0"
+      @click="open"
+      @keydown.enter.self="open"
+      @keydown.space.self.prevent="open"
     >
       <span
         v-if="task.children.length && !isIssueRoot"
@@ -47,7 +52,8 @@
 
         <span class="task-name">{{ task.name || task.id }}</span>
 
-        <span v-if="task.phase" class="phase-pill" :class="'phase-' + task.phase">
+        <span v-if="conversationEntry" class="phase-pill">interactive</span>
+        <span v-else-if="task.phase" class="phase-pill" :class="'phase-' + task.phase">
           {{ task.phase }}
         </span>
 
@@ -59,6 +65,9 @@
           {{ task.worker_id.slice(0, 10) }}
         </span>
       </template>
+      <div v-if="conversationEntry" class="interaction-context">
+        <span v-if="context">{{ context }} · </span>{{ task.description || task.id }}
+      </div>
     </div>
 
     <template v-if="(isIssueRoot || expanded) && task.children.length">
@@ -80,9 +89,16 @@ import type { TaskTreeNode } from '../../types'
 const props = defineProps<{
   task: TaskTreeNode
   depth: number
+  conversationEntry?: boolean
+  context?: string
 }>()
 
 const uiStore = useUiStore()
+
+function open() {
+  uiStore.selectTask(props.task.id)
+  uiStore.openTaskTab(props.task.id)
+}
 
 const ACTIVE_STATES = new Set(['pending', 'planning', 'working', 'followup'])
 const expanded = ref(true)
@@ -136,6 +152,20 @@ function isActiveState(state: string): boolean {
   border-bottom: 1px solid rgba(255, 255, 255, 0.03);
   transition: background 0.12s;
   min-width: 0;
+}
+
+.conversation-entry {
+  padding-block: 7px;
+}
+
+.interaction-context {
+  flex-basis: 100%;
+  padding-left: 15px;
+  font-size: var(--text-small);
+  color: var(--color-text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .task-row:hover {
