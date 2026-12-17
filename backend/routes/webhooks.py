@@ -389,18 +389,6 @@ def _check_run_head_branch(event_type: str, node: dict) -> str | None:
     return (node.get("check_suite") or {}).get("head_branch")
 
 
-def _should_notify_ci_result(head_branch: str | None, conclusion: str | None) -> bool:
-    """Decide whether a ``check_run``/``check_suite`` conclusion should notify Discord.
-
-    ``main`` has no PR review gate left to act on, so a passing/cancelled/etc.
-    result there is just noise — only failures are worth paging on. PR branches
-    keep the full pass/fail signal since that's what review depends on.
-    """
-    if conclusion not in {"success", "failure", "cancelled", "timed_out", "action_required"}:
-        return False
-    return head_branch != "main" or conclusion == "failure"
-
-
 async def _find_task(
     db,
     guild_pk: int,
@@ -1172,140 +1160,6 @@ async def process_github_delivery(
             ),
         )
 
-    # Unlinked work keeps its legacy issue/PR Discord destination.
-    _pr_label = f"{repo}#{pr_number}" if repo and pr_number else (repo or "")
-    if task_conversation_id is not None:
-        pass  # Already mirrored into the conversation, not a second PR thread.
-    elif event_type == "pull_request" and action == "opened":
-        pr_obj = payload.get("pull_request") or {}
-        pr_title = (pr_obj.get("title") or "")[:120]
-        assignees = pr_obj.get("assignees") or []
-        labels = pr_obj.get("labels") or []
-        assignee_logins = [a["login"] for a in assignees if isinstance(a, dict) and a.get("login")]
-        assignee_mentions = [
-            await discord_notifier.mention_or_login(login) for login in assignee_logins
-        ]
-        assignee_str = ", ".join(assignee_mentions) or "None"
-        labels_str = (
-            ", ".join(lb["name"] for lb in labels if isinstance(lb, dict) and lb.get("name"))
-            or "None"
-        )
-        spawn(
-            discord_notifier.notify_event(
-                "pr-opened",
-                title=f"PR opened: {_pr_label}",
-                description=pr_title or f"New pull request on {_pr_label}",
-                url=pr_url or None,
-                issue_repo=repo,
-                issue_number=pr_number,
-                kind="pr",
-                thread_name=f"#{pr_number}: {pr_title}" if pr_title else f"#{pr_number}",
-                header_fields={"Assignee": assignee_str, "Labels": labels_str},
-                ps_guild_slug=guild_id,
-                task_id=task_id,
-            ),
-            name=f"discord.pr-opened:{_pr_label}",
-        )
-    elif event_type == "pull_request" and action == "closed":
-        pr_obj = payload.get("pull_request") or {}
-        if pr_obj.get("merged"):
-            spawn(
-                discord_notifier.notify_event(
-                    "pr-merged",
-                    title=f"PR merged: {_pr_label}",
-                    description=f"Pull request `{_pr_label}` was merged."
-                    + (f" Task: `{task_id}`." if task_id else ""),
-                    url=pr_url or None,
-                    issue_repo=repo,
-                    issue_number=pr_number,
-                    kind="pr",
-                    close=True,
-                    ps_guild_slug=guild_id,
-                    task_id=task_id,
-                ),
-                name=f"discord.pr-merged:{_pr_label}",
-            )
-        else:
-            spawn(
-                discord_notifier.notify_event(
-                    "pr-closed",
-                    title=f"PR closed: {_pr_label}",
-                    description=f"Pull request `{_pr_label}` was closed without merging."
-                    + (f" Task: `{task_id}`." if task_id else ""),
-                    url=pr_url or None,
-                    issue_repo=repo,
-                    issue_number=pr_number,
-                    kind="pr",
-                    close=True,
-                    ps_guild_slug=guild_id,
-                    task_id=task_id,
-                ),
-                name=f"discord.pr-closed:{_pr_label}",
-            )
-    elif event_type == "pull_request" and action == "synchronize":
-        spawn(
-            discord_notifier.notify_event(
-                "pr-updated",
-                title=f"PR updated: {_pr_label}",
-                description=f"New commits pushed to `{_pr_label}`."
-                + (f" Task: `{task_id}`." if task_id else ""),
-                url=pr_url or None,
-                issue_repo=repo,
-                issue_number=pr_number,
-                kind="pr",
-                ps_guild_slug=guild_id,
-                task_id=task_id,
-            ),
-            name=f"discord.pr-updated:{_pr_label}",
-        )
-    elif event_type == "pull_request_review" and action == "submitted":
-        review = payload.get("review") or {}
-        state = review.get("state") or "commented"
-        reviewer_mention = await discord_notifier.mention_or_login(
-            (review.get("user") or {}).get("login")
-        )
-        spawn(
-            discord_notifier.notify_event(
-                "pr-review",
-                title=f"PR review {state.replace('_', ' ')}: {_pr_label}",
-                description=f"{reviewer_mention} {state.replace('_', ' ')} `{_pr_label}`."
-                + (f" Task: `{task_id}`." if task_id else ""),
-                url=(review.get("html_url") or pr_url) or None,
-                issue_repo=repo,
-                issue_number=pr_number,
-                kind="pr",
-                ps_guild_slug=guild_id,
-                task_id=task_id,
-            ),
-            name=f"discord.pr-review:{_pr_label}",
-        )
-    elif event_type in {"check_run", "check_suite"}:
-        node = payload.get(event_type) or {}
-        conclusion = node.get("conclusion") if isinstance(node, dict) else None
-        check_name = (
-            (node.get("name") or node.get("app", {}).get("slug") or "CI")
-            if isinstance(node, dict)
-            else "CI"
-        )
-        head_branch = _check_run_head_branch(event_type, node) if isinstance(node, dict) else None
-        # Buffered per-PR and combined into one Discord message (see
-        # discord_notifier.notify_ci_check) instead of one message per check —
-        # a CI matrix can complete several of these within seconds of each other.
-        if _should_notify_ci_result(head_branch, conclusion):
-            spawn(
-                discord_notifier.notify_ci_check(
-                    check_name,
-                    conclusion,
-                    pr_label=_pr_label,
-                    url=pr_url or None,
-                    issue_repo=repo,
-                    issue_number=pr_number,
-                    ps_guild_slug=guild_id,
-                    task_id=task_id,
-                ),
-                name=f"discord.ci-check:{_pr_label}:{check_name}",
-            )
-
     # New commits on a PR branch may address a prior bot review's requested
     # changes — offer to dismiss that stale review so it stops blocking merge.
     # Best-effort and gated behind AUTO_DISMISS_CHANGES_REQUESTED (default off);
@@ -1322,7 +1176,7 @@ async def process_github_delivery(
                 pr_obj.get("updated_at"),
                 (pr_obj.get("head") or {}).get("sha"),
             ),
-            name=f"auto-dismiss-review:{_pr_label}",
+            name=f"auto-dismiss-review:{repo}#{pr_number}",
         )
 
     await broadcast_msg(
