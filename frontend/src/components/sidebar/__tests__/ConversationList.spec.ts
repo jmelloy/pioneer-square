@@ -4,7 +4,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import ConversationList from '../ConversationList.vue'
 import { useGuildStore } from '../../../stores/guild'
 import { useConversationsStore } from '../../../stores/conversations'
-import { useUiStore } from '../../../stores/ui'
+import { taskTabId, useUiStore } from '../../../stores/ui'
+import { useTasksStore } from '../../../stores/tasks'
 import { api } from '../../../utils/api'
 import type { Conversation, TaskTreeData, TaskTreeNode } from '../../../types'
 
@@ -50,6 +51,115 @@ describe('ConversationList', () => {
   afterEach(() => {
     vi.restoreAllMocks()
     vi.useRealTimers()
+  })
+
+  it('shows interactive sessions in the default sidebar and resumes the existing task tab', async () => {
+    const wrapper = await mountList()
+    const tasks = useTasksStore()
+    tasks.tasks = [
+      {
+        id: 't-chat',
+        name: 'Debug deploy',
+        description: 'Check the failing build',
+        state: 'working',
+        task_type: 'interactive',
+        worker_id: 'w-1',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+      { id: 't-standard', name: 'Ordinary task', state: 'working', task_type: 'standard' },
+      {
+        id: 't-finished',
+        name: 'Finished chat',
+        state: 'done',
+        task_type: 'interactive',
+        finished_at: '2026-01-02T00:00:00Z',
+      },
+    ]
+    await flushPromises()
+    const entry = wrapper.get('.conversation-entry')
+    expect(entry.text()).toContain('Debug deploy')
+    expect(entry.text()).toContain('interactive')
+    expect(entry.text()).toContain('working')
+    expect(entry.text()).toContain('Check the failing build')
+    expect(wrapper.text()).not.toContain('Ordinary task')
+    expect(wrapper.text()).not.toContain('Finished chat')
+    await entry.trigger('click')
+    const ui = useUiStore()
+    expect(ui.selectedTaskId).toBe('t-chat')
+    expect(ui.activeTab).toBe(taskTabId('t-chat'))
+    ui.activeTab = 'factory'
+    await entry.trigger('keydown', { key: 'Enter' })
+    expect(ui.activeTab).toBe(taskTabId('t-chat'))
+    expect(ui.openedTaskIds).toEqual(['t-chat'])
+    tasks.tasks[0].state = 'awaiting-review'
+    await flushPromises()
+    expect(entry.text()).toContain('review')
+    wrapper.unmount()
+  })
+
+  it('keeps linked sessions recognizable without duplicating them in the task tree', async () => {
+    const wrapper = await mountList()
+    useTasksStore().tasks = [
+      {
+        id: 't-parent',
+        name: 'Linked chat',
+        state: 'working',
+        task_type: 'interactive',
+        conversation_id: 1,
+        conversation_ids: [1, 2],
+        created_at: '2026-01-02T00:00:00Z',
+      },
+    ]
+    await flushPromises()
+    expect(wrapper.findAll('.conversation-entry')).toHaveLength(1)
+    expect(wrapper.get('.interaction-context').text()).toContain('Deploy pipeline, Fix login')
+    expect(wrapper.text()).not.toContain('Task t-parent')
+    expect(wrapper.text()).toContain('Task t-child')
+    await wrapper.get('.conversation-entry').trigger('click')
+    expect(useUiStore().selectedTaskId).toBe('t-parent')
+    await wrapper.get('.open-btn').trigger('click')
+    expect(useUiStore().selectedConversationId).toBe(1)
+    expect(useUiStore().activeTab).toBe('conversation-1')
+    wrapper.unmount()
+  })
+
+  it('applies sidebar search, status, time and count filters to interactive entries', async () => {
+    const wrapper = await mountList()
+    useTasksStore().tasks = [
+      {
+        id: 't-chat',
+        name: 'Build chat',
+        description: 'Investigate the compiler',
+        state: 'working',
+        task_type: 'interactive',
+        created_at: '2026-01-02T00:00:00Z',
+      },
+    ]
+    await flushPromises()
+    await wrapper.findAll('.filter-btn')[2].trigger('click')
+    expect(wrapper.find('.conversation-entry').exists()).toBe(false)
+    await wrapper.findAll('.filter-btn')[0].trigger('click')
+    expect(wrapper.find('.conversation-entry').exists()).toBe(true)
+    await wrapper.findAll('select')[0].setValue('24')
+    expect(wrapper.find('.conversation-entry').exists()).toBe(false)
+    await wrapper.findAll('select')[0].setValue('0')
+    vi.useFakeTimers()
+    vi.mocked(api).mockResolvedValueOnce([])
+    await wrapper.get('input[type="search"]').setValue('compiler')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(wrapper.findAll('.conversation-entry')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain('No matching conversations.')
+    await wrapper.get('input[type="search"]').setValue('')
+    useTasksStore().tasks = Array.from({ length: 30 }, (_, index) => ({
+      id: `t-chat-${index}`,
+      name: `Chat ${index}`,
+      state: 'working',
+      task_type: 'interactive',
+      created_at: '2026-01-02T00:00:00Z',
+    }))
+    await wrapper.findAll('select')[1].setValue('25')
+    expect(wrapper.findAll('.conversation-entry')).toHaveLength(25)
+    wrapper.unmount()
   })
 
   it('defaults to active conversations while retaining other statuses in the store', async () => {
