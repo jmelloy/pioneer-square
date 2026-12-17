@@ -117,7 +117,11 @@ async def test_anthropic_capture_uses_http_bodies_not_model_dump():
     )
     with capture_provider_payloads() as payloads:
         await call_anthropic(client, model="claude", max_tokens=10)
-    assert payloads == {"raw_request": request_body, "raw_response": response_body}
+    assert payloads["raw_request"] == request_body
+    assert payloads["raw_response"] == response_body
+    assert payloads["metadata"]["provider"] == "anthropic"
+    assert payloads["metadata"]["api_method"] == "messages.create"
+    assert payloads["metadata"]["elapsed_ms"] >= 0
     assert "secret" not in str(payloads)
 
 

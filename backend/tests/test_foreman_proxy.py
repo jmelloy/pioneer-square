@@ -26,6 +26,13 @@ async def test_proxy_preserves_raw_payloads_on_success_and_failure(monkeypatch, 
                 error=None if ok else "failed",
                 rawRequest=raw_request,
                 rawResponse=raw_response,
+                providerMetadata={
+                    "provider": "bedrock",
+                    "api_method": "Converse",
+                    "region": "us-east-1",
+                    "elapsed_ms": 17,
+                    "outcome": "success" if ok else "error",
+                },
             ).model_dump()
         )
 
@@ -37,7 +44,15 @@ async def test_proxy_preserves_raw_payloads_on_success_and_failure(monkeypatch, 
         else:
             with pytest.raises(proxy.ForemanProxyError):
                 await proxy.call_foreman_api_proxy("audit-guild", **kwargs)
-    assert payloads == {"raw_request": raw_request, "raw_response": raw_response}
+    assert payloads["raw_request"] == raw_request
+    assert payloads["raw_response"] == raw_response
+    assert payloads["metadata"] == {
+        "provider": "bedrock",
+        "api_method": "Converse",
+        "region": "us-east-1",
+        "elapsed_ms": 17,
+        "outcome": "success" if ok else "error",
+    }
 
 
 async def test_call_foreman_api_proxy_roundtrip(monkeypatch):

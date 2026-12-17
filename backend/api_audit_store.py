@@ -23,7 +23,6 @@ import hashlib
 import json
 import logging
 import os
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -100,11 +99,15 @@ def decode_payload(data: bytes) -> Any:
 
 
 def build_key(
-    cfg: AuditConfig, guild_pk: int | None, kind: str, when: datetime | None = None
+    cfg: AuditConfig,
+    guild_pk: int | None,
+    kind: str,
+    api_log_id: int,
+    when: datetime | None = None,
 ) -> str:
     when = when or datetime.now(UTC)
     guild = str(guild_pk) if guild_pk is not None else "none"
-    return f"{cfg.prefix}/{guild}/{when:%Y/%m/%d}/{uuid.uuid4().hex}/{kind}.json.gz"
+    return f"{cfg.prefix}/{guild}/{when:%Y/%m/%d}/{api_log_id}/{kind}.json.gz"
 
 
 async def put_payload(
@@ -118,20 +121,33 @@ async def put_payload(
     ref = ObjectRef(key=key, size_bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
 
     def _put() -> None:
-        _s3(cfg).put_object(
-            Bucket=cfg.bucket,
-            Key=key,
-            Body=body,
-            ContentType="application/json",
-            ContentEncoding="gzip",
-            ServerSideEncryption="AES256",
-        )
+        client = _s3(cfg)
+        try:
+            client.put_object(
+                Bucket=cfg.bucket,
+                Key=key,
+                Body=body,
+                ContentType="application/json",
+                ContentEncoding="gzip",
+                ServerSideEncryption="AES256",
+                IfNoneMatch="*",
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "PreconditionFailed":
+                raise
+            existing = client.get_object(Bucket=cfg.bucket, Key=key)["Body"].read()
+            if hashlib.sha256(existing).hexdigest() != ref.sha256:
+                raise AuditUploadError(
+                    f"refusing to overwrite a different audit payload at {key}"
+                ) from exc
 
     last: Exception | None = None
     for attempt in range(cfg.attempts):
         try:
             await asyncio.to_thread(_put)
             return ref
+        except AuditUploadError:
+            raise
         except Exception as exc:  # botocore errors
             last = exc
             logger.warning(
@@ -159,6 +175,8 @@ async def get_payload(cfg: AuditConfig, key: str) -> Any:
 async def archive_request(
     *,
     guild_pk: int | None,
+    api_log_id: int,
+    when: datetime | None = None,
     system: list,
     messages: list,
     extra: dict | None,
@@ -174,7 +192,7 @@ async def archive_request(
         try:
             ref = await put_payload(
                 cfg,
-                build_key(cfg, guild_pk, "request"),
+                build_key(cfg, guild_pk, "request", api_log_id, when),
                 {
                     "system": system,
                     "messages": messages,
@@ -193,17 +211,22 @@ async def archive_request(
 
 
 async def archive_response(
-    *, guild_pk: int | None, response: dict, request_object_key: str | None = None
+    *,
+    guild_pk: int | None,
+    api_log_id: int,
+    response: dict,
+    request_object_key: str | None = None,
+    when: datetime | None = None,
 ) -> dict[str, Any]:
     """Return ``ApiRequestLog`` column values for a response payload (see ``archive_request``)."""
     cfg = load_config()
     if cfg is not None:
         try:
-            # Reuse the full directory so UUID and date stay paired across midnight/config changes.
+            # Reuse the existing directory, including legacy UUID keys, across config/date changes.
             key = (
                 request_object_key.rsplit("/", 1)[0] + "/response.json.gz"
                 if request_object_key
-                else build_key(cfg, guild_pk, "response")
+                else build_key(cfg, guild_pk, "response", api_log_id, when)
             )
             ref = await put_payload(cfg, key, response)
             return {
@@ -217,14 +240,19 @@ async def archive_response(
 
 
 async def archive_provider_payloads(
-    *, guild_pk: int | None, payloads: dict, request_object_key: str | None = None
+    *,
+    guild_pk: int | None,
+    api_log_id: int,
+    payloads: dict,
+    request_object_key: str | None = None,
+    when: datetime | None = None,
 ) -> dict[str, Any]:
     """Archive provider JSON separately so existing normalized payload readers stay compatible."""
     cfg = load_config()
     values: dict[str, Any] = {}
     directory = request_object_key.rsplit("/", 1)[0] if request_object_key else None
     if cfg is not None and directory is None:
-        directory = build_key(cfg, guild_pk, "request").rsplit("/", 1)[0]
+        directory = build_key(cfg, guild_pk, "request", api_log_id, when).rsplit("/", 1)[0]
     for kind in ("raw_request", "raw_response"):
         body = payloads.get(kind)
         if body is None:
@@ -307,6 +335,16 @@ _METADATA_FIELDS = (
     "created_at",
     "completed_at",
     "model",
+    "foreman_run_id",
+    "provider",
+    "api_method",
+    "region",
+    "provider_latency_ms",
+    "elapsed_ms",
+    "elapsed_ms_source",
+    "http_status",
+    "outcome",
+    "error_code",
     "input_tokens",
     "output_tokens",
     "cache_read_tokens",
@@ -377,7 +415,7 @@ async def backfill_legacy_rows(db: Any, *, batch_size: int = 100) -> int:
     done = 0
     for row in rows:
         values: dict[str, Any] = {}
-        request_key = build_key(cfg, row.guild_id, "request", row.created_at)
+        request_key = build_key(cfg, row.guild_id, "request", row.id, row.created_at)
         try:
             if row.system is not None or row.messages is not None:
                 ref = await put_payload(
