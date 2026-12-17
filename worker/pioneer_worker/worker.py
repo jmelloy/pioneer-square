@@ -1258,11 +1258,20 @@ class Worker:
                 reason = "task crashed" if first_exc else "task exited"
                 await self._initiate_shutdown(reason)
 
-            # Stop the auxiliary tasks; the agent loops drain themselves.
+            # The agent loops drain themselves: idle ones exit on the shutdown
+            # sentinel, busy ones finish their current task first. Keep the
+            # listener alive until they are done — it answers the backend's
+            # liveness worker-ping (an unanswered probe marks the worker and
+            # its working agents offline) and delivers task-cancel/redirect
+            # messages for the tasks still running. Other aux loops exit on
+            # their own via the shutdown event, so cancel only those.
             for t in aux_tasks:
-                t.cancel()
+                if t is not listener:
+                    t.cancel()
 
-            await asyncio.gather(*aux_tasks, *runners, return_exceptions=True)
+            await asyncio.gather(*runners, return_exceptions=True)
+            listener.cancel()
+            await asyncio.gather(*aux_tasks, return_exceptions=True)
 
             if first_exc is not None:
                 raise first_exc
