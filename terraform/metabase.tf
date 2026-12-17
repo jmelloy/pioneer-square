@@ -9,10 +9,8 @@
 # It reuses the existing RDS instance (a separate `metabase` database created
 # out-of-band) for its own metadata, so there is no second database to run.
 #
-# ponytail: no request-driven wake-from-zero — ECS can't natively
-# scale UP from 0 tasks (nothing exists to trip a metric), so start/stop is a
-# manual count toggle. Add a scheduled scale-down (nightly -> 0) or an
-# EventBridge "wake" lambda only if the manual toggle proves annoying.
+# Startup stays manual. EventBridge Scheduler resets desired_count to 0 every
+# midnight Pacific; America/Los_Angeles accounts for daylight-saving changes.
 
 variable "metabase_desired_count" {
   description = "Metabase ECS desired count. 0 = off (scaled to nothing), 1 = running. This is the on/off knob."
@@ -125,7 +123,7 @@ resource "aws_cloudwatch_log_group" "metabase" {
 
 resource "aws_ecs_task_definition" "metabase" {
   family                   = "${local.name_prefix}-metabase"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = 1024 # ponytail: 1 vCPU / 2GB is Metabase's comfortable floor; bump if it OOMs.
   memory                   = 2048
@@ -177,16 +175,8 @@ resource "aws_ecs_service" "metabase" {
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.metabase.arn
   desired_count   = var.metabase_desired_count
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.asg.name
-    weight            = 1
-  }
-
-  ordered_placement_strategy {
-    type  = "binpack"
-    field = "memory"
-  }
+  # Changing launch_type replaces the service: ECS cannot switch ASG -> Fargate in place.
+  launch_type = "FARGATE"
 
   # Metabase takes ~1-2 min to boot before /api/health passes.
   health_check_grace_period_seconds = 180
@@ -213,6 +203,65 @@ resource "aws_ecs_service" "metabase" {
   }
 
   tags = { Name = "${local.name_prefix}-metabase" }
+}
+
+# UpdateService is idempotent at zero and stops the service, not just one task
+# that ECS would otherwise replace to maintain its desired count.
+resource "aws_iam_role" "metabase_shutdown" {
+  name = "${local.name_prefix}-metabase-shutdown"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "scheduler.amazonaws.com" }
+      Condition = {
+        StringEquals = { "aws:SourceAccount" = local.account_id }
+        ArnEquals = {
+          "aws:SourceArn" = "arn:${local.partition}:scheduler:${local.region}:${local.account_id}:schedule-group/default"
+        }
+      }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "metabase_shutdown" {
+  role = aws_iam_role.metabase_shutdown.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "ecs:UpdateService"
+      Resource = aws_ecs_service.metabase.id
+    }]
+  })
+}
+
+resource "aws_scheduler_schedule" "metabase_shutdown" {
+  name                         = "${local.name_prefix}-metabase-shutdown"
+  schedule_expression          = "cron(0 0 * * ? *)"
+  schedule_expression_timezone = "America/Los_Angeles"
+
+  flexible_time_window {
+    mode = "OFF"
+  }
+
+  target {
+    arn      = "arn:${local.partition}:scheduler:::aws-sdk:ecs:updateService"
+    role_arn = aws_iam_role.metabase_shutdown.arn
+    # Do not let a delayed retry turn off a new daytime session.
+    retry_policy {
+      maximum_event_age_in_seconds = 3600
+      maximum_retry_attempts       = 3
+    }
+    input = jsonencode({
+      Cluster      = aws_ecs_cluster.main.arn
+      Service      = aws_ecs_service.metabase.name
+      DesiredCount = 0
+    })
+  }
+
+  depends_on = [aws_iam_role_policy.metabase_shutdown]
 }
 
 output "metabase_url" {

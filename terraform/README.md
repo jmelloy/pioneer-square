@@ -1,25 +1,34 @@
 # Pioneer Square — Terraform (AWS)
 
 Migrates the `docker-compose.yml` stack to AWS: VPC/ALB/ECS/ECR/RDS/S3/SSM, with ECS
-services and one-off tasks placed on an EC2 Auto Scaling Group capacity provider. IAM
-policies grant the runtime roles S3 and Amazon Bedrock access.
+services and one-off tasks on Fargate or an EC2 Auto Scaling Group capacity provider.
+IAM policies grant the runtime roles S3 and Amazon Bedrock access.
 
 ## Architecture at a glance
 
 | docker-compose service | ECS equivalent |
 | --- | --- |
 | `postgres` | RDS Postgres (`rds.tf`) — the DB stays managed and outside ECS capacity |
-| `backend` | ECS service `*-backend`, fronted by the ALB (`ecs.tf`, `alb.tf`), placed on the ASG capacity provider |
+| `backend` | Fargate ECS service `*-backend`, fronted by the ALB (`ecs.tf`, `alb.tf`) |
 | `foreman` | ECS service `*-foreman`, `desired_count = 0` by default (compose's `profiles: [foreman]`), placed on the ASG capacity provider |
-| `worker` | ECS task definition for on-demand workers placed on the ASG capacity provider |
-| `pgweb` (Metabase, `profiles: [tools]`) | Metabase ECS service (`metabase.tf`), fronted by the ALB and placed on the ASG capacity provider |
+| `worker` | On-demand Fargate tasks (Spot with On-Demand fallback) |
+| `pgweb` (Metabase, `profiles: [tools]`) | Fargate Metabase ECS service (`metabase.tf`), fronted by the ALB; off by default and shut down nightly |
 | `postgres-test` (`profiles: [test]`) | Not migrated; test-only |
-| (backend's inline `alembic upgrade head`) | One-off `*-migrate` task definition, run at deploy time — see "Database migrations" below |
+| (backend's inline `alembic upgrade head`) | One-off Fargate `*-migrate` task definition, run at deploy time — see "Database migrations" below |
 
 ### ECS capacity provider
 
-All ECS services and one-off ECS tasks now run on an EC2 Auto Scaling Group capacity
-provider (`ecs_capacity.tf`) instead of Fargate:
+Backend and Metabase use On-Demand Fargate with private task ENIs and the existing
+security groups. Backend defaults to 256 CPU units / 512 MiB; Metabase uses 1024 CPU
+units / 2048 MiB. Custom backend sizing must use a supported Fargate CPU/memory pair.
+
+Deployment migrations use On-Demand Fargate (256 CPU units / 512 MiB, Linux ARM64)
+with the same private subnets and task security group as backend. NAT egress supports
+image pulls and AWS API access; the task security group already permits RDS access.
+The existing deploy role allows `ecs:RunTask` and passing both task roles to ECS;
+Fargate needs no additional IAM grants.
+
+Foreman remains on the EC2 Auto Scaling Group capacity provider (`ecs_capacity.tf`):
 
 | Piece | Resource | Notes |
 | --- | --- | --- |
@@ -29,16 +38,59 @@ provider (`ecs_capacity.tf`) instead of Fargate:
 | Identity | `aws_iam_role.ecs_capacity` | EC2 trust policy with `AmazonEC2ContainerServiceforEC2Role` for ECS agent registration and `AmazonSSMManagedInstanceCore` for Session Manager access. |
 | Networking | `aws_security_group.ecs_capacity` | Egress-only host SG. Service traffic uses each task ENI's existing service/task security group (`ecs_tasks`, plus Metabase's ALB SG). |
 
-The ECS cluster's default capacity provider strategy points at this ASG, and the
-backend/foreman/metabase services also set it explicitly. The deploy migration task and
-backend-spawned worker tasks use the same capacity provider with `ecs:RunTask`
-`capacityProviderStrategy`.
+The ECS cluster's default capacity provider strategy points at this ASG; foreman
+selects it explicitly. Deployment migrations use `ecs:RunTask --launch-type FARGATE`.
+Backend and Metabase explicitly set `launch_type = "FARGATE"`, bypassing that default.
+Workers explicitly select Fargate capacity providers (see below).
 
 Sizing is controlled by `ecs_capacity_instance_type`, `ecs_capacity_min_size`,
 `ecs_capacity_desired_capacity`, `ecs_capacity_max_size`, `ecs_capacity_target_capacity`,
-and `ecs_capacity_root_volume_gib`. Keep `ecs_capacity_min_size >= 1` for the backend; ECS
-managed scaling can add instances for extra service tasks, migrations, Metabase, and
-on-demand workers.
+and `ecs_capacity_root_volume_gib`. ECS managed scaling can add instances for foreman;
+deployment migrations no longer depend on EC2 capacity.
+
+**First Fargate rollout:** changing `launch_type` forces Terraform to replace the existing
+backend and Metabase services. ECS cannot switch an ASG capacity provider to Fargate in
+place. Review the plan for these replacements and expect a one-time backend interruption
+while the same-named service is recreated. Later task-definition updates use normal rolling
+deployments. Metabase is recreated with `metabase_desired_count` (off by default); its RDS
+metadata is not deleted.
+
+### Metabase manual start and nightly shutdown
+
+Start or stop Metabase on demand (service names are also in `ecs_service_names`):
+
+```bash
+aws ecs update-service --cluster <cluster_name> --service <name_prefix>-metabase --desired-count 1
+aws ecs update-service --cluster <cluster_name> --service <name_prefix>-metabase --desired-count 0
+```
+
+EventBridge Scheduler runs `ecs:UpdateService` with `DesiredCount = 0` every day at
+**00:00 America/Los_Angeles** (`cron(0 0 * * ? *)`, no flexible window). The IANA timezone
+tracks PST/PDT automatically: midnight is 08:00 UTC in winter and 07:00 UTC in summer.
+Scheduler has minute-level precision; ECS then drains/stops the tasks. Setting the desired
+count to zero is harmless if already off and prevents ECS from restarting stopped tasks.
+The scheduler role can update only this Metabase service. Failed calls get up to three
+retries within one hour, not the next daytime session.
+
+Startup stays manual: this is a nightly cutoff, not an overnight lockout. A service started
+after the cutoff stays up until the next midnight (or a manual stop). Terraform ignores
+`desired_count` changes so subsequent deploys do not undo manual or scheduled toggles.
+The ALB, RDS, and EC2 capacity are not stopped by this schedule.
+
+### Infrastructure checks
+
+These checks need no AWS credentials or live state. Mocked tests require Terraform >= 1.7:
+
+```bash
+terraform init -backend=false
+terraform fmt -check -recursive
+terraform validate
+terraform test
+```
+
+The mocked test checks Fargate compatibility, default task sizes, migration launch/network
+settings and role wiring, the DST-aware schedule, the scale-to-zero target, and the
+scheduler's service-scoped permissions.
 
 ### On-demand worker dispatch (Fargate Spot)
 
@@ -67,8 +119,8 @@ dedicated `*-migrate` task definition (backend image, `alembic upgrade head` onl
 a plain `pioneer serve`.
 
 At deploy time, `deploy.yml`'s `migrate` job registers the migrate task definition at the
-new image tag (a `-target`ed apply that also ensures the ECS capacity provider exists but
-leaves the services untouched), runs it via `ecs:RunTask`, streams its CloudWatch output into
+new image tag (a `-target`ed apply that leaves the services and EC2 capacity untouched),
+runs it via `ecs:RunTask` on Fargate platform 1.4.0 (ARM64 support), streams its CloudWatch output into
 the job log, and fails the deploy if the
 task exits non-zero — the services only roll after the schema is at `head`. Because the
 backend no longer migrates at startup, ECS's default rolling deployment (min healthy 100% /
@@ -80,7 +132,7 @@ Running a migration out-of-band (without deploying) is the same call the workflo
 ```bash
 aws ecs run-task --cluster <cluster_name> \
   --task-definition <name_prefix>-migrate \
-  --capacity-provider-strategy "capacityProvider=<ecs_capacity_provider_name>,weight=1" \
+  --launch-type FARGATE --platform-version 1.4.0 \
   --network-configuration "awsvpcConfiguration={subnets=[<private_subnet_ids>],securityGroups=[<ecs_tasks_security_group_id>],assignPublicIp=DISABLED}"
 ```
 
@@ -276,7 +328,8 @@ Triggered on push to `main` (or manually via `workflow_dispatch`). Three stages:
    the image tagged with the commit SHA (also stamped into the image as `PIONEER_VERSION`).
 2. **migrate**: registers the `*-migrate` task definition at the new image tag
    (`terraform apply -target=aws_ecs_task_definition.migrate`, services untouched), runs it
-   as a one-off ECS task on the ASG capacity provider, and fails the deploy if `alembic upgrade head` exits non-zero
+   as a one-off Fargate task in private subnets with the task security group and no public IP,
+   and fails the deploy if `alembic upgrade head` exits non-zero
    — see "Database migrations" above.
 3. **apply**: `terraform init` + `terraform apply -auto-approve -var container_image_tag=<sha>`.
    Terraform is the single source of truth for the running task definitions — it renders

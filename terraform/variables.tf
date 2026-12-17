@@ -94,17 +94,17 @@ variable "log_retention_days" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS EC2 capacity provider — Auto Scaling Group backing all ECS tasks
+# ECS EC2 capacity provider — Auto Scaling Group for foreman and migrations
 # -----------------------------------------------------------------------------
 
 variable "ecs_capacity_instance_type" {
-  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group. All ECS services and one-off tasks are placed here instead of Fargate."
+  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group used by foreman and migration tasks."
   type        = string
   default     = "t4g.medium"
 }
 
 variable "ecs_capacity_min_size" {
-  description = "Minimum ECS capacity provider instance count. Keep at least 1 so the backend service has somewhere to run."
+  description = "Minimum ECS capacity provider instance count. Keep at least 1 for deployment migrations."
   type        = number
   default     = 1
 }
@@ -150,9 +150,9 @@ variable "backend_cpu" {
 }
 
 variable "backend_memory" {
-  description = "ECS task memory (MiB) for the backend service."
+  description = "ECS task memory (MiB) for the backend service; must match a supported Fargate CPU/memory pair."
   type        = number
-  default     = 384
+  default     = 512
 }
 
 variable "backend_desired_count" {

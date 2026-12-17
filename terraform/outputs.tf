@@ -19,12 +19,12 @@ output "s3_bucket_name" {
 }
 
 output "ecs_cluster_name" {
-  description = "Name of the ECS cluster. Tasks run on the ASG-backed capacity provider."
+  description = "Name of the ECS cluster shared by Fargate tasks and the ASG-backed foreman."
   value       = aws_ecs_cluster.main.name
 }
 
 output "ecs_capacity_provider_name" {
-  description = "ASG-backed ECS capacity provider used by services and one-off RunTask launches."
+  description = "ASG-backed ECS capacity provider used by foreman."
   value       = aws_ecs_capacity_provider.asg.name
 }
 

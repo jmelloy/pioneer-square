@@ -1,0 +1,158 @@
+# Mocked apply exercises the resource graph without AWS credentials or changes.
+mock_provider "aws" {
+  mock_resource "aws_iam_role" {
+    defaults = { arn = "arn:aws:iam::123456789012:role/test" }
+  }
+  mock_resource "aws_lb" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/test/123" }
+  }
+  mock_resource "aws_lb_target_group" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:targetgroup/test/123" }
+  }
+  mock_resource "aws_lb_listener" {
+    defaults = { arn = "arn:aws:elasticloadbalancing:us-east-1:123456789012:listener/app/test/123/456" }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = { arn = "arn:aws:acm:us-east-1:123456789012:certificate/test" }
+  }
+  mock_resource "aws_autoscaling_group" {
+    defaults = { arn = "arn:aws:autoscaling:us-east-1:123456789012:autoScalingGroup:123:autoScalingGroupName/test" }
+  }
+  mock_resource "aws_launch_template" {
+    defaults = { id = "lt-1234567890abcdef0" }
+  }
+  mock_resource "aws_ecs_cluster" {
+    defaults = { arn = "arn:aws:ecs:us-east-1:123456789012:cluster/test" }
+  }
+  mock_data "aws_iam_policy_document" {
+    defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
+  }
+  mock_data "aws_availability_zones" {
+    defaults = { names = ["us-east-1a", "us-east-1b"] }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { name = "us-east-1" }
+  }
+}
+mock_provider "tls" {}
+mock_provider "random" {}
+
+variables {
+  container_image_tag      = "test"
+  domain_name              = "example.com"
+  acm_certificate_arn      = "arn:aws:acm:us-east-1:123456789012:certificate/test"
+  github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
+}
+
+run "fargate_and_midnight_shutdown" {
+  command = apply
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.backend.requires_compatibilities == toset(["FARGATE"]) &&
+      aws_ecs_task_definition.metabase.requires_compatibilities == toset(["FARGATE"]) &&
+      aws_ecs_task_definition.migrate.requires_compatibilities == toset(["FARGATE"]) &&
+      aws_ecs_service.backend.launch_type == "FARGATE" &&
+      aws_ecs_service.metabase.launch_type == "FARGATE" &&
+      length(aws_ecs_service.backend.ordered_placement_strategy) == 0 &&
+      length(aws_ecs_service.metabase.ordered_placement_strategy) == 0
+    )
+    error_message = "Backend, Metabase, and migrations must use Fargate without EC2 placement strategies."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.backend.cpu == "256" &&
+      aws_ecs_task_definition.backend.memory == "512" &&
+      aws_ecs_task_definition.metabase.cpu == "1024" &&
+      aws_ecs_task_definition.metabase.memory == "2048" &&
+      aws_ecs_task_definition.migrate.cpu == "256" &&
+      aws_ecs_task_definition.migrate.memory == "512"
+    )
+    error_message = "Default task sizes must be valid Fargate CPU/memory pairs."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.migrate.network_mode == "awsvpc" &&
+      aws_ecs_task_definition.migrate.runtime_platform[0].cpu_architecture == "ARM64" &&
+      aws_ecs_task_definition.migrate.execution_role_arn == aws_iam_role.ecs_task_execution.arn &&
+      aws_ecs_task_definition.migrate.task_role_arn == aws_iam_role.ecs_task.arn &&
+      anytrue([for statement in data.aws_iam_policy_document.github_actions_deploy.statement :
+        contains(statement.actions, "ecs:RunTask")
+      ]) &&
+      anytrue([for statement in data.aws_iam_policy_document.github_actions_deploy.statement :
+        contains(statement.actions, "iam:PassRole") &&
+        contains(statement.resources, aws_ecs_task_definition.migrate.execution_role_arn) &&
+        contains(statement.resources, aws_ecs_task_definition.migrate.task_role_arn)
+      ])
+    )
+    error_message = "ARM64 migrations must use awsvpc and task roles the deploy role can pass to RunTask."
+  }
+
+  assert {
+    condition = (
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--launch-type FARGATE") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--platform-version 1.4.0") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SUBNETS=$(terraform output -json private_subnet_ids") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SG=$(terraform output -raw ecs_tasks_security_group_id)") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--capacity-provider-strategy") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--placement-strategy") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "list-container-instances") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_autoscaling_group.ecs_capacity") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_launch_template.ecs_capacity")
+    )
+    error_message = "Deployment must launch Fargate migrations on private task ENIs without EC2 capacity dependencies."
+  }
+
+  assert {
+    condition = (
+      aws_scheduler_schedule.metabase_shutdown.schedule_expression == "cron(0 0 * * ? *)" &&
+      aws_scheduler_schedule.metabase_shutdown.schedule_expression_timezone == "America/Los_Angeles" &&
+      aws_scheduler_schedule.metabase_shutdown.flexible_time_window[0].mode == "OFF" &&
+      aws_scheduler_schedule.metabase_shutdown.target[0].retry_policy[0].maximum_event_age_in_seconds == 3600 &&
+      aws_scheduler_schedule.metabase_shutdown.target[0].retry_policy[0].maximum_retry_attempts == 3 &&
+      aws_scheduler_schedule.metabase_shutdown.target[0].arn == "arn:aws:scheduler:::aws-sdk:ecs:updateService" &&
+      aws_scheduler_schedule.metabase_shutdown.target[0].role_arn == aws_iam_role.metabase_shutdown.arn &&
+      jsondecode(aws_scheduler_schedule.metabase_shutdown.target[0].input) == {
+        Cluster      = aws_ecs_cluster.main.arn
+        Service      = aws_ecs_service.metabase.name
+        DesiredCount = 0
+      }
+    )
+    error_message = "Shutdown must set only Metabase's desired count to zero at DST-aware Pacific midnight."
+  }
+
+  assert {
+    condition = (
+      jsondecode(aws_iam_role.metabase_shutdown.assume_role_policy).Statement[0].Principal.Service == "scheduler.amazonaws.com" &&
+      jsondecode(aws_iam_role.metabase_shutdown.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceAccount"] == "123456789012" &&
+      jsondecode(aws_iam_role.metabase_shutdown.assume_role_policy).Statement[0].Condition.ArnEquals["aws:SourceArn"] == "arn:aws:scheduler:us-east-1:123456789012:schedule-group/default"
+    )
+    error_message = "Only Scheduler in this account and schedule group may assume the shutdown role."
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.metabase_shutdown.policy).Statement == [{
+      Effect   = "Allow"
+      Action   = "ecs:UpdateService"
+      Resource = aws_ecs_service.metabase.id
+    }]
+    error_message = "Scheduler permissions must be scoped to updating the Metabase service only."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.metabase.desired_count == 0 &&
+      aws_ecs_task_definition.foreman.requires_compatibilities == toset(["EC2"])
+    )
+    error_message = "Metabase must remain off by default; foreman must stay on EC2."
+  }
+}

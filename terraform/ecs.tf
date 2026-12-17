@@ -1,8 +1,7 @@
 # ECS cluster, task definitions mirroring each docker-compose service, and the
-# long-running services (backend, foreman). ECS tasks are placed on the EC2 Auto
-# Scaling Group capacity provider in ecs_capacity.tf rather than Fargate. The
-# worker task definition is registered but not run as a service: backend-spawned
-# workers use ecs:RunTask against the same ASG-backed capacity provider.
+# long-running services (backend, foreman). Backend and migrations run on Fargate;
+# foreman uses the EC2 capacity provider in ecs_capacity.tf. Workers are
+# on-demand Fargate tasks, not a long-running service.
 
 resource "aws_ecs_cluster" "main" {
   name = "${local.name_prefix}-cluster"
@@ -35,7 +34,7 @@ resource "aws_cloudwatch_log_group" "service" {
 
 resource "aws_ecs_task_definition" "backend" {
   family                   = "${local.name_prefix}-backend"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = var.backend_cpu
   memory                   = var.backend_memory
@@ -156,16 +155,8 @@ resource "aws_ecs_service" "backend" {
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.backend.arn
   desired_count   = var.backend_desired_count
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.asg.name
-    weight            = 1
-  }
-
-  ordered_placement_strategy {
-    type  = "binpack"
-    field = "memory"
-  }
+  # Changing launch_type replaces the service: ECS cannot switch ASG -> Fargate in place.
+  launch_type = "FARGATE"
 
   network_configuration {
     subnets          = aws_subnet.private[*].id
@@ -207,10 +198,10 @@ resource "aws_cloudwatch_log_group" "migrate" {
 
 resource "aws_ecs_task_definition" "migrate" {
   family                   = "${local.name_prefix}-migrate"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
-  cpu                      = 128
-  memory                   = 256
+  cpu                      = 256
+  memory                   = 512
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
@@ -355,8 +346,7 @@ resource "aws_ecs_service" "foreman" {
 # Worker — registered task definition only (no aws_ecs_service). Launched
 # on demand by the backend via ecs:RunTask against this family, replacing
 # the docker.from_env()/containers.run() calls in backend/foreman/tools.py and
-# backend/routes/workers.py. RunTask uses the same ASG-backed ECS capacity
-# provider as backend/foreman/metabase/migrate.
+# backend/routes/workers.py. RunTask selects Fargate capacity providers.
 # -----------------------------------------------------------------------------
 
 resource "aws_ecs_task_definition" "worker" {
