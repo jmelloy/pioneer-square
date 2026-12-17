@@ -1646,23 +1646,7 @@ class Worker:
             with contextlib.suppress(Exception):
                 await self._emit(f"GitHub repos refreshed: {len(merged)} total (was {prev_count})")
         if self.cfg.worker_id:
-            primary_tool = self.cfg.tool or (
-                self._available_tools[0] if self._available_tools else None
-            )
-            refresh_msg: dict = {
-                "type": "worker-register",
-                "workerId": self.cfg.worker_id,
-                "repos": self._broadcast_repos,
-                "tools": self._available_tools,
-                "hostname": self._hostname(),
-            }
-            if self.cfg.user:
-                refresh_msg["user"] = self.cfg.user
-            if self.cfg.provider:
-                refresh_msg["provider"] = self.cfg.provider
-            if primary_tool:
-                refresh_msg["tool"] = primary_tool
-            await self._send(refresh_msg)
+            await self._send_worker_register()
 
     def _known_repos(self) -> list[str]:
         """All repos this worker may have cloned: static list + org repos already on disk."""

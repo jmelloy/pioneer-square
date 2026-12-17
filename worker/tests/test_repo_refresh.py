@@ -78,6 +78,7 @@ async def test_refresh_merges_new_api_repos():
         github_token="ghp_token",
     )
 
+    worker._tool_models = {"pi": [{"provider": "openai", "id": "gpt-5.5"}]}
     api_repos = ["owner/repo1", "owner/repo2", "owner/repo3"]
 
     with _catalog(worker, api_repos):
@@ -90,6 +91,7 @@ async def test_refresh_merges_new_api_repos():
     msg = worker._send.call_args[0][0]
     assert msg["type"] == "worker-register"
     assert set(msg["repos"]) == {"owner/repo1", "owner/repo2", "owner/repo3"}
+    assert msg["models"] == worker._tool_models
 
 
 @pytest.mark.asyncio
