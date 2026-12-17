@@ -58,10 +58,55 @@ run "fargate_and_midnight_shutdown" {
       aws_autoscaling_group.ecs_capacity.min_size == 0 &&
       aws_autoscaling_group.ecs_capacity.desired_capacity == 0 &&
       aws_autoscaling_group.ecs_capacity.max_size == 4 &&
-      !aws_autoscaling_group.ecs_capacity.protect_from_scale_in &&
-      aws_ecs_service.foreman.desired_count == 0
+      !aws_autoscaling_group.ecs_capacity.protect_from_scale_in
     )
-    error_message = "Idle foreman capacity must default to zero without scale-in protection, while allowing ECS to scale out."
+    error_message = "Unused EC2 capacity must default to zero without scale-in protection."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_service.backend.network_configuration[0].subnets == toset(aws_subnet.public[*].id) &&
+      aws_ecs_service.backend.network_configuration[0].assign_public_ip &&
+      aws_ecs_service.metabase.network_configuration[0].subnets == toset(aws_subnet.public[*].id) &&
+      aws_ecs_service.metabase.network_configuration[0].assign_public_ip &&
+      { for env in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].environment : env.name => env.value }["ECS_WORKER_SUBNETS"] == join(",", aws_subnet.public[*].id) &&
+      { for env in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].environment : env.name => env.value }["ECS_WORKER_ASSIGN_PUBLIC_IP"] == "true"
+    )
+    error_message = "Fargate services and dispatched workers must use public subnets and public IPs for NAT-free egress."
+  }
+
+  assert {
+    condition = (
+      toset(aws_autoscaling_group.ecs_capacity.vpc_zone_identifier) == toset(aws_subnet.public[*].id) &&
+      alltrue([for subnet in aws_subnet.public : subnet.map_public_ip_on_launch]) &&
+      length(aws_security_group.ecs_capacity.ingress) == 0
+    )
+    error_message = "Retained EC2 capacity must use public subnets with no inbound access."
+  }
+
+  assert {
+    condition = (
+      !strcontains(file("${path.module}/vpc.tf"), "aws_nat_gateway") &&
+      !strcontains(file("${path.module}/vpc.tf"), "aws_eip") &&
+      alltrue([for rt in aws_route_table.private : length(rt.route) == 0]) &&
+      aws_db_subnet_group.main.subnet_ids == toset(aws_subnet.private[*].id) &&
+      !aws_db_instance.postgres.publicly_accessible &&
+      length(aws_security_group.ecs_tasks.ingress) == 1 &&
+      alltrue([for rule in aws_security_group.ecs_tasks.ingress :
+        rule.security_groups == toset([aws_security_group.alb.id]) &&
+        length(coalesce(rule.cidr_blocks, [])) == 0 && length(coalesce(rule.ipv6_cidr_blocks, [])) == 0 &&
+        rule.from_port == var.backend_container_port && rule.to_port == var.backend_container_port
+      ]) &&
+      alltrue([for rule in aws_security_group.metabase.ingress :
+        rule.security_groups == toset([aws_security_group.alb.id]) &&
+        length(coalesce(rule.cidr_blocks, [])) == 0 && length(coalesce(rule.ipv6_cidr_blocks, [])) == 0
+      ]) &&
+      alltrue([for rule in aws_security_group.rds.ingress :
+        contains(rule.security_groups, aws_security_group.ecs_tasks.id) &&
+        length(coalesce(rule.cidr_blocks, [])) == 0 && length(coalesce(rule.ipv6_cidr_blocks, [])) == 0
+      ])
+    )
+    error_message = "NAT resources and private internet routes must be absent, RDS must remain private, and public tasks must accept inbound traffic only from the ALB."
   }
 
   assert {
@@ -111,16 +156,16 @@ run "fargate_and_midnight_shutdown" {
     condition = (
       strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--launch-type FARGATE") &&
       strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--platform-version 1.4.0") &&
-      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SUBNETS=$(terraform output -json private_subnet_ids") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SUBNETS=$(terraform output -json public_subnet_ids") &&
       strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SG=$(terraform output -raw ecs_tasks_security_group_id)") &&
-      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}") &&
       !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--capacity-provider-strategy") &&
       !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--placement-strategy") &&
       !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "list-container-instances") &&
       !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_autoscaling_group.ecs_capacity") &&
       !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_launch_template.ecs_capacity")
     )
-    error_message = "Deployment must launch Fargate migrations on private task ENIs without EC2 capacity dependencies."
+    error_message = "Deployment must launch Fargate migrations with public IPs and the task security group, without EC2 capacity dependencies."
   }
 
   assert {
@@ -162,8 +207,10 @@ run "fargate_and_midnight_shutdown" {
   assert {
     condition = (
       aws_ecs_service.metabase.desired_count == 0 &&
-      aws_ecs_task_definition.foreman.requires_compatibilities == toset(["EC2"])
+      !contains(keys(output.ecs_service_names), "foreman") &&
+      !strcontains(file("${path.module}/ecs.tf"), "resource \"aws_ecs_task_definition\" \"foreman\"") &&
+      !strcontains(file("${path.module}/ecs.tf"), "resource \"aws_ecs_service\" \"foreman\"")
     )
-    error_message = "Metabase must remain off by default; foreman must stay on EC2."
+    error_message = "Metabase must remain off by default; standalone foreman service and task definitions must be absent."
   }
 }

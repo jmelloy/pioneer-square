@@ -39,12 +39,6 @@ variable "az_count" {
   default     = 2
 }
 
-variable "single_nat_gateway" {
-  description = "Use a single shared NAT Gateway instead of one per AZ, to cut cost in non-prod environments."
-  type        = bool
-  default     = true
-}
-
 # -----------------------------------------------------------------------------
 # ALB / TLS
 # -----------------------------------------------------------------------------
@@ -94,17 +88,17 @@ variable "log_retention_days" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS EC2 capacity provider — Auto Scaling Group for foreman
+# Retained ECS EC2 capacity provider — no deployed workloads use it
 # -----------------------------------------------------------------------------
 
 variable "ecs_capacity_instance_type" {
-  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group used by foreman tasks."
+  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group (currently unused)."
   type        = string
   default     = "t4g.medium"
 }
 
 variable "ecs_capacity_min_size" {
-  description = "Minimum ECS capacity provider instance count. Zero allows idle foreman capacity to scale down completely."
+  description = "Minimum ECS capacity provider instance count. Zero allows unused capacity to scale down completely."
   type        = number
   default     = 0
 }
@@ -162,26 +156,8 @@ variable "backend_desired_count" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS — foreman service (background AI loop, no inbound HTTP; profiles:[foreman] in compose)
+# Embedded foreman provider configuration
 # -----------------------------------------------------------------------------
-
-variable "foreman_cpu" {
-  description = "ECS task CPU units for the foreman service."
-  type        = number
-  default     = 256
-}
-
-variable "foreman_memory" {
-  description = "ECS task memory (MiB) for the foreman service."
-  type        = number
-  default     = 512
-}
-
-variable "foreman_desired_count" {
-  description = "Desired task count for the foreman ECS service. Set to 0 to disable (no GUILD_ID configured)."
-  type        = number
-  default     = 0
-}
 
 variable "foreman_model" {
   description = "Claude model ID used by the foreman when FOREMAN_PROVIDER=anthropic."
@@ -207,7 +183,7 @@ variable "bedrock_role_arn" {
     task role assumes it (credential_source = EcsContainer) for Bedrock calls only, and the
     session refreshes on its own, so nothing needs rotating. The role's trust policy must allow
     this deployment's ECS task role (output ecs_task_role_arn). When set, the
-    aws_bearer_token_bedrock secret is no longer passed to the foreman, and
+    aws_bearer_token_bedrock secret is no longer passed to the backend, and
     foreman_bedrock_model must be a model or inference profile in the role's account.
   DESC
   type        = string
@@ -519,12 +495,6 @@ variable "aws_bearer_token_bedrock" {
 
 variable "frontend_url" {
   description = "Externally-reachable base URL of the app (GitHub OAuth redirect + webhook base). E.g. https://pioneer-square.example.com."
-  type        = string
-  default     = ""
-}
-
-variable "guild_id" {
-  description = "6-char guild ID the foreman instance manages. Required for the foreman service to do anything useful."
   type        = string
   default     = ""
 }
