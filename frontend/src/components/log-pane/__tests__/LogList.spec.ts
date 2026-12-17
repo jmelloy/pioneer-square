@@ -363,7 +363,7 @@ function toolUpdate(id: string, output: string): LogEntry {
 }
 
 describe('LogList Pi tool execution updates', () => {
-  it('groups updates without repeating output in summaries, keeping full history on expand', async () => {
+  it('groups updates with the latest output preview, keeping full history on expand', async () => {
     const wrapper = mount(LogList, {
       props: {
         logs: [
@@ -377,12 +377,15 @@ describe('LogList Pi tool execution updates', () => {
     const groups = wrapper.findAll('.event-group')
     expect(groups).toHaveLength(2)
     expect(groups[0].text()).toContain('bash output')
-    expect(groups[0].text()).not.toContain('a3')
+    expect(groups[0].text()).toContain('a3')
+    expect(groups[0].text()).not.toContain('a1')
     expect(groups[0].text()).toContain('(3 updates)')
-    expect(groups[1].text()).not.toContain('b1')
+    expect(groups[1].text()).toContain('b1')
     expect(wrapper.findAll('.log-line')).toHaveLength(0)
     await groups[0].find('button').trigger('click')
     expect(groups[0].findAll('.log-line')).toHaveLength(3)
+    await groups[0].findAll('.log-line')[2]!.trigger('click')
+    expect(groups[0].find('.log-detail-body').text()).toBe('a3')
   })
 
   it('combines call, progress and result into one completed tool summary', async () => {

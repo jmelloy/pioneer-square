@@ -229,6 +229,21 @@ describe('LogLine Claude event summaries', () => {
   })
 })
 
+describe('LogLine Claude bash results', () => {
+  it('shows the result preview and expands the complete multiline output as plain text', () => {
+    const output = 'first line\n  second line\n<img src=x onerror=alert(1)>'
+    const log = makeLog({
+      line: '  → first line (+2 lines)',
+      detail: { toolType: 'tool_result', output, is_error: false },
+    })
+    const wrapper = mount(LogLine, { props: { log, expanded: true } })
+    expect(wrapper.find('.log-text').text()).toContain('first line')
+    expect(wrapper.find('.log-detail-label').text()).toBe('OUTPUT')
+    expect(wrapper.find('.log-detail-body').element.textContent).toBe(output)
+    expect(wrapper.find('img').exists()).toBe(false)
+  })
+})
+
 describe('LogLine Pi tools', () => {
   it.each([
     ['bash', { command: 'echo hello' }, ['COMMAND', 'echo hello']],

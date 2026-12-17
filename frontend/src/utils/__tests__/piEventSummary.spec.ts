@@ -74,6 +74,20 @@ describe('piEventSummary', () => {
     expect(piEventSummary({ toolType: 'pi_json', event })).toBe(expected)
   })
 
+  it.each([
+    ['\x1b[32mfirst\x1b[0m\nsecond', 'bash output · first second'],
+    ['x'.repeat(200), `bash output · ${'x'.repeat(160)}…`],
+    ['   ', 'bash output'],
+  ])('includes a bounded output preview for %j', (output, expected) => {
+    expect(
+      piEventSummary({
+        toolType: 'pi_json',
+        event: { type: 'tool_execution_update', toolName: 'bash' },
+        output,
+      }),
+    ).toBe(expected)
+  })
+
   it('leaves non-Pi entries unchanged', () => {
     expect(piEventSummary(null)).toBeUndefined()
     expect(piEventSummary({ toolType: 'claude_json', event: {} })).toBeUndefined()

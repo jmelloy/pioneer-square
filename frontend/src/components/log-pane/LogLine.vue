@@ -62,6 +62,10 @@
       </template>
       <!-- Fallback for unknown/unrecognized toolTypes: show full JSON payload -->
       <template v-else>
+        <template v-if="log.detail.toolType === 'pi_json' && log.detail.output">
+          <div class="log-detail-label">OUTPUT</div>
+          <pre class="log-detail-body">{{ log.detail.output }}</pre>
+        </template>
         <div class="log-detail-label">RAW JSON</div>
         <pre class="log-detail-body log-detail-raw">{{ formatDetailJson(log) }}</pre>
       </template>

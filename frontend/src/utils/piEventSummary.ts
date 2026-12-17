@@ -32,8 +32,11 @@ export function piEventSummary(detail?: LogDetail | null): string | undefined {
       return undefined
     case 'extension_ui_resolved':
       return event.status === 'answered' ? 'Pi dialog answered' : 'Pi dialog unavailable or expired'
-    case 'tool_execution_update':
-      return `${text(event.toolName) || 'Tool'} output`
+    case 'tool_execution_update': {
+      const output = piUiText(detail.output).replace(/\s+/g, ' ').trim()
+      const preview = output.length > 160 ? `${output.slice(0, 160)}…` : output
+      return join(`${text(event.toolName) || 'Tool'} output`, preview)
+    }
     case 'auto_retry_start':
       return join(
         'Retrying',
