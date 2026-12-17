@@ -1353,15 +1353,17 @@ async def run_foreman_ai(
     falling back to "the user's most recent conversation" would be wrong here.
 
     Uses the ``busy`` flag on the ``_GuildRunLock`` stored in ``_guild_locks``.
-    If a run is already in progress, GitHub webhook batches and human invocations
-    are queued. Other automated snapshots (periodic-check, worker lifecycle, task
-    review escalations) are dropped; the poll loop re-triggers on the next tick.
+    If a run is already in progress, GitHub webhook batches, worker lifecycle
+    events, and human invocations are queued. Other automated snapshots
+    (periodic-check, task review escalations) are dropped; the poll loop
+    re-triggers on the next tick.
     Dropping is preferred over queuing for these to avoid unbounded build-up
     of stale automated snapshots.
 
     Human-originated invocations (``is_human=True`` — Discord/web UI chat,
-    user-requested follow-ups) and GitHub batches, which may contain reviewer
-    instructions, use the bounded FIFO rather than being discarded when busy.
+    user-requested follow-ups), GitHub batches, and worker availability events
+    use the bounded FIFO rather than being discarded when busy. Worker events
+    pin each target conversation, including those sharing the same owner.
     They are appended to ``_human_queues`` and drained in order once
     the in-flight run for that key finishes, before the slot is freed.
 
@@ -1381,7 +1383,12 @@ async def run_foreman_ai(
     lock_key = (guild_id, user_id)
     state = _guild_locks.setdefault(lock_key, _GuildRunLock())
     if state.busy:
-        if is_human or trigger in {"github-event", "github-event-observer"}:
+        if is_human or trigger in {
+            "github-event",
+            "github-event-observer",
+            "worker-online",
+            "worker-offline",
+        }:
             _enqueue_human_turn(
                 lock_key,
                 guild_id,
@@ -1437,23 +1444,33 @@ def _enqueue_human_turn(
     trigger: str | None = None,
     conversation_id: int | None = None,
 ) -> None:
-    """Append a human message to the busy queue for *lock_key*, bounded and FIFO.
+    """Append a message to the busy queue for *lock_key*, bounded and FIFO.
 
-    At capacity, discard the oldest GitHub batch first. Incoming GitHub work
-    must never evict human input. An all-human queue retains its existing
-    oldest-drop policy; overflow is always logged.
+    At capacity, discard the oldest GitHub or worker event first. Incoming
+    automated work must never evict human input. An all-human queue retains
+    its existing oldest-drop policy; overflow is always logged.
     """
     queue = _human_queues.setdefault(lock_key, deque())
     if len(queue) >= _HUMAN_QUEUE_MAX:
         dropped = next(
-            (turn for turn in queue if turn.trigger in {"github-event", "github-event-observer"}),
+            (
+                turn
+                for turn in queue
+                if turn.trigger
+                in {"github-event", "github-event-observer", "worker-online", "worker-offline"}
+            ),
             None,
         )
         if dropped is not None:
             queue.remove(dropped)
-        elif trigger in {"github-event", "github-event-observer"}:
+        elif trigger in {
+            "github-event",
+            "github-event-observer",
+            "worker-online",
+            "worker-offline",
+        }:
             logger.warning(
-                "guild=%s key=%s queue full of human input; dropping incoming GitHub batch",
+                "guild=%s key=%s queue full of human input; dropping incoming automated event",
                 guild_id,
                 lock_key[1],
             )
