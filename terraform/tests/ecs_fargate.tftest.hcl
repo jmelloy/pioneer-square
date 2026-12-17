@@ -55,6 +55,17 @@ run "fargate_and_midnight_shutdown" {
 
   assert {
     condition = (
+      aws_autoscaling_group.ecs_capacity.min_size == 0 &&
+      aws_autoscaling_group.ecs_capacity.desired_capacity == 0 &&
+      aws_autoscaling_group.ecs_capacity.max_size == 4 &&
+      !aws_autoscaling_group.ecs_capacity.protect_from_scale_in &&
+      aws_ecs_service.foreman.desired_count == 0
+    )
+    error_message = "Idle foreman capacity must default to zero without scale-in protection, while allowing ECS to scale out."
+  }
+
+  assert {
+    condition = (
       aws_ecs_task_definition.backend.requires_compatibilities == toset(["FARGATE"]) &&
       aws_ecs_task_definition.metabase.requires_compatibilities == toset(["FARGATE"]) &&
       aws_ecs_task_definition.migrate.requires_compatibilities == toset(["FARGATE"]) &&

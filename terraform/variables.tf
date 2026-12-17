@@ -94,19 +94,19 @@ variable "log_retention_days" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS EC2 capacity provider — Auto Scaling Group for foreman and migrations
+# ECS EC2 capacity provider — Auto Scaling Group for foreman
 # -----------------------------------------------------------------------------
 
 variable "ecs_capacity_instance_type" {
-  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group used by foreman and migration tasks."
+  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group used by foreman tasks."
   type        = string
   default     = "t4g.medium"
 }
 
 variable "ecs_capacity_min_size" {
-  description = "Minimum ECS capacity provider instance count. Keep at least 1 for deployment migrations."
+  description = "Minimum ECS capacity provider instance count. Zero allows idle foreman capacity to scale down completely."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "ecs_capacity_max_size" {
@@ -118,7 +118,7 @@ variable "ecs_capacity_max_size" {
 variable "ecs_capacity_desired_capacity" {
   description = "Initial desired ECS capacity provider instance count. ECS managed scaling may adjust it within min/max."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "ecs_capacity_target_capacity" {
