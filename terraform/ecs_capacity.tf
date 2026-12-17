@@ -1,5 +1,5 @@
-# ECS EC2 capacity provider — foreman and migration tasks use this Auto Scaling
-# Group. Backend, Metabase, and on-demand workers run on Fargate.
+# ECS EC2 capacity provider — foreman uses this Auto Scaling Group.
+# Backend, Metabase, migrations, and on-demand workers run on Fargate.
 
 # Latest ECS-optimized Amazon Linux 2023 AMI for Graviton/ARM64 instances.
 data "aws_ssm_parameter" "ecs_optimized_ami" {

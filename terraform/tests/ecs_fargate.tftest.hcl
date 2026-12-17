@@ -57,12 +57,13 @@ run "fargate_and_midnight_shutdown" {
     condition = (
       aws_ecs_task_definition.backend.requires_compatibilities == toset(["FARGATE"]) &&
       aws_ecs_task_definition.metabase.requires_compatibilities == toset(["FARGATE"]) &&
+      aws_ecs_task_definition.migrate.requires_compatibilities == toset(["FARGATE"]) &&
       aws_ecs_service.backend.launch_type == "FARGATE" &&
       aws_ecs_service.metabase.launch_type == "FARGATE" &&
       length(aws_ecs_service.backend.ordered_placement_strategy) == 0 &&
       length(aws_ecs_service.metabase.ordered_placement_strategy) == 0
     )
-    error_message = "Backend and Metabase must use Fargate without EC2 placement strategies."
+    error_message = "Backend, Metabase, and migrations must use Fargate without EC2 placement strategies."
   }
 
   assert {
@@ -70,9 +71,45 @@ run "fargate_and_midnight_shutdown" {
       aws_ecs_task_definition.backend.cpu == "256" &&
       aws_ecs_task_definition.backend.memory == "512" &&
       aws_ecs_task_definition.metabase.cpu == "1024" &&
-      aws_ecs_task_definition.metabase.memory == "2048"
+      aws_ecs_task_definition.metabase.memory == "2048" &&
+      aws_ecs_task_definition.migrate.cpu == "256" &&
+      aws_ecs_task_definition.migrate.memory == "512"
     )
     error_message = "Default task sizes must be valid Fargate CPU/memory pairs."
+  }
+
+  assert {
+    condition = (
+      aws_ecs_task_definition.migrate.network_mode == "awsvpc" &&
+      aws_ecs_task_definition.migrate.runtime_platform[0].cpu_architecture == "ARM64" &&
+      aws_ecs_task_definition.migrate.execution_role_arn == aws_iam_role.ecs_task_execution.arn &&
+      aws_ecs_task_definition.migrate.task_role_arn == aws_iam_role.ecs_task.arn &&
+      anytrue([for statement in data.aws_iam_policy_document.github_actions_deploy.statement :
+        contains(statement.actions, "ecs:RunTask")
+      ]) &&
+      anytrue([for statement in data.aws_iam_policy_document.github_actions_deploy.statement :
+        contains(statement.actions, "iam:PassRole") &&
+        contains(statement.resources, aws_ecs_task_definition.migrate.execution_role_arn) &&
+        contains(statement.resources, aws_ecs_task_definition.migrate.task_role_arn)
+      ])
+    )
+    error_message = "ARM64 migrations must use awsvpc and task roles the deploy role can pass to RunTask."
+  }
+
+  assert {
+    condition = (
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--launch-type FARGATE") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--platform-version 1.4.0") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SUBNETS=$(terraform output -json private_subnet_ids") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "SG=$(terraform output -raw ecs_tasks_security_group_id)") &&
+      strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--capacity-provider-strategy") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "--placement-strategy") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "list-container-instances") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_autoscaling_group.ecs_capacity") &&
+      !strcontains(file("${path.module}/../.github/workflows/deploy.yml"), "-target=aws_launch_template.ecs_capacity")
+    )
+    error_message = "Deployment must launch Fargate migrations on private task ENIs without EC2 capacity dependencies."
   }
 
   assert {
@@ -114,9 +151,8 @@ run "fargate_and_midnight_shutdown" {
   assert {
     condition = (
       aws_ecs_service.metabase.desired_count == 0 &&
-      aws_ecs_task_definition.foreman.requires_compatibilities == toset(["EC2"]) &&
-      aws_ecs_task_definition.migrate.requires_compatibilities == toset(["EC2"])
+      aws_ecs_task_definition.foreman.requires_compatibilities == toset(["EC2"])
     )
-    error_message = "Metabase must remain off by default; foreman and migrations must stay on EC2."
+    error_message = "Metabase must remain off by default; foreman must stay on EC2."
   }
 }
