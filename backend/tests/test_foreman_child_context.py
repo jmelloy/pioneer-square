@@ -128,7 +128,9 @@ async def test_trigger_foreman_never_passes_child(monkeypatch, event):
     monkeypatch.setattr(triggers, "spawn", fake_spawn)
     monkeypatch.setattr(triggers, "run_foreman_ai", capturing_run)
 
-    await triggers.trigger_foreman("g1", event, "msg", user_id="u-1", task_id="t-xyz")
+    await triggers.trigger_foreman(
+        "g1", event, "msg", user_id="u-1", task_id="t-xyz", conversation_id=42
+    )
 
     assert "child" not in captured["kwargs"]
     assert captured["kwargs"].get("task_id") == "t-xyz"
