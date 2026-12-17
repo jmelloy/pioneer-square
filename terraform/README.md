@@ -45,8 +45,10 @@ Workers explicitly select Fargate capacity providers (see below).
 
 Sizing is controlled by `ecs_capacity_instance_type`, `ecs_capacity_min_size`,
 `ecs_capacity_desired_capacity`, `ecs_capacity_max_size`, `ecs_capacity_target_capacity`,
-and `ecs_capacity_root_volume_gib`. ECS managed scaling can add instances for foreman;
-deployment migrations no longer depend on EC2 capacity.
+and `ecs_capacity_root_volume_gib`. Minimum and initial desired capacity default to
+zero, so the ASG can scale to zero while foreman is off. ECS managed scaling can add
+instances for foreman up to the default maximum of four; starting from zero incurs
+EC2 startup time. Deployment migrations no longer depend on EC2 capacity.
 
 **First Fargate rollout:** changing `launch_type` forces Terraform to replace the existing
 backend and Metabase services. ECS cannot switch an ASG capacity provider to Fargate in
