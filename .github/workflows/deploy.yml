@@ -90,13 +90,14 @@ jobs:
         run: |
           terraform apply -auto-approve \
             -target=aws_ecs_task_definition.migrate \
+            -target=aws_subnet.public \
             -var="container_image_tag=${{ github.sha }}"
 
       - name: Run migration task and wait for completion
         run: |
           CLUSTER=$(terraform output -raw ecs_cluster_name)
           FAMILY=$(terraform output -raw ecs_migrate_task_definition_family)
-          SUBNETS=$(terraform output -json private_subnet_ids | jq -r 'join(",")')
+          SUBNETS=$(terraform output -json public_subnet_ids | jq -r 'join(",")')
           SG=$(terraform output -raw ecs_tasks_security_group_id)
 
           RESULT=$(aws ecs run-task \
@@ -104,7 +105,7 @@ jobs:
             --task-definition "$FAMILY" \
             --launch-type FARGATE \
             --platform-version 1.4.0 \
-            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=DISABLED}")
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}")
 
           TASK_ARN=$(echo "$RESULT" | jq -r '.tasks[0].taskArn // empty')
           if [ -z "$TASK_ARN" ]; then
@@ -178,6 +179,39 @@ jobs:
 
       - name: Terraform init
         run: terraform init # bucket/region are hardcoded in main.tf's backend block
+
+      # Keep NAT available until the public-subnet rollout has finished.
+      - name: Move compute before removing NAT
+        run: |
+          terraform apply -auto-approve \
+            -target=aws_ecs_service.backend \
+            -target=aws_ecs_service.metabase \
+            -target=aws_ecs_service.foreman \
+            -target=aws_ecs_task_definition.worker \
+            -var="container_image_tag=${{ github.sha }}"
+          CLUSTER=$(terraform output -raw ecs_cluster_name)
+          SERVICES=$(terraform output -json ecs_service_names | jq -r '[.[]] | join(" ")')
+          read -r -a SERVICES <<< "$SERVICES"
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "${SERVICES[@]}"
+
+          # Do not strand one-off tasks still running in the old private subnets.
+          PRIVATE=$(terraform output -json private_subnet_ids)
+          PRIVATE_CSV=$(echo "$PRIVATE" | jq -r 'join(",")')
+          HOSTS=$(aws ec2 describe-instances \
+            --filters "Name=subnet-id,Values=$PRIVATE_CSV" "Name=instance-state-name,Values=pending,running,stopping,stopped" \
+            --query 'Reservations[].Instances[].InstanceId' --output text)
+          if [ -n "$HOSTS" ] && [ "$HOSTS" != "None" ]; then
+            echo "Private-subnet EC2 hosts remain; drain and replace them before removing NAT."
+            exit 1
+          fi
+          TASKS=$(aws ecs list-tasks --cluster "$CLUSTER" --query 'taskArns' --output text)
+          read -r -a TASKS <<< "$TASKS"
+          if [ "${#TASKS[@]}" -gt 0 ] && [ "${TASKS[0]}" != "None" ]; then
+            aws ecs describe-tasks --cluster "$CLUSTER" --tasks "${TASKS[@]}" > /tmp/ecs-tasks.json
+            jq -e --argjson private "$PRIVATE" \
+              '(.failures | length == 0) and ([.tasks[].attachments[]?.details[]? | select(.name == "subnetId") | .value | select(. as $id | $private | index($id))] | length == 0)' \
+              /tmp/ecs-tasks.json || { echo "Private-subnet tasks remain; leave NAT in place and retry after they finish."; exit 1; }
+          fi
 
       - name: Terraform apply
         run: terraform apply -auto-approve -var="container_image_tag=${{ github.sha }}"

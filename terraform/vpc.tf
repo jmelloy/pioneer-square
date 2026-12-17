@@ -1,6 +1,5 @@
-# Networking: VPC with public + private subnets across var.az_count AZs,
-# an Internet Gateway, NAT Gateway(s), and the security groups for the ALB,
-# ECS tasks, and RDS.
+# NAT-free networking: public compute subnets and private RDS subnets across
+# var.az_count AZs. Security groups restrict task ingress to the ALB.
 
 resource "aws_vpc" "main" {
   cidr_block           = var.vpc_cidr
@@ -20,7 +19,7 @@ resource "aws_internet_gateway" "main" {
   }
 }
 
-# Public subnets — one per AZ, host the ALB and NAT Gateway(s).
+# Public subnets — one per AZ, host the ALB and compute with public IPs.
 resource "aws_subnet" "public" {
   count                   = var.az_count
   vpc_id                  = aws_vpc.main.id
@@ -34,7 +33,7 @@ resource "aws_subnet" "public" {
   }
 }
 
-# Private subnets — one per AZ, host ECS tasks and RDS.
+# Private subnets — one per AZ, host RDS without an internet default route.
 resource "aws_subnet" "private" {
   count             = var.az_count
   vpc_id            = aws_vpc.main.id
@@ -66,39 +65,11 @@ resource "aws_route_table_association" "public" {
   route_table_id = aws_route_table.public.id
 }
 
-# NAT Gateway(s) — a single shared one by default (var.single_nat_gateway) to
-# save cost in non-prod; set to false for one-per-AZ HA in prod.
-resource "aws_eip" "nat" {
-  count  = var.single_nat_gateway ? 1 : var.az_count
-  domain = "vpc"
-
-  tags = {
-    Name = "${local.name_prefix}-nat-eip-${count.index}"
-  }
-
-  depends_on = [aws_internet_gateway.main]
-}
-
-resource "aws_nat_gateway" "main" {
-  count         = var.single_nat_gateway ? 1 : var.az_count
-  allocation_id = aws_eip.nat[count.index].id
-  subnet_id     = aws_subnet.public[count.index].id
-
-  tags = {
-    Name = "${local.name_prefix}-nat-${count.index}"
-  }
-
-  depends_on = [aws_internet_gateway.main]
-}
-
 resource "aws_route_table" "private" {
   count  = var.az_count
   vpc_id = aws_vpc.main.id
 
-  route {
-    cidr_block     = "0.0.0.0/0"
-    nat_gateway_id = var.single_nat_gateway ? aws_nat_gateway.main[0].id : aws_nat_gateway.main[count.index].id
-  }
+  route = []
 
   tags = {
     Name = "${local.name_prefix}-private-rt-${count.index}"

@@ -39,12 +39,6 @@ variable "az_count" {
   default     = 2
 }
 
-variable "single_nat_gateway" {
-  description = "Use a single shared NAT Gateway instead of one per AZ, to cut cost in non-prod environments."
-  type        = bool
-  default     = true
-}
-
 # -----------------------------------------------------------------------------
 # ALB / TLS
 # -----------------------------------------------------------------------------

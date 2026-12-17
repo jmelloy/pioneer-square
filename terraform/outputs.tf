@@ -52,8 +52,13 @@ output "ecs_migrate_log_group" {
   value       = aws_cloudwatch_log_group.migrate.name
 }
 
+output "public_subnet_ids" {
+  description = "Public subnet IDs for ECS tasks; use assignPublicIp=ENABLED for Fargate egress."
+  value       = aws_subnet.public[*].id
+}
+
 output "private_subnet_ids" {
-  description = "Private subnet IDs, the awsvpc network configuration for one-off ECS tasks (migrate)."
+  description = "Private RDS subnet IDs, without internet egress."
   value       = aws_subnet.private[*].id
 }
 

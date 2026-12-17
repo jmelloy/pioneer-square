@@ -93,7 +93,8 @@ resource "aws_ecs_task_definition" "backend" {
         { name = "ECS_WORKER_TASK_DEFINITION", value = "${local.name_prefix}-worker" },
         { name = "ECS_WORKER_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
         { name = "ECS_WORKER_FALLBACK_CAPACITY_PROVIDER", value = "FARGATE" },
-        { name = "ECS_WORKER_SUBNETS", value = join(",", aws_subnet.private[*].id) },
+        { name = "ECS_WORKER_SUBNETS", value = join(",", aws_subnet.public[*].id) },
+        { name = "ECS_WORKER_ASSIGN_PUBLIC_IP", value = "true" },
         { name = "ECS_WORKER_SECURITY_GROUPS", value = aws_security_group.ecs_tasks.id },
         # The embedded foreman (backend/foreman/runner.py) makes LLM calls from
         # this process whenever no standalone foreman proxy is connected for a
@@ -159,9 +160,9 @@ resource "aws_ecs_service" "backend" {
   launch_type = "FARGATE"
 
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false
+    assign_public_ip = true
   }
 
   load_balancer {
@@ -248,11 +249,12 @@ resource "aws_ecs_task_definition" "migrate" {
 resource "aws_ecs_task_definition" "foreman" {
   family                   = "${local.name_prefix}-foreman"
   requires_compatibilities = ["EC2"]
-  network_mode             = "awsvpc"
-  cpu                      = var.foreman_cpu
-  memory                   = var.foreman_memory
-  execution_role_arn       = aws_iam_role.ecs_task_execution.arn
-  task_role_arn            = aws_iam_role.ecs_task.arn
+  # EC2 awsvpc task ENIs cannot receive public IPs; bridge uses the host's egress.
+  network_mode       = "bridge"
+  cpu                = var.foreman_cpu
+  memory             = var.foreman_memory
+  execution_role_arn = aws_iam_role.ecs_task_execution.arn
+  task_role_arn      = aws_iam_role.ecs_task.arn
 
   runtime_platform {
     operating_system_family = "LINUX"
@@ -328,13 +330,12 @@ resource "aws_ecs_service" "foreman" {
     field = "memory"
   }
 
-  network_configuration {
-    subnets          = aws_subnet.private[*].id
-    security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false
-  }
-
   depends_on = [aws_ecs_cluster_capacity_providers.main]
+
+  # ECS cannot clear an existing awsvpc service configuration when switching to bridge.
+  lifecycle {
+    replace_triggered_by = [aws_ecs_task_definition.foreman.network_mode]
+  }
 
   tags = {
     Name    = "${local.name_prefix}-foreman"

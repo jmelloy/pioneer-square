@@ -47,7 +47,7 @@ resource "aws_security_group" "ecs_capacity" {
   vpc_id      = aws_vpc.main.id
 
   egress {
-    description = "All outbound (ECR, SSM, CloudWatch, RDS via task ENIs, internet via NAT)"
+    description = "All outbound (ECR, SSM, CloudWatch, foreman bridge traffic via host public IP)"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -119,7 +119,7 @@ resource "aws_launch_template" "ecs_capacity" {
 resource "aws_autoscaling_group" "ecs_capacity" {
   name = "${local.name_prefix}-ecs-capacity-asg"
   vpc_zone_identifier = [
-    for subnet in aws_subnet.private : subnet.id
+    for subnet in aws_subnet.public : subnet.id
   ]
 
   min_size         = var.ecs_capacity_min_size

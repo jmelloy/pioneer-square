@@ -18,13 +18,16 @@ IAM policies grant the runtime roles S3 and Amazon Bedrock access.
 
 ### ECS capacity provider
 
-Backend and Metabase use On-Demand Fargate with private task ENIs and the existing
-security groups. Backend defaults to 256 CPU units / 512 MiB; Metabase uses 1024 CPU
+Backend and Metabase use On-Demand Fargate in public subnets with public IPs.
+Their security groups accept inbound application traffic only from the ALB; the
+public IPs provide outbound access, not direct public application access. Backend defaults to 256 CPU units / 512 MiB; Metabase uses 1024 CPU
 units / 2048 MiB. Custom backend sizing must use a supported Fargate CPU/memory pair.
 
 Deployment migrations use On-Demand Fargate (256 CPU units / 512 MiB, Linux ARM64)
-with the same private subnets and task security group as backend. NAT egress supports
-image pulls and AWS API access; the task security group already permits RDS access.
+with the same public subnets and task security group as backend. Public IPs support
+image pulls and AWS API access without NAT; the task security group permits RDS
+access over private VPC addresses. RDS stays in private subnets with no internet
+default route and `publicly_accessible = false`.
 The existing deploy role allows `ecs:RunTask` and passing both task roles to ECS;
 Fargate needs no additional IAM grants.
 
@@ -36,7 +39,7 @@ Foreman remains on the EC2 Auto Scaling Group capacity provider (`ecs_capacity.t
 | Capacity | `aws_autoscaling_group.ecs_capacity` + `aws_ecs_capacity_provider.asg` | ECS managed scaling adjusts the ASG between `ecs_capacity_min_size` and `ecs_capacity_max_size` as tasks are placed. |
 | Bootstrap | `templates/ecs_capacity_user_data.sh.tpl` | Points the ECS agent at `aws_ecs_cluster.main`; no application container is started directly by user data. |
 | Identity | `aws_iam_role.ecs_capacity` | EC2 trust policy with `AmazonEC2ContainerServiceforEC2Role` for ECS agent registration and `AmazonSSMManagedInstanceCore` for Session Manager access. |
-| Networking | `aws_security_group.ecs_capacity` | Egress-only host SG. Service traffic uses each task ENI's existing service/task security group (`ecs_tasks`, plus Metabase's ALB SG). |
+| Networking | `aws_security_group.ecs_capacity` | Public-subnet hosts receive public IPs and have no inbound rules. The outbound-only foreman uses bridge networking through the host; EC2 `awsvpc` task ENIs cannot receive public IPs. |
 
 The ECS cluster's default capacity provider strategy points at this ASG; foreman
 selects it explicitly. Deployment migrations use `ecs:RunTask --launch-type FARGATE`.
@@ -56,6 +59,21 @@ place. Review the plan for these replacements and expect a one-time backend inte
 while the same-named service is recreated. Later task-definition updates use normal rolling
 deployments. Metabase is recreated with `metabase_desired_count` (off by default); its RDS
 metadata is not deleted.
+
+### NAT-free networking rollout
+
+The ALB remains the public HTTPS/WebSocket entry point. Compute uses public IPs for
+outbound internet access; RDS remains private. No NAT gateway or NAT Elastic IP is
+provisioned. Each running public task/host has a public IPv4 charge.
+
+For an existing deployment, use the two-phase apply in `deploy.yml`: move compute
+first, wait for stable services, and let private-subnet one-off tasks finish before
+full apply removes NAT. If existing EC2 hosts remain, drain them and replace them in
+the public subnets before removal; changing ASG subnets does not move existing hosts.
+Do not run a single full apply as the initial migration: NAT deletion could race
+workload replacement. Validate backend health, worker dispatch, and a migration task
+before deleting the gateway. Keep the old gateway until checks pass; after deletion,
+rollback to private compute requires recreating NAT and its default routes first.
 
 ### Metabase manual start and nightly shutdown
 
@@ -101,7 +119,8 @@ via the Docker socket. In AWS, the backend dispatches workers with `ecs:RunTask`
 `backend/worker_runtime.py` switches to ECS mode when `ECS_CLUSTER_NAME` and
 `ECS_WORKER_TASK_DEFINITION` are set. Terraform also injects
 `ECS_WORKER_CAPACITY_PROVIDER` (`FARGATE_SPOT`), `ECS_WORKER_FALLBACK_CAPACITY_PROVIDER`
-(`FARGATE`), `ECS_WORKER_SUBNETS`, and `ECS_WORKER_SECURITY_GROUPS`. Spawned workers run as
+(`FARGATE`), `ECS_WORKER_SUBNETS` (public subnets), `ECS_WORKER_ASSIGN_PUBLIC_IP=true`, and
+`ECS_WORKER_SECURITY_GROUPS`. Spawned workers run as
 Fargate tasks (2 vCPU / 8 GB by default) on Spot; if RunTask places no task on Spot the
 backend retries on On-Demand Fargate.
 
@@ -135,7 +154,7 @@ Running a migration out-of-band (without deploying) is the same call the workflo
 aws ecs run-task --cluster <cluster_name> \
   --task-definition <name_prefix>-migrate \
   --launch-type FARGATE --platform-version 1.4.0 \
-  --network-configuration "awsvpcConfiguration={subnets=[<private_subnet_ids>],securityGroups=[<ecs_tasks_security_group_id>],assignPublicIp=DISABLED}"
+  --network-configuration "awsvpcConfiguration={subnets=[<public_subnet_ids>],securityGroups=[<ecs_tasks_security_group_id>],assignPublicIp=ENABLED}"
 ```
 
 (all values available as Terraform outputs).
@@ -330,10 +349,13 @@ Triggered on push to `main` (or manually via `workflow_dispatch`). Three stages:
    the image tagged with the commit SHA (also stamped into the image as `PIONEER_VERSION`).
 2. **migrate**: registers the `*-migrate` task definition at the new image tag
    (`terraform apply -target=aws_ecs_task_definition.migrate`, services untouched), runs it
-   as a one-off Fargate task in private subnets with the task security group and no public IP,
+   as a one-off Fargate task in public subnets with the task security group and a public IP,
    and fails the deploy if `alembic upgrade head` exits non-zero
    — see "Database migrations" above.
-3. **apply**: `terraform init` + `terraform apply -auto-approve -var container_image_tag=<sha>`.
+3. **apply**: `terraform init`, targeted compute rollout, wait for stable services and
+   check that no private-subnet tasks remain, then full
+   `terraform apply -auto-approve -var container_image_tag=<sha>`. This keeps the old
+   NAT gateway available during the public-subnet transition.
    Terraform is the single source of truth for the running task definitions — it renders
    env (subnets, security groups, config) **and** the image tag into one revision and rolls
    the services. There is no separate `amazon-ecs-deploy-task-definition` step and the
