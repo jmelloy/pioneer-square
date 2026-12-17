@@ -167,6 +167,7 @@ const sidebarEntries = computed(() => {
   ]
     .sort(
       (a, b) =>
+        Number(!!b.task) - Number(!!a.task) ||
         Date.parse(b.date) - Date.parse(a.date) ||
         b.key.localeCompare(a.key, undefined, { numeric: true }),
     )
