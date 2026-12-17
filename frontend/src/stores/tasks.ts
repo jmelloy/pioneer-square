@@ -50,7 +50,13 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       const result = await api<Task[]>(`/guilds/${guildId}/tasks`)
       if (generation !== guildGeneration) return false
-      tasks.value = result
+      // GET /tasks omits finished tasks; keep finished rows whose viewer tab is
+      // still open so a refetch doesn't close it (#1686).
+      const ids = new Set(result.map((t) => t.id))
+      const keep = tasks.value.filter(
+        (t) => t.finished_at && !ids.has(t.id) && uiStore.openedTaskIds.includes(t.id),
+      )
+      tasks.value = [...result, ...keep]
       return true
     } catch (e) {
       console.error('Failed to fetch tasks', e)
@@ -169,8 +175,14 @@ export const useTasksStore = defineStore('tasks', () => {
         if (data.branch) task.branch = data.branch
         if (data.prUrl) task.pr_url = data.prUrl
         if (data.worktreePath) task.worktree_path = data.worktreePath
-        // Finished tasks leave the active list, matching GET /tasks.
-        if (data.finishedAt) _removeTask(task.id)
+        // Finished tasks leave the active list, matching GET /tasks. A task
+        // whose viewer tab is open stays in the store (stamped finished_at, so
+        // liveTasks still hides it) and keeps its tab and logs: finishing
+        // updates the state, it doesn't force-close the viewer (#1686).
+        if (data.finishedAt) {
+          if (uiStore.openedTaskIds.includes(task.id)) task.finished_at = data.finishedAt
+          else _removeTask(task.id)
+        }
       }
     } else if (data.type === 'task-complete') {
       const task = tasks.value.find((t) => t.id === data.taskId)
