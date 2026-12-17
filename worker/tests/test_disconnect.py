@@ -77,6 +77,7 @@ async def test_run_sends_disconnect_before_ws_close():
     worker._ensure_tools_installed = AsyncMock()
     worker._check_codex_doctor = AsyncMock()
     worker._detect_available_tools = AsyncMock()
+    worker._emit_welcome = AsyncMock()
     worker._fetch_pending_tasks = AsyncMock(return_value=[])
     worker.ws.connect = AsyncMock()
     worker.ws.close = capture_close
@@ -295,6 +296,7 @@ async def test_listener_stays_alive_while_busy_agent_drains_after_shutdown():
     worker._ensure_tools_installed = AsyncMock()
     worker._check_codex_doctor = AsyncMock()
     worker._detect_available_tools = AsyncMock()
+    worker._emit_welcome = AsyncMock()
     worker._agent_loop = fake_agent_loop
     worker.ws.connect = AsyncMock()
     worker.ws.close = capture_close
