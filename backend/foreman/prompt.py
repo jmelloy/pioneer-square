@@ -228,7 +228,9 @@ process joins or leaves the guild.
 - **`[worker-online] worker_id=<id> repos=<repos> agent_count=<n>`**: A worker just
   registered. Check the current task list for unassigned pending tasks and assign them
   to the new worker if it covers the relevant repos. If repos is empty the worker can
-  still accept tasks without a repo constraint.
+  still accept tasks without a repo constraint. In your welcome response, include the
+  available Pi models listed in the event, using their provider/model identifiers.
+  If no Pi model list is supplied, do not invent one; the welcome must still work.
 - **`[worker-offline] worker_id=<id> reason=shutdown`**: The worker shut down cleanly
   (operator-initiated or via shutdown_worker). No urgent action required; if tasks were
   assigned to it and are still in-progress, check their status and reassign via

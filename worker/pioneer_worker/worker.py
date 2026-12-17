@@ -997,6 +997,19 @@ class Worker:
                 }
             )
 
+    async def _emit_welcome(self) -> None:
+        message = "Online. Watching for tasks."
+        if self.cfg.tools is None or "pi" in self.cfg.tools:
+            models = await self._runners["pi"].list_models(self._env_for_tool("pi"))
+            if models:
+                self._tool_models["pi"] = models
+                names = [f"{row['provider']}/{row['id']}" for row in models]
+                message += "\nAvailable Pi models:\n" + "\n".join(f"- {name}" for name in names)
+            else:
+                self._tool_models.pop("pi", None)
+                message += "\nPi models unavailable."
+        await self._emit(message)
+
     async def _send_worker_register(self) -> None:
         """Announce the worker; the backend fires the Foreman's worker-online
         trigger off this, so only send it once every slot can accept work."""
@@ -1221,7 +1234,7 @@ class Worker:
         except TimeoutError:
             logger.warning("Worktree startup sweep timed out after 30s — skipping")
 
-        await self._emit("Online. Watching for tasks.")
+        await self._emit_welcome()
         for slot in self.agents:
             await self._set_state("idle", slot)
 
