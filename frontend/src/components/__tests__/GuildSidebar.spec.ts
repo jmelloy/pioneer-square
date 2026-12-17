@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import GuildSidebar from '../GuildSidebar.vue'
 import ConversationList from '../sidebar/ConversationList.vue'
+import { useTasksStore } from '../../stores/tasks'
 
 const stubs = {
   ConversationList: { props: ['filtersCollapsed'], template: '<div />' },
@@ -20,6 +21,18 @@ describe('GuildSidebar filters toggle', () => {
     localStorage.clear()
   })
   afterEach(() => vi.unstubAllGlobals())
+
+  it('counts live interactive sessions in the sidebar heading', async () => {
+    const wrapper = mountSidebar(false)
+    useTasksStore().tasks = [
+      { id: 't-chat', state: 'working', task_type: 'interactive' },
+      { id: 't-standard', state: 'working', task_type: 'standard' },
+      { id: 't-finished', state: 'done', task_type: 'interactive', finished_at: '2026-01-01' },
+    ]
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.active-count').text()).toBe('● 1 active')
+    wrapper.unmount()
+  })
 
   it('defaults collapsed on mobile, expanded on desktop', () => {
     expect(mountSidebar(true).find('.filters-toggle').attributes('aria-expanded')).toBe('false')
