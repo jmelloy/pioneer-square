@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import sys
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -487,6 +488,56 @@ def test_webhook_emits_activity_into_existing_task_conversation(client):
     assert row.task_id == "t-chat1"
     assert row.conversation_id is not None
     assert row.message_type == "activity"
+
+
+@pytest.mark.parametrize(
+    ("event_type", "action"),
+    [
+        ("pull_request", "opened"),
+        ("pull_request", "closed"),
+        ("pull_request", "synchronize"),
+        ("pull_request_review", "submitted"),
+        ("check_run", "completed"),
+        ("check_suite", "completed"),
+    ],
+)
+def test_unowned_webhook_does_not_notify_discord(client, monkeypatch, event_type, action):
+    test_client, db_url = client
+    insert_guild(db_url, "gnofb")
+    _set_webhook_secret(db_url, "gnofb", "secret")
+    notify_event = AsyncMock()
+    notify_ci_check = AsyncMock()
+    mirror = AsyncMock()
+    monkeypatch.setattr("discord_notifier.notify_event", notify_event)
+    monkeypatch.setattr("discord_notifier.notify_ci_check", notify_ci_check)
+    monkeypatch.setattr("discord_notifier.notify_conversation_activity", mirror)
+    payload = _pr_payload(action=action, repo="owner/repo", number=10)
+    if event_type == "pull_request_review":
+        payload["review"] = {"state": "approved", "user": {"login": "reviewer"}}
+    elif event_type in {"check_run", "check_suite"}:
+        payload[event_type] = {
+            "status": "completed",
+            "conclusion": "failure",
+            "name": "CI",
+            "head_branch": "feature/test",
+            "pull_requests": [{"number": 10}],
+        }
+    body = json.dumps(payload).encode()
+    delivery = f"d-no-fallback-{event_type}-{action}"
+    response = test_client.post(
+        "/webhooks/github/gnofb",
+        content=body,
+        headers=_signed_headers("secret", body, event=event_type, delivery=delivery),
+    )
+    assert response.status_code == 202
+    with _sync_session(db_url) as session:
+        event = session.execute(
+            select(GithubEvent).where(GithubEvent.delivery_id == delivery)
+        ).scalar_one()
+        assert event.conversation_id is None
+    notify_event.assert_not_called()
+    notify_ci_check.assert_not_called()
+    mirror.assert_not_called()
 
 
 def test_unowned_merged_pr_is_stored_without_conversation_activity(client):
