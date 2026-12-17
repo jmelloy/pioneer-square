@@ -250,6 +250,8 @@ class TestCredentialGating:
 async def test_pi_discovery_reaches_worker_registration(result):
     worker = Worker(_make_cfg(tools=["pi"], pi_path="/custom/pi"))
     worker._tool_env = {"pi": {"PI_TEST_KEY": "test-key"}}
+    worker._tool_models["pi"] = [{"provider": "stale", "id": "old-model"}]
+    worker._emit = AsyncMock()
     proc = Mock(returncode=1 if result == "failure" else 0)
     output = b"provider model context max-out thinking images\nopenai gpt-5.5 272K 128K yes yes\n"
     proc.communicate = AsyncMock(return_value=(b"" if result == "empty" else output, None))
@@ -266,8 +268,10 @@ async def test_pi_discovery_reaches_worker_registration(result):
         patch("asyncio.create_subprocess_exec", spawn),
     ):
         await worker._detect_available_tools()
+        await worker._emit_welcome()
         await worker._send_worker_register()
 
+    worker._emit.assert_awaited_once_with("Online. Watching for tasks.")
     assert spawn.await_args.args == ("/custom/pi", "--list-models")
     assert spawn.await_args.kwargs["env"]["PI_TEST_KEY"] == "test-key"
     registration = worker._send.await_args.args[0]

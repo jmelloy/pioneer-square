@@ -998,17 +998,7 @@ class Worker:
             )
 
     async def _emit_welcome(self) -> None:
-        message = "Online. Watching for tasks."
-        if self.cfg.tools is None or "pi" in self.cfg.tools:
-            models = await self._runners["pi"].list_models(self._env_for_tool("pi"))
-            if models:
-                self._tool_models["pi"] = models
-                names = [f"{row['provider']}/{row['id']}" for row in models]
-                message += "\nAvailable Pi models:\n" + "\n".join(f"- {name}" for name in names)
-            else:
-                self._tool_models.pop("pi", None)
-                message += "\nPi models unavailable."
-        await self._emit(message)
+        await self._emit("Online. Watching for tasks.")
 
     async def _send_worker_register(self) -> None:
         """Announce the worker; the backend fires the Foreman's worker-online
