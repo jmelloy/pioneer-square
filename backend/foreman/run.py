@@ -108,19 +108,18 @@ class ForemanRun:
     ) -> None:
         human_message = _annotate_github_urls(human_message)
 
-        # Persist the rendered prompt + human turn for auditing; the API
-        # receives system_blocks (cacheable) and the state preamble injected
-        # at send time below — the DB still holds just the human's literal text.
+        # Persist the exact model input so later wake-ups do not remove an earlier state block.
+        current = [{"role": "user", "content": human_message}]
+        _inject_state_preamble(current, state_preamble)
         await self._journal.system(audit_system)
-        await self._journal.human(human_message)
+        await self._journal.human(current[0]["content"])
         if self._cfg.trigger == "periodic-check":
             # Guild maintenance must neither replay nor extend a human conversation.
-            messages = [{"role": "user", "content": human_message}]
+            messages = current
         else:
             messages = await self._history.load_for_llm(
                 self._cfg.guild_id, self._cfg.user_id, self._cfg.conversation_id
             )
-        _inject_state_preamble(messages, state_preamble)
 
         capped = True
         for round_num in range(self._cfg.max_rounds):
