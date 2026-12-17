@@ -184,11 +184,11 @@ function conversationContext(task: Task): string {
     .join(', ')
 }
 
-// Keep the existing hierarchy, but show interactive sessions only at the top level.
-function withoutInteractive(tasks: TaskTreeNode[]): TaskTreeNode[] {
+// Keep nested navigation unless the interactive session is visible at the top level.
+function withoutPromotedTasks(tasks: TaskTreeNode[]): TaskTreeNode[] {
   return tasks.flatMap((task) => {
-    const children = withoutInteractive(task.children)
-    return interactiveTasks.value.some((interactive) => interactive.id === task.id)
+    const children = withoutPromotedTasks(task.children)
+    return sidebarEntries.value.some((entry) => entry.task?.id === task.id)
       ? children
       : [{ ...task, children }]
   })
@@ -197,10 +197,10 @@ function withoutInteractive(tasks: TaskTreeNode[]): TaskTreeNode[] {
 const tasksByConversation = computed(
   () =>
     new Map<number, TaskTreeNode[]>(
-      tree.value?.conversations.map((c) => [c.id, withoutInteractive(c.tasks)]) ?? [],
+      tree.value?.conversations.map((c) => [c.id, withoutPromotedTasks(c.tasks)]) ?? [],
     ),
 )
-const ungroupedTasks = computed(() => withoutInteractive(tree.value?.ungrouped ?? []))
+const ungroupedTasks = computed(() => withoutPromotedTasks(tree.value?.ungrouped ?? []))
 const showUngrouped = computed(
   () => !!ungroupedTasks.value.length && !statusFilter.value && !search.value.trim(),
 )

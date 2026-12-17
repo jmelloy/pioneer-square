@@ -123,6 +123,67 @@ describe('ConversationList', () => {
     wrapper.unmount()
   })
 
+  it('keeps nested task navigation when only the conversation message body matches search', async () => {
+    const wrapper = await mountList()
+    useTasksStore().tasks = [
+      {
+        id: 't-parent',
+        name: 'Linked chat',
+        state: 'working',
+        task_type: 'interactive',
+        conversation_id: 1,
+        created_at: '2026-01-02T00:00:00Z',
+      },
+    ]
+    await flushPromises()
+    expect(wrapper.find('.conversation-entry').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('Task t-parent')
+
+    vi.useFakeTimers()
+    vi.mocked(api).mockResolvedValueOnce([conversations[0]])
+    await wrapper.get('input[type="search"]').setValue('message-body-only match')
+    await vi.advanceTimersByTimeAsync(250)
+    expect(wrapper.find('.conversation-entry').exists()).toBe(false)
+    const conversation = wrapper.get('.conversation-item')
+    expect(conversation.text()).toContain('Deploy pipeline')
+    const nestedTask = conversation
+      .findAll('.task-row')
+      .find((row) => row.text().includes('Task t-parent'))
+    expect(nestedTask).toBeDefined()
+    await nestedTask!.trigger('click')
+    expect(useUiStore().selectedTaskId).toBe('t-parent')
+    expect(useUiStore().activeTab).toBe(taskTabId('t-parent'))
+    wrapper.unmount()
+  })
+
+  it('keeps nested task navigation when the combined limit excludes its promoted entry', async () => {
+    const wrapper = await mountList()
+    useTasksStore().tasks = [
+      {
+        id: 't-parent',
+        name: 'Linked chat',
+        state: 'working',
+        task_type: 'interactive',
+        conversation_id: 1,
+        created_at: '2025-01-01T00:00:00Z',
+      },
+    ]
+    useConversationsStore().conversations = Array.from({ length: 25 }, (_, index) => ({
+      ...conversations[0],
+      id: index + 1,
+    }))
+    await wrapper.findAll('select')[1].setValue('25')
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(25)
+    expect(wrapper.find('.conversation-entry').exists()).toBe(false)
+    const nestedTask = wrapper
+      .findAll('.task-row')
+      .find((row) => row.text().includes('Task t-parent'))
+    expect(nestedTask).toBeDefined()
+    await nestedTask!.trigger('click')
+    expect(useUiStore().activeTab).toBe(taskTabId('t-parent'))
+    wrapper.unmount()
+  })
+
   it('applies sidebar search, status, time and count filters to interactive entries', async () => {
     const wrapper = await mountList()
     useTasksStore().tasks = [
