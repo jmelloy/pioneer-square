@@ -265,12 +265,16 @@ describe('LogLine Pi tools', () => {
     ).toBe(false)
   })
 
-  it('shows Pi progress with expandable raw JSON', () => {
+  it('shows actual Pi bash progress and preserves full output alongside raw JSON', () => {
     const event = { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' }
-    const log = makeLog({ detail: { toolType: 'pi_json', event, output: 'Running tests' } })
+    const output = 'Running tests\n' + 'x'.repeat(200) + '\n<img src=x onerror=alert(1)>'
+    const log = makeLog({ detail: { toolType: 'pi_json', event, output } })
     const wrapper = mount(LogLine, { props: { log, expanded: true } })
-    expect(wrapper.find('.log-text').text()).toBe('bash output')
-    expect(JSON.parse(wrapper.find('.log-detail-body').text())).toEqual(event)
+    expect(wrapper.find('.log-text').text()).toContain('Running tests')
+    expect(wrapper.find('.log-text').text()).not.toContain('onerror')
+    expect(wrapper.find('.log-detail-body').element.textContent).toBe(output)
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(JSON.parse(wrapper.find('.log-detail-raw').text())).toEqual(event)
   })
 })
 
