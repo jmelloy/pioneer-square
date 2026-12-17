@@ -228,8 +228,7 @@ async def test_history_is_seeded_from_history_port():
     )
 
     sent_messages = llm.calls[0]["messages"]
-    # _inject_state_preamble prepends a (here empty) state block to the last
-    # user turn's content, turning it into a list of text blocks.
+    # The cache breakpoint wraps the history port's string content in text blocks.
     last_msg = sent_messages[-1]
     assert last_msg["role"] == "user"
     assert any(block.get("text") == "earlier message" for block in last_msg["content"])
