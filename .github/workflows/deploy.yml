@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04-arm
     strategy:
       matrix:
-        service: [backend, foreman, worker]
+        service: [backend, worker]
     steps:
       - uses: actions/checkout@v7
 
@@ -186,7 +186,6 @@ jobs:
           terraform apply -auto-approve \
             -target=aws_ecs_service.backend \
             -target=aws_ecs_service.metabase \
-            -target=aws_ecs_service.foreman \
             -target=aws_ecs_task_definition.worker \
             -var="container_image_tag=${{ github.sha }}"
           CLUSTER=$(terraform output -raw ecs_cluster_name)

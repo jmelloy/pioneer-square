@@ -122,7 +122,7 @@ data "aws_iam_policy_document" "artifacts_bucket_policy" {
   }
 }
 
-# The ECS task role is shared by backend/foreman/worker task definitions, so
+# The ECS task role is shared by backend and worker task definitions, so
 # this grants worker upload (Put/Delete) and backend presign (Get) together.
 data "aws_iam_policy_document" "ecs_task_artifacts" {
   statement {

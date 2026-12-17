@@ -10,7 +10,7 @@ IAM policies grant the runtime roles S3 and Amazon Bedrock access.
 | --- | --- |
 | `postgres` | RDS Postgres (`rds.tf`) — the DB stays managed and outside ECS capacity |
 | `backend` | Fargate ECS service `*-backend`, fronted by the ALB (`ecs.tf`, `alb.tf`) |
-| `foreman` | ECS service `*-foreman`, `desired_count = 0` by default (compose's `profiles: [foreman]`), placed on the ASG capacity provider |
+| `foreman` | Runs inside the backend; no standalone ECS service or task definition |
 | `worker` | On-demand Fargate tasks (Spot with On-Demand fallback) |
 | `pgweb` (Metabase, `profiles: [tools]`) | Fargate Metabase ECS service (`metabase.tf`), fronted by the ALB; off by default and shut down nightly |
 | `postgres-test` (`profiles: [test]`) | Not migrated; test-only |
@@ -31,7 +31,7 @@ default route and `publicly_accessible = false`.
 The existing deploy role allows `ecs:RunTask` and passing both task roles to ECS;
 Fargate needs no additional IAM grants.
 
-Foreman remains on the EC2 Auto Scaling Group capacity provider (`ecs_capacity.tf`):
+The unused EC2 Auto Scaling Group capacity provider is retained (`ecs_capacity.tf`):
 
 | Piece | Resource | Notes |
 | --- | --- | --- |
@@ -39,19 +39,21 @@ Foreman remains on the EC2 Auto Scaling Group capacity provider (`ecs_capacity.t
 | Capacity | `aws_autoscaling_group.ecs_capacity` + `aws_ecs_capacity_provider.asg` | ECS managed scaling adjusts the ASG between `ecs_capacity_min_size` and `ecs_capacity_max_size` as tasks are placed. |
 | Bootstrap | `templates/ecs_capacity_user_data.sh.tpl` | Points the ECS agent at `aws_ecs_cluster.main`; no application container is started directly by user data. |
 | Identity | `aws_iam_role.ecs_capacity` | EC2 trust policy with `AmazonEC2ContainerServiceforEC2Role` for ECS agent registration and `AmazonSSMManagedInstanceCore` for Session Manager access. |
-| Networking | `aws_security_group.ecs_capacity` | Public-subnet hosts receive public IPs and have no inbound rules. The outbound-only foreman uses bridge networking through the host; EC2 `awsvpc` task ENIs cannot receive public IPs. |
+| Networking | `aws_security_group.ecs_capacity` | Public-subnet hosts receive public IPs and have no inbound rules. |
 
-The ECS cluster's default capacity provider strategy points at this ASG; foreman
-selects it explicitly. Deployment migrations use `ecs:RunTask --launch-type FARGATE`.
+The ECS cluster's default capacity provider strategy still points at this ASG, but no
+deployed workload uses it. Deployment migrations use `ecs:RunTask --launch-type FARGATE`.
 Backend and Metabase explicitly set `launch_type = "FARGATE"`, bypassing that default.
 Workers explicitly select Fargate capacity providers (see below).
 
 Sizing is controlled by `ecs_capacity_instance_type`, `ecs_capacity_min_size`,
 `ecs_capacity_desired_capacity`, `ecs_capacity_max_size`, `ecs_capacity_target_capacity`,
 and `ecs_capacity_root_volume_gib`. Minimum and initial desired capacity default to
-zero, so the ASG can scale to zero while foreman is off. ECS managed scaling can add
-instances for foreman up to the default maximum of four; starting from zero incurs
-EC2 startup time. Deployment migrations no longer depend on EC2 capacity.
+zero, so unused EC2 capacity can scale to zero. Deployment migrations do not depend
+on EC2 capacity. Existing foreman ECR images and CloudWatch logs are retained, but
+CI no longer builds the standalone image. The next full apply removes the old
+standalone service and deregisters its managed task definition. If it is running,
+stop it before the NAT-removal checks; the embedded foreman handles subsequent turns.
 
 **First Fargate rollout:** changing `launch_type` forces Terraform to replace the existing
 backend and Metabase services. ECS cannot switch an ASG capacity provider to Fargate in
@@ -170,7 +172,7 @@ aws ecs run-task --cluster <cluster_name> \
   per-model-family console setting (Bedrock console → **Model access**) and is **not**
   something Terraform/IAM can enable. The IAM policy in `iam.tf` only grants the API
   permissions; it does not grant model access itself.
-- Docker, for building the three service images (`backend`, `foreman`, `worker`) — see the
+- Docker, for building the two deployed images (`backend`, `worker`) — see the
   repo's root `Dockerfile` and its `--target` build args.
 
 ## Backend setup
@@ -245,7 +247,7 @@ aws dynamodb create-table \
    aws ecr get-login-password --region <region> | \
      docker login --username AWS --password-stdin <account-id>.dkr.ecr.<region>.amazonaws.com
 
-   for target in backend foreman worker; do
+   for target in backend worker; do
      docker build --target "$target" -t "<account-id>.dkr.ecr.<region>.amazonaws.com/pioneer-square-staging/$target:latest" .
      docker push "<account-id>.dkr.ecr.<region>.amazonaws.com/pioneer-square-staging/$target:latest"
    done
@@ -311,11 +313,11 @@ Nova, etc.) also requires access to be enabled per-account in the Bedrock consol
 Set `bedrock_role_arn` to an IAM role in the account that owns the Bedrock models. Its trust
 policy must allow this deployment's ECS task role (`terraform output ecs_task_role_arn`) to
 `sts:AssumeRole`. Terraform then grants the task role `sts:AssumeRole` on it and passes
-`BEDROCK_ROLE_ARN` to the backend, foreman and worker. Bedrock calls only (S3 and ECS keep
+`BEDROCK_ROLE_ARN` to the backend and worker. Bedrock calls only (S3 and ECS keep
 the task role) then sign with the role's temporary credentials, refreshed before they expire,
 so there is no key to rotate:
 
-- **Backend and foreman** (`backend/foreman/bedrock_role.py`): assumed in memory, nothing
+- **Backend's embedded foreman** (`backend/foreman/bedrock_role.py`): assumed in memory, nothing
   written to disk, one session per role and region. Covers the foreman's Converse, Messages
   and Responses paths and the model catalog.
 - **Worker CLIs** (`worker/pioneer_worker/bedrock_role.py`): `claude` and `pi` only speak the
@@ -327,14 +329,15 @@ so there is no key to rotate:
 two roles never share credentials. The task role can only assume what its IAM policy names:
 `bedrock_role_arn` here, so add any other guild's role to that policy too.
 
-**Standalone foreman proxy.** It reads `BEDROCK_ROLE_ARN` from its own process environment,
-and needs base AWS credentials the SDK can find (an instance or task role) to assume it from.
+**Standalone foreman proxy (outside Terraform).** If run separately, it reads
+`BEDROCK_ROLE_ARN` from its own process environment and needs base AWS credentials
+the SDK can find to assume it from.
 
 Switching from an API key:
 
 1. Set `bedrock_role_arn`, and point `foreman_bedrock_model` at a model or inference profile
    in the role's account.
-2. `terraform apply`. The foreman task stops receiving `AWS_BEARER_TOKEN_BEDROCK`.
+2. `terraform apply`. The backend task stops receiving `AWS_BEARER_TOKEN_BEDROCK`.
 3. Remove any `AWS_BEARER_TOKEN_BEDROCK` or `AWS_PROFILE` from the guild's env vars and
    per-tool env vars: an explicit token, keys or profile still outrank the role.
 
@@ -344,7 +347,7 @@ Switching from an API key:
 
 Triggered on push to `main` (or manually via `workflow_dispatch`). Three stages:
 
-1. **build** (one job per service, backend/foreman/worker): assumes the
+1. **build** (one job per deployed image, backend/worker): assumes the
    `github_actions_deploy_role_arn` role via OIDC, logs in to ECR, and builds/pushes
    the image tagged with the commit SHA (also stamped into the image as `PIONEER_VERSION`).
 2. **migrate**: registers the `*-migrate` task definition at the new image tag

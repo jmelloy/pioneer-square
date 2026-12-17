@@ -58,10 +58,9 @@ run "fargate_and_midnight_shutdown" {
       aws_autoscaling_group.ecs_capacity.min_size == 0 &&
       aws_autoscaling_group.ecs_capacity.desired_capacity == 0 &&
       aws_autoscaling_group.ecs_capacity.max_size == 4 &&
-      !aws_autoscaling_group.ecs_capacity.protect_from_scale_in &&
-      aws_ecs_service.foreman.desired_count == 0
+      !aws_autoscaling_group.ecs_capacity.protect_from_scale_in
     )
-    error_message = "Idle foreman capacity must default to zero without scale-in protection, while allowing ECS to scale out."
+    error_message = "Unused EC2 capacity must default to zero without scale-in protection."
   }
 
   assert {
@@ -78,13 +77,11 @@ run "fargate_and_midnight_shutdown" {
 
   assert {
     condition = (
-      aws_ecs_task_definition.foreman.network_mode == "bridge" &&
-      length(aws_ecs_service.foreman.network_configuration) == 0 &&
       toset(aws_autoscaling_group.ecs_capacity.vpc_zone_identifier) == toset(aws_subnet.public[*].id) &&
       alltrue([for subnet in aws_subnet.public : subnet.map_public_ip_on_launch]) &&
       length(aws_security_group.ecs_capacity.ingress) == 0
     )
-    error_message = "EC2 foreman must use bridge networking through public hosts with no inbound access; EC2 awsvpc task ENIs cannot receive public IPs."
+    error_message = "Retained EC2 capacity must use public subnets with no inbound access."
   }
 
   assert {
@@ -210,8 +207,10 @@ run "fargate_and_midnight_shutdown" {
   assert {
     condition = (
       aws_ecs_service.metabase.desired_count == 0 &&
-      aws_ecs_task_definition.foreman.requires_compatibilities == toset(["EC2"])
+      !contains(keys(output.ecs_service_names), "foreman") &&
+      !strcontains(file("${path.module}/ecs.tf"), "resource \"aws_ecs_task_definition\" \"foreman\"") &&
+      !strcontains(file("${path.module}/ecs.tf"), "resource \"aws_ecs_service\" \"foreman\"")
     )
-    error_message = "Metabase must remain off by default; foreman must stay on EC2."
+    error_message = "Metabase must remain off by default; standalone foreman service and task definitions must be absent."
   }
 }

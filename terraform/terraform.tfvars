@@ -1,7 +1,6 @@
 domain_name  = "pioneer-square.melloy.life"
 frontend_url = "https://pioneer-square.melloy.life"
 
-guild_id                 = "dnsid"
 foreman_provider         = "bedrock"
 foreman_bedrock_model    = "us.openai.gpt-6-luna"
 bedrock_assume_role_arns = ["arn:aws:iam::376914807842:role/bedrock/pioneer-square-bedrock"]

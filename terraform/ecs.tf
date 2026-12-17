@@ -1,7 +1,5 @@
-# ECS cluster, task definitions mirroring each docker-compose service, and the
-# long-running services (backend, foreman). Backend and migrations run on Fargate;
-# foreman uses the EC2 capacity provider in ecs_capacity.tf. Workers are
-# on-demand Fargate tasks, not a long-running service.
+# ECS cluster and Fargate task definitions for backend, migrations, and workers.
+# The foreman runs inside the backend; workers are launched on demand.
 
 resource "aws_ecs_cluster" "main" {
   name = "${local.name_prefix}-cluster"
@@ -98,7 +96,7 @@ resource "aws_ecs_task_definition" "backend" {
         { name = "ECS_WORKER_SECURITY_GROUPS", value = aws_security_group.ecs_tasks.id },
         # The embedded foreman (backend/foreman/runner.py) makes LLM calls from
         # this process whenever no standalone foreman proxy is connected for a
-        # guild — it needs the same provider config as the foreman task below.
+        # guild.
         { name = "FOREMAN_MODEL", value = var.foreman_model },
         { name = "FOREMAN_PROVIDER", value = var.foreman_provider },
         { name = "FOREMAN_BEDROCK_MODEL", value = var.foreman_bedrock_model },
@@ -237,109 +235,6 @@ resource "aws_ecs_task_definition" "migrate" {
   tags = {
     Name    = "${local.name_prefix}-migrate"
     Service = "migrate"
-  }
-}
-
-# -----------------------------------------------------------------------------
-# Foreman — background AI loop (WebSocket client to the backend), no
-# inbound networking. Matches the `profiles: ["foreman"]` compose service:
-# desired_count defaults to 0 until var.guild_id is configured.
-# -----------------------------------------------------------------------------
-
-resource "aws_ecs_task_definition" "foreman" {
-  family                   = "${local.name_prefix}-foreman"
-  requires_compatibilities = ["EC2"]
-  # EC2 awsvpc task ENIs cannot receive public IPs; bridge uses the host's egress.
-  network_mode       = "bridge"
-  cpu                = var.foreman_cpu
-  memory             = var.foreman_memory
-  execution_role_arn = aws_iam_role.ecs_task_execution.arn
-  task_role_arn      = aws_iam_role.ecs_task.arn
-
-  runtime_platform {
-    operating_system_family = "LINUX"
-    cpu_architecture        = "ARM64"
-  }
-
-  container_definitions = jsonencode([
-    {
-      name      = "foreman"
-      image     = "${aws_ecr_repository.service["foreman"].repository_url}:${var.container_image_tag}"
-      essential = true
-      command   = ["pioneer", "foreman"]
-
-      environment = [
-        # wss:// when an HTTPS listener exists: the HTTP listener 301-redirects
-        # everything to HTTPS in that case (see alb.tf), and a plain ws://
-        # upgrade request cannot follow an HTTP redirect.
-        { name = "BACKEND_WS_URL", value = "${local.has_certificate ? "wss" : "ws"}://${aws_lb.main.dns_name}" },
-        { name = "GUILD_ID", value = var.guild_id },
-        { name = "LOG_LEVEL", value = var.log_level },
-        { name = "FOREMAN_MODEL", value = var.foreman_model },
-        { name = "FOREMAN_PROVIDER", value = var.foreman_provider },
-        { name = "FOREMAN_BEDROCK_MODEL", value = var.foreman_bedrock_model },
-        { name = "BEDROCK_ROLE_ARN", value = var.bedrock_role_arn },
-        { name = "AWS_DEFAULT_REGION", value = local.region },
-      ]
-
-      # With bedrock_role_arn set the Bedrock API key is not injected at all: a
-      # bearer token outranks the role, and the SSM parameter is seeded with a
-      # placeholder when unset, so leaving it in would shadow the role.
-      secrets = [
-        for key, param in merge(
-          {
-            ANTHROPIC_API_KEY = aws_ssm_parameter.secret["anthropic_api_key"]
-            OPENAI_API_KEY    = aws_ssm_parameter.secret["openai_api_key"]
-          },
-          var.bedrock_role_arn == "" ? {
-            AWS_BEARER_TOKEN_BEDROCK = aws_ssm_parameter.secret["aws_bearer_token_bedrock"]
-          } : {},
-        ) : { name = key, valueFrom = param.arn }
-      ]
-
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.service["foreman"].name
-          "awslogs-region"        = local.region
-          "awslogs-stream-prefix" = "foreman"
-        }
-      }
-    }
-  ])
-
-  tags = {
-    Name    = "${local.name_prefix}-foreman"
-    Service = "foreman"
-  }
-}
-
-resource "aws_ecs_service" "foreman" {
-  name            = "${local.name_prefix}-foreman"
-  cluster         = aws_ecs_cluster.main.id
-  task_definition = aws_ecs_task_definition.foreman.arn
-  desired_count   = var.foreman_desired_count
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.asg.name
-    weight            = 1
-  }
-
-  ordered_placement_strategy {
-    type  = "binpack"
-    field = "memory"
-  }
-
-  depends_on = [aws_ecs_cluster_capacity_providers.main]
-
-  # ECS cannot clear an existing awsvpc service configuration when switching to bridge.
-  lifecycle {
-    replace_triggered_by = [aws_ecs_task_definition.foreman.network_mode]
-  }
-
-  tags = {
-    Name    = "${local.name_prefix}-foreman"
-    Service = "foreman"
   }
 }
 

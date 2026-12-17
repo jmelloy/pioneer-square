@@ -1,4 +1,4 @@
-# ECS EC2 capacity provider — foreman uses this Auto Scaling Group.
+# Retained ECS EC2 capacity provider — no deployed workloads use this ASG.
 # Backend, Metabase, migrations, and on-demand workers run on Fargate.
 
 # Latest ECS-optimized Amazon Linux 2023 AMI for Graviton/ARM64 instances.
@@ -47,7 +47,7 @@ resource "aws_security_group" "ecs_capacity" {
   vpc_id      = aws_vpc.main.id
 
   egress {
-    description = "All outbound (ECR, SSM, CloudWatch, foreman bridge traffic via host public IP)"
+    description = "All outbound (ECR, SSM, CloudWatch via host public IP)"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
