@@ -156,7 +156,7 @@ describe('ConversationList', () => {
     wrapper.unmount()
   })
 
-  it('keeps nested task navigation when the combined limit excludes its promoted entry', async () => {
+  it('prioritizes an older interactive entry before applying the combined limit (#1683)', async () => {
     const wrapper = await mountList()
     useTasksStore().tasks = [
       {
@@ -173,14 +173,71 @@ describe('ConversationList', () => {
       id: index + 1,
     }))
     await wrapper.findAll('select')[1].setValue('25')
-    expect(wrapper.findAll('.conversation-row')).toHaveLength(25)
-    expect(wrapper.find('.conversation-entry').exists()).toBe(false)
-    const nestedTask = wrapper
-      .findAll('.task-row')
-      .find((row) => row.text().includes('Task t-parent'))
-    expect(nestedTask).toBeDefined()
-    await nestedTask!.trigger('click')
+    expect(wrapper.findAll('.conversation-row')).toHaveLength(24)
+    expect(
+      wrapper.get('.rows').element.firstElementChild?.querySelector('.conversation-entry'),
+    ).toBe(wrapper.get('.conversation-entry').element)
+    expect(wrapper.text()).not.toContain('Task t-parent')
+    await wrapper.get('.conversation-entry').trigger('click')
     expect(useUiStore().activeTab).toBe(taskTabId('t-parent'))
+    wrapper.unmount()
+  })
+
+  it('keeps interactive tasks first through live updates and refreshes (#1683)', async () => {
+    const tasks = useTasksStore()
+    tasks.tasks = [
+      {
+        id: 't-older',
+        name: 'Older chat',
+        state: 'working',
+        task_type: 'interactive',
+        created_at: '2025-01-01T00:00:00Z',
+      },
+      {
+        id: 't-newer',
+        name: 'Newer chat',
+        state: 'working',
+        task_type: 'interactive',
+        created_at: '2025-02-01T00:00:00Z',
+      },
+    ]
+    let wrapper = await mountList()
+    const store = useConversationsStore()
+    const orderedConversations = [
+      { ...conversations[0], id: 10, name: 'Ten', updated_at: '2026-02-01T00:00:00Z' },
+      { ...conversations[0], id: 2, name: 'Two', updated_at: '2026-02-01T00:00:00Z' },
+      { ...conversations[0], id: 3, name: 'Three', updated_at: '2026-01-01T00:00:00Z' },
+    ]
+    store.conversations = orderedConversations
+    const names = () =>
+      wrapper
+        .findAll('.rows > .tree-row-group, .rows > .conversation-item')
+        .map((row) =>
+          row.find('.task-name').exists()
+            ? row.get('.task-name').text()
+            : row.get('.conversation-name').text(),
+        )
+    await flushPromises()
+    expect(names()).toEqual(['Newer chat', 'Older chat', 'Ten', 'Two', 'Three'])
+
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-03-01T00:00:00Z'))
+    store.handleWebSocketMessage({
+      type: 'conversation-updated',
+      conversationId: 3,
+    })
+    tasks.tasks.reverse()
+    await flushPromises()
+    expect(names()).toEqual(['Newer chat', 'Older chat', 'Three', 'Ten', 'Two'])
+
+    const refreshedConversations = store.conversations.map((conversation) => ({ ...conversation }))
+    wrapper.unmount()
+    vi.mocked(api).mockImplementation(async (path: string) =>
+      path.endsWith('/tasks/tree') ? tree : refreshedConversations,
+    )
+    wrapper = mount(ConversationList)
+    await flushPromises()
+    expect(names()).toEqual(['Newer chat', 'Older chat', 'Three', 'Ten', 'Two'])
     wrapper.unmount()
   })
 
