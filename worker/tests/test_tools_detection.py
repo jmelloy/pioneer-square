@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 from pioneer_worker import cli, tool_installer
@@ -244,6 +244,44 @@ class TestCredentialGating:
         with patch("shutil.which", return_value="pi"):
             await worker._detect_available_tools()
         assert "pi" in worker._available_tools
+
+
+@pytest.mark.parametrize("result", ["models", "empty", "failure", "timeout", "missing"])
+async def test_pi_discovery_reaches_worker_registration(result):
+    worker = Worker(_make_cfg(tools=["pi"], pi_path="/custom/pi"))
+    worker._tool_env = {"pi": {"PI_TEST_KEY": "test-key"}}
+    proc = Mock(returncode=1 if result == "failure" else 0)
+    output = b"provider model context max-out thinking images\nopenai gpt-5.5 272K 128K yes yes\n"
+    proc.communicate = AsyncMock(return_value=(b"" if result == "empty" else output, None))
+    proc.wait = AsyncMock()
+    if result == "timeout":
+        proc.communicate.side_effect = TimeoutError
+    spawn = AsyncMock(return_value=proc)
+    if result == "missing":
+        spawn.side_effect = FileNotFoundError
+    worker._send = AsyncMock()
+
+    with (
+        patch("shutil.which", return_value="/custom/pi"),
+        patch("asyncio.create_subprocess_exec", spawn),
+    ):
+        await worker._detect_available_tools()
+        await worker._send_worker_register()
+
+    assert spawn.await_args.args == ("/custom/pi", "--list-models")
+    assert spawn.await_args.kwargs["env"]["PI_TEST_KEY"] == "test-key"
+    registration = worker._send.await_args.args[0]
+    assert registration["type"] == "worker-register"
+    if result == "models":
+        assert registration["models"]["pi"][0]["id"] == "gpt-5.5"
+        assert registration["models"]["pi"][0]["provider"] == "openai"
+        assert registration["tools"] == ["pi"]
+    else:
+        assert registration["models"] == {}
+        assert registration["tools"] == []
+    if result == "timeout":
+        proc.kill.assert_called()
+        proc.wait.assert_awaited()
 
 
 class TestPerToolEnvScoping:

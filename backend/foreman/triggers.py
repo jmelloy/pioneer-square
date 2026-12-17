@@ -165,10 +165,20 @@ def format_worker_online_message(
         }
         if counts:
             model_suffix = " models=" + ",".join(f"{k}:{v}" for k, v in sorted(counts.items()))
-    return (
+    message = (
         f"[worker-online] worker_id={worker_id} repos={repos_str} agent_count={agent_count}"
         f"{tools_suffix}{provider_suffix}{model_suffix}"
     )
+    pi_models = models.get("pi", []) if isinstance(models, dict) else []
+    if isinstance(pi_models, list):
+        model_names = [
+            f"{row['provider']}/{row['id']}" if row.get("provider") else row["id"]
+            for row in pi_models
+            if isinstance(row, dict) and row.get("id")
+        ]
+        if model_names:
+            message += "\nAvailable Pi models:\n" + "\n".join(f"- {name}" for name in model_names)
+    return message
 
 
 def format_worker_offline_message(worker_id: str, reason: str) -> str:
