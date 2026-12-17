@@ -103,7 +103,8 @@ def test_worker_online_notifies_foreman(client):
                     "type": "worker-register",
                     "workerId": worker_id,
                     "repos": ["org/repo1", "org/repo2"],
-                    "tools": ["claude", "codex"],
+                    "tools": ["claude", "codex", "pi"],
+                    "models": {"pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]},
                 }
             )
             # Sync: ping/pong ensures the server has fully processed
@@ -121,7 +122,8 @@ def test_worker_online_notifies_foreman(client):
     assert f"worker_id={worker_id}" in msg, msg
     assert "repos=org/repo1,org/repo2" in msg, msg
     assert "agent_count=1" in msg, msg
-    assert "tools=claude,codex" in msg, msg
+    assert "tools=claude,codex,pi" in msg, msg
+    assert "Available Pi models:\n- openai-codex/gpt-5.5" in msg, msg
 
 
 def test_worker_graceful_offline_notifies_foreman(client):
