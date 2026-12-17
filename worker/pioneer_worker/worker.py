@@ -998,17 +998,7 @@ class Worker:
             )
 
     async def _emit_welcome(self) -> None:
-        message = "Online. Watching for tasks."
-        if self.cfg.tools is None or "pi" in self.cfg.tools:
-            models = await self._runners["pi"].list_models(self._env_for_tool("pi"))
-            if models:
-                self._tool_models["pi"] = models
-                names = [f"{row['provider']}/{row['id']}" for row in models]
-                message += "\nAvailable Pi models:\n" + "\n".join(f"- {name}" for name in names)
-            else:
-                self._tool_models.pop("pi", None)
-                message += "\nPi models unavailable."
-        await self._emit(message)
+        await self._emit("Online. Watching for tasks.")
 
     async def _send_worker_register(self) -> None:
         """Announce the worker; the backend fires the Foreman's worker-online
@@ -1656,23 +1646,7 @@ class Worker:
             with contextlib.suppress(Exception):
                 await self._emit(f"GitHub repos refreshed: {len(merged)} total (was {prev_count})")
         if self.cfg.worker_id:
-            primary_tool = self.cfg.tool or (
-                self._available_tools[0] if self._available_tools else None
-            )
-            refresh_msg: dict = {
-                "type": "worker-register",
-                "workerId": self.cfg.worker_id,
-                "repos": self._broadcast_repos,
-                "tools": self._available_tools,
-                "hostname": self._hostname(),
-            }
-            if self.cfg.user:
-                refresh_msg["user"] = self.cfg.user
-            if self.cfg.provider:
-                refresh_msg["provider"] = self.cfg.provider
-            if primary_tool:
-                refresh_msg["tool"] = primary_tool
-            await self._send(refresh_msg)
+            await self._send_worker_register()
 
     def _known_repos(self) -> list[str]:
         """All repos this worker may have cloned: static list + org repos already on disk."""
