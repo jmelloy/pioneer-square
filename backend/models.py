@@ -792,6 +792,17 @@ class ApiRequestLog(SQLModel, table=True):
     messages: list | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     # LEGACY inline: response body from Anthropic (model_dump() of the SDK Message object).
     response: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # One run can make several API calls; historical runs remain unassigned.
+    foreman_run_id: str | None = Field(default=None, index=True)
+    provider: str | None = None
+    api_method: str | None = None
+    region: str | None = None
+    provider_latency_ms: float | None = None
+    elapsed_ms: float | None = None
+    elapsed_ms_source: str | None = None
+    http_status: int | None = None
+    outcome: str | None = None
+    error_code: str | None = None
     # Provider JSON before normalization; bulky bodies use S3 with inline fallback.
     raw_usage: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     raw_request: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))

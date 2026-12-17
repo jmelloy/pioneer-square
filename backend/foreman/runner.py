@@ -8,7 +8,7 @@ import time
 import urllib.parse
 import uuid
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -48,7 +48,11 @@ from foreman.prompt import (
     build_system_blocks,
     build_system_prompt,
 )
-from foreman.provider_audit import capture_provider_payloads
+from foreman.provider_audit import (
+    ProviderCallMetadata,
+    capture_provider_payloads,
+    record_provider_error,
+)
 from foreman.proxy import call_foreman_api_proxy, has_foreman_proxy
 from foreman.run import ForemanRun, RealToolExecutor, RunConfig
 from github_labels import READY_LABELS, ensure_ps_labels
@@ -371,6 +375,7 @@ class RealLLM:
     provider: str
     model: str
     conversation_id: int | None = None
+    foreman_run_id: str = field(default_factory=lambda: f"fr-{uuid.uuid4().hex}")
 
     async def call(
         self,
@@ -394,6 +399,7 @@ class RealLLM:
             user_id=self.user_id,
             trigger=self.trigger,
             conversation_id=self.conversation_id,
+            foreman_run_id=self.foreman_run_id,
         )
         with capture_provider_payloads() as payloads:
             try:
@@ -408,6 +414,12 @@ class RealLLM:
                     tools=tools,
                     tool_choice=tool_choice,
                 )
+                metadata = payloads.setdefault("metadata", {})
+                metadata.setdefault("provider", llm_result.provider)
+                metadata.setdefault("outcome", "success")
+            except BaseException as exc:
+                record_provider_error(exc)
+                raise
             finally:
                 await _save_provider_payloads(api_log_id, payloads)
         resp = llm_result.response
@@ -609,6 +621,7 @@ async def _create_api_request_log(
     user_id: str | None = None,
     trigger: str | None = None,
     conversation_id: int | None = None,
+    foreman_run_id: str | None = None,
 ) -> int:
     """Insert an api_request_log row before making the Anthropic API call.
 
@@ -617,29 +630,34 @@ async def _create_api_request_log(
     db = await get_db()
     try:
         guild_pk = await get_guild_pk(db, guild_id) if guild_id else None
-        # Payload goes to S3 (inline fallback on failure); never raises into the LLM path.
-        payload_cols = await api_audit_store.archive_request(
-            guild_pk=guild_pk,
-            system=system_blocks,
-            messages=messages,
-            extra=extra,
-            conversation_id=conversation_id,
-        )
         log = ApiRequestLog(
             created_at=datetime.now(UTC),
             model=model,
-            **payload_cols,
             task_id=task_id,
             guild_id=guild_pk,
             user_id=user_id,
             trigger=trigger,
             conversation_id=conversation_id,
+            foreman_run_id=foreman_run_id,
+            outcome="pending",
         )
         db.add(log)
         await db.commit()
-        await db.refresh(log)
         if log.id is None:
             raise RuntimeError("api_request_log row has no id after commit")
+        # Commit the ID before S3 I/O so no connection is held while archiving.
+        payload_cols = await api_audit_store.archive_request(
+            guild_pk=guild_pk,
+            api_log_id=log.id,
+            when=log.created_at,
+            system=system_blocks,
+            messages=messages,
+            extra=extra,
+            conversation_id=conversation_id,
+        )
+        for name, value in payload_cols.items():
+            setattr(log, name, value)
+        await db.commit()
         return log.id
     finally:
         await db.close()
@@ -660,9 +678,19 @@ async def _save_provider_payloads(log_id: int, payloads: dict) -> None:
                 return
             values = await api_audit_store.archive_provider_payloads(
                 guild_pk=log.guild_id,
+                api_log_id=log.id,
+                when=log.created_at,
                 payloads=payloads,
                 request_object_key=log.request_object_key,
             )
+            metadata = ProviderCallMetadata.model_validate(payloads.get("metadata") or {})
+            values.update(metadata.model_dump(exclude_none=True))
+            if log.request_id:
+                values.pop("request_id", None)
+            if metadata.outcome:
+                values["completed_at"] = datetime.now(UTC)
+            if not values:
+                return
             await db.exec(
                 sa_update(ApiRequestLog).where(col(ApiRequestLog.id) == log_id).values(**values)
             )
@@ -694,6 +722,8 @@ async def _complete_api_request_log(
             return
         payload_cols = await api_audit_store.archive_response(
             guild_pk=log.guild_id,
+            api_log_id=log.id,
+            when=log.created_at,
             response=response_dict,
             request_object_key=log.request_object_key,
         )
@@ -701,7 +731,8 @@ async def _complete_api_request_log(
             sa_update(ApiRequestLog)
             .where(col(ApiRequestLog.id) == log_id)
             .values(
-                request_id=request_id,
+                request_id=request_id or log.request_id,
+                outcome="success",
                 **payload_cols,
                 input_tokens=input_tokens,
                 output_tokens=output_tokens,

@@ -34,6 +34,7 @@
       "model",
       "ok",
       "provider",
+      "providerMetadata",
       "rawRequest",
       "rawResponse",
       "requestId",

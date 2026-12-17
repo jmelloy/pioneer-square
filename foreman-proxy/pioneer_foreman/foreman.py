@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING
 import websockets
 
 try:
-    from foreman.provider_audit import capture_provider_payloads
+    from foreman.provider_audit import capture_provider_payloads, record_provider_error
 except ImportError:  # pragma: no cover - standalone proxy import layout
-    from backend.foreman.provider_audit import capture_provider_payloads
+    from backend.foreman.provider_audit import capture_provider_payloads, record_provider_error
 
 from .runner import close_clients, run_api_request
 
@@ -114,6 +114,7 @@ class Foreman:
                         result = await run_api_request(data, self._config)
                         message = {"ok": True, **result}
                     except Exception as exc:
+                        record_provider_error(exc)
                         logger.exception("foreman-api-request failed requestId=%s", request_id)
                         message = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
                     message.update(
@@ -127,6 +128,8 @@ class Foreman:
                         message["rawRequest"] = payloads["raw_request"]
                     if "raw_response" in payloads:
                         message["rawResponse"] = payloads["raw_response"]
+                    if payloads.get("metadata"):
+                        message["providerMetadata"] = payloads["metadata"]
                     await _send(message)
 
             def _spawn_api_request(data: dict) -> None:

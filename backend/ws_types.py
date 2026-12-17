@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
+from foreman.provider_audit import ProviderCallMetadata
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 
 if TYPE_CHECKING:
@@ -550,6 +551,7 @@ class ForemanApiResponseMsg(_WS):
     model: str | None = None
     rawRequest: dict[str, Any] | None = None
     rawResponse: dict[str, Any] | None = None
+    providerMetadata: ProviderCallMetadata | None = None
 
 
 # ---------------------------------------------------------------------------

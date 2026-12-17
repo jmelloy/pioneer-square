@@ -47,23 +47,15 @@ try:
         record_http_exchange,
         record_provider_request,
         record_provider_response,
+        track_provider_call,
     )
 except ImportError:  # pragma: no cover - standalone proxy import layout
     from backend.foreman.provider_audit import (
         record_http_exchange,
         record_provider_request,
         record_provider_response,
+        track_provider_call,
     )
-
-try:
-    # Absolute import works when backend/ itself is on sys.path (embedded
-    # backend, worker); the standalone foreman proxy prepends the repo root
-    # instead, under which this module has no top-level name of its own — fall
-    # back to the fully-qualified path there. See the matching fallback in
-    # backend/foreman/llm.py.
-    from util.api_latency import track_api_call
-except ImportError:  # pragma: no cover - exercised under the proxy's import layout
-    from backend.util.api_latency import track_api_call
 
 try:
     import boto3
@@ -464,7 +456,7 @@ class BedrockNativeClient:
         client = _get_client(self._region, self._profile, self._extra_env)
 
         record_provider_request(request)
-        with track_api_call("bedrock", model, method="Converse") as call:
+        with track_provider_call("bedrock", model, method="Converse", region=self._region) as call:
             try:
                 response = await asyncio.to_thread(client.converse, **request)
             except Exception as exc:
@@ -792,7 +784,9 @@ class BedrockResponsesClient:
         )
 
         record_provider_request(body)
-        with track_api_call("bedrock-mantle", model, method="POST /v1/responses") as call:
+        with track_provider_call(
+            "bedrock-mantle", model, method="Responses", region=self._region
+        ) as call:
             async with httpx.AsyncClient(timeout=120.0) as http_client:
                 http_response = await http_client.post(url, content=payload, headers=headers)
                 call.status_code = http_response.status_code
