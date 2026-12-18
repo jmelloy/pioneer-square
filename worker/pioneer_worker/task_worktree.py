@@ -2,7 +2,7 @@
 
 ``git_ops`` is the shell-out layer (clone, worktree add/remove, ``gh pr
 checkout``). This module is the noun sitting on top of it: the layout
-convention (one directory per task, one linked worktree per repo inside it),
+convention (one directory per task, owner@repository-task_id checkouts inside it),
 the reuse heuristic (is there already a worktree here from a prior run on
 this task?), the attach-then-create fallback for follow-ups, PR-branch
 checkout for review tasks, and the TTL policy that lets worktrees survive
@@ -211,7 +211,7 @@ class TaskWorktree:
             try:
                 retained = await self._discover(task_id, repo_full, repo_path)
                 wt = retained or self.wt_path(task_id, repo_full)
-            except ValueError as exc:
+            except (ValueError, OSError) as exc:
                 logger.error("Task %s: %s; keeping local state", task_id, exc)
                 if emit:
                     await emit(f"✗ {exc}; keeping local state", level=_LEVEL_WORKER)

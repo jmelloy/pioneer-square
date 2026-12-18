@@ -317,10 +317,10 @@ async def test_reuse_rejects_another_repository_at_same_path(tmp_path, origin, r
     other = tmp_path / "other-cache"
     _clone(origin, other)
     second = await tw.acquire(
-        "same-name", [("other/widgets", str(other))], mode="followup", branch="expected"
+        "same-name", [("acme/widgets", str(other))], mode="followup", branch="expected"
     )
     assert second.primary is None
-    assert second.failed == ["other/widgets"]
+    assert second.failed == ["acme/widgets"]
     assert Path(_primary(first)).is_dir()
 
 
