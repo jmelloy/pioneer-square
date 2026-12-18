@@ -15,3 +15,4 @@ class RunAgentRequest(BaseModel):
     prompt: str
     model: str | None = None
     provider: str | None = None
+    conversation_id: int | None = None
