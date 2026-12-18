@@ -143,23 +143,26 @@ describe('useAgentsStore', () => {
       expect(store.workerLogs['w-x'][0].level).toBe('worker')
     })
 
-    it.each(['w-x', undefined])('isolates task output from worker logs (workerId=%s)', (workerId) => {
-      const store = useAgentsStore()
-      store.registerAgent({ agentId: 'a-1', workerId: 'w-x', state: 'working', taskId: 't-1' })
+    it.each(['w-x', undefined])(
+      'isolates task output from worker logs (workerId=%s)',
+      (workerId) => {
+        const store = useAgentsStore()
+        store.registerAgent({ agentId: 'a-1', workerId: 'w-x', state: 'working', taskId: 't-1' })
 
-      store.handleWebSocketMessage({
-        type: 'terminal-output',
-        workerId,
-        agentId: 'a-1',
-        taskId: 't-1',
-        line: '[claude] editing',
-        timestamp: '2026-05-20T00:00:00.000Z',
-      })
+        store.handleWebSocketMessage({
+          type: 'terminal-output',
+          workerId,
+          agentId: 'a-1',
+          taskId: 't-1',
+          line: '[claude] editing',
+          timestamp: '2026-05-20T00:00:00.000Z',
+        })
 
-      expect(store.agents[0].logs).toHaveLength(1)
-      expect(store.agents[0].logs[0].line).toBe('[claude] editing')
-      expect(store.workerLogs['w-x']).toBeUndefined()
-    })
+        expect(store.agents[0].logs).toHaveLength(1)
+        expect(store.agents[0].logs[0].line).toBe('[claude] editing')
+        expect(store.workerLogs['w-x']).toBeUndefined()
+      },
+    )
   })
 
   describe('task-complete and task-followup-done reset agent to idle', () => {
