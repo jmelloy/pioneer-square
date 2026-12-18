@@ -27,8 +27,7 @@ def _auth(db_url: str) -> dict:
 
 
 def test_start_agent_run_stamps_conversation_id(client, monkeypatch):
-    """Interactive task creation resolves/creates a conversation for the
-    caller instead of leaving Task.conversation_id null (#1300)."""
+    """Interactive tasks get a persisted conversation and broadcast its ID (#1300)."""
     test_client, db_url = client
     broadcast = AsyncMock()
     monkeypatch.setattr("routes.agents.broadcast_msg", broadcast)
@@ -102,6 +101,8 @@ def test_start_agent_run_uses_only_explicit_conversation_context(
         conversation = session.get(Conversation, conversation_id)
         conversation.status = status
         session.commit()
+    if explicit:
+        insert_conversation(db_url, guild_id, user_id="gh-user-test")
     broadcast = AsyncMock()
     monkeypatch.setattr("routes.agents.broadcast_msg", broadcast)
     payload = {"tool": "pi", "prompt": "inspect this repo"}

@@ -16,10 +16,10 @@ from auth_deps import get_guild_pk, require_member
 from database import get_db_dep
 from events import agent_owners, broadcast_msg, send_ws_message
 from fastapi import APIRouter, Depends, HTTPException, WebSocketDisconnect
-from foreman.conversation_service import resolve_conversation_id
+from foreman.conversation_service import create_conversation
 from github_labels import finalize_issue_phase
 from guild_settings import get_guild_pre_agents_prompt
-from models import Agent, ConversationTask, Task
+from models import Agent, Conversation, Task, link_conversation_task
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_validator
 from sqlalchemy import update
 from sqlmodel import col, select
@@ -119,10 +119,21 @@ async def start_agent_run(
     task_id = "t-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
     created_at = datetime.now(UTC)
     name = req.prompt[:60] or "Interactive Pi"
-    # This is a UI-driven interactive run, not a reply within an existing
-    # conversation, so get-or-create the caller's conversation (#1300)
-    # rather than leaving it unattributed.
-    conversation_id = await resolve_conversation_id(db, guild_pk, user_id=github_user_id)
+    if req.conversation_id is not None:
+        conversation = (
+            await db.exec(
+                select(Conversation).where(
+                    col(Conversation.id) == req.conversation_id,
+                    col(Conversation.guild_id) == guild_pk,
+                )
+            )
+        ).one_or_none()
+        if conversation is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+    else:
+        # Standalone runs must not inherit unrelated history from the user's latest conversation.
+        conversation = await create_conversation(db, guild_pk, github_user_id)
+    conversation_id = conversation.id
     db.add(
         Task(
             id=task_id,
@@ -141,8 +152,7 @@ async def start_agent_run(
         )
     )
     await db.flush()  # task row must exist before its link (FK)
-    if conversation_id is not None:
-        db.add(ConversationTask(conversation_id=conversation_id, task_id=task_id))
+    await db.exec(link_conversation_task(conversation_id, task_id))
     await db.commit()
 
     await broadcast_msg(
