@@ -143,13 +143,13 @@ describe('useAgentsStore', () => {
       expect(store.workerLogs['w-x'][0].level).toBe('worker')
     })
 
-    it('routes task output to both the agent log and the worker log', () => {
+    it.each(['w-x', undefined])('isolates task output from worker logs (workerId=%s)', (workerId) => {
       const store = useAgentsStore()
       store.registerAgent({ agentId: 'a-1', workerId: 'w-x', state: 'working', taskId: 't-1' })
 
       store.handleWebSocketMessage({
         type: 'terminal-output',
-        workerId: 'w-x',
+        workerId,
         agentId: 'a-1',
         taskId: 't-1',
         line: '[claude] editing',
@@ -158,8 +158,7 @@ describe('useAgentsStore', () => {
 
       expect(store.agents[0].logs).toHaveLength(1)
       expect(store.agents[0].logs[0].line).toBe('[claude] editing')
-      expect(store.workerLogs['w-x']).toHaveLength(1)
-      expect(store.workerLogs['w-x'][0].line).toBe('[claude] editing')
+      expect(store.workerLogs['w-x']).toBeUndefined()
     })
   })
 
