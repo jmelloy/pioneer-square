@@ -54,6 +54,11 @@ run "fargate_and_midnight_shutdown" {
   command = apply
 
   assert {
+    condition     = contains(aws_ecs_cluster.main.setting, { name = "containerInsights", value = "enhanced" })
+    error_message = "The cluster must enable enhanced Container Insights for task-level CPU and memory metrics (#1661)."
+  }
+
+  assert {
     condition = (
       aws_autoscaling_group.ecs_capacity.min_size == 0 &&
       aws_autoscaling_group.ecs_capacity.desired_capacity == 0 &&
