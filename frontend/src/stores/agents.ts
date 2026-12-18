@@ -317,12 +317,13 @@ export const useAgentsStore = defineStore('agents', () => {
     } else if (data.type === 'terminal-output') {
       // Route to per-agent log buffer (includes task logs for agent-tab view)
       if (data.agentId) addLog(data.agentId, data.line, data.timestamp, data.detail, data.level)
-      // Route to per-worker log buffer; worker-wide lines may arrive with only
-      // workerId, while agent/task lines include both workerId and agentId.
+      // Match worker history: task-scoped output belongs to task/agent tabs only.
       const wid =
         data.workerId ||
         (data.agentId ? agents.value.find((a) => a.id === data.agentId)?.workerId : null)
-      if (wid) addWorkerLog(wid, data.line, data.timestamp, data.detail, data.level)
+      if (wid && !data.taskId) {
+        addWorkerLog(wid, data.line, data.timestamp, data.detail, data.level)
+      }
     }
   }
 
