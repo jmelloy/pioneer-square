@@ -289,7 +289,7 @@ async def test_review_phase_checks_out_pr_branch_via_gh(caplog: pytest.LogCaptur
         worker.cfg.repos_dir = tmp
         await worker._execute_task(task, slot)
 
-    expected_wt_path = os.path.join(tmp, "test-guild", "t-revcheckout", "repo-t-revcheckout")
+    expected_wt_path = os.path.join(tmp, "test-guild", "t-revcheckout", "owner@repo-t-revcheckout")
     mock_get_branch.assert_awaited_once_with("owner/repo", 42, None)
     mock_checkout.assert_awaited_once_with(
         "/tmp/fake-repo", expected_wt_path, 42, "owner/repo", None
@@ -394,7 +394,7 @@ async def test_review_prefers_pr_number_over_issue_number():
         worker.cfg.repos_dir = tmp
         await worker._execute_task(task, slot)
 
-    expected_wt_path = os.path.join(tmp, "test-guild", "t-revpr", "repo-t-revpr")
+    expected_wt_path = os.path.join(tmp, "test-guild", "t-revpr", "owner@repo-t-revpr")
     mock_get_branch.assert_awaited_once_with("owner/repo", 99, None)
     mock_co.assert_awaited_once_with("/tmp/fake-repo", expected_wt_path, 99, "owner/repo", None)
     mock_create_worktree.assert_not_called()

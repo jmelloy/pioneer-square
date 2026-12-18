@@ -712,7 +712,7 @@ async def test_reclaim_startup_on_missing_base_dir_is_a_noop(tmp_path):
 
 def test_wt_path_excludes_worker_id(tmp_path):
     wt = _tw(tmp_path)
-    assert wt.wt_path("t-abc", "o/repo") == str(tmp_path / "work" / "t-abc" / "repo-t-abc")
+    assert wt.wt_path("t-abc", "o/repo") == str(tmp_path / "work" / "t-abc" / "o@repo-t-abc")
 
 
 async def test_legacy_worktree_is_reused_and_reclaimed(tmp_path, repo_path):
@@ -727,7 +727,8 @@ async def test_legacy_worktree_is_reused_and_reclaimed(tmp_path, repo_path):
     fresh = _tw(tmp_path)
     await fresh.reclaim_startup([("acme/widgets", str(repo_path))])
     assert "t-legacy" in fresh
-    assert fresh.wt_path("t-legacy", "acme/widgets") == str(legacy)
+    assert fresh._registry["t-legacy"][0][1] == str(legacy)
+    assert fresh.wt_path("t-legacy", "acme/widgets") != str(legacy)
 
 
 @pytest.mark.parametrize("detached", [False, True])
