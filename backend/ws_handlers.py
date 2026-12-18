@@ -405,6 +405,7 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
                         name=pt.name or "",
                         description=pt.description or "",
                         tool=pt.tool or "pi",
+                        taskType=pt.task_type,
                         model=pt.model,
                         modelTier=pt.model_tier,
                         provider=pt.provider,
@@ -472,6 +473,7 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
     # current_task_id from the DB *before* the update clears it.
     task_id_to_release: str | None = None
     agent_worker_id_for_release: str | None = None
+    parked_task_id: str | None = None
     if state in _LOCK_RELEASE_AGENT_STATES and agent_id:
         row = await ctx.db.exec(
             select(col(Agent.current_task_id), col(Agent.worker_id)).where(
@@ -504,6 +506,7 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
         )
         if getattr(res, "rowcount", 0):
             await LockService(ctx.db).release(f"task:{task_id_to_release}")
+            parked_task_id = task_id_to_release
 
     await ctx.db.commit()
     await broadcast_msg(
@@ -516,6 +519,13 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
             taskId=update_vals.get("current_task_id"),
         ),
     )
+    if parked_task_id:
+        # Tell clients the task is parked (still open, no finishedAt) so its row
+        # and log stay visible with the right state — e.g. an interactive
+        # session whose worker shut down (#1686).
+        await broadcast_msg(
+            ctx.guild_id, TaskUpdateMsg(taskId=parked_task_id, state="awaiting-review")
+        )
     # Agent state update is automated churn — ensure the loop, don't reset backoff.
     ensure_poll_loop(ctx.guild_id)
 

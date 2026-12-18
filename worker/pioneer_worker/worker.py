@@ -1086,6 +1086,10 @@ class Worker:
         # Wake idle agents waiting on task_queue.get()
         for _ in self.agents:
             self.task_queue.put_nowait(_SHUTDOWN_SENTINEL)
+        # Wake interactive sessions waiting for the next human message so they
+        # pause (task stays open) instead of blocking shutdown forever (#1686).
+        for iq in self._interactive_queues.values():
+            iq.put_nowait(_SHUTDOWN_SENTINEL)
 
     def _install_signal_handlers(self) -> None:
         """Wire SIGINT/SIGTERM to graceful shutdown. Second signal force-exits."""
@@ -2374,8 +2378,26 @@ class Worker:
                         if task_id in self._cancelled_tasks:
                             self._clear_cancelled(task_id)
                             break
-                        await emit(f"[{tool}] Waiting for your next message…", level=LEVEL_WORKER)
-                        next_msg = await interactive_q.get()
+                        if self._shutdown_event.is_set():
+                            next_msg = _SHUTDOWN_SENTINEL
+                        else:
+                            await emit(
+                                f"[{tool}] Waiting for your next message…", level=LEVEL_WORKER
+                            )
+                            next_msg = await interactive_q.get()
+                        if next_msg is _SHUTDOWN_SENTINEL:
+                            # Worker exit is not the human closing the session:
+                            # leave the task open (no terminal state, no
+                            # finishedAt) so it stays listed with its history.
+                            # The idle transition in ``finally`` lets the
+                            # backend park it as awaiting-review and release
+                            # its lock; a redirect can resume it later (#1686).
+                            await emit(
+                                "Worker shutting down — interactive session paused. "
+                                "History is preserved.",
+                                level=LEVEL_WORKER,
+                            )
+                            return
                         if next_msg is _CANCEL_SENTINEL:
                             self._clear_cancelled(task_id)
                             break
