@@ -2,7 +2,7 @@
 
 ``git_ops`` is the shell-out layer (clone, worktree add/remove, ``gh pr
 checkout``). This module is the noun sitting on top of it: the layout
-convention (one directory per task, one linked worktree per repo inside it),
+convention (one directory per task, owner@repository-task_id checkouts inside it),
 the reuse heuristic (is there already a worktree here from a prior run on
 this task?), the attach-then-create fallback for follow-ups, PR-branch
 checkout for review tasks, and the TTL policy that lets worktrees survive
@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import time
 from collections.abc import Awaitable, Callable
@@ -58,6 +59,19 @@ class AcquireResult:
 
 def _repo_name(repo_full: str) -> str:
     return repo_full.split("/")[-1]
+
+
+def _validate_component(value: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", value) or not value.strip("."):
+        raise ValueError(f"unsafe path component: {value!r}")
+
+
+def _repo_parts(repo_full: str) -> tuple[str, str]:
+    parts = repo_full.split("/")
+    if len(parts) != 2 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*", parts[0]):
+        raise ValueError(f"invalid GitHub repository: {repo_full!r}")
+    _validate_component(parts[1])
+    return parts[0], parts[1]
 
 
 def _is_worktree_dir(path: str) -> bool:
@@ -102,13 +116,64 @@ class TaskWorktree:
         return self._base_dir()
 
     def task_dir(self, task_id: str) -> str:
+        _validate_component(task_id)
         return os.path.join(self.base_dir, task_id)
 
     def wt_path(self, task_id: str, repo_full: str) -> str:
-        legacy = os.path.join(self.task_dir(task_id), _repo_name(repo_full))
-        if os.path.isdir(legacy):
-            return legacy
-        return f"{legacy}-{task_id}"
+        """Calculate the new layout without inspecting retained worktrees."""
+        owner, name = _repo_parts(repo_full)
+        return os.path.join(self.task_dir(task_id), f"{owner.lower()}@{name.lower()}-{task_id}")
+
+    def _check_path(self, task_id: str, path: str) -> None:
+        task_dir = self.task_dir(task_id)
+        if (
+            os.path.islink(task_dir)
+            or os.path.islink(path)
+            or os.path.realpath(task_dir) != os.path.join(os.path.realpath(self.base_dir), task_id)
+            or os.path.dirname(os.path.realpath(path)) != os.path.realpath(task_dir)
+        ):
+            raise ValueError(f"unsafe worktree path: {path}")
+
+    async def _common_dir(self, path: str) -> str:
+        rc, common, err = await git_ops.run_git(
+            ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=path
+        )
+        common = common.strip()
+        if rc != 0 or not common or not os.path.isabs(common):
+            raise ValueError(f"cannot identify repository at {path}: {err}")
+        return os.path.realpath(common)
+
+    async def _discover(self, task_id: str, repo_full: str, repo_path: str) -> str | None:
+        """Find a sole identity-matched checkout across new and historical layouts."""
+        canonical = self.wt_path(task_id, repo_full)
+        name = _repo_name(repo_full)
+        candidates = [
+            canonical,
+            os.path.join(self.task_dir(task_id), f"{name}-{task_id}"),
+            os.path.join(self.task_dir(task_id), name),
+        ]
+        matches = []
+        expected = None
+        for path in candidates:
+            self._check_path(task_id, path)
+            if not os.path.lexists(path):
+                continue
+            if not _is_worktree_dir(path):
+                raise ValueError(f"not a worktree: {path}")
+            if expected is None:
+                expected = await self._common_dir(repo_path)
+            actual = await self._common_dir(path)
+            if actual == expected:
+                matches.append(path)
+            elif path == canonical:
+                raise ValueError(f"wrong repository at {path} for {repo_full}")
+            else:
+                logger.info(
+                    "Ignoring legacy worktree %s belonging to another clone of %s", path, repo_full
+                )
+        if len(matches) > 1:
+            raise ValueError(f"ambiguous retained worktrees for {repo_full}: {matches}")
+        return matches[0] if matches else None
 
     def __contains__(self, task_id: str) -> bool:
         return task_id in self._registry
@@ -136,16 +201,26 @@ class TaskWorktree:
         if mode not in ACQUIRE_MODES:
             raise ValueError(f"unknown TaskWorktree mode: {mode!r}")
 
+        # Check containment before mkdir, including when a task directory is a symlink.
+        self._check_path(task_id, os.path.join(self.task_dir(task_id), "checkout"))
         os.makedirs(self.task_dir(task_id), exist_ok=True)
         entries: list[WorktreeEntry] = []
         failed: list[str] = []
 
         for repo_full, repo_path in repos:
-            wt = self.wt_path(task_id, repo_full)
+            try:
+                retained = await self._discover(task_id, repo_full, repo_path)
+                wt = retained or self.wt_path(task_id, repo_full)
+            except (ValueError, OSError) as exc:
+                logger.error("Task %s: %s; keeping local state", task_id, exc)
+                if emit:
+                    await emit(f"✗ {exc}; keeping local state", level=_LEVEL_WORKER)
+                failed.append(repo_full)
+                continue
             repo_name = _repo_name(repo_full)
 
             is_pr_repo = mode == "review_pr" and pr_repo and repo_full.lower() == pr_repo.lower()
-            if _is_worktree_dir(wt):
+            if retained:
                 rc, common_dir, _ = await git_ops.run_git(
                     ["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=wt
                 )
@@ -158,6 +233,8 @@ class TaskWorktree:
                 if (
                     rc != 0
                     or repo_rc != 0
+                    or not os.path.isabs(common_dir.strip())
+                    or not os.path.isabs(repo_common_dir.strip())
                     or os.path.realpath(common_dir.strip())
                     != os.path.realpath(repo_common_dir.strip())
                     or branch_rc not in (0, 1)
@@ -436,30 +513,37 @@ class TaskWorktree:
             except OSError:
                 continue
 
-            if age <= self.ttl_seconds:
-                ts = self._clock() - age
-                repos_for_task = [
-                    (repo_path, wt)
-                    for repo_full, repo_path in known_repos
-                    if os.path.isdir(wt := self.wt_path(entry, repo_full))
-                ]
-                if repos_for_task:
-                    self._registry[entry] = [(rp, wt, ts) for rp, wt in repos_for_task]
-                continue
-
-            logger.info("Startup sweep: removing stale task dir %s (age=%.0fs)", full, age)
-            for repo_full, repo_path in known_repos:
-                wt = self.wt_path(entry, repo_full)
-                if os.path.isdir(wt):
-                    try:
-                        await git_ops.remove_worktree(repo_path, wt)
-                    except Exception as exc:
-                        logger.debug("startup-sweep remove_worktree failed: %s", exc)
             try:
-                shutil.rmtree(full, ignore_errors=True)
+                self._check_path(entry, os.path.join(full, "checkout"))
+                repos_for_task: dict[str, str] = {}
+                for repo_full, repo_path in known_repos:
+                    wt = await self._discover(entry, repo_full, repo_path)
+                    if wt:
+                        repos_for_task.setdefault(wt, repo_path)
+                # Unknown directories may contain work from repos no longer configured.
+                for child in os.scandir(full):
+                    if child.path not in repos_for_task and (
+                        child.is_dir(follow_symlinks=False) or child.is_symlink()
+                    ):
+                        raise ValueError(f"unidentified retained path: {child.path}")
+
+                if age <= self.ttl_seconds:
+                    ts = self._clock() - age
+                    if repos_for_task:
+                        self._registry[entry] = [(rp, wt, ts) for wt, rp in repos_for_task.items()]
+                    continue
+
+                logger.info("Startup sweep: removing stale task dir %s (age=%.0fs)", full, age)
+                for wt, repo_path in repos_for_task.items():
+                    rc, _, err = await git_ops.run_git(
+                        ["worktree", "remove", "--force", wt], cwd=repo_path
+                    )
+                    if rc != 0 or os.path.lexists(wt):
+                        raise ValueError(f"could not remove {wt}: {err}")
+                shutil.rmtree(full)
+                removed.append(entry)
             except Exception as exc:
-                logger.debug("startup-sweep rmtree failed for %s: %s", full, exc)
-            removed.append(entry)
+                logger.warning("Startup sweep: retaining %s: %s", full, exc)
 
         for _repo_full, repo_path in known_repos:
             if os.path.isdir(repo_path):
