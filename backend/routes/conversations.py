@@ -52,6 +52,11 @@ from ws_types import ChatMsg
 router = APIRouter()
 
 
+class LinkedIssueOut(BaseModel):
+    repo: str
+    issue_number: int
+
+
 class ConversationOut(BaseModel):
     id: int
     guild_id: int
@@ -61,6 +66,7 @@ class ConversationOut(BaseModel):
     discord_thread_id: str | None
     created_at: datetime
     updated_at: datetime
+    linked_issues: list[LinkedIssueOut] = Field(default_factory=list)
     # List endpoint only: latest plain Foreman reply and distinct plain-chat senders.
     preview: str | None = None
     participants: list[str] = []
@@ -77,6 +83,27 @@ def _to_out(conversation: Conversation) -> ConversationOut:
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )
+
+
+async def _with_linked_issues(
+    db: AsyncSession, conversations: list[ConversationOut]
+) -> list[ConversationOut]:
+    by_id = {conversation.id: conversation for conversation in conversations}
+    if by_id:
+        # Archived bindings retain their links; only explicit issue bindings belong here.
+        rows = await db.exec(
+            select(ConversationTask)
+            .where(
+                col(ConversationTask.conversation_id).in_(by_id),
+                col(ConversationTask.issue_number).is_not(None),
+            )
+            .order_by(col(ConversationTask.repo), col(ConversationTask.issue_number))
+        )
+        for binding in rows.all():
+            by_id[binding.conversation_id].linked_issues.append(
+                LinkedIssueOut(repo=binding.repo, issue_number=binding.issue_number)
+            )
+    return conversations
 
 
 class IssueConversationsRequest(BaseModel):
@@ -120,7 +147,7 @@ async def ensure_issue_conversations(
         )
         conversations = [conversation]
     await db.commit()
-    return [_to_out(c) for c in conversations]
+    return await _with_linked_issues(db, [_to_out(c) for c in conversations])
 
 
 class ConversationRename(BaseModel):
@@ -202,7 +229,7 @@ async def rename_conversation_route(
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
     await rename_conversation(db, conversation, body.name)
     await db.refresh(conversation)
-    return _to_out(conversation)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
 @router.patch(
@@ -218,7 +245,7 @@ async def close_conversation_route(
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
     await close_conversation(db, conversation)
     await db.refresh(conversation)
-    return _to_out(conversation)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
 @router.get(
@@ -230,7 +257,8 @@ async def get_conversation(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    return _to_out(await _get_conversation_in_guild(db, guild_id, conversation_id))
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
 # Basic per-user rate limit for reply posting (#1311): blunts accidental
@@ -464,7 +492,7 @@ async def list_conversations(
             sender = from_agent or user_id
             if sender and sender not in conv.participants:
                 conv.participants.append(sender)
-    return out
+    return await _with_linked_issues(db, out)
 
 
 @router.get("/api/guilds/{guild_id}/conversations/{conversation_id}/messages")

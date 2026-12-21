@@ -85,21 +85,33 @@
           </span>
         </div>
 
+        <div v-if="conversation.linked_issues?.length" class="pane-issues">
+          <span class="linked-section-label">Issues</span>
+          <a
+            v-for="issue in conversation.linked_issues"
+            :key="`${issue.repo}#${issue.issue_number}`"
+            :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
+            target="_blank"
+            rel="noopener noreferrer"
+            >{{ issue.repo }}#{{ issue.issue_number }} ↗</a
+          >
+        </div>
+
         <div v-if="linkedTasks.length" class="pane-tasks">
+          <span class="linked-section-label">Tasks · {{ linkedTasks.length }}</span>
           <div v-for="task in linkedTasks" :key="task.id" class="linked-task">
-            <span class="linked-task-label">TASK</span>
             <a
               v-if="task.finished_at"
               :href="`/task/${task.id}/log`"
               class="linked-task-name"
-              :title="'View task log ' + task.id"
+              :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
               >{{ task.name || task.id }}</a
             >
             <a
               v-else
               href="#"
               class="linked-task-name"
-              :title="'Open task ' + task.id"
+              :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
               @click.prevent="openTask(task.id)"
               >{{ task.name || task.id }}</a
             >
@@ -108,7 +120,6 @@
               :class="'task-color-' + tasksStore.stateColor(task.state)"
               >{{ tasksStore.stateLabel(task.state) }}</span
             >
-            <code v-if="task.branch" class="linked-task-branch">{{ task.branch }}</code>
             <a
               v-if="task.pr_url"
               :href="task.pr_url"
@@ -546,17 +557,14 @@ async function load() {
   tasksError.value = false
   hasOlder.value = false
   oldestId.value = undefined
-  if (!conversation.value) {
-    try {
-      await conversationsStore.fetchConversation(guildId, props.id)
-    } catch (e) {
-      console.error('Failed to fetch conversation', e)
-    }
-  }
   loadingMessages.value = true
   const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
   // Load linked tasks independently so a slow or failing message fetch can't hide them.
   const tasksLoad = loadConversationTasks()
+  // Bindings can change after the list was fetched, without a conversation update event.
+  const metadataLoad = conversationsStore.fetchConversation(guildId, conversationId).catch((e) => {
+    console.error('Failed to fetch conversation', e)
+  })
   try {
     const page = await messagesLoad
     if (props.id !== conversationId) return
@@ -565,7 +573,7 @@ async function load() {
     oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
   } finally {
     loadingMessages.value = false
-    await tasksLoad
+    await Promise.all([tasksLoad, metadataLoad])
   }
 }
 
@@ -645,7 +653,13 @@ watch(
 }
 
 .conversation-heading {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .empty-state {
@@ -684,6 +698,7 @@ watch(
 }
 
 .header-collapsed .pane-subheader,
+.header-collapsed .pane-issues,
 .header-collapsed .pane-tasks {
   display: none;
 }
@@ -805,7 +820,7 @@ watch(
 .pane-tasks {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
   padding: 6px 16px;
   background: var(--color-bg-tertiary);
   border-bottom: 1px solid var(--color-brass-dark);
@@ -818,6 +833,23 @@ watch(
   font-style: italic;
 }
 
+.pane-issues {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 6px 16px;
+  background: var(--color-bg-tertiary);
+  border-bottom: 1px solid var(--color-brass-dark);
+  flex-shrink: 0;
+  font-size: var(--text-small);
+}
+
+.pane-issues a {
+  color: var(--color-teal);
+  overflow-wrap: anywhere;
+}
+
 .linked-task {
   display: flex;
   align-items: center;
@@ -825,13 +857,14 @@ watch(
   min-width: 0;
 }
 
-.linked-task-label {
+.linked-section-label {
   font: 600 var(--text-caption) / 1.4 var(--font-ui);
   letter-spacing: 0.03em;
   color: var(--color-amber);
 }
 
 .linked-task-name {
+  flex: 1;
   font-size: var(--text-small);
   color: var(--color-text);
   overflow: hidden;
@@ -844,7 +877,7 @@ watch(
   font: 600 var(--text-caption) / 1.4 var(--font-ui);
   letter-spacing: 0.03em;
   text-transform: uppercase;
-  padding: 2px 6px;
+  padding: 1px 4px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.08);
   color: var(--color-text-dim);
@@ -867,16 +900,6 @@ watch(
 }
 .task-color-orange {
   color: var(--color-orange, var(--color-amber));
-}
-
-.linked-task-branch {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--color-text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
 }
 
 .linked-task-pr {

@@ -121,6 +121,7 @@ export interface Conversation {
   discord_thread_id: string | null
   name: string | null
   status: ConversationStatus
+  linked_issues?: Array<{ repo: string; issue_number: number }>
   created_at: string
   updated_at: string
   // List endpoint only: latest plain chat message and distinct senders.
