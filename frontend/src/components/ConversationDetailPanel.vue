@@ -88,12 +88,12 @@
         <div v-if="conversation.linked_issues?.length" class="pane-issues">
           <span class="linked-section-label">Issues</span>
           <a
-            v-for="issue in conversation.linked_issues"
+            v-for="issue in linkedIssues"
             :key="`${issue.repo}#${issue.issue_number}`"
             :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
             target="_blank"
             rel="noopener noreferrer"
-            >{{ issue.repo }}#{{ issue.issue_number }} ↗</a
+            >{{ issue.repoLabel }}#{{ issue.issue_number }} ↗</a
           >
         </div>
 
@@ -309,6 +309,18 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
+const linkedIssues = computed(() => {
+  const issues = conversation.value?.linked_issues ?? []
+  const repoNameCounts = new Map<string, number>()
+  for (const repo of new Set(issues.map((issue) => issue.repo))) {
+    const name = repo.split('/').pop()!
+    repoNameCounts.set(name, (repoNameCounts.get(name) ?? 0) + 1)
+  }
+  return issues.map((issue) => {
+    const name = issue.repo.split('/').pop()!
+    return { ...issue, repoLabel: repoNameCounts.get(name)! > 1 ? issue.repo : name }
+  })
+})
 
 const editingTitle = ref(false)
 const titleDraft = ref('')
