@@ -17,12 +17,13 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Annotated
 
 import discord_notifier
 from auth_deps import get_guild_pk, require_member
 from database import get_db_dep
 from events import broadcast_msg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from foreman import triggers
 from foreman.conversation_service import (
     close_conversation,
@@ -43,7 +44,7 @@ from models import (
     Task,
     link_conversation_entity,
 )
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 from sqlalchemy import func, literal_column
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -394,8 +395,15 @@ async def list_conversations(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
     q: str | None = None,
+    updated_since: Annotated[AwareDatetime | None, Query()] = None,
+    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """List a guild's conversations, most recently active first (#1298, #1380).
+
+    ``updated_since`` inclusively filters by last activity. An explicit ``limit``
+    pages all matching rows with ``offset``, ordered by updated_at DESC, id DESC.
+    Otherwise, preserve the legacy caps below (and ignore ``offset``).
 
     Without a search, include every active conversation and up to 200 recent
     inactive conversations. Explicit archived/closed filters and searches retain
@@ -427,6 +435,8 @@ async def list_conversations(
         .where(col(Conversation.guild_id) == guild_pk)
         .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
     )
+    if updated_since is not None:
+        stmt = stmt.where(col(Conversation.updated_at) >= updated_since)
     if status is not None:
         if status not in THREAD_STATUSES:
             raise HTTPException(status_code=400, detail=f"Invalid status: {status!r}")
@@ -447,7 +457,10 @@ async def list_conversations(
             ).bool_op("@@")(terms),
         )
         stmt = stmt.where(col(Conversation.id).in_(matching_names.union(matching_conversations)))
-    if (q and q.strip()) or status in {"archived", "closed"}:
+    if limit is not None:
+        # shortcut: live updates can shift offset pages; use cursors if stable paging is needed.
+        stmt = stmt.offset(offset).limit(limit)
+    elif (q and q.strip()) or status in {"archived", "closed"}:
         stmt = stmt.limit(200)
     elif status is None:
         recent_history = (

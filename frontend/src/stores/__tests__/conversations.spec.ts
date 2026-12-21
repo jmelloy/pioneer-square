@@ -27,6 +27,40 @@ describe('useConversationsStore', () => {
     })
   })
 
+  it('sends server filters and pagination without discarding cached tab metadata', async () => {
+    const store = useConversationsStore()
+    const cached: Conversation = {
+      id: 7,
+      name: 'Open tab',
+      user_id: null,
+      discord_thread_id: null,
+      status: 'closed',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    store.conversations = [cached]
+    apiMock.mockResolvedValueOnce([{ ...cached, id: 8 }])
+    const page = await store.fetchConversations('g1', {
+      status: 'active',
+      q: 'deploy & test',
+      updatedSince: '2026-12-14T00:00:00.000Z',
+      limit: 100,
+      offset: 100,
+    })
+    const [path] = apiMock.mock.lastCall!
+    const url = new URL(path, 'https://example.com')
+    expect(url.pathname).toBe('/api/guilds/g1/conversations')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      status: 'active',
+      q: 'deploy & test',
+      updated_since: '2026-12-14T00:00:00.000Z',
+      limit: '100',
+      offset: '100',
+    })
+    expect(page).toEqual([{ ...cached, id: 8 }])
+    expect(store.conversations).toEqual([{ ...cached, id: 8 }, cached])
+  })
+
   describe('guild switching', () => {
     const oldConversation: Conversation = {
       id: 701,
@@ -73,6 +107,39 @@ describe('useConversationsStore', () => {
       resolveList([newConversation])
       await listRequest
       expect(store.conversations).toEqual([newConversation, oldConversation])
+    })
+
+    it('ignores an aborted page even when the transport still resolves', async () => {
+      const store = useConversationsStore()
+      const controller = new AbortController()
+      let resolvePage!: (value: Conversation[]) => void
+      apiMock.mockReturnValueOnce(
+        new Promise<Conversation[]>((resolve) => {
+          resolvePage = resolve
+        }),
+      )
+      const request = store.fetchConversations('dnsid', { signal: controller.signal })
+      controller.abort()
+      store.conversations = [{ ...oldConversation, name: 'Live title' }]
+      resolvePage([oldConversation])
+      expect(await request).toEqual([])
+      expect(store.conversations[0]?.name).toBe('Live title')
+    })
+
+    it('does not replace newer live metadata with an older page snapshot', async () => {
+      const store = useConversationsStore()
+      apiMock.mockResolvedValueOnce([oldConversation])
+      store.conversations = [
+        {
+          ...oldConversation,
+          name: 'Live title',
+          status: 'closed',
+          updated_at: '2026-12-21T00:00:00Z',
+        },
+      ]
+      const page = await store.fetchConversations('dnsid', { limit: 100 })
+      expect(page[0]).toMatchObject({ name: 'Live title', status: 'closed' })
+      expect(store.conversations[0]?.name).toBe('Live title')
     })
 
     it('does not repopulate the list after clearing without another fetch', async () => {

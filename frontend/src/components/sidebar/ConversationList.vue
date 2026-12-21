@@ -7,27 +7,6 @@
       :inert="filtersCollapsed"
     >
       <div class="list-toolbar">
-        <div class="status-filter">
-          <button
-            v-for="opt in FILTER_OPTIONS"
-            :key="opt.value"
-            class="filter-btn"
-            :class="{ active: statusFilter === opt.value }"
-            @click="setFilter(opt.value)"
-          >
-            {{ opt.label }}
-          </button>
-        </div>
-        <div class="range-filter">
-          <select v-model="timeRange" class="filter-select" aria-label="Time range">
-            <option v-for="opt in TIME_RANGES" :key="opt.label" :value="opt.hours">
-              {{ opt.label }}
-            </option>
-          </select>
-          <select v-model="limit" class="filter-select" aria-label="Number of conversations">
-            <option v-for="n in LIMITS" :key="n" :value="n">{{ n ? `Last ${n}` : 'All' }}</option>
-          </select>
-        </div>
         <input
           v-model="search"
           class="conversation-search"
@@ -35,12 +14,28 @@
           aria-label="Search conversation names and messages"
           placeholder="Search names and messages…"
         />
+        <div class="range-filter">
+          <label class="archive-filter">
+            <input v-model="includeArchived" type="checkbox" />
+            Include archived
+          </label>
+          <select v-model="timeRange" class="filter-select" aria-label="Time range">
+            <option v-for="opt in TIME_RANGES" :key="opt.label" :value="opt.hours">
+              {{ opt.label }}
+            </option>
+          </select>
+        </div>
       </div>
     </div>
 
     <div class="rows">
-      <div v-if="loading || searching" class="empty-state">Loading…</div>
-      <div v-else-if="searchError" class="empty-state" role="alert">{{ searchError }}</div>
+      <div v-if="loading || (loadingMore && !sidebarEntries.length)" class="empty-state">
+        Loading…
+      </div>
+      <div v-else-if="loadError" class="empty-state" role="alert">
+        {{ loadError }}
+        <button class="load-more" :disabled="loadingMore" @click="loadMore">Retry</button>
+      </div>
       <div v-else-if="sidebarEntries.length === 0" class="empty-state">
         {{
           search.trim() || conversationsStore.conversations.length
@@ -62,6 +57,9 @@
           :tasks="tasksByConversation.get(entry.conversation!.id)"
         />
       </template>
+      <button v-if="hasMore" class="load-more" :disabled="loading || loadingMore" @click="loadMore">
+        {{ loadingMore ? 'Loading…' : 'Load more' }}
+      </button>
       <div v-if="showUngrouped" class="ungrouped">
         <div class="ungrouped-header" @click="ungroupedOpen = !ungroupedOpen">
           <span class="collapse-icon">{{ ungroupedOpen ? '▾' : '▸' }}</span>
@@ -76,18 +74,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onUnmounted, ref, watch } from 'vue'
 import { useGuildStore } from '../../stores/guild'
-import { useConversationsStore } from '../../stores/conversations'
+import { useConversationsStore, type ConversationListOptions } from '../../stores/conversations'
 import { useTasksStore } from '../../stores/tasks'
 import { api } from '../../utils/api'
-import type {
-  Conversation,
-  ConversationStatus,
-  Task,
-  TaskTreeData,
-  TaskTreeNode,
-} from '../../types'
+import type { Conversation, Task, TaskTreeData, TaskTreeNode } from '../../types'
 import ConversationListRow from './ConversationListRow.vue'
 import TaskTreeRow from './TaskTreeRow.vue'
 
@@ -99,38 +91,47 @@ const TIME_RANGES: Array<{ hours: number; label: string }> = [
   { hours: 24 * 7, label: 'Last 7 days' },
   { hours: 24 * 30, label: 'Last 30 days' },
 ]
-const LIMITS = [25, 50, 100, 0]
-
-const FILTER_OPTIONS: Array<{ value: ConversationStatus | undefined; label: string }> = [
-  { value: undefined, label: 'All' },
-  { value: 'active', label: 'Active' },
-  { value: 'archived', label: 'Archived' },
-  { value: 'closed', label: 'Closed' },
-]
+const PAGE_SIZE = 100
 
 const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
 const loading = ref(false)
-const statusFilter = ref<ConversationStatus | undefined>('active')
+const includeArchived = ref(false)
 const search = ref('')
 const timeRange = ref(0)
-const limit = ref(100)
+const updatedSince = ref<string>()
+const loadingMore = ref(false)
+const hasMore = ref(false)
+const loadError = ref('')
 const tasksStore = useTasksStore()
 const tree = ref<TaskTreeData | null>(null)
 const ungroupedOpen = ref(true)
 
-const searchResults = ref<Conversation[] | null>(null)
-const searching = ref(false)
-const searchError = ref('')
+const listedConversations = ref<Conversation[]>([])
+let browseFilters = { includeArchived: false, timeRange: 0 }
+watch(
+  () => !!search.value.trim(),
+  (searching) => {
+    if (searching) {
+      browseFilters = { includeArchived: includeArchived.value, timeRange: timeRange.value }
+      includeArchived.value = true
+      timeRange.value = 24 * 7
+    } else {
+      includeArchived.value = browseFilters.includeArchived
+      timeRange.value = browseFilters.timeRange
+    }
+  },
+  { flush: 'sync' },
+)
 
 const filteredConversations = computed(() =>
-  (searchResults.value ?? conversationsStore.conversations)
+  listedConversations.value
     .map((result) => conversationsStore.conversations.find((c) => c.id === result.id) ?? result)
-    .filter((conversation) => !statusFilter.value || conversation.status === statusFilter.value)
+    .filter((conversation) => includeArchived.value || conversation.status === 'active')
     .filter(
       (conversation) =>
-        !timeRange.value ||
-        Date.now() - new Date(conversation.updated_at).getTime() <= timeRange.value * 3_600_000,
+        !updatedSince.value ||
+        Date.parse(conversation.updated_at) >= Date.parse(updatedSince.value),
     ),
 )
 
@@ -142,14 +143,12 @@ const sidebarEntries = computed(() => {
   const query = search.value.trim().toLowerCase()
   const tasks = interactiveTasks.value.filter(
     (task) =>
-      (!statusFilter.value || statusFilter.value === 'active') &&
       (!query ||
         [task.name, task.description, task.id, conversationContext(task)].some((text) =>
           text?.toLowerCase().includes(query),
         )) &&
-      (!timeRange.value ||
-        (task.created_at &&
-          Date.now() - Date.parse(task.created_at) <= timeRange.value * 3_600_000)),
+      (!updatedSince.value ||
+        (task.created_at && Date.parse(task.created_at) >= Date.parse(updatedSince.value))),
   )
   return [
     ...filteredConversations.value.map((conversation) => ({
@@ -164,14 +163,12 @@ const sidebarEntries = computed(() => {
       conversation: undefined,
       date: task.created_at ?? '',
     })),
-  ]
-    .sort(
-      (a, b) =>
-        Number(!!b.task) - Number(!!a.task) ||
-        Date.parse(b.date) - Date.parse(a.date) ||
-        b.key.localeCompare(a.key, undefined, { numeric: true }),
-    )
-    .slice(0, limit.value || undefined)
+  ].sort(
+    (a, b) =>
+      Number(!!b.task) - Number(!!a.task) ||
+      Date.parse(b.date) - Date.parse(a.date) ||
+      b.key.localeCompare(a.key, undefined, { numeric: true }),
+  )
 })
 
 function conversationContext(task: Task): string {
@@ -203,14 +200,15 @@ const tasksByConversation = computed(
 )
 const ungroupedTasks = computed(() => withoutPromotedTasks(tree.value?.ungrouped ?? []))
 const showUngrouped = computed(
-  () => !!ungroupedTasks.value.length && !statusFilter.value && !search.value.trim(),
+  () => !!ungroupedTasks.value.length && includeArchived.value && !search.value.trim(),
 )
 
 async function fetchTree() {
   const guildId = guildStore.currentGuild?.id
   if (!guildId) return
   try {
-    tree.value = await api<TaskTreeData>(`/guilds/${guildId}/tasks/tree`)
+    const result = await api<TaskTreeData>(`/guilds/${guildId}/tasks/tree`)
+    if (guildId === guildStore.currentGuild?.id) tree.value = result
   } catch (e) {
     console.error('Failed to fetch task tree', e)
   }
@@ -227,54 +225,102 @@ watch(
 )
 onUnmounted(() => clearTimeout(treeTimer))
 
-watch([search, () => guildStore.currentGuild?.id], ([value, guildId], _, onCleanup) => {
-  searchResults.value = null
-  searching.value = false
-  searchError.value = ''
-  const query = value.trim()
-  if (!query || !guildId) return
+let requestGeneration = 0
+let nextOffset = 0
+let listOptions: ConversationListOptions = {}
 
-  searching.value = true
-  searchResults.value = []
-  let cancelled = false
-  const timer = setTimeout(async () => {
-    try {
-      const results = await conversationsStore.searchConversations(guildId, query)
-      if (!cancelled) searchResults.value = results
-    } catch (error) {
-      if (!cancelled) {
-        searchError.value = 'Search failed. Please try again.'
-        console.error('Failed to search conversations', error)
-      }
-    } finally {
-      if (!cancelled) searching.value = false
-    }
-  }, 250)
-  onCleanup(() => {
-    cancelled = true
-    clearTimeout(timer)
-  })
-})
-
-async function load() {
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  loading.value = true
-  tree.value = null
+async function loadPage(guildId: string, generation: number, append = false) {
+  loadError.value = ''
+  if (append) loadingMore.value = true
   try {
-    await Promise.all([conversationsStore.fetchConversations(guildId), fetchTree()])
+    const results = await conversationsStore.fetchConversations(guildId, {
+      ...listOptions,
+      offset: nextOffset,
+    })
+    if (generation !== requestGeneration) return
+    listedConversations.value = [
+      ...new Map([...listedConversations.value, ...results].map((c) => [c.id, c])).values(),
+    ]
+    nextOffset += results.length
+    hasMore.value = results.length === PAGE_SIZE
+  } catch (error) {
+    if (generation === requestGeneration) {
+      loadError.value = 'Could not load conversations. Please try again.'
+      console.error('Failed to load conversations', error)
+    }
   } finally {
-    loading.value = false
+    if (generation === requestGeneration) {
+      loading.value = false
+      loadingMore.value = false
+    }
   }
 }
 
-function setFilter(value: ConversationStatus | undefined) {
-  statusFilter.value = value
+function loadMore() {
+  const guildId = guildStore.currentGuild?.id
+  if (guildId && !loading.value && !loadingMore.value) {
+    void loadPage(guildId, requestGeneration, true)
+  }
 }
 
-onMounted(load)
+watch(
+  [() => guildStore.currentGuild?.id, () => search.value.trim(), includeArchived, timeRange],
+  ([guildId, query], _, onCleanup) => {
+    const generation = ++requestGeneration
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    onCleanup(() => {
+      controller.abort()
+      clearTimeout(timer)
+    })
+    nextOffset = 0
+    listedConversations.value = []
+    hasMore.value = false
+    loadError.value = ''
+    loadingMore.value = false
+    loading.value = !!guildId
+    updatedSince.value = timeRange.value
+      ? new Date(Date.now() - timeRange.value * 3_600_000).toISOString()
+      : undefined
+    listOptions = {
+      status: includeArchived.value ? undefined : 'active',
+      q: query || undefined,
+      updatedSince: updatedSince.value,
+      limit: PAGE_SIZE,
+      signal: controller.signal,
+    }
+    if (!guildId) return
+    if (query) {
+      timer = setTimeout(() => void loadPage(guildId, generation), 250)
+    } else {
+      void loadPage(guildId, generation)
+    }
+  },
+  { immediate: true },
+)
 
-watch(() => guildStore.currentGuild?.id, load)
+watch(
+  () => guildStore.currentGuild?.id,
+  () => {
+    tree.value = null
+    void fetchTree()
+  },
+  { immediate: true },
+)
+onUnmounted(() => requestGeneration++)
+onUnmounted(
+  guildStore.subscribeWS((data) => {
+    if (
+      search.value.trim() ||
+      (data.type !== 'conversation-created' && data.type !== 'conversation-updated')
+    )
+      return
+    const conversation = conversationsStore.conversations.find((c) => c.id === data.conversationId)
+    if (conversation && !listedConversations.value.some((c) => c.id === conversation.id)) {
+      listedConversations.value.unshift(conversation)
+    }
+  }),
+)
 </script>
 
 <style scoped>
@@ -372,32 +418,29 @@ watch(() => guildStore.currentGuild?.id, load)
   width: 10px;
 }
 
-.status-filter {
+.archive-filter {
   display: flex;
-  flex-wrap: wrap;
+  align-items: center;
   gap: 4px;
-}
-
-.filter-btn {
-  font: 600 var(--text-small) / var(--leading-heading) var(--font-ui);
-  letter-spacing: normal;
-  text-transform: uppercase;
-  padding: 4px 6px;
-  background: var(--color-bg);
-  border: 1px solid var(--color-brass-dark);
+  font: var(--text-small) / var(--leading-body) var(--font-ui);
   color: var(--color-text-dim);
   cursor: pointer;
-  transition: all 0.12s;
 }
 
-.filter-btn:hover {
-  color: var(--color-brass);
-}
-
-.filter-btn.active {
+.load-more {
+  display: block;
+  margin: 8px auto;
+  padding: 6px 12px;
+  font: var(--text-small) / var(--leading-body) var(--font-ui);
   color: var(--color-brass-light);
-  border-color: var(--color-brass);
-  background: rgba(232, 170, 0, 0.1);
+  background: var(--color-bg);
+  border: 1px solid var(--color-brass-dark);
+  cursor: pointer;
+}
+
+.load-more:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .rows {
@@ -408,7 +451,8 @@ watch(() => guildStore.currentGuild?.id, load)
 }
 
 @media (max-width: 1024px) {
-  .filter-btn,
+  .archive-filter,
+  .load-more,
   .filter-select,
   .conversation-search {
     min-height: 44px;
