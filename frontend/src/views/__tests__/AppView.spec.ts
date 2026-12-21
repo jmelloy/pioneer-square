@@ -130,6 +130,15 @@ describe('AppView guild lifecycle', () => {
     expect(guild.currentGuild).toBeNull()
   })
 
+  it('leaves conversation list loading to the sidebar', async () => {
+    const fetch = vi.spyOn(useConversationsStore(), 'fetchConversations')
+    const wrapper = mountView()
+    await flushPromises()
+    expect(useGuildStore().currentGuild?.id).toBe('old')
+    expect(fetch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('does not reconnect or redirect when an older guild join finishes late', async () => {
     const pending = deferred<unknown>()
     apiMock.mockImplementation(async (path) => {

@@ -397,11 +397,9 @@ async def list_conversations(
 ):
     """List a guild's conversations, most recently active first (#1298, #1380).
 
-    The Conversations UI/API surface's list endpoint — mirrors
-    ``routes.threads.list_threads`` (same ``status`` filter, same 200-row
-    cap) but queries :class:`models.Conversation` directly rather than
-    joining through ``Thread``, since ``name``/``status`` already live on
-    the conversation itself (see its docstring in ``models.py``).
+    Without a search, include every active conversation and up to 200 recent
+    inactive conversations. Explicit archived/closed filters and searches retain
+    the 200-row cap. Old active work must not disappear behind newer history.
 
     ``q`` searches names and individual message bodies using English full-text
     matching (ANDed words, stemming, no substring matching). Blank queries do
@@ -449,8 +447,23 @@ async def list_conversations(
             ).bool_op("@@")(terms),
         )
         stmt = stmt.where(col(Conversation.id).in_(matching_names.union(matching_conversations)))
+    if (q and q.strip()) or status in {"archived", "closed"}:
+        stmt = stmt.limit(200)
+    elif status is None:
+        recent_history = (
+            select(Conversation.id)
+            .where(
+                col(Conversation.guild_id) == guild_pk,
+                col(Conversation.status) != "active",
+            )
+            .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
+            .limit(200)
+        )
+        stmt = stmt.where(
+            (col(Conversation.status) == "active") | col(Conversation.id).in_(recent_history)
+        )
     out = []
-    for conversation, preview in (await db.exec(stmt.limit(200))).all():
+    for conversation, preview in (await db.exec(stmt)).all():
         item = _to_out(conversation)
         item.preview = preview
         out.append(item)

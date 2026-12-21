@@ -611,7 +611,7 @@ async function onClose() {
 
 onMounted(load)
 
-watch(() => props.id, load)
+watch([() => props.id, () => guildStore.currentGuild?.id], load)
 
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48

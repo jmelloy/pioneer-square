@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { useConversationsStore } from '../conversations'
+import { useUiStore } from '../ui'
 import { api } from '../../utils/api'
 import type { Conversation } from '../../types'
 
@@ -55,6 +56,23 @@ describe('useConversationsStore', () => {
       await oldRequest
 
       expect(store.conversations).toEqual([newConversation])
+    })
+
+    it('keeps an open conversation outside the recent list when the list arrives late', async () => {
+      const store = useConversationsStore()
+      useUiStore().selectConversation(oldConversation.id)
+      let resolveList!: (value: Conversation[]) => void
+      apiMock.mockReturnValueOnce(
+        new Promise<Conversation[]>((resolve) => {
+          resolveList = resolve
+        }),
+      )
+      const listRequest = store.fetchConversations('dnsid')
+      apiMock.mockResolvedValueOnce(oldConversation)
+      await store.fetchConversation('dnsid', oldConversation.id)
+      resolveList([newConversation])
+      await listRequest
+      expect(store.conversations).toEqual([newConversation, oldConversation])
     })
 
     it('does not repopulate the list after clearing without another fetch', async () => {

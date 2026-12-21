@@ -1,6 +1,8 @@
 # Conversation search
 
-`GET /api/guilds/{guild_id}/conversations?q=deployment+failure` searches conversation names and individual message bodies. Authentication and guild membership are required, just as for the unfiltered conversation list. The optional `status` filter, most-recently-active-first order, 200-conversation cap, previews, and participants remain unchanged. Search includes active, archived, and closed conversations unless filtered by status.
+`GET /api/guilds/{guild_id}/conversations?q=deployment+failure` searches conversation names and individual message bodies. Authentication and guild membership are required, just as for the unfiltered conversation list. Search applies the optional `status` filter before the 200-conversation cap and returns most-recently-active-first results with previews and participants. Search includes active, archived, and closed conversations unless filtered by status.
+
+Without a search, the default list includes every active conversation plus the 200 most recently updated inactive conversations, sorted together by update time. A `status=active` list includes every active conversation. Explicit `status=archived` and `status=closed` lists retain the 200-conversation cap. This prevents newer history from hiding older active work in the sidebar's local filters. Open conversation tabs fetch their own metadata and history by ID, including conversations outside the recent list.
 
 ## Indexing decision (#1531)
 

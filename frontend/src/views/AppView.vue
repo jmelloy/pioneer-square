@@ -143,10 +143,9 @@ async function initGuild(guildId: string) {
     router.replace('/')
     return
   }
-  // Load existing tasks and conversations for this guild
+  // The sidebar owns conversation list loading.
   await tasksStore.fetchTasks(guildId)
   if (generation !== guildGeneration) return
-  conversationsStore.fetchConversations(guildId)
   usageStore.fetchUsage(guildId)
 
   if (guild.agents) {

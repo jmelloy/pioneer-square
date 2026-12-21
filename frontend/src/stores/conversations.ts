@@ -40,7 +40,14 @@ export const useConversationsStore = defineStore('conversations', () => {
     const generation = guildGeneration
     try {
       const result = await api<Conversation[]>(`/api/guilds/${guildId}/conversations`)
-      if (generation === guildGeneration) conversations.value = result
+      if (generation === guildGeneration) {
+        // A restored tab may load an older conversation before this list arrives.
+        const listedIds = new Set(result.map((c) => c.id))
+        const openConversations = conversations.value.filter(
+          (c) => uiStore.openedConversationIds.includes(c.id) && !listedIds.has(c.id),
+        )
+        conversations.value = [...result, ...openConversations]
+      }
     } catch (e) {
       console.error('Failed to fetch conversations', e)
     }
