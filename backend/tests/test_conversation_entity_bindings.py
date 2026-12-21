@@ -157,6 +157,62 @@ def test_issue_conversations_use_only_exact_bindings(client):
     assert {c["id"] for c in response.json()} == set(expected)
 
 
+@pytest.mark.parametrize("endpoint", ["detail", "list"])
+def test_conversations_expose_only_explicit_issue_links_including_archived(client, endpoint):
+    http, url = client
+    insert_guild(url, "g-bind")
+    insert_guild(url, "g-other")
+    token = make_auth_token(url)
+    headers = {"Authorization": f"Bearer {token}"}
+    conv = insert_conversation(url, "g-bind")
+    unlinked = insert_conversation(url, "g-bind")
+    other = insert_conversation(url, "g-other")
+    insert_task(
+        url,
+        "g-bind",
+        "t-bind",
+        conversation_id=unlinked,
+        issue_number=99,
+        issue_repo="acme/widgets",
+    )
+    archived_at = datetime.now(UTC) - timedelta(days=40)
+    with _sync_session(url) as db:
+        db.execute(link_conversation_entity(conv, issue_number=15, repo="acme/widgets"))
+        db.add(
+            ConversationTask(
+                conversation_id=conv,
+                issue_number=15,
+                repo="acme/other",
+                archived_at=archived_at,
+            )
+        )
+        db.execute(link_conversation_entity(unlinked, pr_number=15, repo="acme/widgets"))
+        db.execute(link_conversation_entity(other, issue_number=999, repo="private/repo"))
+        db.commit()
+    path = "/api/guilds/g-bind/conversations"
+    if endpoint == "detail":
+        responses = [http.get(f"{path}/{id}", headers=headers) for id in (conv, unlinked)]
+        assert all(response.status_code == 200 for response in responses)
+        conversations = [response.json() for response in responses]
+    else:
+        response = http.get(path, headers=headers)
+        assert response.status_code == 200, response.text
+        conversations = response.json()
+    by_id = {conversation["id"]: conversation for conversation in conversations}
+    assert set(by_id) == {conv, unlinked}
+    assert by_id[conv]["linked_issues"] == [
+        {"repo": "acme/other", "issue_number": 15},
+        {"repo": "acme/widgets", "issue_number": 15},
+    ]
+    assert by_id[unlinked]["linked_issues"] == []
+    assert http.get(f"{path}/{other}", headers=headers).status_code == 404
+    with _sync_session(url) as db:
+        archived = db.scalars(
+            select(ConversationTask).where(ConversationTask.archived_at.is_not(None))
+        ).one()
+        assert archived.archived_at == archived_at
+
+
 def test_issue_conversations_create_missing_binding_once(client):
     http, url = client
     insert_guild(url, "g-bind")
@@ -174,6 +230,7 @@ def test_issue_conversations_create_missing_binding_once(client):
     assert len(responses[0].json()) == 1
     assert responses[0].json() == responses[1].json()
     assert responses[0].json()[0]["user_id"] is None
+    assert responses[0].json()[0]["linked_issues"] == [{"repo": "acme/widgets", "issue_number": 15}]
     with _sync_session(url) as db:
         binding = db.scalars(select(ConversationTask)).one()
         assert binding.issue_number == 15

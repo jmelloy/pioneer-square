@@ -15,12 +15,23 @@ vi.mock('../../utils/api', async () => {
 
 const apiMock = vi.mocked(api)
 
+function resetApiMock() {
+  apiMock.mockReset()
+  apiMock.mockImplementation(async (path) => {
+    await Promise.resolve()
+    return useConversationsStore().conversations.find(
+      (conversation) => path === `/api/guilds/g1/conversations/${conversation.id}`,
+    )
+  })
+}
+
 const CONVERSATION = {
   id: 42,
   user_id: 'u-1',
   discord_thread_id: null,
   name: 'Deploy pipeline',
   status: 'active' as const,
+  linked_issues: [],
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 }
@@ -41,10 +52,60 @@ function mountPanel() {
 describe('ConversationDetailPanel reply', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    resetApiMock()
   })
   afterEach(() => {
     vi.restoreAllMocks()
   })
+
+  it('shows explicit issue bindings as GitHub links even without tasks', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    conversationsStore.conversations = [
+      {
+        ...CONVERSATION,
+        linked_issues: [
+          { repo: 'Identity-Digital/dnsid', issue_number: 4164 },
+          { repo: 'Identity-Digital/dnsid-infra', issue_number: 3182 },
+        ],
+      },
+    ]
+    await flushPromises()
+
+    const links = wrapper.findAll('.pane-issues a')
+    expect(links.map((link) => link.attributes('href'))).toEqual([
+      'https://github.com/Identity-Digital/dnsid/issues/4164',
+      'https://github.com/Identity-Digital/dnsid-infra/issues/3182',
+    ])
+    expect(links[0]?.text()).toContain('Identity-Digital/dnsid#4164')
+    for (const link of links) {
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toBe('noopener noreferrer')
+    }
+    expect(wrapper.find('.pane-tasks').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([{ linked_issues: undefined }, { linked_issues: [] }])(
+    'refreshes cached issue bindings $linked_issues on opening',
+    async ({ linked_issues }) => {
+      const guild = useGuildStore()
+      guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+      useConversationsStore().conversations = [{ ...CONVERSATION, linked_issues }]
+      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce({
+        ...CONVERSATION,
+        linked_issues: [{ repo: 'test/repo', issue_number: 188 }],
+      })
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
+      expect(wrapper.get('.pane-issues a').attributes('href')).toBe(
+        'https://github.com/test/repo/issues/188',
+      )
+      wrapper.unmount()
+    },
+  )
 
   it('does not show the discord thread in the conversation view', async () => {
     const { wrapper, conversationsStore } = mountPanel()
@@ -356,7 +417,7 @@ describe('ConversationDetailPanel reply', () => {
 describe('ConversationDetailPanel linked task', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    apiMock.mockReset()
+    resetApiMock()
   })
 
   it('shows name, status and PR link for tasks linked to the conversation', async () => {

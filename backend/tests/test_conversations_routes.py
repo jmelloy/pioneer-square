@@ -36,7 +36,7 @@ from helpers import (
     make_auth_token,
     truncate_all,
 )
-from models import Conversation, Message
+from models import Conversation, Message, link_conversation_entity
 from routes.conversations import (
     ConversationMessageCreate,
     ConversationRename,
@@ -289,6 +289,35 @@ class TestListConversationsRoute:
         assert out.participants == ["user-1", "foreman"]
         assert returned_rows and all(0 <= count <= 3 for count in returned_rows)
         assert len(returned_rows) <= 2
+
+    async def test_loads_linked_issues_in_one_batch(self, db_session):
+        insert_guild(db_session, "g-links-batch")
+        conversation_ids = [insert_conversation(db_session, "g-links-batch") for _ in range(4)]
+        async with database_module.AsyncSessionLocal() as db:
+            for conversation_id in conversation_ids:
+                await db.execute(
+                    link_conversation_entity(conversation_id, issue_number=15, repo="acme/widgets")
+                )
+            await db.commit()
+            binding_queries = []
+
+            def record_queries(conn, cursor, statement, parameters, context, executemany):
+                if "conversation_tasks" in statement:
+                    binding_queries.append(statement)
+
+            connection = await db.connection()
+            event.listen(connection.sync_connection, "after_cursor_execute", record_queries)
+            try:
+                out = await list_conversations("g-links-batch", None, "user-1", db)
+            finally:
+                event.remove(connection.sync_connection, "after_cursor_execute", record_queries)
+        assert {conversation.id for conversation in out} == set(conversation_ids)
+        assert all(
+            [issue.model_dump() for issue in conversation.linked_issues]
+            == [{"repo": "acme/widgets", "issue_number": 15}]
+            for conversation in out
+        )
+        assert len(binding_queries) == 1
 
     async def test_filters_by_status(self, db_session):
         insert_guild(db_session, "g-conv-list-status")

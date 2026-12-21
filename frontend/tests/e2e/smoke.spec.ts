@@ -285,6 +285,102 @@ describeIfBrowser('browser smoke', () => {
     }
   }, 30_000)
 
+  it('scrolls large conversation details without hiding chat or reply controls', async () => {
+    const detailPage = await browser.newPage()
+    try {
+      const now = new Date().toISOString()
+      const conversation = {
+        id: 1,
+        name: 'Many linked tasks and issues',
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+        linked_issues: [{ repo: 'test/factory', issue_number: 188 }],
+      }
+      const tasks = Array.from({ length: 50 }, (_, i) => ({
+        id: `t-detail-${i}`,
+        name: `Task ${i}: ${'a long task name '.repeat(4)}`,
+        state: 'done',
+        conversation_id: 1,
+        finished_at: now,
+        branch: `feature/${'long-branch-'.repeat(10)}`,
+      }))
+      const guild = { id: 'details', name: 'Details scroll', agents: [] }
+      await detailPage.addInitScript(() => {
+        localStorage.setItem('auth_token', 'test-token')
+        localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
+        localStorage.setItem('conversationHeaderCollapsed', 'false')
+      })
+      await detailPage.routeWebSocket('**/ws/**', () => {})
+      await detailPage.route('**/*', async (route) => {
+        const url = new URL(route.request().url())
+        let data: unknown
+        if (url.pathname === '/guilds') data = [guild]
+        else if (url.pathname === '/guilds/details') data = guild
+        else if (url.pathname.endsWith('/conversations')) data = [conversation]
+        else if (url.pathname.endsWith('/conversations/1')) data = conversation
+        else if (url.pathname.endsWith('/conversations/1/messages'))
+          data = [{ id: 1, from: 'foreman', conversationId: 1, content: 'Chat stays visible' }]
+        else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
+        else if (url.pathname.endsWith('/tasks'))
+          data = url.searchParams.has('conversation_id') ? tasks : []
+        else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
+          data = []
+        if (data === undefined) await route.continue()
+        else await route.fulfill({ json: data })
+      })
+      for (const viewport of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        await detailPage.setViewportSize(viewport)
+        await detailPage.goto(`${baseUrl}/details`)
+        if (viewport.width < 1024)
+          await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
+        await detailPage.locator('.conversation-row .open-btn').click()
+        await detailPage.locator('.conversation-tab').click()
+        await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
+        expect(await detailPage.locator('.pane-issues a').getAttribute('href')).toBe(
+          'https://github.com/test/factory/issues/188',
+        )
+        const metrics = await detailPage.locator('.conversation-detail').evaluate((pane) => {
+          const heading = pane.querySelector<HTMLElement>('.conversation-heading')!
+          heading.scrollTop = heading.scrollHeight
+          const chat = pane.querySelector('.chat-messages')!.getBoundingClientRect()
+          const reply = pane.querySelector('.reply-input')!.getBoundingClientRect()
+          const lastTask = pane.querySelector('.linked-task:last-child')!.getBoundingClientRect()
+          return {
+            scrolled: heading.scrollTop,
+            lastTaskBottom: lastTask.bottom,
+            headingBottom: heading.getBoundingClientRect().bottom,
+            chatHeight: chat.height,
+            chatBottom: chat.bottom,
+            replyTop: reply.top,
+            replyBottom: reply.bottom,
+            paneBottom: pane.getBoundingClientRect().bottom,
+            overflow: pane.scrollWidth - pane.clientWidth,
+          }
+        })
+        expect(metrics.scrolled).toBeGreaterThan(0)
+        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.headingBottom)
+        expect(metrics.chatHeight).toBeGreaterThan(100)
+        expect(metrics.chatBottom).toBeLessThanOrEqual(metrics.replyTop)
+        expect(metrics.replyBottom).toBeLessThanOrEqual(metrics.paneBottom)
+        expect(metrics.overflow).toBeLessThanOrEqual(1)
+        // Collapse remains reachable after scrolling through the full task list.
+        await detailPage.locator('.conversation-heading').evaluate((el) => {
+          el.scrollTop = 0
+        })
+        await detailPage.getByTitle('Collapse header').click()
+        expect(await detailPage.locator('.pane-tasks').isVisible()).toBe(false)
+        expect(await detailPage.locator('.pane-issues').isVisible()).toBe(false)
+        await detailPage.getByTitle('Expand header').click()
+      }
+    } finally {
+      await detailPage.close()
+    }
+  }, 30_000)
+
   it('keeps active conversation scrollback and reply controls usable on phones', async () => {
     const conversationPage = await browser.newPage()
     try {
