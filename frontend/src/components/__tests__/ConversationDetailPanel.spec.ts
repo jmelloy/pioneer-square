@@ -6,6 +6,7 @@ import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore } from '../../stores/conversations'
 import { useUiStore } from '../../stores/ui'
 import { useTasksStore } from '../../stores/tasks'
+import { useGitHubStore } from '../../stores/github'
 import { api, ApiError } from '../../utils/api'
 
 vi.mock('../../utils/api', async () => {
@@ -142,6 +143,60 @@ describe('ConversationDetailPanel reply', () => {
     expect(wrapper.get('.pane-issues a').text()).toBe('app#7 ↗')
     wrapper.unmount()
   })
+
+  it.each([
+    { state: 'open', label: 'Open issue', icon: '○' },
+    { state: 'closed', label: 'Closed issue', icon: '✓' },
+  ])(
+    'shows an accessible $state indicator from cached issue data',
+    async ({ state, label, icon }) => {
+      const { wrapper, conversationsStore } = mountPanel()
+      conversationsStore.conversations[0]!.linked_issues = [
+        { repo: 'alice/app', issue_number: 7 },
+        { repo: 'bob/app', issue_number: 7 },
+        { repo: 'alice/app', issue_number: 8 },
+      ]
+      await flushPromises()
+      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      const callsBeforeStatus = apiMock.mock.calls.length
+
+      useGitHubStore().issues = [
+        {
+          id: 1,
+          repo: 'alice/app',
+          number: 7,
+          title: 'Linked issue',
+          state,
+          labels: [],
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ]
+      await flushPromises()
+
+      const links = wrapper.findAll('.pane-issues a')
+      const status = links[0]!.get('[role="img"]')
+      expect(status.attributes('aria-label')).toBe(label)
+      expect(status.attributes('title')).toBe(label)
+      expect(status.text()).toBe(icon)
+      expect(links[0]!.text()).toContain('alice/app#7 ↗')
+      expect(links[0]!.attributes('href')).toBe('https://github.com/alice/app/issues/7')
+      expect(links[0]!.attributes('target')).toBe('_blank')
+      expect(links[0]!.attributes('rel')).toBe('noopener noreferrer')
+      expect(links[1]!.find('[role="img"]').exists()).toBe(false)
+      expect(links[2]!.find('[role="img"]').exists()).toBe(false)
+      expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
+
+      useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
+      await flushPromises()
+      expect(links[0]!.get('[role="img"]').attributes('aria-label')).toBe(
+        state === 'open' ? 'Closed issue' : 'Open issue',
+      )
+      useGitHubStore().issues[0]!.state = 'unknown'
+      await flushPromises()
+      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
 
   it.each([{ linked_issues: undefined }, { linked_issues: [] }])(
     'refreshes cached issue bindings $linked_issues on opening',
