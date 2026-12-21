@@ -334,6 +334,51 @@ class TestListConversationsRoute:
         assert active_only == []
         assert [c.id for c in closed_only] == [conv_id]
 
+    @pytest.mark.parametrize("status", [None, "active"])
+    async def test_active_conversations_are_not_truncated_by_history(self, db_session, status):
+        insert_guild(db_session, "g-active-history")
+        insert_guild(db_session, "g-other-history")
+        guild_pk = await _guild_pk("g-active-history")
+        other_pk = await _guild_pk("g-other-history")
+        now = datetime.now(UTC)
+        async with database_module.AsyncSessionLocal() as db:
+            active = [
+                Conversation(
+                    guild_id=guild_pk,
+                    name="deployment",
+                    status="active",
+                    created_at=now - timedelta(days=30),
+                    updated_at=now - timedelta(days=30),
+                )
+                for _ in range(201)
+            ]
+            db.add_all(active)
+            db.add_all(
+                Conversation(
+                    guild_id=guild_pk,
+                    name="deployment",
+                    status="closed" if i % 2 else "archived",
+                    created_at=now,
+                    updated_at=now + timedelta(seconds=i),
+                )
+                for i in range(201)
+            )
+            db.add(Conversation(guild_id=other_pk, status="active", created_at=now, updated_at=now))
+            await db.commit()
+
+            out = await list_conversations("g-active-history", status, "user-1", db)
+            assert {c.id for c in out if c.status == "active"} == {c.id for c in active}
+            assert all(c.guild_id == guild_pk for c in out)
+            assert len(out) == (401 if status is None else 201)
+            assert [(c.updated_at, c.id) for c in out] == sorted(
+                [(c.updated_at, c.id) for c in out], reverse=True
+            )
+
+            search = await list_conversations(
+                "g-active-history", status, "user-1", db, q="deployment"
+            )
+            assert len(search) == 200
+
     async def test_rejects_invalid_status(self, db_session):
         insert_guild(db_session, "g-conv-list-bad-status")
 
@@ -503,13 +548,20 @@ class TestSearchConversationsRoute:
             older = Conversation(
                 guild_id=guild_pk,
                 name="Old needle",
+                status="closed",
                 created_at=now - timedelta(days=1),
                 updated_at=now - timedelta(days=1),
             )
             db.add(older)
             db.add_all(
                 [
-                    Conversation(guild_id=guild_pk, name="Recent", created_at=now, updated_at=now)
+                    Conversation(
+                        guild_id=guild_pk,
+                        name="Recent",
+                        status="closed",
+                        created_at=now,
+                        updated_at=now,
+                    )
                     for _ in range(200)
                 ]
             )

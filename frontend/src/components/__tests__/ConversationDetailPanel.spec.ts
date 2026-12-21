@@ -107,6 +107,30 @@ describe('ConversationDetailPanel reply', () => {
     },
   )
 
+  it.each([true, false])(
+    'loads an uncached open conversation when guild readiness is %s on mount',
+    async (readyOnMount) => {
+      const guild = useGuildStore()
+      if (readyOnMount) guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+      apiMock.mockImplementation(async (path) =>
+        path === '/api/guilds/g1/conversations/42' ? { ...CONVERSATION } : [],
+      )
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      if (!readyOnMount) {
+        expect(apiMock).not.toHaveBeenCalled()
+        guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+        await flushPromises()
+      }
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42/messages')
+      expect(apiMock).not.toHaveBeenCalledWith('/api/guilds/g1/conversations')
+      expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
+      expect(useConversationsStore().conversations).toEqual([CONVERSATION])
+      wrapper.unmount()
+    },
+  )
+
   it('does not show the discord thread in the conversation view', async () => {
     const { wrapper, conversationsStore } = mountPanel()
     conversationsStore.conversations = [{ ...CONVERSATION, discord_thread_id: '123456789' }]
