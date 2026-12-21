@@ -88,12 +88,21 @@
         <div v-if="conversation.linked_issues?.length" class="pane-issues">
           <span class="linked-section-label">Issues</span>
           <a
-            v-for="issue in conversation.linked_issues"
+            v-for="issue in linkedIssues"
             :key="`${issue.repo}#${issue.issue_number}`"
             :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
             target="_blank"
             rel="noopener noreferrer"
-            >{{ issue.repo }}#{{ issue.issue_number }} ↗</a
+          >
+            <span
+              v-if="issue.state === 'open' || issue.state === 'closed'"
+              class="linked-issue-status"
+              role="img"
+              :aria-label="issue.state === 'open' ? 'Open issue' : 'Closed issue'"
+              :title="issue.state === 'open' ? 'Open issue' : 'Closed issue'"
+              >{{ issue.state === 'open' ? '○' : '✓' }}</span
+            >
+            {{ issue.repoLabel }}#{{ issue.issue_number }} ↗</a
           >
         </div>
 
@@ -274,6 +283,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useConversationsStore } from '../stores/conversations'
 import { useTasksStore } from '../stores/tasks'
+import { useGitHubStore } from '../stores/github'
 import { useUiStore } from '../stores/ui'
 import { formatClock, formatRelative } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
@@ -291,6 +301,7 @@ const props = defineProps<{
 const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
 const tasksStore = useTasksStore()
+const githubStore = useGitHubStore()
 const uiStore = useUiStore()
 
 const HEADER_STORAGE_KEY = 'conversationHeaderCollapsed'
@@ -309,6 +320,21 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
+const linkedIssues = computed(() => {
+  const issues = conversation.value?.linked_issues ?? []
+  const repoNameCounts = new Map<string, number>()
+  for (const repo of new Set(issues.map((issue) => issue.repo))) {
+    const name = repo.split('/').pop()!
+    repoNameCounts.set(name, (repoNameCounts.get(name) ?? 0) + 1)
+  }
+  return issues.map((issue) => {
+    const name = issue.repo.split('/').pop()!
+    const state = githubStore.issues.find(
+      (cached) => cached.repo === issue.repo && cached.number === issue.issue_number,
+    )?.state
+    return { ...issue, repoLabel: repoNameCounts.get(name)! > 1 ? issue.repo : name, state }
+  })
+})
 
 const editingTitle = ref(false)
 const titleDraft = ref('')

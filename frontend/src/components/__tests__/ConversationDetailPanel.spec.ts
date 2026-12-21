@@ -6,6 +6,7 @@ import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore } from '../../stores/conversations'
 import { useUiStore } from '../../stores/ui'
 import { useTasksStore } from '../../stores/tasks'
+import { useGitHubStore } from '../../stores/github'
 import { api, ApiError } from '../../utils/api'
 
 vi.mock('../../utils/api', async () => {
@@ -76,7 +77,7 @@ describe('ConversationDetailPanel reply', () => {
       'https://github.com/Identity-Digital/dnsid/issues/4164',
       'https://github.com/Identity-Digital/dnsid-infra/issues/3182',
     ])
-    expect(links[0]?.text()).toContain('Identity-Digital/dnsid#4164')
+    expect(links.map((link) => link.text())).toEqual(['dnsid#4164 ↗', 'dnsid-infra#3182 ↗'])
     for (const link of links) {
       expect(link.attributes('target')).toBe('_blank')
       expect(link.attributes('rel')).toBe('noopener noreferrer')
@@ -84,6 +85,118 @@ describe('ConversationDetailPanel reply', () => {
     expect(wrapper.find('.pane-tasks').exists()).toBe(false)
     wrapper.unmount()
   })
+
+  it.each([
+    {
+      repos: ['alice/app', 'bob/app', 'alice/tools'],
+      labels: ['alice/app#1 ↗', 'bob/app#2 ↗', 'tools#3 ↗'],
+    },
+    {
+      repos: ['alice/app', 'alice/app'],
+      labels: ['app#1 ↗', 'app#2 ↗'],
+    },
+    {
+      repos: ['alice/app', 'alice/app', 'bob/app'],
+      labels: ['alice/app#1 ↗', 'alice/app#2 ↗', 'bob/app#3 ↗'],
+    },
+  ])('disambiguates distinct repositories in $repos', async ({ repos, labels }) => {
+    const { wrapper, conversationsStore } = mountPanel()
+    conversationsStore.conversations[0]!.linked_issues = repos.map((repo, index) => ({
+      repo,
+      issue_number: index + 1,
+    }))
+    await flushPromises()
+
+    const links = wrapper.findAll('.pane-issues a')
+    expect(links.map((link) => link.text())).toEqual(labels)
+    expect(links.map((link) => link.attributes('href'))).toEqual(
+      repos.map((repo, index) => `https://github.com/${repo}/issues/${index + 1}`),
+    )
+    wrapper.unmount()
+  })
+
+  it('updates ambiguity as bindings change and ignores other conversations', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    const current = conversationsStore.conversations[0]!
+    current.linked_issues = [{ repo: 'alice/app', issue_number: 7 }]
+    conversationsStore.conversations.push({
+      ...CONVERSATION,
+      id: 43,
+      linked_issues: [{ repo: 'bob/app', issue_number: 7 }],
+    })
+    await flushPromises()
+    expect(wrapper.get('.pane-issues a').text()).toBe('app#7 ↗')
+
+    current.linked_issues.push({ repo: 'bob/app', issue_number: 7 })
+    await flushPromises()
+    expect(wrapper.findAll('.pane-issues a').map((link) => link.text())).toEqual([
+      'alice/app#7 ↗',
+      'bob/app#7 ↗',
+    ])
+    expect(wrapper.findAll('.pane-issues a').map((link) => link.attributes('href'))).toEqual([
+      'https://github.com/alice/app/issues/7',
+      'https://github.com/bob/app/issues/7',
+    ])
+
+    current.linked_issues.pop()
+    await flushPromises()
+    expect(wrapper.get('.pane-issues a').text()).toBe('app#7 ↗')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { state: 'open', label: 'Open issue', icon: '○' },
+    { state: 'closed', label: 'Closed issue', icon: '✓' },
+  ])(
+    'shows an accessible $state indicator from cached issue data',
+    async ({ state, label, icon }) => {
+      const { wrapper, conversationsStore } = mountPanel()
+      conversationsStore.conversations[0]!.linked_issues = [
+        { repo: 'alice/app', issue_number: 7 },
+        { repo: 'bob/app', issue_number: 7 },
+        { repo: 'alice/app', issue_number: 8 },
+      ]
+      await flushPromises()
+      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      const callsBeforeStatus = apiMock.mock.calls.length
+
+      useGitHubStore().issues = [
+        {
+          id: 1,
+          repo: 'alice/app',
+          number: 7,
+          title: 'Linked issue',
+          state,
+          labels: [],
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ]
+      await flushPromises()
+
+      const links = wrapper.findAll('.pane-issues a')
+      const status = links[0]!.get('[role="img"]')
+      expect(status.attributes('aria-label')).toBe(label)
+      expect(status.attributes('title')).toBe(label)
+      expect(status.text()).toBe(icon)
+      expect(links[0]!.text()).toContain('alice/app#7 ↗')
+      expect(links[0]!.attributes('href')).toBe('https://github.com/alice/app/issues/7')
+      expect(links[0]!.attributes('target')).toBe('_blank')
+      expect(links[0]!.attributes('rel')).toBe('noopener noreferrer')
+      expect(links[1]!.find('[role="img"]').exists()).toBe(false)
+      expect(links[2]!.find('[role="img"]').exists()).toBe(false)
+      expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
+
+      useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
+      await flushPromises()
+      expect(links[0]!.get('[role="img"]').attributes('aria-label')).toBe(
+        state === 'open' ? 'Closed issue' : 'Open issue',
+      )
+      useGitHubStore().issues[0]!.state = 'unknown'
+      await flushPromises()
+      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
 
   it.each([{ linked_issues: undefined }, { linked_issues: [] }])(
     'refreshes cached issue bindings $linked_issues on opening',
