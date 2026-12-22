@@ -9,7 +9,7 @@ import pytest
 from foreman import runner, triggers
 from foreman.execution_scope import ExecutionScope, resolve_execution_scope
 from foreman.run import ForemanRun, RunConfig
-from helpers import insert_member
+from helpers import insert_guild, insert_member
 from models import Conversation, ConversationTask
 from sqlmodel import select
 from test_conversation_execution_scope import _work
@@ -78,6 +78,17 @@ async def test_rejects_foreign_guild_and_private_conversation(client):
             is_human=True,
             trigger="conversation-message",
         )
+    insert_guild(db_url, "foreign-scope-guild")
+    for task_id, conversation_id in [("t-scope-first", None), (None, first)]:
+        with pytest.raises(ValueError, match="does not belong to guild"):
+            await resolve_execution_scope(
+                "foreign-scope-guild",
+                conversation_id=conversation_id,
+                task_id=task_id,
+                user_id=None,
+                is_human=False,
+                trigger="task-complete",
+            )
     with pytest.raises(ValueError, match="Unknown Foreman guild"):
         await resolve_execution_scope(
             "missing-guild",
@@ -237,6 +248,28 @@ async def test_shared_conversation_accepts_member_without_replacing_actor(client
     assert cfg.conversation_id == first
     assert factory.call_args.kwargs["journal"]._reply.user_id == "member"
     assert factory.call_args.kwargs["llm"].user_id == "member"
+
+
+@pytest.mark.parametrize("actor", [None, "member"])
+async def test_conversation_tool_authority_uses_actor_not_scope_owner(actor):
+    history = SimpleNamespace(
+        load_for_llm=AsyncMock(return_value=[{"role": "user", "content": "Work"}])
+    )
+    tools = SimpleNamespace(
+        exec=AsyncMock(
+            return_value=[{"type": "tool_result", "tool_use_id": "call", "content": "ok"}]
+        )
+    )
+    run = ForemanRun(
+        RunConfig("guild", actor, None, "conversation-message", 2, conversation_id=7),
+        llm=FakeLLM([[_tool_use_block("read_task", "call", {})], [_text_block("Done")]]),
+        tools=tools,
+        journal=RecordingJournal(),
+        history=history,
+    )
+    await run.execute("Work", system_blocks=[], state_preamble="", audit_system="")
+    assert tools.exec.await_args.kwargs == {"user_id": actor, "conversation_id": 7}
+    history.load_for_llm.assert_awaited_once_with("guild", actor, 7)
 
 
 async def test_queued_failure_does_not_resolve_latest_conversation():

@@ -1488,7 +1488,7 @@ async def run_foreman_ai(
         _guild_locks.pop(lock_key, None)
 
 
-def _reconstructible_queued_event(lock_key: RunLockKey, is_human: bool):
+def _reconstructible_queued_event(lock_key: RunLockKey, is_human: bool) -> _QueuedHumanTurn | None:
     if is_human:
         return next(
             (
@@ -1516,9 +1516,9 @@ def _enqueue_human_turn(
 ) -> None:
     """Append a message to the busy queue for *lock_key*, bounded and FIFO.
 
-    At capacity, discard the oldest GitHub or worker event first. Incoming
-    automated work must never evict human input. An all-human queue retains
-    its existing oldest-drop policy; overflow is always logged.
+    Scoped queues coalesce reconstructible notices for human input, otherwise
+    reject overflow without evicting work signals or humans. Legacy queues keep
+    their existing oldest-automated-first (then oldest-human) eviction policy.
     """
     queue = _human_queues.setdefault(lock_key, deque())
     if len(queue) >= _HUMAN_QUEUE_MAX:

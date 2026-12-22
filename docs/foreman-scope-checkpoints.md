@@ -17,8 +17,10 @@ legacy dispatch and locks. This control is independent of checkpoint reads.
   claiming a typed conversation/guild lock. Unbound work fails rather than selecting
   the actor's latest conversation. Task-only work selects the canonical primary binding.
 - Lock/queue by scope, not actor. Two conversations for one actor can progress
-  independently; authorized actors in a shared conversation serialize. Human requests
-  retain membership and owned/shared access checks, repeated when dequeued.
+  independently; authorized actors in a shared conversation serialize. Conversation
+  messages retain membership and owned/shared access checks. Task follow-ups retain
+  their existing guild-member access rule. Checks repeat when dequeued; dispatch
+  rejects unresolved actors/scopes before reporting acceptance.
 - Keep actor identity through tools, provider audit, history and attribution. Do not
   substitute the guild owner when a scoped request has no actor. Scope validation does
   not grant external principals local credentials or authorize automated delegation.
@@ -28,8 +30,10 @@ legacy dispatch and locks. This control is independent of checkpoint reads.
 - Guild runs use fresh state and **no tools**, rejecting unsolicited tool calls.
   This is a fail-closed staging boundary pending a maintenance allowlist/delegation policy,
   not a replacement for the current autonomous maintenance service.
-- Queue work signals while busy; periodic snapshots can still drop. A full scoped queue
-  rejects the incoming request with feedback instead of evicting existing human input.
+- Queue work signals while busy; periodic snapshots can still drop. Human input may
+  coalesce reconstructible worker/observer notices, never action work signals. Otherwise
+  a full scoped queue rejects the incoming request with feedback instead of evicting
+  existing human input.
   Queued failures retain the original destination; guild replies never select the actor's
   latest Discord conversation. Existing resource locks and webhook action/observer routing
   remain unchanged.
@@ -80,3 +84,16 @@ See `backend/foreman/checkpoints.py` and `backend/tests/test_foreman_checkpoints
 Disabling checkpoint reads restores existing source replay, which may again trim large
 histories. Disabling routing restores legacy actor locks/fallback. Neither rollback deletes
 source history. Do not silently pool null-conversation or per-user histories into guild memory.
+
+## Verification
+
+- Relevant Foreman/conversation/worker/credential/Discord/A2A suites on an isolated
+  PostgreSQL database: **821 passed, 1 deselected**. The deselected test is
+  `test_real_dnsid_sdk_signature_is_accepted`; it fails identically on the unchanged
+  base (`2862bfe5`) with the installed DNSid SDK (`IdentityResolver` requirement).
+- Ruff lint, formatting and `git diff --check` pass.
+- Independent checkpoint review found no issues. Independent routing review found
+  pre-dispatch rejection and human-priority gaps; both were fixed and re-reviewed
+  with no remaining findings for default-off preparation (routing code `0982c1bf`).
+- No live model calls, production activation, provider-limit calibration, performance
+  measurements or summary-quality acceptance were performed. Full rollout remains blocked.
