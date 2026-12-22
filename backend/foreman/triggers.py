@@ -30,8 +30,10 @@ cycle this module exists to break.
 from __future__ import annotations
 
 import database
+from auth_deps import ensure_membership
 from foreman.classify import is_human_event
 from foreman.conversation_service import ensure_conversation
+from foreman.execution_scope import resolve_execution_scope, scope_routing_enabled
 from foreman.runner import run_foreman_ai
 from models import Conversation, Guild
 from sqlmodel import col, select
@@ -79,7 +81,8 @@ async def trigger_foreman(
     resolve a *different* conversation for a user with more than one
     (#1296) at worst.
     """
-    if event in {"worker-online", "worker-offline"} and conversation_id is None:
+    scoped = scope_routing_enabled()
+    if not scoped and event in {"worker-online", "worker-offline"} and conversation_id is None:
         async with database.AsyncSessionLocal() as db:
             conversations = (
                 await db.exec(
@@ -106,6 +109,11 @@ async def trigger_foreman(
     # See foreman.classify for the human/automated event classification shared
     # with routes.tasks.create_task_followup's REST follow-up path.
     is_human = is_human_event(event)
+    if scoped and is_human:
+        if not user_id:
+            raise ValueError("Foreman human request needs an authenticated actor")
+        async with database.AsyncSessionLocal() as db:
+            await ensure_membership(db, guild_id, user_id)
 
     # Foreman-owned conversation lifecycle (#1167): a brand-new human message with
     # no task_id yet is the start (or continuation) of a conversation — the
@@ -121,7 +129,24 @@ async def trigger_foreman(
         and user_id
         and not skip_conversation_ensure
     ):
-        await ensure_conversation(guild_id, user_id, human_message)
+        conversation = await ensure_conversation(
+            guild_id, user_id, human_message, **({"force_new": True} if scoped else {})
+        )
+        if scoped:
+            if conversation is None:
+                raise ValueError("Unable to bind Foreman request to a conversation")
+            conversation_id = conversation.id
+
+    if scoped:
+        scope = await resolve_execution_scope(
+            guild_id,
+            conversation_id=conversation_id,
+            task_id=task_id,
+            user_id=user_id,
+            is_human=is_human,
+            trigger=event,
+        )
+        conversation_id = scope.conversation_id
 
     spawn(
         run_foreman_ai(

@@ -27,10 +27,17 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
-from typing import Protocol, TypedDict
+from typing import NotRequired, Protocol, TypedDict
 
 from auth_deps import get_guild_pk
 from database import get_db
+from foreman.checkpoints import (
+    CheckpointContext,
+    CheckpointError,
+    CheckpointMode,
+    read_checkpoint,
+    summary_message,
+)
 from foreman.constants import (
     _HUMAN_TURN_WINDOW,
     CHARS_PER_TOKEN,
@@ -55,6 +62,7 @@ class DebugHistory(TypedDict):
     system: str | None
     messages: list[dict]
     total: int
+    checkpoint: NotRequired[dict]
 
 
 class History(Protocol):
@@ -74,10 +82,23 @@ class _Window:
 
     turns: list[ForemanTurn]
     cutoff: int
+    checkpoint_context: CheckpointContext | None = None
 
 
 class ConversationHistory:
-    """Production ``History``, backed by the ``foreman_turns`` table."""
+    """Production history; checkpoint reads require explicit, non-production opt-in.
+
+    ``shadow`` validates stored checkpoints without changing returned history.
+    It does not build summaries. ``read`` is for offline/canary inspection only: it
+    requires a committed checkpoint. Do not wire it into ForemanRun until round-time
+    budgeting fails closed instead of trimming derived memory. Reset semantics and
+    quality review remain rollout gates.
+    """
+
+    def __init__(self, *, checkpoint_mode: CheckpointMode = "off") -> None:
+        if checkpoint_mode not in ("off", "shadow", "read"):
+            raise ValueError("Invalid checkpoint mode")
+        self._checkpoint_mode = checkpoint_mode
 
     async def _fetch_conversation_turns(self, db, conversation_id: int) -> list[ForemanTurn]:
         """Read a conversation's turns, newest ones first, stopping at the
@@ -169,6 +190,25 @@ class ConversationHistory:
         assistant-turn / tool_result-user-turn pair after it is included
         intact — no orphaned tool_use blocks, no synthetic repairs.
         """
+        if conversation_id is not None and self._checkpoint_mode != "off":
+            try:
+                context = await read_checkpoint(guild_id, conversation_id)
+            except CheckpointError:
+                if self._checkpoint_mode == "read":
+                    raise
+                logger.warning("conversation=%s shadow checkpoint rejected", conversation_id)
+            else:
+                if context is None and self._checkpoint_mode == "read":
+                    raise CheckpointError("Checkpoint read mode requires a committed checkpoint")
+                if context is not None:
+                    if self._checkpoint_mode == "read":
+                        return _Window(context.suffix, 0, checkpoint_context=context)
+                    logger.info(
+                        "conversation=%s shadow checkpoint generation=%s validated",
+                        conversation_id,
+                        context.checkpoint.generation,
+                    )
+
         db = await get_db()
         try:
             if conversation_id is not None:
@@ -225,6 +265,8 @@ class ConversationHistory:
             for t in window.turns[window.cutoff :]
             if t.role != "system"
         ]
+        if window.checkpoint_context is not None:
+            return [summary_message(window.checkpoint_context.checkpoint), *messages]
         while messages and messages[0]["role"] != "user":
             messages.pop(0)
         if conversation_id is not None:
@@ -266,6 +308,32 @@ class ConversationHistory:
             for t in turns[window.cutoff :]
             if t.role != "system"
         ]
+        if window.checkpoint_context is not None:
+            context = window.checkpoint_context
+            checkpoint = context.checkpoint
+            messages.insert(
+                0,
+                {
+                    **summary_message(checkpoint),
+                    "id": None,
+                    "is_tool_response": False,
+                    "parent_id": None,
+                    "created_at": checkpoint.created_at,
+                },
+            )
+            return {
+                "system": system_content,
+                "messages": messages,
+                "total": context.total,
+                "checkpoint": {
+                    "id": checkpoint.id,
+                    "generation": checkpoint.generation,
+                    "source_start_id": checkpoint.source_start_id,
+                    "source_end_id": checkpoint.source_end_id,
+                    "source_count": checkpoint.source_count,
+                    "renderer_version": checkpoint.renderer_version,
+                },
+            }
         while messages and messages[0]["role"] != "user":
             messages.pop(0)
 
