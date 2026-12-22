@@ -99,7 +99,12 @@ final class WorkspaceSession {
             try await loadWorkspace(credential)
             needsRestore = false
         } catch ASWebAuthenticationSessionError.canceledLogin {
-            return
+            #if os(iOS)
+                message =
+                    "If GitHub showed its home page after verification, tap Sign in with GitHub again."
+            #else
+                message = "Sign-in canceled. You can try again."
+            #endif
         } catch {
             handle(error)
         }

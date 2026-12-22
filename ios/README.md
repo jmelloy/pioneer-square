@@ -40,6 +40,12 @@ HTTPS `/auth/github/callback`, not the SPA. The browser returns a one-time code 
 session. The five-minute login and 60-second handoff are process-local: all three
 requests must reach the same backend process. Restart sign-in after a deploy.
 
+On iPhone and iPad the system browser can reuse a GitHub login. If two-factor
+verification lands on GitHub’s home page, close the sheet and tap **Sign in with
+GitHub** again. If necessary, sign in to GitHub in Safari first on the same device.
+Signing out of Pioneer Square does not sign you out of GitHub in the browser.
+Mac sign-in still uses an ephemeral browser session.
+
 Only the app session token goes in Keychain. Under More, select a guild, relaunch
 and check that it is restored only if membership is still valid. Sign out, then
 verify that a different account cannot see the previous guild. If offline, sign-out

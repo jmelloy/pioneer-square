@@ -1,3 +1,4 @@
+import AuthenticationServices
 import Foundation
 
 private final class MemoryStorage: SessionStorage {
@@ -65,6 +66,10 @@ func checkSession() async {
     let storage = MemoryStorage()
     let session = WorkspaceSession(client: client, keychain: storage)
     await session.restore()
+    await session.signIn { _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
+    precondition(!session.busy && session.account == nil && storage.token == nil)
+    precondition(
+        session.message != nil, "Closing GitHub without a callback must explain how to retry")
     for invalid in [
         "pioneersquare://oauth/callback?state=wrong&code=abc",
         "pioneersquare://oauth/callback?state=test&error=access_denied",
@@ -76,6 +81,7 @@ func checkSession() async {
     }
     await session.signIn { _ in URL(string: "pioneersquare://oauth/callback?state=test&code=abc")! }
     precondition(session.account?.githubUsername == "first" && session.guildID == "a")
+    precondition(session.message == nil)
     session.selectGuild("b")
     session.selectGuild("unknown")
     let restored = WorkspaceSession(client: client, keychain: storage)
