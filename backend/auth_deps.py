@@ -40,7 +40,9 @@ http_bearer = HTTPBearer(auto_error=False)
 
 async def get_guild_pk(db, guild_id: str) -> int | None:
     """Return the integer PK (guilds.id) for *guild_id* (the slug), or None if not found."""
-    result = await db.exec(select(col(Guild.id)).where(col(Guild.slug) == guild_id))
+    result = await db.exec(
+        select(col(Guild.id)).where(col(Guild.slug) == guild_id, col(Guild.deleted_at).is_(None))
+    )
     return result.one_or_none()
 
 
@@ -72,7 +74,9 @@ async def ensure_membership(db, guild_id: str, user_id: str) -> str:
 
     res = await db.exec(
         select(col(GuildMember.role)).where(
-            col(GuildMember.guild_id) == guild_pk, col(GuildMember.user_id) == user_id
+            col(GuildMember.guild_id) == guild_pk,
+            col(GuildMember.user_id) == user_id,
+            col(GuildMember.deleted_at).is_(None),
         )
     )
     role = res.one_or_none()
