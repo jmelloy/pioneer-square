@@ -76,11 +76,12 @@ resource "aws_security_group" "metabase" {
 }
 
 resource "aws_lb_target_group" "metabase" {
-  name        = "${local.name_prefix}-metabase"
-  port        = 3000
-  protocol    = "HTTP"
-  vpc_id      = aws_vpc.main.id
-  target_type = "ip"
+  name            = "${local.name_prefix}-metabase"
+  port            = 3000
+  protocol        = "HTTP"
+  vpc_id          = aws_vpc.main.id
+  target_type     = "ip"
+  ip_address_type = "ipv4"
 
   health_check {
     path                = "/api/health"

@@ -6,6 +6,7 @@ resource "aws_lb" "main" {
   name               = "${local.name_prefix}-alb"
   internal           = false
   load_balancer_type = "application"
+  ip_address_type    = "dualstack"
   security_groups    = [aws_security_group.alb.id]
   subnets            = aws_subnet.public[*].id
 
@@ -15,11 +16,12 @@ resource "aws_lb" "main" {
 }
 
 resource "aws_lb_target_group" "backend" {
-  name        = "${local.name_prefix}-backend"
-  port        = var.backend_container_port
-  protocol    = "HTTP"
-  vpc_id      = aws_vpc.main.id
-  target_type = "ip"
+  name            = "${local.name_prefix}-backend"
+  port            = var.backend_container_port
+  protocol        = "HTTP"
+  vpc_id          = aws_vpc.main.id
+  target_type     = "ip"
+  ip_address_type = "ipv4"
 
   health_check {
     path                = "/"
