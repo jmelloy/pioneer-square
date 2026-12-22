@@ -99,7 +99,7 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work (#1704) | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Active tasks plus up to 100 recent non-cancelled results. New questions are recorded from deployment onward. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
-| Alerts (#1706–1708) | `POST/DELETE /api/push/register` | iPhone and iPad registration only. Delivery and tap routing are separate. |
+| Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |
 
 Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.
 
@@ -122,6 +122,24 @@ profile’s APNs environment. Keep signing keys local. A simulator build does no
 3. Relaunch. Check `GET /api/push/tokens` as the same account for one matching token suffix.
 4. Disable alerts and check removal. Enable again, sign out offline and verify delivered alerts disappear.
 5. Sign in as a different user. Alerts should be off. A failed removal is retried when the original account signs back in; the backend only deletes tokens still owned by that account.
+
+## Simulate an alert without an Apple Developer membership
+
+Run the app in Simulator and allow notifications under More. Simulator injection does not
+need a registered device token. In a local copy of `ios/Fixtures/task-alert.apns`, replace
+`guild_id` and `task_id` with a public guild slug and a task owned by the signed-in account.
+The server must have the alert lookup route. From the repository root:
+
+```sh
+xcrun simctl push booted com.jmelloy.PioneerSquare /tmp/task-alert.apns
+```
+
+If multiple simulators are running, replace `booted` with a device UDID. Tap the notification
+while the app is active, backgrounded and terminated. Confirm Work opens the latest task,
+not the text of the notification. Open the conversation and verify no reply was sent. Repeat
+with an unknown task or a different account: expect **Task unavailable** and Inbox. When
+signed out, sign in first; only the new account’s access counts. Simulator injection does
+not verify APNs credentials, device registration or delivery.
 
 ## Signed-device smoke test after #1703–1708
 

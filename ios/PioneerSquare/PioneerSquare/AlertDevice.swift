@@ -22,9 +22,32 @@
         }
     }
 
-    final class AlertDelegate: NSObject, UIApplicationDelegate {
+    final class AlertDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
         let alerts = AppConfig.backendURL.map {
             TaskAlerts(client: PioneerClient(origin: $0), device: AppleAlertDevice())
+        }
+
+        func application(
+            _ application: UIApplication,
+            didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]? = nil
+        ) -> Bool {
+            UNUserNotificationCenter.current().delegate = self
+            return true
+        }
+
+        nonisolated func userNotificationCenter(
+            _ center: UNUserNotificationCenter, willPresent notification: UNNotification
+        ) async -> UNNotificationPresentationOptions {
+            [.banner, .list, .sound]
+        }
+
+        nonisolated func userNotificationCenter(
+            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+        ) async {
+            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+                let tap = TaskAlert(response.notification.request.content.userInfo)
+            else { return }
+            await MainActor.run { alerts?.pending = tap }
         }
 
         func application(

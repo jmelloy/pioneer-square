@@ -38,8 +38,19 @@ private final class AuthServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds"):
             json =
                 auth == "Bearer one"
-                ? #"[{"id":"a","name":"A"},{"id":"b","name":null}]"#
-                : #"[{"id":"c","name":"C"}]"#
+                ? #"[{"id":"a","name":"A"},{"id":"b","name":null},{"id":"abc123"}]"#
+                : #"[{"id":"c","name":"C"},{"id":"abc123"}]"#
+        case ("GET", "/guilds/abc123/tasks/t-example/alert"):
+            if auth == "Bearer one" {
+                json =
+                    #"{"id":"t-example","state":"done","description":"Current task","conversation_id":42}"#
+            } else {
+                status = 404
+                json = "{}"
+            }
+        case ("GET", "/guilds/abc123/tasks/t-missing/alert"):
+            status = 404
+            json = "{}"
         case ("POST", "/api/push/register"), ("DELETE", "/api/push/register"):
             precondition(auth == "Bearer one")
             Self.alertRequests.withLock { $0.append(request.httpMethod!) }
@@ -99,8 +110,38 @@ func checkSession() async {
     defer { defaults.removePersistentDomain(forName: suite) }
     let alerts = TaskAlerts(client: client, device: device, defaults: defaults)
     restored.alerts = alerts
+    let fixture = URL(fileURLWithPath: "../Fixtures/task-alert.apns")
+    let payload =
+        try! JSONSerialization.jsonObject(with: Data(contentsOf: fixture)) as! [String: Any]
+    for (key, value) in [
+        ("kind", "unexpected" as Any), ("version", 2), ("version", true), ("version", "1"),
+        ("guild_id", "../other"), ("task_id", "https://example.org"), ("task_id", "t-a?x"),
+    ] {
+        var invalid = payload
+        invalid[key] = value
+        precondition(TaskAlert(invalid) == nil)
+    }
+    alerts.pending = TaskAlert(payload)
+    let signedOut = await restored.openAlert()
+    precondition(signedOut == .ignored && alerts.pending != nil)
     await restored.restore()
     precondition(restored.guildID == "b")
+    let coldLaunch = await restored.openAlert()
+    precondition(coldLaunch == .opened && restored.guildID == "abc123")
+    precondition(restored.workspace?.alertRun?.conversationId == 42)
+    precondition(restored.workspace?.alertRun?.state == "done" && alerts.pending == nil)
+    let duplicate = await restored.openAlert()
+    precondition(duplicate == .ignored)
+    var result = payload
+    result["kind"] = "task-result"
+    result["url"] = "https://example.org/ignored"
+    alerts.pending = TaskAlert(result)
+    let active = await restored.openAlert()
+    precondition(active == .opened)
+    result["task_id"] = "t-missing"
+    alerts.pending = TaskAlert(result)
+    let missing = await restored.openAlert()
+    precondition(missing == .unavailable && restored.workspace?.alertRun == nil)
     alerts.setEnabled(true)
     alerts.received(Data([1]))
     await alerts.waitForUpdate()
@@ -110,7 +151,11 @@ func checkSession() async {
     precondition(restored.guilds.isEmpty && restored.account == nil && storage.token == nil)
     storage.token = "two"
     let second = WorkspaceSession(client: client, keychain: storage)
+    second.alerts = alerts
     await second.restore()
+    alerts.pending = TaskAlert(payload)
+    let wrongAccount = await second.openAlert()
+    precondition(wrongAccount == .unavailable && second.workspace?.alertRun == nil)
     precondition(second.guildID == "c" && second.account?.githubUsername == "second")
     storage.token = "expired"
     let expired = WorkspaceSession(client: client, keychain: storage)

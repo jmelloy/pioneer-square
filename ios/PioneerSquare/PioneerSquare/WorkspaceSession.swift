@@ -65,6 +65,43 @@ final class WorkspaceSession {
         UserDefaults.standard.set(id, forKey: selectionKey)
     }
 
+    var readyAlertID: UUID? { account == nil || busy ? nil : alerts?.pending?.id }
+
+    enum AlertResult { case opened, unavailable, ignored }
+
+    func openAlert() async -> AlertResult {
+        guard let tap = alerts?.pending, readyAlertID == tap.id, let token else { return .ignored }
+        do {
+            let api = WorkspaceAPI(client: client, guild: tap.guild, token: token)
+            let run = try await api.alertTask(tap.task)
+            let memberships =
+                guilds.contains(where: { $0.id == tap.guild })
+                ? guilds : try await client.guilds(token: token)
+            guard memberships.contains(where: { $0.id == tap.guild }) else {
+                throw PioneerClient.Unavailable()
+            }
+            guard readyAlertID == tap.id, self.token == token, !Task.isCancelled else {
+                return .ignored
+            }
+            alerts?.pending = nil
+            guilds = memberships
+            selectGuild(tap.guild)
+            workspace?.showAlert(run)
+            return .opened
+        } catch {
+            guard readyAlertID == tap.id, self.token == token, !Task.isCancelled else {
+                return .ignored
+            }
+            if error is PioneerClient.Unauthorized {
+                handle(error)
+                return .ignored
+            }
+            alerts?.pending = nil
+            workspace?.discardAlert(tap)
+            return .unavailable
+        }
+    }
+
     func restore() async {
         guard needsRestore, !busy else { return }
         busy = true

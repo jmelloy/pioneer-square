@@ -22,6 +22,9 @@ final class GuildWorkspace: Identifiable {
     let api: WorkspaceAPI
     let userID: String
     private(set) var runs: [Run] = []
+    private(set) var alertRun: Run?
+    var alertUnavailable = false
+
     private(set) var supportsInbox = false
     private(set) var workers: [String: String] = [:]
     private(set) var conversations: [Conversation] = []
@@ -55,6 +58,21 @@ final class GuildWorkspace: Identifiable {
             makeChannel ?? {
                 try api.client.guildSocket(guild: api.guild, token: api.token)
             }
+    }
+
+    func showAlert(_ run: Run) {
+        liveOutput[run.id] = nil
+        alertUnavailable = false
+        alertRun = run
+    }
+
+    func dismissAlert() { alertRun = nil }
+
+    func discardAlert(_ tap: TaskAlert) {
+        dismissAlert()
+        guard tap.guild == api.guild else { return }
+        runs.removeAll { $0.id == tap.task }
+        liveOutput[tap.task] = nil
     }
 
     func setConnectivity(_ value: Connectivity) {
@@ -143,6 +161,10 @@ final class GuildWorkspace: Identifiable {
         }
         guard failure is PioneerClient.Unavailable else { return false }
         stop()
+        if alertRun != nil {
+            dismissAlert()
+            alertUnavailable = true
+        }
         runs = []
         conversations = []
         workers = [:]
@@ -162,6 +184,19 @@ final class GuildWorkspace: Identifiable {
             async let threads = api.conversations()
             let names = rosterDirty ? try await api.roster().workers : workers
             let (newRuns, newThreads) = try await (tasks, threads)
+            if let id = alertRun?.id, current == refreshID {
+                // A notification can point outside the Inbox window. Never fall back to a
+                // guild-visible row when the owner-only lookup no longer succeeds.
+                do {
+                    let fresh = try await api.alertTask(id)
+                    if current == refreshID && alertRun?.id == id { alertRun = fresh }
+                } catch is PioneerClient.Unavailable {
+                    if current == refreshID && alertRun?.id == id {
+                        dismissAlert()
+                        alertUnavailable = true
+                    }
+                }
+            }
             guard current == refreshID, !Task.isCancelled else { return }
             workers = names
             rosterDirty = false
