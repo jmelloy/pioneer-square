@@ -1,25 +1,42 @@
 """Tests for the /api/push/register endpoints and the push dispatcher.
 
 Covers the auth gate, idempotent re-registration, ownership-scoped deletion,
-the listing endpoint's token-suffix redaction, and the dispatcher behaviour
-when APNs is not configured (the only path exercised in CI — actual APNs
-HTTP/2 calls require a real Apple key and aren't part of the suite).
+the listing endpoint's token-suffix redaction, unconfigured APNs, and private
+task alerts with mocked delivery.
 """
 
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
+import httpx
 import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
-from helpers import _sync_session, make_auth_token
-from models import PushToken, User
-from sqlalchemy import select
+import push
+import task_lifecycle
+import ws_handlers
+from auth_deps import get_guild_pk
+from database import get_db
+from helpers import (
+    _sync_session,
+    insert_guild,
+    insert_member,
+    insert_task,
+    insert_worker,
+    make_auth_token,
+)
+from models import GuildMember, PushToken, User
+from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from util.tasks import spawn
+from ws_types import NeedsInputMsg, TaskCompleteMsg
 
 
 def _ensure_user(db_url: str, user_id: str) -> None:
@@ -272,3 +289,123 @@ def test_send_to_user_signs_jwt_with_real_credentials():  # pragma: no cover
     assert config is not None
     jwt = _make_jwt(config)
     assert jwt.count(".") == 2
+
+
+@pytest.fixture
+async def task_alerts(client, monkeypatch, request):
+    _, db_url = client
+    guild_id = f"push-{request.node.name}"
+    task_id = f"t-{guild_id}"
+    worker_id = f"w-{guild_id}"
+    insert_guild(db_url, guild_id, owner_user_id="push-peer")
+    insert_member(db_url, guild_id, "push-initiator")
+    insert_worker(db_url, guild_id, worker_id)
+    insert_task(
+        db_url, guild_id, task_id, worker_id=worker_id, user_id="push-initiator", state="working"
+    )
+    pending = []
+
+    def track(coro, *, name):
+        if name.startswith("push."):
+            pending.append(spawn(coro, name=name))
+        else:
+            coro.close()  # Skip unrelated Discord and GitHub jobs.
+
+    for module in (ws_handlers, task_lifecycle):
+        monkeypatch.setattr(module, "spawn", track)
+        monkeypatch.setattr(module, "broadcast_msg", AsyncMock())
+    monkeypatch.setattr(ws_handlers.triggers, "trigger_foreman", AsyncMock())
+    monkeypatch.setattr(ws_handlers, "reset_foreman_poll", Mock())
+    async with await get_db() as db:
+        ctx = ws_handlers.WSContext(
+            websocket=Mock(),
+            db=db,
+            guild_id=guild_id,
+            guild_pk=await get_guild_pk(db, guild_id),
+            registered_worker_ids={worker_id},
+        )
+        yield (
+            ctx,
+            NeedsInputMsg(taskId=task_id, workerId=worker_id, lastMessage="Private question"),
+            pending,
+        )
+
+
+async def test_task_alerts_only_notify_initiator_on_new_question_and_final_result(
+    client, task_alerts, monkeypatch
+):
+    ctx, msg, pending = task_alerts
+    for user in ("push-peer", "push-initiator"):
+        _seed_token(client[1], f"device-{user}", user)
+    monkeypatch.setattr(push, "_load_config", lambda: push._APNsConfig("", "", "", "test", True))
+    monkeypatch.setattr(push, "_make_jwt", lambda config: "test")
+    post = AsyncMock(return_value=httpx.Response(200))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+    await ws_handlers.handle_needs_input(ctx, msg)
+    await ws_handlers.handle_needs_input(ctx, msg)
+    assert len(pending) == 1
+    msg.lastMessage = "Another private question"
+    await ws_handlers.handle_needs_input(ctx, msg)
+    await asyncio.gather(*pending)
+    fixture = Path(__file__).resolve().parents[2] / "ios/Fixtures/task-alert.apns"
+    expected = json.loads(fixture.read_text()) | {"guild_id": ctx.guild_id, "task_id": msg.taskId}
+    assert post.await_count == 2
+    for call in post.await_args_list:
+        assert call.args[0].endswith("/device/device-push-initiator")
+        assert json.loads(call.kwargs["content"]) == expected
+
+    await ws_handlers.handle_task_complete(
+        ctx, TaskCompleteMsg(taskId=msg.taskId, lastText="Secret log")
+    )
+    assert len(pending) == 2
+    for status in ("finalized", "already_terminal"):
+        result = await task_lifecycle.finalize_task(
+            ctx.db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=msg.taskId
+        )
+        assert result.status == status
+    await ws_handlers.handle_needs_input(ctx, msg)
+    await asyncio.gather(*pending)
+    assert post.await_count == 3
+    assert post.await_args.args[0].endswith("/device/device-push-initiator")
+    expected["kind"] = "task-result"
+    expected["aps"]["alert"]["body"] = "A task has finished."
+    assert json.loads(post.await_args.kwargs["content"]) == expected
+
+
+async def test_task_alerts_check_guild_owner_and_live_membership(client, task_alerts, monkeypatch):
+    ctx, msg, pending = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    insert_guild(client[1], "push-other", owner_user_id="push-initiator")
+    await push.send_task_alert("push-other", msg.taskId, "push-initiator", "needs-input")
+    await push.send_task_alert(ctx.guild_id, msg.taskId, "push-peer", "needs-input")
+    await ctx.db.exec(
+        update(GuildMember)
+        .where(GuildMember.guild_id == ctx.guild_pk, GuildMember.user_id == "push-initiator")
+        .values(deleted_at=datetime.now(UTC))
+    )
+    await ctx.db.commit()
+    await ws_handlers.handle_needs_input(ctx, msg)
+    insert_task(client[1], ctx.guild_id, "t-push-ownerless")
+    for task_id in (msg.taskId, "t-push-ownerless"):
+        await task_lifecycle.finalize_task(
+            ctx.db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=task_id
+        )
+    await asyncio.gather(*pending)
+    send.assert_not_awaited()
+
+
+async def test_task_alert_failures_do_not_block_foreman_or_finalization(task_alerts, monkeypatch):
+    ctx, msg, pending = task_alerts
+    monkeypatch.setattr(push, "send_to_user", AsyncMock(side_effect=RuntimeError("APNs down")))
+    await ws_handlers.handle_needs_input(ctx, msg)
+    ws_handlers.triggers.trigger_foreman.assert_awaited_once()
+    ws_handlers.broadcast_msg.assert_awaited_once()
+    result = await task_lifecycle.finalize_task(
+        ctx.db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=msg.taskId, outcome="failed"
+    )
+    assert result.finalized
+    assert task_lifecycle.broadcast_msg.await_count == 2
+    errors = await asyncio.gather(*pending, return_exceptions=True)
+    assert [str(error) for error in errors] == ["APNs down", "APNs down"]

@@ -23,8 +23,10 @@ from github_labels import finalize_issue_phase
 from github_task_links import sync_task_links
 from lock_service import LockService
 from models import Task, TaskEvent, should_keep_until_issue_closed
+from push import send_task_alert
 from sqlalchemy import delete, literal, update
 from sqlmodel import col, select
+from util.tasks import spawn
 from ws_types import TaskFinalizeMsg, TaskUpdateMsg
 
 logger = logging.getLogger(__name__)
@@ -191,6 +193,11 @@ async def finalize_task(
         await mark_terminal_tasks_finished(db, descendants, finished_at or datetime.now(UTC))
 
     await db.commit()
+    if task.user_id and outcome in TERMINAL_STATES:
+        spawn(
+            send_task_alert(guild_id, task_id, task.user_id, "task-result"),
+            name=f"push.task-result:{task_id}",
+        )
     await finalize_issue_phase(guild_id, task.issue_repo, task.issue_number, phase, outcome)
     await sync_task_links(task, guild_id, remove=True)
     for descendant in descendants:

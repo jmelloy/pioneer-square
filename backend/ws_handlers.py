@@ -42,6 +42,7 @@ from lock_service import LockService
 from message_artifacts import externalize_images
 from message_authors import user_authors
 from models import Agent, Message, Task, TaskEvent, TaskLog, User, Worker, task_conversation_id
+from push import send_task_alert
 from pydantic import ValidationError
 from sqlalchemy import delete, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -874,16 +875,19 @@ async def handle_task_rejected(ctx: WSContext, msg: TaskRejectedMsg) -> None:
     reset_foreman_poll(ctx.guild_id)
 
 
-async def _clear_needs_input(ctx: WSContext, task_id: str) -> None:
-    await ctx.db.exec(
-        delete(TaskEvent).where(
+async def _clear_needs_input(ctx: WSContext, task_id: str) -> str | None:
+    result = await ctx.db.exec(
+        delete(TaskEvent)
+        .where(
             col(TaskEvent.task_id) == task_id,
             col(TaskEvent.event_type) == "needs-input",
             col(Task.id) == col(TaskEvent.task_id),
             col(Task.guild_id) == ctx.guild_pk,
             col(Task.worker_id).in_(ctx.registered_worker_ids),
         )
+        .returning(TaskEvent.payload_json)
     )
+    return result.scalar()
 
 
 async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
@@ -1248,19 +1252,27 @@ async def handle_needs_input(ctx: WSContext, msg: NeedsInputMsg) -> None:
         task_uid = task.user_id
         description = task.description
         # Some workers report failure before escalating. Still notify the Foreman.
+        new_question = False
         if task.finished_at is None and task.state not in TERMINAL_STATES:
-            await _clear_needs_input(ctx, task_id)
+            question = last_msg or msg.description or description
+            previous = await _clear_needs_input(ctx, task_id)
+            new_question = bool(question) and question != _load_event_payload(previous).get(
+                "question"
+            )
             ctx.db.add(
                 TaskEvent(
                     task_id=task_id,
                     event_type="needs-input",
-                    payload_json=json.dumps(
-                        {"question": last_msg or msg.description or description}
-                    ),
+                    payload_json=json.dumps({"question": question}),
                     created_at=datetime.now(UTC),
                 )
             )
         await ctx.db.commit()
+        if task_uid and new_question:
+            spawn(
+                send_task_alert(ctx.guild_id, task_id, task_uid, "needs-input"),
+                name=f"push.needs-input:{task_id}",
+            )
     # Guild-wide notifications should prompt a refresh, not carry the private question.
     notice = msg.model_copy(update={"lastMessage": None, "description": description})
     await broadcast_msg(ctx.guild_id, notice, exclude=ctx.websocket)
