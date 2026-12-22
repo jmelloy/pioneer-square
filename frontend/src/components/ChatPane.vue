@@ -49,9 +49,7 @@ const chatTabRef = ref<InstanceType<typeof ChatTab> | null>(null)
 
 const foreman = computed(() => agentsStore.agents.find((a) => a.type === 'foreman'))
 
-// Poll countdown: guildStore.nextPollAt holds the epoch ms when the next foreman
-// check fires (set from foreman-poll-status WS frames); pollTick forces this
-// computed to re-evaluate every 30 s so the "Xm" label keeps counting down.
+// The guild maintenance timer is separate from Foreman's conversation check-ins.
 const pollTick = ref(0)
 let pollCountdownTimer: ReturnType<typeof setInterval> | null = null
 
@@ -59,9 +57,9 @@ const pollLabel = computed(() => {
   void pollTick.value // subscribe so re-render fires on each tick
   if (guildStore.nextPollAt === null) return ''
   const remaining = Math.max(0, Math.ceil((guildStore.nextPollAt - Date.now()) / 1000))
-  if (remaining <= 0) return 'checking...'
+  if (remaining <= 0) return 'maintenance due'
   const mins = Math.ceil(remaining / 60)
-  return `next check in ${mins}m`
+  return `guild maintenance in ${mins}m`
 })
 
 function toggleMinimize() {

@@ -3,6 +3,7 @@ import Synchronization
 
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
+    static let read = Mutex(false)
     static let heldRequest = Mutex<(@Sendable () -> Void)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -45,14 +46,25 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json =
                 #"{"agents":[{"worker_id":"w1","worker_name":"Mill","state":"working"},{"worker_id":"w1","state":"idle"}]}"#
         case ("GET", "/guilds/a/tasks/inbox"):
+            let unread =
+                Self.read.withLock { $0 }
+                ? "" : #", "inbox_kind":"notification","notification_id":14"#
             json = #"""
                 [
-                  {"id":"t1","description":"Fix tests","state":"awaiting-review","question":"Which branch?","conversation_id":7},
-                  {"id":"t2","description":"Build","state":"failed","finished_at":"today","pr_url":"https://example.org"},
-                  {"id":"t3","description":"Review","state":"awaiting-review","pr_url":"https://github.com/a/b/pull/1"},
-                  {"id":"t4","description":"Done","state":"done","can_start_conversation":true}
+                  {"id":"t1","description":"Fix tests","state":"awaiting-review","question":"Which branch?","conversation_id":7,"inbox_kind":"needs-input"},
+                  {"id":"t2","description":"Build","state":"failed","finished_at":"2026-01-01T12:00:00Z","pr_url":"https://example.org","inbox_kind":"needs-review","notification_id":12},
+                  {"id":"t3","description":"Review","state":"awaiting-review","inbox_at":"2026-01-02T12:00:00.123456+00:00","inbox_kind":"needs-review","pr_url":"https://github.com/a/b/pull/1"},
+                  {"id":"t4","description":"Done","state":"done","can_start_conversation":true\#(unread)},
+                  {"id":"t5","description":"Old failure without a finish time","state":"error"},
+                  {"id":"t6","description":"Another user's PR","state":"awaiting-review","pr_url":"https://github.com/a/b/pull/2"}
                 ]
                 """#
+        case ("POST", "/guilds/a/tasks/t4/notifications/14/read"):
+            Self.read.withLock { $0 = true }
+            json = #"{"status":"ok"}"#
+        case ("POST", "/guilds/a/tasks/t2/notifications/12/read"):
+            status = 503
+            json = "{}"
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
@@ -119,7 +131,22 @@ func checkWorkspace() async throws {
     }
     let first = workspace("a")
     await first.refresh()
-    precondition(first.supportsInbox && first.runs.compactMap(\.section) == Run.Inbox.allCases)
+    precondition(first.supportsInbox && first.unreadCount == 2)
+    precondition(first.inboxItems(.question).map(\.id) == ["t1"])
+    precondition(first.inboxItems(.review).map(\.id) == ["t3", "t2"])
+    precondition(first.inboxItems(.notification).map(\.id) == ["t4"])
+    precondition(first.runs.filter(\.isActive).map(\.id) == ["t1", "t3", "t6"])
+    precondition(first.runs[1].timestamp(inbox: false) != nil)
+    precondition(first.runs[2].timestamp(inbox: true) != nil)
+    try await first.markRead(first.runs[3])
+    precondition(first.inboxItems(.notification).isEmpty && first.unreadCount == 1)
+    precondition(first.runs[3].id == "t4", "Reading a notification must preserve Work history")
+    do {
+        try await first.markRead(first.runs[1])
+        fatalError("Expected read failure")
+    } catch {
+        precondition(first.unreadCount == 1 && first.inboxItems(.review).count == 2)
+    }
     precondition(first.runs[1].pullRequest == nil && first.workers.count == 1)
     precondition(first.visibleConversations.map(\.id) == [7])
     first.showAllConversations = true

@@ -404,9 +404,10 @@ async def lifespan(app: FastAPI):
         conversation_maintenance_sweeper(), name="conversation-maintenance-sweeper"
     )
 
-    from foreman.runner import _poll_loop  # noqa: PLC0415
+    from foreman.runner import _check_in_loop, _poll_loop  # noqa: PLC0415
 
     poll_dispatcher = spawn(_poll_loop(), name="foreman.poll-dispatcher")
+    check_in_dispatcher = spawn(_check_in_loop(), name="foreman.check-in-dispatcher")
 
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
@@ -427,10 +428,8 @@ async def lifespan(app: FastAPI):
         graphql_syncer.cancel()
         conversation_sweeper.cancel()
         poll_dispatcher.cancel()
-        try:
-            await poll_dispatcher
-        except (asyncio.CancelledError, Exception):
-            pass
+        check_in_dispatcher.cancel()
+        await asyncio.gather(poll_dispatcher, check_in_dispatcher, return_exceptions=True)
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:

@@ -20,6 +20,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
 from foreman.journal import Journal
@@ -86,6 +87,8 @@ class RunConfig:
     conversation_id: int | None = None
     # Guild routing stays tool-free until its maintenance authority/allowlist is approved.
     guild_scope: bool = False
+    # The legacy guild-owner fallback is not an initiating actor for private requests.
+    uses_fallback_user: bool = False
 
 
 class ForemanRun:
@@ -181,15 +184,27 @@ class ForemanRun:
         )
 
         read_only = self._cfg.guild_scope or self._cfg.trigger == "github-event-observer"
+        can_request_input = (
+            self._cfg.conversation_id is not None
+            and bool(self._cfg.user_id)
+            and not self._cfg.uses_fallback_user
+        )
+        tools = [] if read_only else FOREMAN_TOOLS
+        if not can_request_input:
+            tools = [tool for tool in tools if tool["name"] != "request_input"]
         result = await self._llm.call(
             system_blocks=system_blocks,
             messages=messages,
-            tools=[] if read_only else FOREMAN_TOOLS,
+            tools=tools,
             tool_choice=None if read_only else tool_choice,
             max_tokens=1024,
         )
         if read_only and any(block.type == "tool_use" for block in result.content):
             raise ValueError("Guild maintenance and webhook observers cannot execute tools")
+        if not can_request_input and any(
+            block.type == "tool_use" and block.name == "request_input" for block in result.content
+        ):
+            raise ValueError("request_input requires an initiating user and conversation")
         turn_id = await self._journal.assistant_turn(result.content, api_log_id=result.api_log_id)
         # Re-parse through the DB serializer so `messages` stays plain dicts
         # (not SDK content-block objects), matching what a reloaded history
@@ -197,13 +212,18 @@ class ForemanRun:
         assistant_content = json.loads(_serialize_content(result.content))
         messages = [*messages, {"role": "assistant", "content": assistant_content}]
 
+        check_in = self._cfg.trigger == CHECK_IN_TRIGGER
         tool_uses = []
+        visible_tool_ids = set()
         for block in result.content:
             if block.type == "text" and block.text.strip():
-                await self._journal.text(block.text.strip())
+                if not check_in or block.text.strip() != NO_CHANGE:
+                    await self._journal.text(block.text.strip())
             elif block.type == "tool_use":
                 tool_uses.append(block)
-                await self._journal.tool_use(block)
+                if not check_in and block.name != "schedule_check_in":
+                    visible_tool_ids.add(block.id)
+                    await self._journal.tool_use(block)
 
         if not tool_uses:
             return messages, []
@@ -231,7 +251,8 @@ class ForemanRun:
             trimmed.append(entry)
 
         for r in trimmed:
-            await self._journal.tool_result(r)
+            if r.get("tool_use_id") in visible_tool_ids:
+                await self._journal.tool_result(r)
         await self._journal.tool_response_turn(trimmed, parent_id=turn_id)
         logger.info(
             "guild=%s round %d: %d tool call(s) dispatched: %s",

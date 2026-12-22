@@ -320,6 +320,12 @@ class Conversation(SQLModel, table=True):
         Index("ix_conversations_guild_id_user_id", "guild_id", "user_id"),
         Index("ix_conversations_status", "status"),
         Index(
+            "ix_conversations_next_check_at",
+            "next_check_at",
+            "id",
+            postgresql_where=text("next_check_at IS NOT NULL"),
+        ),
+        Index(
             "ix_conversations_name_fts",
             text("to_tsvector('english'::regconfig, coalesce(name, ''))"),
             postgresql_using="gin",
@@ -344,6 +350,7 @@ class Conversation(SQLModel, table=True):
     name: str | None = None
     status: str = Field(default="active", sa_column_kwargs={"server_default": "'active'"})
     discord_thread_id: str | None = None
+    next_check_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
     tasks: list["Task"] = Relationship(back_populates="conversations", link_model=ConversationTask)
 
@@ -624,6 +631,18 @@ class Task(SQLModel, table=True):
     conversations: list[Conversation] = Relationship(
         back_populates="tasks", link_model=ConversationTask
     )
+
+
+class TaskNotification(SQLModel, table=True):
+    """The initiating user's latest result, replaced on each new terminal transition."""
+
+    __tablename__ = "task_notifications"  # type: ignore[assignment]
+
+    id: int | None = Field(default=None, primary_key=True)
+    task_id: str = Field(foreign_key="tasks.id", ondelete="CASCADE", unique=True)
+    user_id: str
+    created_at: datetime = Field(sa_type=DateTime(timezone=True))
+    read_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class GithubToken(SQLModel, table=True):

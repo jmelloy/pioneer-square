@@ -56,6 +56,7 @@ class ForemanReply:
     # this run's journal writes — see
     # foreman.conversation_service for the resolution logic.
     conversation_id: int | None = None
+    automated: bool = False
 
     @classmethod
     def for_task(
@@ -214,17 +215,19 @@ class TurnJournal:
             ),
             name=f"discord.foreman-chat:{self._guild_id}",
         )
+        source = "a2a" if self._reply.user_id and "." in self._reply.user_id else "web"
         await self._add_message(
             content=content,
             message_type="chat",
             created_at=now,
             user_id=self._reply.user_id,
-            source="a2a" if self._reply.user_id and "." in self._reply.user_id else "web",
+            source="foreman-automated" if self._reply.automated else source,
         )
 
     async def tool_use(self, tool_use: Any) -> None:
         now = self._clock.now()
-        tool_input = dict(tool_use.input) if tool_use.input else {}
+        # Both live narration and saved chat metadata are visible to the entire guild.
+        tool_input = {} if tool_use.name == "request_input" else dict(tool_use.input or {})
         await self._events.broadcast_msg(
             self._guild_id,
             ChatMsg(

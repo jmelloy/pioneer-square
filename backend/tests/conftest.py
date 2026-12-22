@@ -103,6 +103,7 @@ def client(monkeypatch, _setup_schema):
     # The dispatcher scans all guilds and writes schedules at startup. Keep it
     # out of unrelated tests that patch sessions or truncate tables while serving.
     monkeypatch.setattr("foreman.runner._poll_loop", _stubbed_repository_sync_sweeper)
+    monkeypatch.setattr("foreman.runner._check_in_loop", _stubbed_repository_sync_sweeper)
 
     with TestClient(main_module.app) as c:
         yield c, db_url

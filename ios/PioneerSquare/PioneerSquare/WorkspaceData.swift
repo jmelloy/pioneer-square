@@ -10,7 +10,11 @@ struct Run: Identifiable, Decodable {
     let workerId: String?
     let conversationId: Int?
     let canStartConversation: Bool?
+    let createdAt: String?
     let finishedAt: String?
+    private let inboxKind: String?
+    private let inboxAt: String?
+    let notificationId: Int?
     let latestOutput: String?
     private let prUrl: String?
 
@@ -27,19 +31,28 @@ struct Run: Identifiable, Decodable {
 
     enum Inbox: String, CaseIterable {
         case question = "Needs input"
-        case failure = "Failed"
-        case review = "Ready for review"
-        case completed = "Completed"
+        case review = "Needs review"
+        case notification = "Notifications"
     }
 
     var section: Inbox? {
-        if question != nil { return .question }
-        switch state {
-        case "failed", "error": return .failure
-        case "awaiting-review" where pullRequest != nil: return .review
-        case "done": return .completed
-        default: return nil
+        // Work is guild-wide. Only the server knows which events belong in my Inbox.
+        switch inboxKind {
+        case "needs-input": return .question
+        case "needs-review": return .review
+        case "notification": return .notification
+        default: return question == nil ? nil : .question
         }
+    }
+
+    var isActive: Bool {
+        finishedAt == nil && !["done", "failed", "error", "cancelled"].contains(state)
+    }
+
+    func timestamp(inbox: Bool) -> Date? {
+        guard let value = (inbox ? inboxAt : nil) ?? finishedAt ?? createdAt else { return nil }
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains("."))
+        return try? format.parse(value)
     }
 }
 
@@ -121,6 +134,13 @@ struct WorkspaceAPI {
             // Before the Inbox route rolls out, the SPA serves its index for this path.
             return (try await client.request(base.appending(path: "tasks"), token: token), false)
         }
+    }
+
+    func markRead(taskID: String, notificationID: Int) async throws {
+        let url = base.appending(path: "tasks").appending(component: taskID)
+            .appending(path: "notifications/\(notificationID)/read")
+        let result: [String: String] = try await client.request(url, method: "POST", token: token)
+        guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
     }
 
     func logs(taskID: String, cursor: Int) async throws -> LogPage {
