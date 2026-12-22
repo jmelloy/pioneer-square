@@ -50,6 +50,13 @@
             ReferencedContainer = "container:PioneerSquare.xcodeproj">
          </BuildableReference>
       </BuildableProductRunnable>
+      <EnvironmentVariables>
+         <EnvironmentVariable
+            key = "PIONEER_BACKEND_URL"
+            value = "http://localhost:8000"
+            isEnabled = "NO">
+         </EnvironmentVariable>
+      </EnvironmentVariables>
    </LaunchAction>
    <ProfileAction
       buildConfiguration = "Release"

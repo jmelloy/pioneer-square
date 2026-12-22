@@ -20,9 +20,30 @@ precondition(question.type == "needs-input" && question.taskId == nil)
 
 for invalid in [
     "http://example.org", "https://user@example.org", "https://example.org/?token=test",
+    "http://localhost.example.org", "http://localhost@evil.example", "http://localhost:8000/api",
+    "http://127.0.0.1:0", "https://example.org:65536", "http://192.168.1.10", "ftp://localhost",
 ] {
     precondition(AppConfig.origin(invalid) == nil)
 }
+for local in ["http://localhost:8000", "http://127.0.0.1:8056", "http://[::1]:8000"] {
+    #if DEBUG
+        guard let url = AppConfig.origin(local) else { fatalError("Expected a loopback origin") }
+        let task = try PioneerClient(origin: url).guildSocket(guild: "abc123", token: "test")
+        let socketURL = task.originalRequest?.url
+        precondition(socketURL?.scheme == "ws" || socketURL?.scheme == "http")
+        precondition(socketURL?.host == url.host && socketURL?.port == url.port)
+    #else
+        precondition(AppConfig.origin(local) == nil)
+    #endif
+}
+#if DEBUG
+    if let override = ProcessInfo.processInfo.environment["PIONEER_BACKEND_URL"] {
+        precondition(AppConfig.backendURL == AppConfig.origin(override))
+    }
+#else
+    precondition(AppConfig.backendURL == nil, "The standalone checks have no bundled backend")
+#endif
+
 guard let origin = AppConfig.origin("https://example.org:8443/") else {
     fatalError("Expected an HTTPS origin")
 }
