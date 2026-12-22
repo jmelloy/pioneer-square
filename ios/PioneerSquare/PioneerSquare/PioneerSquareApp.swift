@@ -140,6 +140,13 @@ private struct AccountView: View {
     let connection: ServerConnection
     @Environment(\.webAuthenticationSession) private var browser
 
+    #if os(iOS)
+        // GitHub can land on its home page after mobile 2FA. Reuse the login on retry.
+        private let browserSession: WebAuthenticationSession.BrowserSession = .shared
+    #else
+        private let browserSession: WebAuthenticationSession.BrowserSession = .ephemeral
+    #endif
+
     var body: some View {
         Form {
             Section("GitHub") {
@@ -167,7 +174,7 @@ private struct AccountView: View {
                             await session.signIn { url in
                                 try await browser.authenticate(
                                     using: url, callbackURLScheme: NativeLogin.scheme,
-                                    preferredBrowserSession: .ephemeral)
+                                    preferredBrowserSession: browserSession)
                             }
                         }
                     }
