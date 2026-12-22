@@ -62,9 +62,15 @@ clears local credentials but cannot revoke the server session.
   Open a task and choose **Open conversation** to reply in context. When there is no
   linked thread, the task owner can start one. Replies from the task include its ID:
   an unrelated chat in the same thread must not dismiss a pending question.
-- **Conversations** defaults to active threads. Select **All** for archived and closed
-  conversations. Use compose to start a new thread.
-  If delivery cannot be confirmed, check history before resending the retained draft.
+- Choose **Start conversation** above the Inbox or use compose in Conversations. Check the
+  guild, enter a first message and optionally name the thread (up to 48 characters).
+  Cancel creates nothing. Send opens the new thread. If delivery cannot be confirmed,
+  check history before resending the retained draft.
+- **Conversations** defaults to active threads. Select **All** to search archived and closed
+  conversations too. Search matches words in names and messages across server history,
+  returning up to 200 results. Use the row menu to pin a thread locally for this account
+  and guild. Pins respect the current filter. Owners can rename, archive or reopen their
+  threads, and members can manage shared threads. These actions send no chat messages.
 - **Work** lists guild-wide online workers, active tasks and recent history. Open a task to see its PR, the
   latest output, up to 50 live lines and pages of 100 saved log entries.
 
