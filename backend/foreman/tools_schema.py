@@ -291,6 +291,23 @@ FOREMAN_TOOLS = [
         },
     },
     {
+        "name": "request_input",
+        "description": (
+            "When an active task is blocked on a human decision, ask its initiator one private "
+            "question in their Inbox from the task's primary conversation. Do not repeat the "
+            "question in chat or re-ask a pending worker question. Wait for the owner's task reply."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string", "minLength": 1},
+                "question": {"type": "string", "minLength": 1},
+            },
+            "required": ["task_id", "question"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "finalize_task",
         "description": (
             "Close a task with no further follow-up needed. "

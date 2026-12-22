@@ -224,7 +224,8 @@ class TurnJournal:
 
     async def tool_use(self, tool_use: Any) -> None:
         now = self._clock.now()
-        tool_input = dict(tool_use.input) if tool_use.input else {}
+        # Both live narration and saved chat metadata are visible to the entire guild.
+        tool_input = {} if tool_use.name == "request_input" else dict(tool_use.input or {})
         await self._events.broadcast_msg(
             self._guild_id,
             ChatMsg(
