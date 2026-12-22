@@ -156,6 +156,7 @@ def test_inbox_owner_question(client, worker, monkeypatch):
         {
             "id": task_id,
             "state": "awaiting-review",
+            "completion_reason": None,
             "name": None,
             "description": "Test task",
             "worker_id": f"w-{guild}",

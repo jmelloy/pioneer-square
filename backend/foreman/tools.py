@@ -2510,6 +2510,7 @@ async def _handle_get_task_status(inp: dict, ctx: ToolContext) -> tuple[str, boo
             "id": task.id,
             "name": task.name,
             "state": task.state,
+            "completion_reason": task.completion_reason,
             "phase": task.phase,
             "worker_id": task.worker_id,
             "agent": agent_info,

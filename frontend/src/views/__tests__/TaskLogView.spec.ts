@@ -51,6 +51,17 @@ describe('TaskLogView', () => {
   beforeEach(() => setActivePinia(createPinia()))
   afterEach(() => vi.restoreAllMocks())
 
+  it.each([
+    ['pr_merged', 'done · PR merged'],
+    ['pr_closed_unmerged', 'done · PR closed unmerged'],
+  ])('shows %s separately from task completion', async (reason, label) => {
+    mockFetch(200, { task: { ...TASK, completion_reason: reason }, logs: [], next_cursor: null })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text()).toContain(label)
+    expect(wrapper.text()).not.toContain('failed')
+  })
+
   it('renders task metadata and every log line', async () => {
     mockFetch()
     const wrapper = mountView()
