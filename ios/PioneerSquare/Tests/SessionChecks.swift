@@ -1,5 +1,6 @@
 import AuthenticationServices
 import Foundation
+import Synchronization
 
 private final class MemoryStorage: SessionStorage {
     var token: String?
@@ -9,6 +10,7 @@ private final class MemoryStorage: SessionStorage {
 }
 
 private final class AuthServer: URLProtocol, @unchecked Sendable {
+    static let alertRequests = Mutex<[String]>([])
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -38,8 +40,13 @@ private final class AuthServer: URLProtocol, @unchecked Sendable {
                 auth == "Bearer one"
                 ? #"[{"id":"a","name":"A"},{"id":"b","name":null}]"#
                 : #"[{"id":"c","name":"C"}]"#
+        case ("POST", "/api/push/register"), ("DELETE", "/api/push/register"):
+            precondition(auth == "Bearer one")
+            Self.alertRequests.withLock { $0.append(request.httpMethod!) }
+            json = #"{"status":"ok"}"#
         case ("DELETE", "/auth/logout"):
             precondition(auth == "Bearer one")
+            precondition(Self.alertRequests.withLock { $0 } == ["POST", "DELETE"])
             json = #"{"status":"logged_out"}"#
         default: fatalError("Unexpected request")
         }
@@ -85,9 +92,21 @@ func checkSession() async {
     session.selectGuild("b")
     session.selectGuild("unknown")
     let restored = WorkspaceSession(client: client, keychain: storage)
+    let device = TestDevice()
+    device.allowed = true
+    let suite = UUID().uuidString
+    let defaults = UserDefaults(suiteName: suite)!
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let alerts = TaskAlerts(client: client, device: device, defaults: defaults)
+    restored.alerts = alerts
     await restored.restore()
     precondition(restored.guildID == "b")
+    alerts.setEnabled(true)
+    alerts.received(Data([1]))
+    await alerts.waitForUpdate()
+    precondition(alerts.status == .enabled)
     await restored.signOut()
+    precondition(alerts.status == .off && device.stopped)
     precondition(restored.guilds.isEmpty && restored.account == nil && storage.token == nil)
     storage.token = "two"
     let second = WorkspaceSession(client: client, keychain: storage)

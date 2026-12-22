@@ -11,6 +11,7 @@ IPHONEOS_DEPLOYMENT_TARGET = 18.0
 MACOSX_DEPLOYMENT_TARGET = 15.0
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_FILE = Info.plist
+CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Push.entitlements
 // Split the slashes so xcconfig doesn't interpret the URL as a comment.
 PIONEER_BACKEND_URL = https:/$()/pioneer-square.melloy.life
 INFOPLIST_KEY_CFBundleDisplayName = Pioneer Square
