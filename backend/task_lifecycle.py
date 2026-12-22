@@ -46,8 +46,8 @@ class FinalizeResult:
 
     ``status`` is ``finalized`` only when this call is the one that made the
     transition — a concurrent finalize that lost the race gets
-    ``already_terminal`` and no broadcast, so the UI never sees a task flip
-    states twice.
+    ``already_terminal``. Late PR outcomes may broadcast metadata only; the UI
+    never sees a task flip states twice.
     """
 
     status: Literal["finalized", "already_terminal", "not_found"]
@@ -164,6 +164,8 @@ async def finalize_task(
                     col(Task.id) == task_id,
                     col(Task.guild_id) == guild_pk,
                     col(Task.completion_reason).is_distinct_from(completion_reason),
+                    # A merged PR cannot reopen; ignore delayed unmerged closures.
+                    col(Task.completion_reason).is_distinct_from("pr_merged"),
                 )
                 .values(completion_reason=completion_reason)
             )

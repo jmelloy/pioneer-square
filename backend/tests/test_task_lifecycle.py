@@ -314,7 +314,7 @@ class TestFinalizeTask:
         db = await get_db()
         try:
             pk = await get_guild_pk(db, "g-late")
-            for reason in ("pr_closed_unmerged", "pr_merged", "pr_merged"):
+            for reason in ("pr_closed_unmerged", "pr_merged", "pr_merged", "pr_closed_unmerged"):
                 result = await finalize_task(
                     db,
                     guild_pk=pk,
@@ -324,6 +324,9 @@ class TestFinalizeTask:
                 )
                 assert result.status == "already_terminal"
                 assert _read(db_url, "t-late") == original
+                with _sync_session(db_url) as session:
+                    expected = "pr_closed_unmerged" if broadcast.await_count == 1 else "pr_merged"
+                    assert session.get(Task, "t-late").completion_reason == expected
         finally:
             await db.close()
         with _sync_session(db_url) as session:
