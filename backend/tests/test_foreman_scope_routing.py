@@ -169,6 +169,16 @@ async def test_worker_routes_once_to_guild_and_new_chat_pins_created_scope(monke
 
     with (
         patch.object(triggers, "spawn", side_effect=spawn),
+        patch.object(triggers, "ensure_membership", AsyncMock()),
+        patch.object(
+            triggers,
+            "resolve_execution_scope",
+            AsyncMock(
+                side_effect=lambda guild_id, **kwargs: ExecutionScope(
+                    guild_id, kwargs["conversation_id"]
+                )
+            ),
+        ),
         patch.object(triggers, "run_foreman_ai", side_effect=execute) as run,
         patch.object(
             triggers, "ensure_conversation", AsyncMock(return_value=SimpleNamespace(id=7))
@@ -250,6 +260,93 @@ async def test_queued_failure_does_not_resolve_latest_conversation():
     assert reply.conversation_id is None
     assert reply.user_id is None
     text.assert_awaited_once()
+
+
+async def test_member_task_followup_preserves_existing_access(client):
+    _, db_url = client
+    slug, (first, _) = await _work(db_url)
+    insert_member(db_url, slug, "member")
+    scope = await resolve_execution_scope(
+        slug,
+        conversation_id=None,
+        task_id="t-scope-first",
+        user_id="member",
+        is_human=True,
+        trigger="user-followup",
+    )
+    assert scope.conversation_id == first
+
+
+async def test_dispatch_rejects_unknown_external_actor_before_creating_conversation(
+    client, monkeypatch
+):
+    from fastapi import HTTPException
+
+    _, db_url = client
+    slug, _ = await _work(db_url)
+    monkeypatch.setenv("FOREMAN_SCOPE_ROUTING_ENABLED", "true")
+    with patch.object(triggers, "ensure_conversation", AsyncMock()) as ensure:
+        with pytest.raises(HTTPException) as failure:
+            await triggers.trigger_foreman(
+                slug, "chat", "External request", user_id="remote.example"
+            )
+    assert failure.value.status_code == 403
+    ensure.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "queued_trigger,admitted",
+    [
+        ("worker-online", True),
+        ("github-event-observer", True),
+        ("task-complete", False),
+        ("github-event", False),
+    ],
+)
+def test_human_priority_only_coalesces_reconstructible_events(
+    monkeypatch, queued_trigger, admitted
+):
+    monkeypatch.setattr(runner, "_HUMAN_QUEUE_MAX", 1)
+    scope = ExecutionScope("guild", 1)
+    runner._human_queues.clear()
+    try:
+        runner._enqueue_human_turn(
+            scope.lock_key,
+            "guild",
+            "event",
+            "",
+            None,
+            None,
+            trigger=queued_trigger,
+            execution_scope=scope,
+        )
+        if admitted:
+            runner._enqueue_human_turn(
+                scope.lock_key,
+                "guild",
+                "human",
+                "",
+                "actor",
+                None,
+                execution_scope=scope,
+                is_human=True,
+            )
+            assert runner._human_queues[scope.lock_key][0].human_message == "human"
+        else:
+            with pytest.raises(ValueError, match="queue is full"):
+                runner._enqueue_human_turn(
+                    scope.lock_key,
+                    "guild",
+                    "human",
+                    "",
+                    "actor",
+                    None,
+                    execution_scope=scope,
+                    is_human=True,
+                )
+            assert runner._human_queues[scope.lock_key][0].human_message == "event"
+    finally:
+        runner._human_queues.clear()
 
 
 def test_scoped_queue_overflow_never_evicts_human(monkeypatch):

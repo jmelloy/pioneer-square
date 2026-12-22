@@ -1406,6 +1406,7 @@ async def run_foreman_ai(
             execution_scope is not None
             and trigger != "periodic-check"
             and len(_human_queues.get(lock_key, ())) >= _HUMAN_QUEUE_MAX
+            and not _reconstructible_queued_event(lock_key, is_human)
         ):
             await _notify_queued_turn_failure(
                 lock_key,
@@ -1487,6 +1488,19 @@ async def run_foreman_ai(
         _guild_locks.pop(lock_key, None)
 
 
+def _reconstructible_queued_event(lock_key: RunLockKey, is_human: bool):
+    if is_human:
+        return next(
+            (
+                turn
+                for turn in _human_queues.get(lock_key, ())
+                if turn.trigger in {"worker-online", "worker-offline", "github-event-observer"}
+            ),
+            None,
+        )
+    return None
+
+
 def _enqueue_human_turn(
     lock_key: RunLockKey,
     guild_id: str,
@@ -1509,40 +1523,15 @@ def _enqueue_human_turn(
     queue = _human_queues.setdefault(lock_key, deque())
     if len(queue) >= _HUMAN_QUEUE_MAX:
         if execution_scope is not None:
-            raise ValueError("Foreman scope queue is full; retry the request")
-        dropped = next(
-            (
-                turn
-                for turn in queue
-                if turn.trigger
-                in {"github-event", "github-event-observer", "worker-online", "worker-offline"}
-            ),
-            None,
-        )
-        if dropped is not None:
+            dropped = _reconstructible_queued_event(lock_key, is_human)
+            if dropped is None:
+                raise ValueError("Foreman scope queue is full; retry the request")
             queue.remove(dropped)
-        elif trigger in {
-            "github-event",
-            "github-event-observer",
-            "worker-online",
-            "worker-offline",
-        }:
-            logger.warning(
-                "guild=%s key=%s queue full of human input; dropping incoming automated event",
-                guild_id,
-                lock_key[1],
+            logger.info(
+                "guild=%s coalescing reconstructible %s for human input", guild_id, dropped.trigger
             )
+        elif not _evict_legacy_queued_turn(lock_key, queue, guild_id, trigger):
             return
-        else:
-            dropped = queue.popleft()
-        logger.warning(
-            "guild=%s key=%s human message queue full (max=%d); dropping oldest "
-            "queued message (queued_at=%s)",
-            guild_id,
-            lock_key[1],
-            _HUMAN_QUEUE_MAX,
-            dropped.queued_at,
-        )
     queue.append(
         _QueuedHumanTurn(
             guild_id=guild_id,
@@ -1564,6 +1553,43 @@ def _enqueue_human_turn(
         lock_key[1],
         len(queue),
     )
+
+
+def _evict_legacy_queued_turn(lock_key, queue, guild_id, trigger) -> bool:
+    dropped = next(
+        (
+            turn
+            for turn in queue
+            if turn.trigger
+            in {"github-event", "github-event-observer", "worker-online", "worker-offline"}
+        ),
+        None,
+    )
+    if dropped is not None:
+        queue.remove(dropped)
+    elif trigger in {
+        "github-event",
+        "github-event-observer",
+        "worker-online",
+        "worker-offline",
+    }:
+        logger.warning(
+            "guild=%s key=%s queue full of human input; dropping incoming automated event",
+            guild_id,
+            lock_key[1],
+        )
+        return False
+    else:
+        dropped = queue.popleft()
+    logger.warning(
+        "guild=%s key=%s human message queue full (max=%d); dropping oldest "
+        "queued message (queued_at=%s)",
+        guild_id,
+        lock_key[1],
+        _HUMAN_QUEUE_MAX,
+        dropped.queued_at,
+    )
+    return True
 
 
 async def _drain_human_queue(lock_key: RunLockKey) -> None:

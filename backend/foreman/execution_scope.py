@@ -78,7 +78,13 @@ async def resolve_execution_scope(
                 if not user_id:
                     raise ValueError("Foreman human request needs an authenticated actor")
                 await ensure_membership(db, guild_id, user_id)
-                if conversation.user_id is not None and conversation.user_id != user_id:
+                # Task follow-ups already authorize guild members, not only conversation owners.
+                member_followup = trigger == "user-followup" and task_id is not None
+                if (
+                    not member_followup
+                    and conversation.user_id is not None
+                    and conversation.user_id != user_id
+                ):
                     raise ValueError("Foreman conversation is owned by another actor")
         return ExecutionScope(guild_id, conversation_id)
     finally:
