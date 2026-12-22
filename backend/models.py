@@ -76,25 +76,6 @@ def link_conversation_entity(
     )
 
 
-def should_keep_until_issue_closed(
-    outcome: str, issue_number: int | None, issue_state: str | None, phase: str | None = None
-) -> bool:
-    """Whether a task entering a terminal state stays active (``finished_at`` NULL).
-
-    Successful *sub-tasks* tied to a still-open issue stay active until the
-    issue closes — the issue-close webhook/sweep stamps ``finished_at`` then. A
-    ``phase='issue'`` root task IS the issue proxy, so finalizing it means the
-    issue tracking is done. Everything else (failures, cancellations, done tasks
-    with no open issue) is stamped immediately.
-    """
-    return (
-        outcome == "done"
-        and phase != "issue"
-        and issue_number is not None
-        and issue_state != "closed"
-    )
-
-
 class SoftDeleteMixin(SQLModel):
     """Adds a nullable ``deleted_at`` timestamp for soft-delete semantics.
 
@@ -604,8 +585,7 @@ class Task(SQLModel, table=True):
     pr_number: int | None = None
     pr_repo: str | None = None
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
-    # When the task left the active list (NULL = active). Stamped at finalize/cancel,
-    # or at issue close for done sub-tasks of a still-open issue.
+    # When the task left the active list (NULL = active), independent of issue state.
     finished_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     name: str | None = None
     parent_task_id: str | None = None

@@ -1173,10 +1173,8 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
         )
         active_tasks = [dict(r._mapping) for r in result.all()]
 
-        # Kept-alive done tasks (issue still open ⇒ finished_at left NULL)
-        # rely on the issue-close sweep to ever be stamped; a dropped
-        # issues webhook would otherwise strand them active forever. Gather
-        # their issues too so the sweep below covers them.
+        # Legacy terminal tasks without a timestamp still rely on the issue-close
+        # sweep if the webhook is missed.
         # ponytail: re-polls each such open issue every cycle; add a
         # per-issue cooldown if the GitHub API budget bites.
         kept_alive_result = await db.exec(

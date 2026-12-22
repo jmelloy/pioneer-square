@@ -1,7 +1,6 @@
 """Task lifecycle routes: list, logs, follow-up, finalize, cancel, redirect.
 
-A task is active while ``finished_at`` is NULL (see
-``models.should_keep_until_issue_closed``).
+A task is active while ``finished_at`` is NULL.
 """
 
 from __future__ import annotations
@@ -486,9 +485,7 @@ async def finalize_task_endpoint(
     follow-up events are discarded, and a ``phase='issue'`` root cascades
     ``finished_at`` to already-finished descendants.
 
-    Stamps ``finished_at`` now, unless the task is tied to a still-open issue:
-    then it stays NULL until the issue closes (see
-    ``models.should_keep_until_issue_closed``).
+    Stamps ``finished_at`` without closing the linked GitHub issue.
     """
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:

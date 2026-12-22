@@ -22,7 +22,7 @@ from events import broadcast_msg
 from github_labels import finalize_issue_phase
 from github_task_links import sync_task_links
 from lock_service import LockService
-from models import Task, TaskEvent, TaskNotification, should_keep_until_issue_closed
+from models import Task, TaskEvent, TaskNotification
 from push import send_task_alert
 from sqlalchemy import delete, literal, update
 from sqlmodel import col, select
@@ -142,10 +142,7 @@ async def finalize_task(
     if task is None:
         return FinalizeResult("not_found")
 
-    # done + still-open issue ⇒ stay active (finished_at NULL) until the issue closes.
-    keep = should_keep_until_issue_closed(outcome, task.issue_number, task.issue_state, task.phase)
-    finalized_at = datetime.now(UTC)
-    finished_at = None if keep else finalized_at
+    finished_at = datetime.now(UTC)
     phase, worker_id = task.phase, task.worker_id
     prior_finished_at = task.finished_at
 
@@ -185,7 +182,7 @@ async def finalize_task(
     if task.user_id and (
         outcome == "done" or (outcome in {"failed", "error"} and completion_reason is None)
     ):
-        db.add(TaskNotification(task_id=task_id, user_id=task.user_id, created_at=finalized_at))
+        db.add(TaskNotification(task_id=task_id, user_id=task.user_id, created_at=finished_at))
 
     await LockService(db).release(f"task:{task_id}")
     # Discard any queued follow-up events — the task is closed.
@@ -198,7 +195,7 @@ async def finalize_task(
     descendants: list[Task] = []
     if phase == "issue":
         descendants = await find_descendant_tasks(db, task_id)
-        await mark_terminal_tasks_finished(db, descendants, finished_at or datetime.now(UTC))
+        await mark_terminal_tasks_finished(db, descendants, finished_at)
 
     await db.commit()
     if task.user_id and outcome in TERMINAL_STATES:
@@ -222,7 +219,7 @@ async def finalize_task(
             taskId=task_id,
             state=outcome,
             completionReason=completion_reason,
-            finishedAt=finished_at.isoformat() if finished_at is not None else None,
+            finishedAt=finished_at.isoformat(),
         ),
     )
     return FinalizeResult("finalized", task=task, finished_at=finished_at, descendants=descendants)
