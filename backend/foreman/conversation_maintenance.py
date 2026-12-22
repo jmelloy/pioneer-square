@@ -3,8 +3,8 @@
 ``conversation_maintenance_sweeper`` runs every five minutes for all non-deleted
 guilds, independently of Foreman LLM polling:
 
-1. Archive bindings after ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS`` without messages
-   and a terminal task, closed/merged PR, or closed issue. GitHub failures leave
+1. Archive bindings after ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS`` without plain
+   user/Foreman chat and a terminal task, closed/merged PR, or closed issue. GitHub failures leave
    bindings active.
 2. Auto-archive idle ``active`` conversations when all bindings are archived.
    Unbound conversations retain ``THREAD_AUTO_ARCHIVE_AFTER_SECONDS``.
@@ -80,7 +80,7 @@ async def sweep_conversations(guild_id: str) -> dict[str, int]:
 
 
 async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetime) -> None:
-    """Only archive settled entities after the configured message-free archive timeout.
+    """Only archive settled entities after the configured chat-free archive timeout.
 
     Trust cached closed/merged states; refresh open states only after five minutes.
     Missing credentials, deleted resources, and GitHub failures leave unresolved bindings active.

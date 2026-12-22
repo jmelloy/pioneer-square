@@ -56,7 +56,8 @@ def test_bindings_are_idempotent_and_repo_scoped(client):
         assert len(db.scalars(select(ConversationTask)).all()) == 3
 
 
-def test_messages_refresh_and_reactivate_all_bindings(client):
+@pytest.mark.parametrize("sender", ["user", "foreman"])
+def test_messages_refresh_and_reactivate_all_bindings(client, sender):
     _, url = client
     insert_guild(url, "g-bind")
     conv = insert_conversation(url, "g-bind")
@@ -74,7 +75,7 @@ def test_messages_refresh_and_reactivate_all_bindings(client):
             Message(
                 guild_id=guild_pk,
                 conversation_id=conv,
-                from_agent="user",
+                from_agent=sender,
                 to_agent="foreman",
                 content="More work",
                 message_type="chat",
@@ -85,6 +86,49 @@ def test_messages_refresh_and_reactivate_all_bindings(client):
         rows = db.scalars(select(ConversationTask)).all()
         assert len(rows) == 2
         assert all(row.last_message_at == now and row.archived_at is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "sender,message_type,role",
+    [
+        ("worker", "activity", None),
+        ("github", "activity", None),
+        ("system", "chat", None),
+        ("foreman", "chat", "tool_use"),
+        ("foreman", "chat", "tool_result"),
+    ],
+)
+def test_system_messages_do_not_refresh_or_reactivate_bindings(client, sender, message_type, role):
+    _, url = client
+    insert_guild(url, "g-bind")
+    conv = insert_conversation(url, "g-bind")
+    old = datetime.now(UTC) - timedelta(days=40)
+    with _sync_session(url) as db:
+        db.execute(link_conversation_entity(conv, pr_number=1, repo="acme/widgets"))
+        db.execute(link_conversation_entity(conv, issue_number=1, repo="acme/widgets"))
+        db.execute(text("UPDATE conversation_tasks SET last_message_at=:old"), {"old": old})
+        db.execute(
+            text("UPDATE conversation_tasks SET archived_at=:old WHERE pr_number IS NOT NULL"),
+            {"old": old},
+        )
+        guild_pk = db.scalar(text("SELECT guild_id FROM conversations WHERE id=:id"), {"id": conv})
+        db.add(
+            Message(
+                guild_id=guild_pk,
+                conversation_id=conv,
+                from_agent=sender,
+                to_agent="user",
+                content="Background update",
+                message_type=message_type,
+                role=role,
+                created_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+        rows = db.scalars(select(ConversationTask)).all()
+        assert len(rows) == 2
+        assert all(row.last_message_at == old for row in rows)
+        assert all(row.archived_at == (old if row.pr_number else None) for row in rows)
 
 
 @pytest.mark.parametrize(
