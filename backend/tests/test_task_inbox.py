@@ -4,7 +4,9 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+import task_lifecycle
 import ws_handlers
+from database import get_db
 from helpers import (
     _sync_session,
     insert_conversation,
@@ -14,7 +16,15 @@ from helpers import (
     insert_worker,
     make_auth_token,
 )
-from models import Guild, Task, TaskEvent, TaskLog, link_conversation_task
+from models import (
+    Guild,
+    GuildMember,
+    Task,
+    TaskEvent,
+    TaskLog,
+    TaskNotification,
+    link_conversation_task,
+)
 from sqlmodel import select
 
 
@@ -56,9 +66,14 @@ def test_inbox_access_and_recent_results(client):
     url = "/guilds/inbox/tasks/inbox"
     assert api.get(url).status_code == 401
     assert api.get(url, headers=_auth(db_url, "outsider")).status_code == 403
+    insert_member(db_url, "inbox", "peer")
+    insert_task(db_url, "inbox", "t-unread", user_id="gh-user-test")
+    headers = _auth(db_url)
+    assert api.post("/guilds/inbox/tasks/t-unread/finalize", headers=headers).status_code == 200
     now = datetime.now(UTC)
     with _sync_session(db_url) as db:
         pk = db.scalar(select(Guild.id).where(Guild.slug == "inbox"))
+        db.get(Task, "t-unread").finished_at = now - timedelta(days=2)
         for i in range(101):
             db.add(
                 Task(
@@ -72,8 +87,15 @@ def test_inbox_access_and_recent_results(client):
                 )
             )
         db.commit()
-    body = api.get(url, headers=_auth(db_url)).json()
-    assert [task["id"] for task in body] == ["t-active", *(f"t-result-{i}" for i in range(100))]
+    body = api.get(url, headers=headers).json()
+    work = ["t-active", *(f"t-result-{i}" for i in range(100))]
+    assert [task["id"] for task in body] == [*work, "t-unread"]
+    assert [task["id"] for task in api.get(url, headers=_auth(db_url, "peer")).json()] == work
+    assert all("inbox_kind" not in row and "notification_id" not in row for row in body[:-1])
+    assert body[-1]["inbox_kind"] == "notification"
+    read = f"/guilds/inbox/tasks/t-unread/notifications/{body[-1]['notification_id']}/read"
+    assert api.post(read, headers=headers).json() == {"status": "ok"}
+    assert [task["id"] for task in api.get(url, headers=headers).json()] == work
     assert body[0]["can_start_conversation"] is False
     assert body[1]["state"] == "failed" and body[1]["finished_at"]
     assert body[1]["can_start_conversation"] is True
@@ -100,6 +122,29 @@ def test_alert_requires_current_membership_and_exact_task_owner(client):
     task = api.get(url, headers=headers).json()
     assert task["id"] == "t-example" and task["can_start_conversation"]
     assert "user_id" not in task
+
+
+def test_inbox_requires_live_membership(client):
+    api, db_url = client
+    guild = "inbox-removed"
+    owner = "removed-member"
+    insert_guild(db_url, guild, owner_user_id=owner)
+    insert_task(db_url, guild, "t-removed", user_id=owner)
+    headers = _auth(db_url, owner)
+    url = f"/guilds/{guild}/tasks"
+    with _sync_session(db_url) as db:
+        member = db.scalar(select(GuildMember).where(GuildMember.user_id == owner))
+        member.deleted_at = datetime.now(UTC)
+        db.commit()
+    assert api.get(f"{url}/inbox", headers=headers).status_code == 403
+    assert api.get(f"{url}/t-removed/alert", headers=headers).status_code == 403
+    assert api.post(f"{url}/t-removed/notifications/1/read", headers=headers).status_code == 403
+    insert_member(db_url, guild, owner)
+    assert api.get(f"{url}/inbox", headers=headers).status_code == 200
+    with _sync_session(db_url) as db:
+        db.scalar(select(Guild).where(Guild.slug == guild)).deleted_at = datetime.now(UTC)
+        db.commit()
+    assert api.get(f"{url}/inbox", headers=headers).status_code == 404
 
 
 @pytest.fixture
@@ -177,6 +222,9 @@ def test_inbox_owner_question(client, worker, monkeypatch):
     headers = _auth(db_url, owner)
     alert = api.get(f"/guilds/{guild}/tasks/{task_id}/alert", headers=headers).json()
     assert alert["question"] == "Which branch?" and alert["conversation_id"] == first
+    with _sync_session(db_url) as db:
+        created_at = db.get(Task, task_id).created_at
+        question_at = db.scalar(select(TaskEvent.created_at).where(TaskEvent.task_id == task_id))
     assert api.get(url, headers=headers).json() == [
         {
             "id": task_id,
@@ -188,13 +236,17 @@ def test_inbox_owner_question(client, worker, monkeypatch):
             "issue_repo": "org/repo",
             "pr_url": "https://github.com/org/repo/pull/1",
             "conversation_id": first,
+            "created_at": created_at.isoformat(),
             "finished_at": None,
+            "inbox_kind": "needs-input",
+            "inbox_at": question_at.isoformat(),
             "question": "Which branch?",
             "latest_output": "latest",
             "can_start_conversation": False,
         }
     ]
-    assert api.get(url, headers=_auth(db_url, "peer")).json()[0]["question"] is None
+    peer = api.get(url, headers=_auth(db_url, "peer")).json()[0]
+    assert peer["question"] is None and "inbox_kind" not in peer and "inbox_at" not in peer
     monkeypatch.setattr("discord_notifier.notify_foreman_chat", AsyncMock())
     monkeypatch.setattr("routes.conversations.reset_foreman_poll", Mock())
     messages = f"/api/guilds/{guild}/conversations/{second}/messages"
@@ -208,7 +260,9 @@ def test_inbox_owner_question(client, worker, monkeypatch):
     assert api.get(url, headers=headers).json()[0]["question"] == "Which branch?"
     response = api.post(messages, headers=headers, json={"content": "Use main", "task_id": task_id})
     assert response.status_code == 200, response.text
-    assert api.get(url, headers=headers).json()[0]["question"] is None
+    review = api.get(url, headers=headers).json()[0]
+    assert review["question"] is None and review["inbox_kind"] == "needs-review"
+    assert review["inbox_at"] == review["created_at"] and "notification_id" not in review
     assert f"[task {task_id}] Use main" in ws_handlers.triggers.trigger_foreman.await_args.args[2]
     send("needs-input", lastMessage="Another question")
     assert api.get(url, headers=headers).json()[0]["question"] == "Another question"
@@ -260,3 +314,140 @@ def test_worker_questions_ignore_foreign_task_and_escalate_failure_without_persi
         send("needs-input", taskId=None, description="General help", lastText="Private")
         notice = observer.receive_json()
         assert notice["description"] == "General help" and "Private" not in str(notice)
+
+
+def test_blocked_and_pr_review_are_owner_only_while_actionable(client, worker):
+    api, db_url = client
+    guild, send = worker
+    task_id = f"t-{guild}"
+    insert_member(db_url, guild, "peer")
+    insert_task(
+        db_url, guild, task_id, worker_id=f"w-{guild}", state="blocked", user_id="gh-user-test"
+    )
+    insert_task(db_url, guild, "t-unowned-blocked", state="blocked")
+    url = f"/guilds/{guild}/tasks/inbox"
+    headers = _auth(db_url)
+    peer = _auth(db_url, "peer")
+    for state, pr_url, actionable in (
+        ("blocked", None, True),
+        ("awaiting-review", None, False),
+        ("awaiting-review", "https://github.com/org/repo/pull/1", True),
+        ("working", "https://github.com/org/repo/pull/1", False),
+    ):
+        send("task-update", state=state, prUrl=pr_url)
+        for _ in range(2):
+            rows = api.get(url, headers=headers).json()
+            assert len(rows) == 2
+            inbox = [row for row in rows if "inbox_kind" in row]
+            assert [row["id"] for row in inbox] == ([task_id] if actionable else [])
+            if actionable:
+                assert inbox[0]["inbox_kind"] == "needs-review"
+                assert inbox[0]["inbox_at"] == inbox[0]["created_at"]
+                assert "notification_id" not in inbox[0]
+        assert all("inbox_kind" not in row for row in api.get(url, headers=peer).json())
+
+
+@pytest.mark.parametrize(
+    ("outcome", "kind"),
+    [("done", "notification"), ("failed", "needs-review"), ("error", "needs-review")],
+)
+def test_result_notification_scoped_read_and_refresh(client, worker, outcome, kind, monkeypatch):
+    api, db_url = client
+    guild, send = worker
+    task_id = f"t-{guild}"
+    insert_member(db_url, guild, "peer")
+    insert_task(db_url, guild, task_id, worker_id=f"w-{guild}", user_id="gh-user-test")
+    insert_task(db_url, guild, f"second-{task_id}", user_id="gh-user-test")
+    insert_guild(db_url, f"other-{guild}")
+    headers = _auth(db_url)
+    peer = _auth(db_url, "peer")
+    url = f"/guilds/{guild}/tasks"
+    alert = f"{url}/{task_id}/alert"
+    send("task-update", state=outcome)
+    row = api.get(alert, headers=headers).json()
+    notification_id = row["notification_id"]
+    assert isinstance(notification_id, int) and row["inbox_kind"] == kind
+    assert row["inbox_at"] == row["finished_at"]
+    send("task-update", state="error")
+    assert api.get(alert, headers=headers).json() == row
+    rows = api.get(f"{url}/inbox", headers=peer).json()
+    assert len(rows) == 2
+    assert all(not {"inbox_kind", "inbox_at", "notification_id"}.intersection(r) for r in rows)
+
+    broadcast = AsyncMock()
+    monkeypatch.setattr("routes.tasks.broadcast", broadcast)
+    read = f"{url}/{task_id}/notifications/{notification_id}/read"
+    assert api.post(read).status_code == 401
+    assert api.post(read, headers=_auth(db_url, "outsider")).status_code == 403
+    assert api.post(read, headers=peer).status_code == 404
+    for wrong in (
+        read.replace(f"/guilds/{guild}/", f"/guilds/other-{guild}/"),
+        read.replace(f"/{task_id}/", f"/second-{task_id}/"),
+        read.replace(f"/{notification_id}/", f"/{notification_id + 1}/"),
+    ):
+        assert api.post(wrong, headers=headers).status_code == 404
+    assert api.get(alert, headers=headers).json() == row
+    broadcast.assert_not_awaited()
+    assert api.post(read, headers=headers).json() == {"status": "ok"}
+    other_device = _auth(db_url)
+    send("task-update", state=outcome)
+    work = api.get(alert, headers=other_device).json()
+    assert work["state"] == outcome
+    assert not {"inbox_kind", "inbox_at", "notification_id"}.intersection(work)
+    assert api.post(read, headers=other_device).json() == {"status": "ok"}
+    broadcast.assert_awaited_once_with(guild, {"type": "task-update", "taskId": task_id})
+
+
+@pytest.mark.parametrize("reason", ["pr_merged", "pr_closed_unmerged"])
+async def test_resolved_and_reopened_results_do_not_leave_stale_notifications(client, reason):
+    api, db_url = client
+    guild = f"inbox-resolved-{reason}"
+    task_id = f"t-{guild}"
+    insert_guild(db_url, guild)
+    insert_task(db_url, guild, task_id, user_id="gh-user-test", issue_number=7, issue_state="open")
+    headers = _auth(db_url)
+    url = f"/guilds/{guild}/tasks"
+    with _sync_session(db_url) as db:
+        pk = db.get(Task, task_id).guild_id
+    args = dict(guild_pk=pk, guild_id=guild, task_id=task_id)
+    async with await get_db() as db:
+        await task_lifecycle.finalize_task(db, **args, outcome="failed")
+        failed = api.get(f"{url}/inbox", headers=headers).json()[0]
+        await task_lifecycle.finalize_task(db, **args, completion_reason=reason)
+    resolved = api.get(f"{url}/inbox", headers=headers).json()[0]
+    assert resolved["state"] == "failed" and resolved["completion_reason"] == reason
+    assert "inbox_kind" not in resolved and "notification_id" not in resolved
+    with _sync_session(db_url) as db:
+        task = db.get(Task, task_id)
+        task.state, task.finished_at, task.completion_reason = "working", None, None
+        db.commit()
+    active = api.get(f"{url}/inbox", headers=headers).json()[0]
+    assert "inbox_kind" not in active and "notification_id" not in active
+    assert api.post(f"{url}/{task_id}/finalize", headers=headers).status_code == 200
+    stale = f"{url}/{task_id}/notifications/{failed['notification_id']}/read"
+    assert api.post(stale, headers=headers).status_code == 404
+    done = api.get(f"{url}/inbox", headers=headers).json()[0]
+    assert done["finished_at"] is None and done["inbox_kind"] == "notification"
+    assert done["notification_id"] != failed["notification_id"]
+    assert datetime.fromisoformat(done["inbox_at"]) > datetime.fromisoformat(failed["inbox_at"])
+
+
+def test_cancelled_and_unowned_results_do_not_create_notifications(client, worker):
+    api, db_url = client
+    guild, send = worker
+    cancelled, unowned = f"t-{guild}", "t-unowned-notification"
+    insert_task(db_url, guild, cancelled, worker_id=f"w-{guild}", user_id="gh-user-test")
+    insert_task(db_url, guild, unowned, worker_id=f"w-{guild}")
+    send("task-update", state="cancelled")
+    send("task-update", taskId=unowned, state="done")
+    rows = api.get(f"/guilds/{guild}/tasks/inbox", headers=_auth(db_url)).json()
+    assert len(rows) == 1 and rows[0]["id"] == unowned and "inbox_kind" not in rows[0]
+    with _sync_session(db_url) as db:
+        assert (
+            db.scalar(
+                select(TaskNotification.id).where(
+                    TaskNotification.task_id.in_([cancelled, unowned])
+                )
+            )
+            is None
+        )

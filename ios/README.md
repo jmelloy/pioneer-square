@@ -53,13 +53,19 @@ clears local credentials but cannot revoke the server session.
 
 ## Workspace
 
-- **Inbox** lists worker questions, failures, PRs awaiting review and recent results.
+- **Inbox** is personal to the signed-in user and selected guild. **Needs input** shows
+  unanswered task questions. **Needs review** shows pending PRs, blocked work and unread
+  failures. **Notifications** shows unread completions. Newest items come first in each
+  section. The badge counts unread results, including failures. Use **Mark as read** to
+  clear a result across devices. It does not change the task. Unanswered questions and
+  pending reviews stay until resolved. Old results are not backfilled as unread.
   Open a task and choose **Open conversation** to reply in context. When there is no
   linked thread, the task owner can start one. Replies from the task include its ID:
   an unrelated chat in the same thread must not dismiss a pending question.
-- **Conversations** shows history and live replies. Use compose to start a new thread.
+- **Conversations** defaults to active threads. Select **All** for archived and closed
+  conversations. Use compose to start a new thread.
   If delivery cannot be confirmed, check history before resending the retained draft.
-- **Work** lists online workers and active tasks. Open a task to see its PR, the
+- **Work** lists guild-wide online workers, active tasks and recent history. Open a task to see its PR, the
   latest output, up to 50 live lines and pages of 100 saved log entries.
 
 All windows share one guild connection. The app closes it in the background, then
@@ -97,7 +103,8 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
-| Inbox and Work (#1704) | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Active tasks plus up to 100 recent non-cancelled results. New questions are recorded from deployment onward. |
+| Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. |
+| Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read` | Only the owner can clear the specific result. No Apple push registration is required. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |
 

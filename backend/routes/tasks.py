@@ -13,8 +13,8 @@ from typing import Annotated
 
 from auth_deps import ensure_membership, get_guild_pk, require_member, require_user
 from database import get_db_dep
-from events import broadcast_msg
-from fastapi import APIRouter, Depends, HTTPException, Query
+from events import broadcast, broadcast_msg
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from foreman import triggers
 from github_labels import finalize_issue_phase
 from lock_service import LockService
@@ -23,15 +23,17 @@ from models import (
     Conversation,
     ConversationTask,
     Guild,
+    GuildMember,
     Task,
     TaskEvent,
     TaskLog,
+    TaskNotification,
     Worker,
     task_conversation_id,
     task_in_conversation,
 )
 from pydantic import BaseModel
-from sqlalchemy import JSON, cast, func, update
+from sqlalchemy import JSON, and_, cast, func, true, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from task_lifecycle import TERMINAL_STATES, finalize_task
@@ -156,33 +158,83 @@ async def list_guild_tasks(
     return [dict(r._mapping) for r in result.all()]
 
 
+async def _inbox_member(
+    guild_id: str,
+    github_user_id: str = Depends(require_user),
+    db: AsyncSession = Depends(get_db_dep),
+) -> tuple[int, str]:
+    # Only live memberships count, even if a guild slug or membership has been reused.
+    result = await db.exec(
+        select(Guild.id, GuildMember.id)
+        .outerjoin(
+            GuildMember,
+            and_(
+                col(GuildMember.guild_id) == col(Guild.id),
+                col(GuildMember.user_id) == github_user_id,
+                col(GuildMember.deleted_at).is_(None),
+            ),
+        )
+        .where(col(Guild.slug) == guild_id, col(Guild.deleted_at).is_(None))
+    )
+    row = result.one_or_none()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    if row[1] is None:
+        raise HTTPException(status_code=403, detail="Not a member of this guild")
+    return row[0], github_user_id
+
+
 @router.get("/guilds/{guild_id}/tasks/inbox")
 async def get_task_inbox(
-    guild_id: str,
-    github_user_id: str = Depends(require_member()),
+    member: tuple[int, str] = Depends(_inbox_member),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Active work and the last 100 results, with unanswered questions for their owner."""
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    return await _inbox_rows(db, guild_pk, github_user_id)
+    """Guild work and the last 100 results, plus the member's older unread results."""
+    return await _inbox_rows(db, *member)
 
 
 @router.get("/guilds/{guild_id}/tasks/{task_id}/alert")
 async def get_alert_task(
-    guild_id: str,
     task_id: str,
-    github_user_id: str = Depends(require_member()),
+    member: tuple[int, str] = Depends(_inbox_member),
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Resolve a notification against the current member, not the device's previous owner."""
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is not None:
-        rows = await _inbox_rows(db, guild_pk, github_user_id, task_id)
-        if rows:
-            return rows[0]
+    rows = await _inbox_rows(db, *member, task_id)
+    if rows:
+        return rows[0]
     raise HTTPException(status_code=404, detail="Task not found")
+
+
+@router.post("/guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read")
+async def read_task_notification(
+    guild_id: str,
+    task_id: str,
+    notification_id: Annotated[int, Path(ge=1, le=2147483647)],
+    member: tuple[int, str] = Depends(_inbox_member),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild_pk, github_user_id = member
+    result = await db.exec(
+        select(TaskNotification)
+        .join(Task)
+        .where(
+            col(TaskNotification.id) == notification_id,
+            col(TaskNotification.task_id) == task_id,
+            col(TaskNotification.user_id) == github_user_id,
+            col(Task.guild_id) == guild_pk,
+            col(Task.user_id) == github_user_id,
+        )
+        .with_for_update(of=TaskNotification)
+    )
+    notification = result.one_or_none()
+    if notification is None:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    if notification.read_at is None:
+        notification.read_at = datetime.now(UTC)
+        await db.commit()
+        await broadcast(guild_id, TaskUpdateMsg(taskId=task_id).model_dump(exclude_none=True))
+    return {"status": "ok"}
 
 
 async def _inbox_rows(
@@ -199,7 +251,10 @@ async def _inbox_rows(
         .limit(100)
     )
     question = (
-        select(cast(col(TaskEvent.payload_json), JSON)["question"].as_string())
+        select(
+            cast(col(TaskEvent.payload_json), JSON)["question"].as_string().label("question"),
+            col(TaskEvent.created_at).label("question_at"),
+        )
         .where(
             col(TaskEvent.task_id) == col(Task.id),
             col(TaskEvent.event_type) == "needs-input",
@@ -209,7 +264,8 @@ async def _inbox_rows(
         )
         .order_by(col(TaskEvent.id).desc())
         .limit(1)
-        .scalar_subquery()
+        .correlate(Task)
+        .lateral()
     )
     latest_output = (
         select(TaskLog.line)
@@ -228,11 +284,28 @@ async def _inbox_rows(
             Task.worker_id,
             Task.pr_url,
             Task.issue_repo,
+            Task.created_at,
             Task.finished_at,
             Task.user_id,
             task_conversation_id().label("conversation_id"),
-            question.label("question"),
+            question.c.question,
+            question.c.question_at,
+            col(TaskNotification.id).label("notification_id"),
+            col(TaskNotification.created_at).label("notification_at"),
             latest_output.label("latest_output"),
+        )
+        .select_from(Task)
+        .outerjoin(question, true())
+        .outerjoin(
+            TaskNotification,
+            and_(
+                col(TaskNotification.task_id) == col(Task.id),
+                col(TaskNotification.user_id) == github_user_id,
+                col(TaskNotification.read_at).is_(None),
+                col(Task.user_id) == github_user_id,
+                col(Task.state).in_(TERMINAL_STATES - {"cancelled"}),
+                (col(Task.state) == "done") | col(Task.completion_reason).is_(None),
+            ),
         )
         .where(col(Task.guild_id) == guild_pk)
         .order_by(
@@ -240,15 +313,40 @@ async def _inbox_rows(
         )
     )
     if task_id is None:
-        stmt = stmt.where(col(Task.finished_at).is_(None) | col(Task.id).in_(recent))
+        stmt = stmt.where(
+            col(Task.finished_at).is_(None)
+            | col(Task.id).in_(recent)
+            | col(TaskNotification.id).is_not(None)
+        )
     else:
         stmt = stmt.where(col(Task.id) == task_id, col(Task.user_id) == github_user_id)
     tasks = []
     for row in (await db.exec(stmt)).all():
         task = dict(row._mapping)
+        owner = task.pop("user_id")
         task["can_start_conversation"] = (
-            task.pop("user_id") in (None, github_user_id) and task["conversation_id"] is None
+            owner in (None, github_user_id) and task["conversation_id"] is None
         )
+        question_at = task.pop("question_at")
+        notification_at = task.pop("notification_at")
+        notification_id = task.pop("notification_id")
+        if task["question"]:
+            task.update(inbox_kind="needs-input", inbox_at=question_at)
+        elif notification_id is not None:
+            task.update(
+                inbox_kind="notification" if task["state"] == "done" else "needs-review",
+                inbox_at=notification_at,
+                notification_id=notification_id,
+            )
+        elif (
+            owner == github_user_id
+            and task["finished_at"] is None
+            and (
+                task["state"] == "blocked"
+                or (task["state"] == "awaiting-review" and task["pr_url"])
+            )
+        ):
+            task.update(inbox_kind="needs-review", inbox_at=task["created_at"])
         tasks.append(task)
     return tasks
 

@@ -49,7 +49,7 @@ private enum SectionTab: String, CaseIterable {
 
     var summary: String {
         switch self {
-        case .inbox: "Worker questions and task results will appear here."
+        case .inbox: "Your questions, reviews and unread notifications will appear here."
         case .conversations: "Start a conversation with the Foreman or return to a thread."
         case .work: "Track active workers, task progress and pull requests."
         case .more: "Manage your account and guild."
@@ -117,6 +117,7 @@ private struct WorkspaceView: View {
                     .id(session.workspace?.id)
                     .id(navigationIDs[tab])
                 }
+                .badge(tab == .inbox ? session.workspace?.unreadCount ?? 0 : 0)
             }
         }
         .tabViewStyle(.sidebarAdaptable)
