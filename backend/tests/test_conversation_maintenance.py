@@ -39,11 +39,6 @@ def db_session(monkeypatch):
     truncate_all(TEST_DATABASE_URL)
 
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
-    # Keep the sweep from actually archiving/closing anything unless a test
-    # explicitly lowers these below zero or backdates the conversation.
-    monkeypatch.setattr(
-        conversation_maintenance, "CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS", 4 * 3600.0
-    )
     monkeypatch.setattr(
         conversation_maintenance, "CONVERSATION_AUTO_CLOSE_AFTER_SECONDS", 14 * 24 * 3600.0
     )
@@ -151,7 +146,7 @@ class TestSweepConversations:
     async def test_archives_stale_active_conversation(self, db_session):
         insert_guild(db_session, "g-sweep-archive")
         conv_id = await _new_conversation("g-sweep-archive")
-        await _backdate(conv_id, datetime.now(UTC) - timedelta(hours=5))
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(minutes=61))
 
         with patch("discord_notifier.is_configured", return_value=False):
             summary = await conversation_maintenance.sweep_conversations("g-sweep-archive")
@@ -210,10 +205,10 @@ class TestSweepConversations:
         assert summary == {"archived": 1, "closed": 0}
         assert await _status(conv_id) == "archived"
 
-    async def test_keeps_conversation_idle_less_than_4_hours(self, db_session):
+    async def test_keeps_conversation_idle_less_than_one_hour(self, db_session):
         insert_guild(db_session, "g-sweep-recent")
         conv_id = await _new_conversation("g-sweep-recent")
-        await _backdate(conv_id, datetime.now(UTC) - timedelta(hours=3))
+        await _backdate(conv_id, datetime.now(UTC) - timedelta(minutes=59))
 
         assert await conversation_maintenance.sweep_conversations("g-sweep-recent") == ZERO
         assert await _status(conv_id) == "active"
