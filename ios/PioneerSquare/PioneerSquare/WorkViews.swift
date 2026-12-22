@@ -2,26 +2,28 @@ import SwiftUI
 
 extension Run {
     var statusLabel: String {
-        section?.rawValue ?? state.replacingOccurrences(of: "-", with: " ").capitalized
+        if question != nil { return "Needs input" }
+        if state == "done" { return "Completed" }
+        return state.replacingOccurrences(of: "-", with: " ").capitalized
     }
 
     var symbol: String {
-        switch section {
-        case .question: "questionmark.bubble.fill"
-        case .failure: "exclamationmark.triangle.fill"
-        case .review: "eye.fill"
-        case .completed: "checkmark.circle.fill"
-        case nil: "gearshape.2"
+        if question != nil { return "questionmark.bubble.fill" }
+        return switch state {
+        case "failed", "error", "blocked": "exclamationmark.triangle.fill"
+        case "awaiting-review": "eye.fill"
+        case "done": "checkmark.circle.fill"
+        default: "gearshape.2"
         }
     }
 
     var tint: Color {
-        switch section {
-        case .question: .orange
-        case .failure: .red
-        case .review: .indigo
-        case .completed: .green
-        case nil: .blue
+        if question != nil { return .orange }
+        return switch state {
+        case "failed", "error", "blocked": .red
+        case "awaiting-review": .indigo
+        case "done": .green
+        default: .blue
         }
     }
 }
@@ -29,6 +31,8 @@ extension Run {
 struct RunsView: View {
     let workspace: GuildWorkspace
     let inbox: Bool
+    @State private var readFailed = false
+    @State private var markingRead: Set<Int> = []
 
     var body: some View {
         List {
@@ -44,7 +48,7 @@ struct RunsView: View {
                 }
             } else if inbox {
                 ForEach(Run.Inbox.allCases, id: \.self) { category in
-                    let items = workspace.runs.filter { $0.section == category }
+                    let items = workspace.inboxItems(category)
                     if !items.isEmpty {
                         Section(category.rawValue) { rows(items) }
                     }
@@ -52,7 +56,7 @@ struct RunsView: View {
                 if !workspace.runs.contains(where: { $0.section != nil }) {
                     ContentUnavailableView(
                         "All caught up", systemImage: "tray",
-                        description: Text("Questions and results will appear here."))
+                        description: Text("No pending questions, reviews or unread notifications."))
                 }
             } else {
                 Section("Active workers") {
@@ -64,13 +68,25 @@ struct RunsView: View {
                     }
                 }
                 Section("Active tasks") {
-                    let active = workspace.runs.filter { $0.finishedAt == nil }
+                    let active = workspace.runs.filter(\.isActive)
                     if active.isEmpty { Text("No active tasks").foregroundStyle(.secondary) }
                     rows(active)
+                }
+                let history = workspace.runs.filter { !$0.isActive }.sorted {
+                    ($0.timestamp(inbox: false) ?? .distantPast)
+                        > ($1.timestamp(inbox: false) ?? .distantPast)
+                }
+                if !history.isEmpty {
+                    Section("Recent history") { rows(history) }
                 }
             }
         }
         .refreshable { await workspace.refresh() }
+        .alert("Could not mark notification as read", isPresented: $readFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check your connection and try again.")
+        }
         .navigationDestination(for: String.self) { taskID in
             RunDetail(workspace: workspace, taskID: taskID)
         }
@@ -78,23 +94,48 @@ struct RunsView: View {
 
     private func rows(_ runs: [Run]) -> some View {
         ForEach(runs) { run in
-            NavigationLink(value: run.id) {
-                HStack(alignment: .top, spacing: 12) {
-                    Image(systemName: run.symbol).foregroundStyle(run.tint).accessibilityHidden(
-                        true)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text(run.title).font(.headline).lineLimit(2)
-                        if let question = run.question { Text(question).lineLimit(3) }
-                        if let repo = run.issueRepo {
-                            Text(repo).font(.subheadline).foregroundStyle(.secondary)
-                        }
-                        if !inbox {
-                            Text(run.statusLabel).font(.subheadline).foregroundStyle(.secondary)
+            HStack {
+                NavigationLink(value: run.id) {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: run.symbol).foregroundStyle(run.tint).accessibilityHidden(
+                            true)
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(run.title).font(.headline).lineLimit(2)
+                            if let question = run.question { Text(question).lineLimit(3) }
+                            if let repo = run.issueRepo {
+                                Text(repo).font(.subheadline).foregroundStyle(.secondary)
+                            }
+                            if let date = run.timestamp(inbox: inbox) {
+                                let age = date.formatted(
+                                    .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                                Text("\(run.statusLabel) · \(age)").font(.caption).foregroundStyle(
+                                    .secondary)
+                            } else {
+                                Text(run.statusLabel).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
+                    .padding(.vertical, 5)
+                    .accessibilityElement(children: .combine)
                 }
-                .padding(.vertical, 5)
-                .accessibilityElement(children: .combine)
+                if inbox, let id = run.notificationId {
+                    Button {
+                        markingRead.insert(id)
+                        Task {
+                            defer { markingRead.remove(id) }
+                            do { try await workspace.markRead(run) } catch { readFailed = true }
+                        }
+                    } label: {
+                        Label("Mark as read", systemImage: "envelope.open")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(markingRead.contains(id))
+                    .help("Mark as read")
+                    .accessibilityHint(run.title)
+                }
             }
         }
     }
@@ -142,7 +183,7 @@ struct RunDetail: View {
                         }
                     }
                 } header: {
-                    if run.question != nil { Text("Worker question") }
+                    if run.question != nil { Text("Needs input") }
                 }
                 Section("Latest output") {
                     let live = workspace.liveOutput[taskID] ?? []

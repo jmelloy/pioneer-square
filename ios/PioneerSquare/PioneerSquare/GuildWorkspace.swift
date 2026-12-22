@@ -22,6 +22,15 @@ final class GuildWorkspace: Identifiable {
     let api: WorkspaceAPI
     let userID: String
     private(set) var runs: [Run] = []
+    var unreadCount: Int { runs.count { $0.notificationId != nil } }
+
+    func inboxItems(_ section: Run.Inbox) -> [Run] {
+        runs.filter { $0.section == section }.sorted {
+            ($0.timestamp(inbox: true) ?? .distantPast)
+                > ($1.timestamp(inbox: true) ?? .distantPast)
+        }
+    }
+
     private(set) var alertRun: Run?
     var alertUnavailable = false
 
@@ -179,6 +188,19 @@ final class GuildWorkspace: Identifiable {
         return true
     }
 
+    func markRead(_ run: Run) async throws {
+        guard let id = run.notificationId else { return }
+        do {
+            try await api.markRead(taskID: run.id, notificationID: id)
+            await refresh(includeRoster: false)
+        } catch {
+            if error is PioneerClient.Unauthorized { expired() }
+            // Another device may already have reopened the task and replaced this result.
+            if error is PioneerClient.Unavailable { await refresh() }
+            throw error
+        }
+    }
+
     func refresh(includeRoster: Bool = true) async {
         rosterDirty = rosterDirty || includeRoster
         refreshID += 1
@@ -211,7 +233,7 @@ final class GuildWorkspace: Identifiable {
                 liveOutput = [:]
                 syncRevision += 1
             } else {
-                let active = Set(runs.filter { $0.finishedAt == nil }.map(\.id))
+                let active = Set(runs.filter(\.isActive).map(\.id))
                 liveOutput = liveOutput.filter { active.contains($0.key) }
             }
             conversations = newThreads

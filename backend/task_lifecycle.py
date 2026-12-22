@@ -22,7 +22,7 @@ from events import broadcast_msg
 from github_labels import finalize_issue_phase
 from github_task_links import sync_task_links
 from lock_service import LockService
-from models import Task, TaskEvent, should_keep_until_issue_closed
+from models import Task, TaskEvent, TaskNotification, should_keep_until_issue_closed
 from push import send_task_alert
 from sqlalchemy import delete, literal, update
 from sqlmodel import col, select
@@ -144,7 +144,8 @@ async def finalize_task(
 
     # done + still-open issue ⇒ stay active (finished_at NULL) until the issue closes.
     keep = should_keep_until_issue_closed(outcome, task.issue_number, task.issue_state, task.phase)
-    finished_at = None if keep else datetime.now(UTC)
+    finalized_at = datetime.now(UTC)
+    finished_at = None if keep else finalized_at
     phase, worker_id = task.phase, task.worker_id
     prior_finished_at = task.finished_at
 
@@ -178,6 +179,13 @@ async def finalize_task(
                     TaskUpdateMsg(taskId=task_id, completionReason=completion_reason),
                 )
         return FinalizeResult("already_terminal", task=task, finished_at=prior_finished_at)
+
+    # A follow-up can reopen a task. A late read for the old result must not clear the new one.
+    await db.exec(delete(TaskNotification).where(col(TaskNotification.task_id) == task_id))
+    if task.user_id and (
+        outcome == "done" or (outcome in {"failed", "error"} and completion_reason is None)
+    ):
+        db.add(TaskNotification(task_id=task_id, user_id=task.user_id, created_at=finalized_at))
 
     await LockService(db).release(f"task:{task_id}")
     # Discard any queued follow-up events — the task is closed.

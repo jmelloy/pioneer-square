@@ -626,6 +626,18 @@ class Task(SQLModel, table=True):
     )
 
 
+class TaskNotification(SQLModel, table=True):
+    """The initiating user's latest result, replaced on each new terminal transition."""
+
+    __tablename__ = "task_notifications"  # type: ignore[assignment]
+
+    id: int | None = Field(default=None, primary_key=True)
+    task_id: str = Field(foreign_key="tasks.id", ondelete="CASCADE", unique=True)
+    user_id: str
+    created_at: datetime = Field(sa_type=DateTime(timezone=True))
+    read_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
 class GithubToken(SQLModel, table=True):
     __tablename__ = "github_tokens"  # type: ignore[assignment]
 
