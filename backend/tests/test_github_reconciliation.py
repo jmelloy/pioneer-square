@@ -14,13 +14,15 @@ from test_github_app_webhooks import bind
 from test_github_graphql import base_node
 
 
-@pytest.mark.parametrize("kind", ["issue", "pullRequest"])
-async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, kind):
+@pytest.mark.parametrize(
+    "kind,merged", [("issue", False), ("pullRequest", True), ("pullRequest", False)]
+)
+async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, kind, merged):
     _, url = client
-    slug = f"gql-{kind}"
-    installation = f"installation-{kind}"
+    slug = f"gql-{kind}-{merged}"
+    installation = f"installation-{kind}-{merged}"
     bind(url, slug, installation)
-    task_id = f"t-gql-{kind}"
+    task_id = f"t-gql-{kind}-{merged}"
     args = (
         {"issue_repo": "org/repo", "issue_number": 7, "phase": "issue"}
         if kind == "issue"
@@ -31,8 +33,8 @@ async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, 
         state="CLOSED",
         labels=[],
         assignees=[],
-        merged=kind == "pullRequest",
-        mergedAt="2026-01-02T00:00:00Z" if kind == "pullRequest" else None,
+        merged=merged,
+        mergedAt="2026-01-02T00:00:00Z" if merged else None,
     )
     fetch = AsyncMock(return_value=node)
     token_ids = []
@@ -52,6 +54,10 @@ async def test_reconciliation_repairs_and_checkpoints_once(client, monkeypatch, 
         assert task.state == "done"
         if kind == "issue":
             assert task.issue_state == "closed"
+            assert task.completion_reason is None
+        else:
+            assert task.completion_reason == ("pr_merged" if merged else "pr_closed_unmerged")
+        assert task.finished_at is not None
         observation = db.get(GithubReconciliation, (installation, "org/repo", kind, 7))
         assert observation.snapshot["state"] == "CLOSED"
 

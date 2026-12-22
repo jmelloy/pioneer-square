@@ -58,7 +58,7 @@
         </span>
 
         <span class="state-pill" :class="'state-' + dotClass(task.state)">
-          {{ stateLabel(task.state) }}
+          {{ tasksStore.stateLabel(task.state, task.completion_reason) }}
         </span>
 
         <span v-if="task.worker_id && isActiveState(task.state)" class="worker-id">
@@ -84,6 +84,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useUiStore } from '../../stores/ui'
+import { useTasksStore } from '../../stores/tasks'
 import type { TaskTreeNode } from '../../types'
 
 const props = defineProps<{
@@ -94,6 +95,7 @@ const props = defineProps<{
 }>()
 
 const uiStore = useUiStore()
+const tasksStore = useTasksStore()
 
 function open() {
   uiStore.selectTask(props.task.id)
@@ -111,21 +113,6 @@ const isIssueRoot = computed(() => props.task.phase === 'issue')
 
 function dotClass(state: string): string {
   return (state || 'pending').replace(/[^a-z]/g, '-')
-}
-
-const STATE_LABELS: Record<string, string> = {
-  pending: 'pending',
-  planning: 'planning',
-  working: 'working',
-  'awaiting-review': 'review',
-  done: 'done',
-  failed: 'failed',
-  followup: 'follow-up',
-  cancelled: 'cancelled',
-}
-
-function stateLabel(state: string): string {
-  return STATE_LABELS[state] || state
 }
 
 function isActiveState(state: string): boolean {

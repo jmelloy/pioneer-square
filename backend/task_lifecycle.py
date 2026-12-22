@@ -113,6 +113,7 @@ async def finalize_task(
     guild_id: str,
     task_id: str,
     outcome: str = "done",
+    completion_reason: Literal["pr_merged", "pr_closed_unmerged"] | None = None,
 ) -> FinalizeResult:
     """Move a task to a terminal state and clean up everything that trails it.
 
@@ -152,7 +153,7 @@ async def finalize_task(
             col(Task.guild_id) == guild_pk,
             col(Task.state).notin_(list(TERMINAL_STATES)),
         )
-        .values(state=outcome, finished_at=finished_at)
+        .values(state=outcome, finished_at=finished_at, completion_reason=completion_reason)
     )
     if (getattr(upd, "rowcount", 0) or 0) == 0:
         return FinalizeResult("already_terminal", task=task, finished_at=prior_finished_at)
@@ -186,6 +187,7 @@ async def finalize_task(
         TaskUpdateMsg(
             taskId=task_id,
             state=outcome,
+            completionReason=completion_reason,
             finishedAt=finished_at.isoformat() if finished_at is not None else None,
         ),
     )

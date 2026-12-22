@@ -168,6 +168,7 @@ export const useTasksStore = defineStore('tasks', () => {
       const task = tasks.value.find((t) => t.id === data.taskId)
       if (task) {
         if (data.state) task.state = data.state
+        if (data.completionReason !== undefined) task.completion_reason = data.completionReason
         // A rejected/unassigned task returns to pending with workerId=null
         // (see handle_task_rejected in backend/ws_handlers.py) — without this
         // branch the row kept showing the worker that just gave it back.
@@ -224,7 +225,9 @@ export const useTasksStore = defineStore('tasks', () => {
   // Tasks not yet finished (hides an optimistically cancelled row).
   const liveTasks = computed(() => tasks.value.filter((t) => !t.finished_at))
 
-  function stateLabel(state: TaskState | string) {
+  function stateLabel(state: TaskState | string, reason?: Task['completion_reason']) {
+    if (state === 'done' && reason === 'pr_merged') return 'done · PR merged'
+    if (state === 'done' && reason === 'pr_closed_unmerged') return 'done · PR closed unmerged'
     return STATE_LABELS[state] || state
   }
   function stateColor(state: TaskState | string) {

@@ -22,6 +22,31 @@ def _auth(db_url, user="gh-user-test"):
     return {"Authorization": f"Bearer {make_auth_token(db_url, user, user)}"}
 
 
+@pytest.mark.parametrize("reason", [None, "pr_merged", "pr_closed_unmerged"])
+def test_task_completion_reason_api_surfaces(client, reason):
+    api, db_url = client
+    guild = f"reason-{reason}"
+    task_id = f"t-{guild}"
+    insert_guild(db_url, guild)
+    insert_task(db_url, guild, task_id, state="done", issue_number=7, issue_state="open")
+    with _sync_session(db_url) as db:
+        task = db.get(Task, task_id)
+        task.completion_reason = reason
+        db.add(task)
+        db.commit()
+    headers = _auth(db_url)
+    for path in (f"/guilds/{guild}/tasks", f"/guilds/{guild}/tasks/inbox"):
+        response = api.get(path, headers=headers)
+        assert response.status_code == 200
+        assert response.json()[0]["completion_reason"] == reason
+    tree = api.get(f"/guilds/{guild}/tasks/tree", headers=headers)
+    assert tree.status_code == 200
+    assert tree.json()["ungrouped"][0]["completion_reason"] == reason
+    log = api.get(f"/api/task/{task_id}/log", headers=headers)
+    assert log.status_code == 200
+    assert log.json()["task"]["completion_reason"] == reason
+
+
 def test_inbox_access_and_recent_results(client):
     api, db_url = client
     insert_guild(db_url, "inbox")

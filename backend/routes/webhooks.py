@@ -590,7 +590,7 @@ def _build_foreman_summary(
             )
         elif action == "closed":
             detail = (
-                "PR was closed without merging. The task has been automatically marked as failed. "
+                "PR was closed without merging. The task has been automatically marked done with completion_reason=pr_closed_unmerged. "
                 "If the work should be retried, use send_followup or assign_task to create "
                 "a new task on a fresh branch."
             )
@@ -1100,21 +1100,24 @@ async def process_github_delivery(
                         guild_id,
                     )
 
-    # Deterministic lifecycle transitions: finalize on merge, fail on close-without-merge.
+    # PR closure completes the task; completion_reason preserves the PR outcome.
     # These happen directly — no AI decision needed for these clear-cut outcomes.
     # finalize_task's conditional UPDATE is what keeps a task that raced to a
     # terminal state elsewhere from being overwritten here.
     if task_id and event_type == "pull_request" and action == "closed":
         pr = payload.get("pull_request") or {}
-        outcome = "done" if pr.get("merged") else "failed"
         res = await finalize_task(
-            db, guild_pk=guild_pk, guild_id=guild_id, task_id=task_id, outcome=outcome
+            db,
+            guild_pk=guild_pk,
+            guild_id=guild_id,
+            task_id=task_id,
+            completion_reason="pr_merged" if pr.get("merged") else "pr_closed_unmerged",
         )
         if res.finalized:
             logger.info(
                 "github webhook auto-finalized task=%s as %s on PR close guild=%s",
                 task_id,
-                outcome,
+                "done",
                 guild_id,
             )
 

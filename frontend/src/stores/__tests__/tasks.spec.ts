@@ -87,6 +87,22 @@ describe('useTasksStore', () => {
       expect(store.tasks[0].name).toBe('a'.repeat(60))
     })
 
+    it.each(['pr_merged', 'pr_closed_unmerged'] as const)(
+      'keeps completion reason %s on task-update',
+      (reason) => {
+        const store = useTasksStore()
+        store.tasks.push({ id: 't-reason', state: 'working' })
+        store.handleWebSocketMessage({
+          type: 'task-update',
+          taskId: 't-reason',
+          state: 'done',
+          completionReason: reason,
+          finishedAt: null,
+        })
+        expect(store.tasks[0]).toMatchObject({ state: 'done', completion_reason: reason })
+      },
+    )
+
     it('updates state, branch, prUrl, worktreePath on task-update', () => {
       const store = useTasksStore()
       store.tasks.push({ id: 't-1', state: 'pending' })
@@ -298,6 +314,15 @@ describe('useTasksStore', () => {
   })
 
   describe('stateLabel / stateColor', () => {
+    it('distinguishes completion outcomes from genuine failure or cancellation', () => {
+      const store = useTasksStore()
+      expect(store.stateLabel('done', 'pr_merged')).toBe('done · PR merged')
+      expect(store.stateLabel('done', 'pr_closed_unmerged')).toBe('done · PR closed unmerged')
+      expect(store.stateLabel('done')).toBe('done')
+      expect(store.stateLabel('failed')).toBe('failed')
+      expect(store.stateLabel('cancelled')).toBe('cancelled')
+    })
+
     it('returns mapped labels and colors for known states', () => {
       const store = useTasksStore()
       expect(store.stateLabel('awaiting-review')).toBe('review')

@@ -296,15 +296,15 @@ def format_task_complete_message(
                 f'"{desc[:80]}" — branch: {branch}.{pr_line} '
                 f"The runner hit its max-turns limit before finishing. Partial work committed.{last_text_snippet} "
                 "IMPORTANT: DO NOT call finalize_task — the task will be automatically "
-                "finalized when the PR is merged (or marked failed if the PR is closed without "
-                "merging). Use send_followup to continue work on the same branch/worktree."
+                "marked done when the PR is merged or closed without merging, with the PR "
+                "outcome recorded separately. Use send_followup to continue work on the same branch/worktree."
             )
         return (
             f"[task-complete] Worker {worker_id} finished task {task_id}: "
             f'"{desc[:80]}" — branch: {branch}.{pr_line} '
             "IMPORTANT: DO NOT call finalize_task now. The task will be automatically "
-            "finalized when the PR is merged (or automatically marked failed if the PR "
-            "is closed without merging). Only call send_followup if CI fails or reviewers "
+            "marked done when the PR is merged or closed without merging, with the PR "
+            "outcome recorded separately. Only call send_followup if CI fails or reviewers "
             "request changes."
         )
     if stop_reason == "max_turns":

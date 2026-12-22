@@ -586,6 +586,8 @@ class Task(SQLModel, table=True):
     issue_state: str | None = None
     issue_title: str | None = None
     state: str = Field(default="pending", sa_column_kwargs={"server_default": "'pending'"})
+    # Why lifecycle completion occurred, separate from task success/failure.
+    completion_reason: str | None = None  # pr_merged | pr_closed_unmerged
     branch: str | None = None
     worktree_path: str | None = None
     pr_url: str | None = None
