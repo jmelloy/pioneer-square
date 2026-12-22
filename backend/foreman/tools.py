@@ -58,12 +58,14 @@ from models import (
     link_conversation_task,
     task_conversation_id,
 )
+from push import send_task_alert
 from sqlalchemy import update
 from sqlmodel import col, select
 from task_lifecycle import TERMINAL_STATES, finalize_task
 from util.tasks import spawn
 from utils import build_spawn_worker_env, worker_display_name
 from ws_types import (
+    NeedsInputMsg,
     TaskAssignedMsg,
     TaskCancelMsg,
     TaskCreatedMsg,
@@ -2300,6 +2302,64 @@ async def _handle_send_followup(inp: dict, ctx: ToolContext) -> tuple[str, bool]
     return result_text, is_error
 
 
+async def _handle_request_input(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    task_id, question = inp.get("task_id"), inp.get("question")
+    if not isinstance(task_id, str) or not task_id.strip():
+        return "A task_id is required.", True
+    if not isinstance(question, str) or not question.strip():
+        return "A non-empty question is required.", True
+    if not ctx.user_id or ctx.conversation_id is None:
+        return "An initiating user and conversation are required.", True
+
+    # Lock before checking events so concurrent calls, workers and finalization serialize.
+    task = await ctx.db.exec(
+        select(Task.id)
+        # Inbox replies go to the primary conversation, not an arbitrary linked thread.
+        .join(Conversation, col(Conversation.id) == task_conversation_id())
+        .join(Guild, col(Guild.id) == col(Task.guild_id))
+        .join(GuildMember, col(GuildMember.guild_id) == col(Guild.id))
+        .where(
+            col(Task.id) == task_id,
+            col(Task.guild_id) == ctx.guild_pk,
+            col(Guild.deleted_at).is_(None),
+            col(GuildMember.user_id) == ctx.user_id,
+            col(GuildMember.deleted_at).is_(None),
+            col(Task.user_id) == ctx.user_id,
+            col(Task.finished_at).is_(None),
+            col(Task.state).not_in(TERMINAL_STATES),
+            col(Conversation.id) == ctx.conversation_id,
+            col(Conversation.guild_id) == ctx.guild_pk,
+            col(Conversation.user_id).is_(None) | (col(Conversation.user_id) == ctx.user_id),
+        )
+        .with_for_update(of=Task)
+    )
+    if task.first() is None:
+        return "No active task for this user and conversation.", True
+    pending = await ctx.db.exec(
+        select(TaskEvent.id).where(
+            col(TaskEvent.task_id) == task_id, col(TaskEvent.event_type) == "needs-input"
+        )
+    )
+    if pending.first() is not None:
+        return "A question is already pending. Wait for the owner's reply.", False
+
+    ctx.db.add(
+        TaskEvent(
+            task_id=task_id,
+            event_type="needs-input",
+            payload_json=json.dumps({"question": question.strip()}),
+            created_at=ctx.clock.now(),
+        )
+    )
+    await ctx.db.commit()
+    ctx.scheduler.spawn(
+        send_task_alert(ctx.guild_id, task_id, ctx.user_id, "needs-input"),
+        name=f"push.needs-input:{task_id}",
+    )
+    await ctx.events.broadcast_msg(ctx.guild_id, NeedsInputMsg(taskId=task_id))
+    return "Input requested in the task owner's Inbox.", False
+
+
 async def _handle_finalize_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     guild_id, guild_pk, db, _ = ctx.guild_id, ctx.guild_pk, ctx.db, ctx.user_id
     task_id = inp["task_id"]
@@ -3290,6 +3350,7 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
         ForemanTool("create_task", _CTX_DB, _handle_create_task),
         ForemanTool("assign_task", _CTX_DB, _handle_assign_task),
         ForemanTool("send_followup", _CTX_DB, _handle_send_followup),
+        ForemanTool("request_input", _CTX_DB, _handle_request_input),
         ForemanTool("finalize_task", _CTX_DB, _handle_finalize_task),
         ForemanTool("redirect_task", _CTX_DB, _handle_redirect_task),
         ForemanTool("cancel_task", _CTX_DB, _handle_cancel_task),
@@ -3394,7 +3455,12 @@ async def _exec_one_tool(
                 result_text, is_error = await tool.handler(inp, ctx)
 
         except Exception as exc:
-            result_text = f"Tool {tu.name} failed: {exc}"
+            # Database errors can include bound parameters in the guild-visible result.
+            result_text = (
+                "Input request failed."
+                if tu.name == "request_input"
+                else f"Tool {tu.name} failed: {exc}"
+            )
             is_error = True
 
     finally:

@@ -1765,7 +1765,8 @@ async def _run_foreman_ai(
         )
         return
 
-    if not user_id and execution_scope is None:
+    uses_fallback_user = not user_id and execution_scope is None
+    if uses_fallback_user:
         user_id = await _get_guild_user_id(guild_id) or guild_id
 
     # Load per-guild foreman config; fall back to env-var defaults for any unset field.
@@ -1901,6 +1902,7 @@ async def _run_foreman_ai(
                 max_rounds=cfg_max_rounds,
                 conversation_id=conversation_id,
                 guild_scope=execution_scope is not None and conversation_id is None,
+                uses_fallback_user=uses_fallback_user,
             ),
             llm=RealLLM(
                 guild_id=guild_id,
