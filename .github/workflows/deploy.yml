@@ -182,3 +182,10 @@ jobs:
 
       - name: Terraform apply
         run: terraform apply -auto-approve -var="container_image_tag=${{ github.sha }}"
+
+      - name: Wait for ECS services to stabilize
+        run: |
+          CLUSTER=$(terraform output -raw ecs_cluster_name)
+          SERVICES=$(terraform output -json ecs_service_names | jq -r '[.[]] | join(" ")')
+          read -r -a SERVICES <<< "$SERVICES"
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "${SERVICES[@]}"
