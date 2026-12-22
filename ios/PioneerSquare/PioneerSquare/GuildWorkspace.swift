@@ -1,5 +1,20 @@
 import Foundation
+import Network
 import Observation
+
+enum Connectivity: Equatable {
+    case background, offline
+    case online(NWInterface.InterfaceType)
+}
+
+protocol GuildChannel: Sendable {
+    func resume()
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?)
+}
+
+extension URLSessionWebSocketTask: GuildChannel {}
 
 @MainActor @Observable
 final class GuildWorkspace: Identifiable {
@@ -11,20 +26,131 @@ final class GuildWorkspace: Identifiable {
     private(set) var workers: [String: String] = [:]
     private(set) var conversations: [Conversation] = []
     private(set) var historyRevision: [Int: Int] = [:]
-    private(set) var liveOutput: [String: [String]] = [:]
+    private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
+    private(set) var syncRevision = 0
     private(set) var loading = true
-    private(set) var error: String?
-    private(set) var disconnected = false
-    private var socket: URLSessionWebSocketTask?
+    private var refreshError: String?
+    private var reconnecting = false
+    var error: String? {
+        if connectivity == .offline { return "Offline. Updates will resume when connected." }
+        return reconnecting ? "Live updates paused. Reconnecting…" : refreshError
+    }
+    private var connectivity = Connectivity.background
+    private var connection: Task<Void, Never>?
     private var pending: Task<Void, Never>?
     private var refreshID = 0
     private var rosterDirty = true
+    private var resyncPending = false
     private let expired: () -> Void
+    private let makeChannel: () throws -> any GuildChannel
 
-    init(api: WorkspaceAPI, userID: String, expired: @escaping () -> Void) {
+    init(
+        api: WorkspaceAPI, userID: String, makeChannel: (() throws -> any GuildChannel)? = nil,
+        expired: @escaping () -> Void
+    ) {
         self.api = api
         self.userID = userID
         self.expired = expired
+        self.makeChannel =
+            makeChannel ?? {
+                try api.client.guildSocket(guild: api.guild, token: api.token)
+            }
+    }
+
+    func setConnectivity(_ value: Connectivity) {
+        guard value != connectivity else { return }
+        connectivity = value
+        retry()
+    }
+
+    func retry() {
+        stop()
+        switch connectivity {
+        case .background: return
+        case .offline: loading = false
+        case .online:
+            reconnecting = !loading
+            connection = Task { await listen() }
+        }
+    }
+
+    func stop() {
+        refreshID += 1
+        reconnecting = false
+        pending?.cancel()
+        pending = nil
+        connection?.cancel()
+        connection = nil
+    }
+
+    private func listen() async {
+        var delay = 1
+        while !Task.isCancelled {
+            do {
+                // Check membership before opening the socket. Subscribe before reading the
+                // snapshot so changes made during the fetch are queued, not lost.
+                let roster = try await api.roster()
+                try Task.checkCancellation()
+                workers = roster.workers
+                rosterDirty = false
+                let channel = try makeChannel()
+                try await withTaskCancellationHandler {
+                    channel.resume()
+                    defer { channel.cancel(with: .goingAway, reason: nil) }
+                    try await channel.send(.string(#"{"type":"ping"}"#))
+                    try Task.checkCancellation()
+                    // A concurrent pull-to-refresh can supersede this request. The first
+                    // accepted snapshot must still invalidate open history and log pages.
+                    resyncPending = true
+                    await refresh(includeRoster: false)
+                    try Task.checkCancellation()
+                    guard refreshError == nil else { throw URLError(.badServerResponse) }
+                    reconnecting = false
+                    while !Task.isCancelled {
+                        let data: Data
+                        switch try await channel.receive() {
+                        case .string(let text): data = Data(text.utf8)
+                        case .data(let bytes): data = bytes
+                        @unknown default: continue
+                        }
+                        try Task.checkCancellation()
+                        delay = 1
+                        if let event = try? JSONDecoder().decode(GuildEvent.self, from: data) {
+                            receive(event)
+                        }
+                    }
+                } onCancel: {
+                    channel.cancel(with: .goingAway, reason: nil)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if handleAccessError(error) { return }
+                if loading && !rosterDirty { await refresh(includeRoster: false) }
+                guard !Task.isCancelled else { return }
+                loading = false
+                reconnecting = true
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    private func handleAccessError(_ failure: Error) -> Bool {
+        if failure is PioneerClient.Unauthorized {
+            stop()
+            expired()
+            return true
+        }
+        guard failure is PioneerClient.Unavailable else { return false }
+        stop()
+        runs = []
+        conversations = []
+        workers = [:]
+        liveOutput = [:]
+        loading = false
+        syncRevision = 0
+        refreshError = "This guild is no longer available."
+        return true
     }
 
     func refresh(includeRoster: Bool = true) async {
@@ -34,7 +160,6 @@ final class GuildWorkspace: Identifiable {
         do {
             async let tasks = api.runs()
             async let threads = api.conversations()
-            // The roster endpoint also returns recent messages. Don't reload those for every task event.
             let names = rosterDirty ? try await api.roster().workers : workers
             let (newRuns, newThreads) = try await (tasks, threads)
             guard current == refreshID, !Task.isCancelled else { return }
@@ -42,76 +167,33 @@ final class GuildWorkspace: Identifiable {
             rosterDirty = false
             runs = newRuns.items
             supportsInbox = newRuns.supportsInbox
-            let active = Set(runs.filter { $0.finishedAt == nil }.map(\.id))
-            liveOutput = liveOutput.filter { active.contains($0.key) }
-            conversations = newThreads
-            error = nil
-        } catch {
-            guard current == refreshID, !Task.isCancelled else { return }
-            if error is PioneerClient.Unauthorized {
-                expired()
-                return
-            }
-            if error is PioneerClient.Unavailable {
-                runs = []
-                conversations = []
-                workers = [:]
+            if resyncPending {
+                resyncPending = false
                 liveOutput = [:]
-                stop()
+                syncRevision += 1
+            } else {
+                let active = Set(runs.filter { $0.finishedAt == nil }.map(\.id))
+                liveOutput = liveOutput.filter { active.contains($0.key) }
             }
-            self.error = "Couldn’t load this guild. Check the connection and your access."
+            conversations = newThreads
+            refreshError = nil
+        } catch {
+            guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }
+            refreshError = "Couldn’t refresh this guild."
         }
         loading = false
     }
 
-    func start() async {
-        guard socket == nil else { return }
-        let expected = refreshID + 1
-        await refresh()
-        guard refreshID == expected, error == nil, !Task.isCancelled, socket == nil else { return }
-        guard let channel = try? api.client.guildSocket(guild: api.guild, token: api.token) else {
-            disconnected = true
-            return
-        }
-        do {
-            socket = channel
-            disconnected = false
-            channel.resume()
-            try await withTaskCancellationHandler {
-                while !Task.isCancelled {
-                    let data: Data
-                    switch try await channel.receive() {
-                    case .string(let text): data = Data(text.utf8)
-                    case .data(let bytes): data = bytes
-                    @unknown default: continue
-                    }
-                    guard socket === channel else { return }
-                    if let event = try? JSONDecoder().decode(GuildEvent.self, from: data) {
-                        receive(event)
-                    }
-                }
-            } onCancel: {
-                channel.cancel(with: .goingAway, reason: nil)
-            }
-        } catch {
-            if socket === channel { disconnected = true }
-        }
-        if socket === channel { stop() }
-    }
-
-    func stop() {
-        refreshID += 1
-        pending?.cancel()
-        pending = nil
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
-    }
-
     func receive(_ event: GuildEvent) {
         if event.type == "terminal-output" {
-            if let id = event.taskId, let line = event.line, runs.contains(where: { $0.id == id }) {
-                liveOutput[id] = Array((liveOutput[id, default: []] + [line]).suffix(50))
-            }
+            guard let id = event.taskId, let line = event.line,
+                runs.contains(where: { $0.id == id })
+            else { return }
+            let entry = LogPage.Entry(line: line, timestamp: event.timestamp)
+            var tail = liveOutput[id] ?? []
+            if let key = entry.key, tail.contains(where: { $0.key == key }) { return }
+            tail.append(entry)
+            liveOutput[id] = Array(tail.suffix(50))
             return
         }
         if event.type == "agent-joined" || event.type == "worker-disconnect"
@@ -119,8 +201,7 @@ final class GuildWorkspace: Identifiable {
         {
             rosterDirty = true
         } else if event.type != "chat" && event.type != "needs-input"
-            && !event.type.hasPrefix("task-")
-            && !event.type.hasPrefix("conversation-")
+            && !event.type.hasPrefix("task-") && !event.type.hasPrefix("conversation-")
         {
             return
         }

@@ -3,6 +3,7 @@ import SwiftUI
 
 @main
 struct PioneerSquareApp: App {
+    @Environment(\.scenePhase) private var scenePhase
     @State private var session = AppConfig.backendURL.map {
         WorkspaceSession(client: PioneerClient(origin: $0), keychain: SessionKeychain(origin: $0))
     }
@@ -15,6 +16,10 @@ struct PioneerSquareApp: App {
             } else {
                 Text("Set PIONEER_BACKEND_URL to an HTTPS origin in Info.plist.")
             }
+        }
+        // App-level phase combines all windows on iPad and Mac.
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase != .inactive { session?.setForeground(phase == .active) }
         }
     }
 }
@@ -48,7 +53,6 @@ private struct WorkspaceView: View {
     let session: WorkspaceSession
     @State private var selection = SectionTab.inbox
     @State private var connection = ServerConnection()
-    @State private var retry = UUID()
 
     var body: some View {
         TabView(selection: $selection) {
@@ -99,7 +103,15 @@ private struct WorkspaceView: View {
             }
         }
         .tabViewStyle(.sidebarAdaptable)
-        .task(id: [session.workspace?.id, retry]) { await session.workspace?.start() }
+        .safeAreaInset(edge: .top) {
+            if let workspace = session.workspace, let error = workspace.error {
+                HStack {
+                    Text(error).font(.callout)
+                    Spacer()
+                    Button("Retry") { workspace.retry() }
+                }.padding().background(.bar)
+            }
+        }
     }
 
     @ViewBuilder
@@ -108,19 +120,7 @@ private struct WorkspaceView: View {
             if workspace.loading {
                 ProgressView("Loading workspace…")
             } else {
-                if let error = workspace.error
-                    ?? (workspace.disconnected ? "Live updates paused." : nil)
-                {
-                    HStack {
-                        Text(error).font(.callout)
-                        Spacer()
-                        Button("Retry") {
-                            workspace.stop()
-                            retry = UUID()
-                        }
-                    }.padding()
-                }
-                if workspace.error != nil && workspace.runs.isEmpty
+                if workspace.error != nil && workspace.syncRevision == 0 && workspace.runs.isEmpty
                     && workspace.conversations.isEmpty
                 {
                     ContentUnavailableView(

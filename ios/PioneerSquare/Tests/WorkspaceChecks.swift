@@ -1,6 +1,9 @@
 import Foundation
+import Synchronization
 
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
+    static let afterSleep = Mutex(false)
+    static let heldRequest = Mutex<(@Sendable () -> Void)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -10,7 +13,30 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
         let json: String
         var status = 200
+        let resumed = Self.afterSleep.withLock { $0 }
+        if resumed {
+            precondition(request.httpMethod == "GET", "Never replay a directive on reconnect")
+        }
         switch (request.httpMethod, url.path) {
+        case ("GET", "/guilds/expired"):
+            status = 401
+            json = "{}"
+        case ("GET", "/guilds/previous"):
+            Self.heldRequest.withLock { callback in
+                callback = {
+                    self.respond(
+                        #"{"agents":[{"worker_id":"old","state":"working"}]}"#, status: 200)
+                }
+            }
+            return
+        case ("GET", "/guilds/previous/tasks/inbox"), ("GET", "/api/guilds/previous/conversations"):
+            json = "[]"
+        case ("GET", "/guilds/a/tasks/inbox") where resumed:
+            json =
+                #"[{"id":"t1","description":"Fix tests","state":"done","finished_at":"today","latest_output":"Passed"}]"#
+        case ("GET", "/api/guilds/a/conversations/7/messages") where resumed:
+            json =
+                #"[{"id":8,"created_at":"today","content":"Which branch?"},{"id":9,"created_at":"later","content":"Done"}]"#
         case ("GET", "/guilds/legacy/tasks/inbox"):
             json = "<!doctype html><title>Pioneer Square</title>"
         case ("GET", "/guilds/legacy/tasks"):
@@ -56,8 +82,12 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             status = 403
             json = "{}"
         }
+        respond(json, status: status)
+    }
+
+    func respond(_ json: String, status: Int) {
         let response = HTTPURLResponse(
-            url: url, statusCode: status, httpVersion: nil,
+            url: request.url!, statusCode: status, httpVersion: nil,
             headerFields: [
                 "Content-Type": json.hasPrefix("<")
                     ? "text/html; charset=utf-8" : "application/json"
@@ -92,7 +122,7 @@ func checkWorkspace() async throws {
         try decoder.decode(
             GuildEvent.self,
             from: Data(#"{"type":"terminal-output","taskId":"t1","line":"output"}"#.utf8)))
-    precondition(first.liveOutput["t1"] == ["output"])
+    precondition(first.liveOutput["t1"]?.map(\.line) == ["output"])
 
     let task = first.runs[0]
     let thread = ThreadModel(workspace: first, conversationID: task.conversationId, task: task)
@@ -123,4 +153,16 @@ func checkWorkspace() async throws {
     let unavailable = workspace("revoked")
     await unavailable.refresh()
     precondition(unavailable.runs.isEmpty && unavailable.error != nil)
+    try await checkReconnect(client) { WorkspaceServer.afterSleep.withLock { $0 = true } }
+    let previous = workspace("previous")
+    let stale = Task { await previous.refresh() }
+    try await until { WorkspaceServer.heldRequest.withLock { $0 != nil } }
+    previous.stop()
+    let held = WorkspaceServer.heldRequest.withLock { request in
+        defer { request = nil }
+        return request
+    }
+    held?()
+    await stale.value
+    precondition(previous.workers.isEmpty)
 }
