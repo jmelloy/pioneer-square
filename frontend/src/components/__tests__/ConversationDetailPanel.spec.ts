@@ -72,7 +72,7 @@ describe('ConversationDetailPanel reply', () => {
     ]
     await flushPromises()
 
-    const links = wrapper.findAll('.pane-issues a')
+    const links = wrapper.findAll('.issue-link')
     expect(links.map((link) => link.attributes('href'))).toEqual([
       'https://github.com/Identity-Digital/dnsid/issues/4164',
       'https://github.com/Identity-Digital/dnsid-infra/issues/3182',
@@ -82,7 +82,7 @@ describe('ConversationDetailPanel reply', () => {
       expect(link.attributes('target')).toBe('_blank')
       expect(link.attributes('rel')).toBe('noopener noreferrer')
     }
-    expect(wrapper.find('.pane-tasks').exists()).toBe(false)
+    expect(wrapper.find('.linked-task').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -107,7 +107,7 @@ describe('ConversationDetailPanel reply', () => {
     }))
     await flushPromises()
 
-    const links = wrapper.findAll('.pane-issues a')
+    const links = wrapper.findAll('.issue-link')
     expect(links.map((link) => link.text())).toEqual(labels)
     expect(links.map((link) => link.attributes('href'))).toEqual(
       repos.map((repo, index) => `https://github.com/${repo}/issues/${index + 1}`),
@@ -125,22 +125,22 @@ describe('ConversationDetailPanel reply', () => {
       linked_issues: [{ repo: 'bob/app', issue_number: 7 }],
     })
     await flushPromises()
-    expect(wrapper.get('.pane-issues a').text()).toBe('app#7 ↗')
+    expect(wrapper.get('.issue-link').text()).toBe('app#7 ↗')
 
     current.linked_issues.push({ repo: 'bob/app', issue_number: 7 })
     await flushPromises()
-    expect(wrapper.findAll('.pane-issues a').map((link) => link.text())).toEqual([
+    expect(wrapper.findAll('.issue-link').map((link) => link.text())).toEqual([
       'alice/app#7 ↗',
       'bob/app#7 ↗',
     ])
-    expect(wrapper.findAll('.pane-issues a').map((link) => link.attributes('href'))).toEqual([
+    expect(wrapper.findAll('.issue-link').map((link) => link.attributes('href'))).toEqual([
       'https://github.com/alice/app/issues/7',
       'https://github.com/bob/app/issues/7',
     ])
 
     current.linked_issues.pop()
     await flushPromises()
-    expect(wrapper.get('.pane-issues a').text()).toBe('app#7 ↗')
+    expect(wrapper.get('.issue-link').text()).toBe('app#7 ↗')
     wrapper.unmount()
   })
 
@@ -157,7 +157,7 @@ describe('ConversationDetailPanel reply', () => {
         { repo: 'alice/app', issue_number: 8 },
       ]
       await flushPromises()
-      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
       const callsBeforeStatus = apiMock.mock.calls.length
 
       useGitHubStore().issues = [
@@ -173,27 +173,28 @@ describe('ConversationDetailPanel reply', () => {
       ]
       await flushPromises()
 
-      const links = wrapper.findAll('.pane-issues a')
-      const status = links[0]!.get('[role="img"]')
-      expect(status.attributes('aria-label')).toBe(label)
+      const heads = wrapper.findAll('.issue-head')
+      const status = heads[0]!.get('.chip')
       expect(status.attributes('title')).toBe(label)
-      expect(status.text()).toBe(icon)
-      expect(links[0]!.text()).toContain('alice/app#7 ↗')
-      expect(links[0]!.attributes('href')).toBe('https://github.com/alice/app/issues/7')
-      expect(links[0]!.attributes('target')).toBe('_blank')
-      expect(links[0]!.attributes('rel')).toBe('noopener noreferrer')
-      expect(links[1]!.find('[role="img"]').exists()).toBe(false)
-      expect(links[2]!.find('[role="img"]').exists()).toBe(false)
+      expect(status.text()).toBe(`${icon} ${state}`)
+      expect(heads[0]!.get('.issue-title').text()).toBe('Linked issue')
+      const link = heads[0]!.get('.issue-link')
+      expect(link.text()).toBe('alice/app#7 ↗')
+      expect(link.attributes('href')).toBe('https://github.com/alice/app/issues/7')
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toBe('noopener noreferrer')
+      expect(heads[1]!.find('.chip').exists()).toBe(false)
+      expect(heads[2]!.find('.chip').exists()).toBe(false)
       expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
 
       useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
       await flushPromises()
-      expect(links[0]!.get('[role="img"]').attributes('aria-label')).toBe(
+      expect(heads[0]!.get('.chip').attributes('title')).toBe(
         state === 'open' ? 'Closed issue' : 'Open issue',
       )
       useGitHubStore().issues[0]!.state = 'unknown'
       await flushPromises()
-      expect(wrapper.find('.linked-issue-status').exists()).toBe(false)
+      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
       wrapper.unmount()
     },
   )
@@ -213,7 +214,7 @@ describe('ConversationDetailPanel reply', () => {
       const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
       await flushPromises()
       expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
-      expect(wrapper.get('.pane-issues a').attributes('href')).toBe(
+      expect(wrapper.get('.issue-link').attributes('href')).toBe(
         'https://github.com/test/repo/issues/188',
       )
       wrapper.unmount()
@@ -574,11 +575,60 @@ describe('ConversationDetailPanel linked task', () => {
     ])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
-    const text = wrapper.find('.pane-tasks').text()
+    const text = wrapper.find('.pane-links').text()
     expect(text).toContain('Fix bug')
     expect(text).toContain('working')
     expect(text).not.toContain('Other')
     expect(wrapper.find('.linked-task-pr').attributes('href')).toBe('https://x/pr/1')
+  })
+
+  it('groups tasks under their issue and labels PR outcomes', async () => {
+    const guildStore = useGuildStore()
+    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [
+      { ...CONVERSATION, linked_issues: [{ repo: 'o/app', issue_number: 1 }] },
+    ]
+    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce([
+      {
+        id: 'merged',
+        state: 'done',
+        completion_reason: 'pr_merged',
+        pr_url: 'https://github.com/o/app/pull/11',
+        issue_repo: 'o/app',
+        issue_number: 1,
+        conversation_id: 42,
+      },
+      {
+        id: 'open',
+        state: 'done',
+        pr_url: 'https://github.com/o/app/pull/12',
+        issue_repo: 'o/app',
+        issue_number: 2,
+        conversation_id: 42,
+      },
+      {
+        id: 'closed',
+        state: 'done',
+        completion_reason: 'pr_closed_unmerged',
+        pr_url: 'https://github.com/o/app/pull/13',
+        conversation_id: 42,
+      },
+    ])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+
+    const groups = wrapper.findAll('.issue-group')
+    const summary = groups.map((g) => [
+      g.find('.issue-link').exists() ? g.get('.issue-link').text() : g.get('.issue-head').text(),
+      g.findAll('.linked-task-pr').map((pr) => pr.text()),
+    ])
+    expect(summary).toEqual([
+      ['app#1 ↗', ['PR #11 merged ↗']],
+      ['app#2 ↗', ['PR #12 open ↗']],
+      ['No linked issue', ['PR #13 closed ↗']],
+    ])
+    wrapper.unmount()
   })
 
   it('loads finalized tasks even when the active task store is populated', async () => {
@@ -601,10 +651,10 @@ describe('ConversationDetailPanel linked task', () => {
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     expect(apiMock).toHaveBeenCalledWith('/guilds/g1/tasks?conversation_id=42')
-    expect(wrapper.find('.pane-tasks').text()).toContain('Finalized work')
+    expect(wrapper.find('.pane-links').text()).toContain('Finalized work')
     expect(wrapper.find('.linked-task-name').attributes('href')).toBe('/task/finished/log')
-    expect(wrapper.find('.pane-tasks').text()).toContain('done')
-    expect(wrapper.find('.pane-tasks').text()).toContain('Active work')
+    expect(wrapper.find('.pane-links').text()).toContain('done')
+    expect(wrapper.find('.pane-links').text()).toContain('Active work')
     expect(tasks.tasks).toHaveLength(1)
   })
 
@@ -614,7 +664,7 @@ describe('ConversationDetailPanel linked task', () => {
     const tasks = useTasksStore()
     tasks.tasks = [{ id: 't-live', name: 'Live task', state: 'working', conversation_id: 42 }]
     await flushPromises()
-    expect(wrapper.find('.pane-tasks').text()).toContain('Live task')
+    expect(wrapper.find('.pane-links').text()).toContain('Live task')
     apiMock.mockResolvedValueOnce([
       {
         id: 't-live',
@@ -632,8 +682,8 @@ describe('ConversationDetailPanel linked task', () => {
     })
     await flushPromises()
     expect(tasks.tasks).toHaveLength(0)
-    expect(wrapper.find('.pane-tasks').text()).toContain('Live task')
-    expect(wrapper.find('.pane-tasks').text()).toContain('done')
+    expect(wrapper.find('.pane-links').text()).toContain('Live task')
+    expect(wrapper.find('.pane-links').text()).toContain('done')
   })
 
   it('interleaves task output, PR checks and replies without crossing conversations', async () => {
