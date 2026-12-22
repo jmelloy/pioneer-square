@@ -172,12 +172,6 @@
 .app-layout .pane-subheader {
   padding: 8px 16px;
 }
-.app-layout .pane-tasks {
-  padding: 10px 16px;
-}
-.app-layout .linked-task {
-  padding: 6px 0;
-}
 .app-layout .chat-header {
   padding: 12px 10px;
   gap: 5px;

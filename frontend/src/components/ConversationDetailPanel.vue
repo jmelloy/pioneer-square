@@ -3,9 +3,8 @@
     <div v-if="!conversation" class="empty-state">Loading conversation…</div>
     <template v-else>
       <div class="conversation-heading">
-        <div class="pane-header">
+        <div class="conversation-header">
           <div class="pane-title">
-            <span class="title-icon">💬</span>
             <form
               v-if="editingTitle"
               class="title-editor"
@@ -43,8 +42,9 @@
             <template v-else>
               <span class="title-text">{{ conversation.name || conversation.id }}</span>
               <button
-                class="pixel-btn"
+                class="header-btn icon-btn"
                 aria-label="Edit conversation title"
+                title="Edit title"
                 :disabled="savingTitle"
                 @click="editTitle"
               >
@@ -52,14 +52,41 @@
               </button>
             </template>
           </div>
-          <div v-show="!headerCollapsed" class="pane-meta">
-            <code class="entity-id-chip">{{ conversation.id }}</code>
-            <span class="status-pill" :class="'status-' + conversation.status">
-              {{ conversationsStore.statusLabel(conversation.status) }}
-            </span>
+          <div class="conversation-meta">
+            <span
+              class="status-dot"
+              :class="'status-' + conversation.status"
+              role="img"
+              :aria-label="conversationsStore.statusLabel(conversation.status)"
+              >●</span
+            >
+            <span v-if="conversation.status !== 'active'" class="meta-status">{{
+              conversationsStore.statusLabel(conversation.status)
+            }}</span>
+            <template v-if="headerCollapsed">
+              <a
+                v-for="group in issueGroups.filter((g) => g.issue)"
+                :key="group.key"
+                :href="group.issue!.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="chip issue-chip"
+                :class="'chip-' + (group.issue!.state ?? 'unknown')"
+                >{{ group.issue!.glyph }} #{{ group.issue!.number }}</a
+              >
+              <span v-if="linkedTasks.length" class="meta-text">{{
+                pluralTasks(linkedTasks.length)
+              }}</span>
+            </template>
+            <span
+              v-else
+              class="meta-text"
+              :title="`#${conversation.id} · created ${formatRelative(conversation.created_at)}`"
+              >updated {{ formatRelative(conversation.updated_at) }}</span
+            >
             <button
               v-if="conversation.status !== 'closed'"
-              class="pixel-btn close-btn"
+              class="header-btn close-btn"
               :disabled="acting"
               @click="onClose"
             >
@@ -67,79 +94,80 @@
             </button>
           </div>
           <button
-            class="header-toggle"
+            class="header-btn header-toggle"
             :aria-expanded="!headerCollapsed"
+            :aria-label="headerCollapsed ? 'Expand header' : 'Collapse header'"
             :title="headerCollapsed ? 'Expand header' : 'Collapse header'"
             @click="toggleHeader"
           >
-            <span class="header-toggle-chevron" :class="{ 'chevron-expanded': !headerCollapsed }"
-              >▼</span
-            >
+            {{ headerCollapsed ? '▸' : '▾' }}
           </button>
         </div>
 
-        <div class="pane-subheader">
-          <span class="sub-time-group">
-            <span class="sub-time">created {{ formatRelative(conversation.created_at) }}</span>
-            <span class="sub-time">updated {{ formatRelative(conversation.updated_at) }}</span>
-          </span>
+        <div v-if="!headerCollapsed && issueGroups.length" class="pane-links">
+          <section v-for="group in issueGroups" :key="group.key" class="issue-group">
+            <div v-if="group.issue" class="issue-head">
+              <span
+                v-if="group.issue.state"
+                class="chip"
+                :class="'chip-' + group.issue.state"
+                :title="group.issue.state === 'open' ? 'Open issue' : 'Closed issue'"
+                >{{ group.issue.glyph }} {{ group.issue.state }}</span
+              >
+              <a
+                class="issue-link"
+                :href="group.issue.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ group.issue.label }} ↗</a
+              >
+              <span v-if="group.issue.title" class="issue-title">{{ group.issue.title }}</span>
+              <span v-if="group.tasks.length" class="issue-count">{{
+                pluralTasks(group.tasks.length)
+              }}</span>
+            </div>
+            <div v-else-if="issueGroups.length > 1" class="issue-head issue-head-none">
+              No linked issue
+            </div>
+            <div v-for="task in group.tasks" :key="task.id" class="linked-task">
+              <a
+                v-if="task.finished_at"
+                :href="`/task/${task.id}/log`"
+                class="linked-task-name"
+                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
+                >{{ task.name || task.id }}</a
+              >
+              <a
+                v-else
+                href="#"
+                class="linked-task-name"
+                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
+                @click.prevent="openTask(task.id)"
+                >{{ task.name || task.id }}</a
+              >
+              <span class="linked-task-chips">
+                <span
+                  class="chip linked-task-state"
+                  :class="'task-color-' + tasksStore.stateColor(task.state)"
+                  >{{ tasksStore.stateLabel(task.state) }}</span
+                >
+                <a
+                  v-if="task.pr_url"
+                  :href="task.pr_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="chip linked-task-pr"
+                  :class="'chip-pr-' + (prState(task) || 'unknown')"
+                  >{{ prLabel(task) }} ↗</a
+                >
+              </span>
+            </div>
+          </section>
         </div>
-
-        <div v-if="conversation.linked_issues?.length" class="pane-issues">
-          <span class="linked-section-label">Issues</span>
-          <a
-            v-for="issue in linkedIssues"
-            :key="`${issue.repo}#${issue.issue_number}`"
-            :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <span
-              v-if="issue.state === 'open' || issue.state === 'closed'"
-              class="linked-issue-status"
-              role="img"
-              :aria-label="issue.state === 'open' ? 'Open issue' : 'Closed issue'"
-              :title="issue.state === 'open' ? 'Open issue' : 'Closed issue'"
-              >{{ issue.state === 'open' ? '○' : '✓' }}</span
-            >
-            {{ issue.repoLabel }}#{{ issue.issue_number }} ↗</a
-          >
-        </div>
-
-        <div v-if="linkedTasks.length" class="pane-tasks">
-          <span class="linked-section-label">Tasks · {{ linkedTasks.length }}</span>
-          <div v-for="task in linkedTasks" :key="task.id" class="linked-task">
-            <a
-              v-if="task.finished_at"
-              :href="`/task/${task.id}/log`"
-              class="linked-task-name"
-              :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
-              >{{ task.name || task.id }}</a
-            >
-            <a
-              v-else
-              href="#"
-              class="linked-task-name"
-              :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
-              @click.prevent="openTask(task.id)"
-              >{{ task.name || task.id }}</a
-            >
-            <span
-              class="linked-task-state"
-              :class="'task-color-' + tasksStore.stateColor(task.state)"
-              >{{ tasksStore.stateLabel(task.state, task.completion_reason) }}</span
-            >
-            <a
-              v-if="task.pr_url"
-              :href="task.pr_url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="linked-task-pr"
-              >PR ↗</a
-            >
-          </div>
-        </div>
-        <div v-else-if="tasksError" class="pane-tasks pane-tasks-error">
+        <div
+          v-if="!headerCollapsed && tasksError && !linkedTasks.length"
+          class="pane-links pane-tasks-error"
+        >
           Task details unavailable
         </div>
       </div>
@@ -320,21 +348,72 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
-const linkedIssues = computed(() => {
-  const issues = conversation.value?.linked_issues ?? []
+interface IssueGroup {
+  key: string
+  issue?: {
+    url: string
+    number: number
+    label: string
+    title?: string
+    state?: 'open' | 'closed'
+    glyph: string
+  }
+  tasks: Task[]
+}
+
+// Bound issues first, then issues only tasks reference, then tasks with no issue.
+const issueGroups = computed<IssueGroup[]>(() => {
+  const refs = new Map<string, { repo: string; number: number }>()
+  for (const i of conversation.value?.linked_issues ?? [])
+    refs.set(`${i.repo}#${i.issue_number}`, { repo: i.repo, number: i.issue_number })
+  for (const t of linkedTasks.value)
+    if (t.issue_repo && t.issue_number != null)
+      refs.set(`${t.issue_repo}#${t.issue_number}`, { repo: t.issue_repo, number: t.issue_number })
+
   const repoNameCounts = new Map<string, number>()
-  for (const repo of new Set(issues.map((issue) => issue.repo))) {
+  for (const repo of new Set([...refs.values()].map((r) => r.repo))) {
     const name = repo.split('/').pop()!
     repoNameCounts.set(name, (repoNameCounts.get(name) ?? 0) + 1)
   }
-  return issues.map((issue) => {
-    const name = issue.repo.split('/').pop()!
-    const state = githubStore.issues.find(
-      (cached) => cached.repo === issue.repo && cached.number === issue.issue_number,
-    )?.state
-    return { ...issue, repoLabel: repoNameCounts.get(name)! > 1 ? issue.repo : name, state }
+
+  const groups: IssueGroup[] = [...refs].map(([key, { repo, number }]) => {
+    const name = repo.split('/').pop()!
+    const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
+    const state = cached?.state === 'open' || cached?.state === 'closed' ? cached.state : undefined
+    return {
+      key,
+      issue: {
+        url: `https://github.com/${repo}/issues/${number}`,
+        number,
+        label: `${repoNameCounts.get(name)! > 1 ? repo : name}#${number}`,
+        title: cached?.title,
+        state,
+        glyph: state === 'closed' ? '✓' : '○',
+      },
+      tasks: linkedTasks.value.filter((t) => t.issue_repo === repo && t.issue_number === number),
+    }
   })
+  const unlinked = linkedTasks.value.filter((t) => !refs.has(`${t.issue_repo}#${t.issue_number}`))
+  if (unlinked.length) groups.push({ key: 'none', tasks: unlinked })
+  return groups
 })
+
+// completion_reason arrives when the PR closes; a PR on unfinished work is still open.
+function prState(task: Task): 'merged' | 'closed' | 'open' | undefined {
+  if (task.completion_reason === 'pr_merged') return 'merged'
+  if (task.completion_reason === 'pr_closed_unmerged') return 'closed'
+  if (task.state === 'failed' || task.state === 'cancelled') return undefined
+  return 'open'
+}
+
+function prLabel(task: Task): string {
+  const number = task.pr_url?.match(/\/pull\/(\d+)/)?.[1]
+  return [number ? `PR #${number}` : 'PR', prState(task)].filter(Boolean).join(' ')
+}
+
+function pluralTasks(count: number): string {
+  return `${count} task${count === 1 ? '' : 's'}`
+}
 
 const editingTitle = ref(false)
 const titleDraft = ref('')
@@ -676,6 +755,7 @@ watch(
   flex-direction: column;
   overflow: hidden;
   background: #080500;
+  container: conversation / inline-size;
 }
 
 .conversation-heading {
@@ -697,61 +777,108 @@ watch(
   font-style: italic;
 }
 
-.pane-header {
-  /* ponytail: grid pins the toggle top-right; meta sits under the title */
+.conversation-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: 'title meta toggle';
+  align-items: center;
   gap: 4px 8px;
-  padding: 8px 16px;
+  padding: 12px 16px 10px;
   background: #0f0a02;
-  border-bottom: 2px solid #2a1a05;
+  border-bottom: 1px solid var(--color-brass-dark);
   flex-shrink: 0;
 }
 
 .pane-title {
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  gap: 8px;
-}
-
-.pane-meta {
-  grid-column: 1;
+  grid-area: title;
   display: flex;
   align-items: center;
-  gap: 8px;
+  min-width: 0;
+  gap: 4px;
 }
 
-.header-collapsed .pane-subheader,
-.header-collapsed .pane-issues,
-.header-collapsed .pane-tasks {
-  display: none;
+.conversation-meta {
+  grid-area: meta;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  font-size: var(--text-caption);
+  color: var(--color-text-dim);
+}
+
+/* ponytail: the pane, not the viewport, decides when meta drops under the title */
+@container conversation (max-width: 560px) {
+  .conversation-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title toggle' 'meta meta';
+  }
+
+  .conversation-meta {
+    justify-content: flex-start;
+  }
+
+  .conversation-meta .close-btn {
+    margin-left: auto;
+  }
+
+  .issue-count {
+    display: none;
+  }
+}
+
+.header-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 10px;
+  background: none;
+  border: 1px solid var(--color-brass-dark);
+  border-radius: 3px;
+  color: var(--color-text);
+  font: 500 var(--text-small) / 1 var(--font-ui);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.header-btn:hover:not(:disabled) {
+  background: rgba(232, 170, 0, 0.06);
+  border-color: var(--color-brass);
+}
+
+.header-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.icon-btn,
+.header-toggle {
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-text-dim);
 }
 
 .header-toggle {
-  grid-column: 2;
-  grid-row: 1;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 2px 4px;
+  grid-area: toggle;
 }
 
-.header-toggle-chevron {
-  font-size: 8px;
-  color: var(--color-brass-dark);
-  transition: transform 0.2s ease;
-  display: inline-block;
-  transform: rotate(-90deg);
+.status-dot {
+  font-size: 10px;
+}
+.status-active {
+  color: var(--color-green);
+}
+.status-archived {
+  color: var(--color-amber);
+}
+.status-closed {
+  color: var(--color-text-dim);
 }
 
-.header-toggle:hover .header-toggle-chevron {
-  color: var(--color-brass);
-}
-
-.header-toggle-chevron.chevron-expanded {
-  transform: rotate(0deg);
+.meta-text,
+.meta-status {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
 .title-editor {
@@ -781,10 +908,6 @@ watch(
   color: var(--color-red);
 }
 
-.title-icon {
-  color: var(--color-brass);
-}
-
 .title-text {
   font: 400 var(--text-page-title) / var(--leading-heading) var(--font-display);
   overflow-wrap: anywhere;
@@ -793,63 +916,45 @@ watch(
   color: var(--color-brass-light);
 }
 
-.entity-id-chip {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--color-text-dim);
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--color-brass-dark);
-  padding: 1px 5px;
-  border-radius: 2px;
-  letter-spacing: 0.5px;
-  flex-shrink: 0;
+.header-collapsed .title-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.status-pill {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 2px;
-}
-
-.status-active {
-  background: rgba(80, 200, 120, 0.2);
-  color: var(--color-green);
-}
-.status-archived {
-  background: rgba(232, 170, 0, 0.2);
-  color: var(--color-amber);
-}
-.status-closed {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-dim);
-}
-
-.pane-subheader {
-  display: flex;
+.chip {
+  display: inline-flex;
   align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 6px 16px;
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-brass-dark);
+  gap: 4px;
+  padding: 1px 7px;
+  border: 1px solid var(--color-brass-dark);
+  border-radius: 2px;
+  font: 600 var(--text-caption) / 1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--color-text-dim);
   flex-shrink: 0;
 }
-
-.sub-time-group {
-  display: flex;
-  gap: 10px;
-  margin-left: auto;
+.chip-open,
+.chip-pr-open {
+  color: var(--color-green);
+  border-color: rgba(51, 221, 136, 0.45);
+}
+.chip-pr-merged {
+  color: var(--color-gem);
+  border-color: rgba(185, 124, 231, 0.5);
+}
+a.chip:hover {
+  border-color: currentColor;
 }
 
-.pane-tasks {
+.pane-links {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 6px 16px;
-  background: var(--color-bg-tertiary);
-  border-bottom: 1px solid var(--color-brass-dark);
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-bottom: 2px solid #2a1a05;
   flex-shrink: 0;
   font-size: var(--text-small);
 }
@@ -859,55 +964,84 @@ watch(
   font-style: italic;
 }
 
-.pane-issues {
+.issue-group {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
-  padding: 6px 16px;
-  background: var(--color-bg-tertiary);
-  border-bottom: 1px solid var(--color-brass-dark);
-  flex-shrink: 0;
-  font-size: var(--text-small);
+  flex-direction: column;
+  gap: 2px;
 }
 
-.pane-issues a {
+.issue-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  background: var(--surface-table-head, #241506);
+  border-radius: 2px;
+}
+
+.issue-head-none {
+  color: var(--color-text-dim);
+  font-weight: 600;
+}
+
+.issue-link {
   color: var(--color-teal);
-  overflow-wrap: anywhere;
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-title {
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+
+.issue-count {
+  margin-left: auto;
+  color: var(--color-text-dim);
+  font-size: var(--text-caption);
+  white-space: nowrap;
 }
 
 .linked-task {
   display: flex;
   align-items: center;
-  gap: 8px;
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 32px;
+  padding: 2px 0 2px 20px;
+  border-bottom: 1px solid var(--divider-row, #49301480);
 }
 
-.linked-section-label {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
-  color: var(--color-amber);
+.linked-task:last-child {
+  border-bottom: none;
 }
 
 .linked-task-name {
-  flex: 1;
-  font-size: var(--text-small);
+  flex: 1 1 14em;
+  min-width: 0;
   color: var(--color-text);
+  text-decoration-color: var(--color-brass-dark);
+  text-underline-offset: 3px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  min-width: 0;
+}
+
+.linked-task-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .linked-task-state {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
   text-transform: uppercase;
-  padding: 1px 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-dim);
-  flex-shrink: 0;
+  letter-spacing: 0.03em;
 }
 .task-color-green {
   color: var(--color-green);
@@ -926,18 +1060,6 @@ watch(
 }
 .task-color-orange {
   color: var(--color-orange, var(--color-amber));
-}
-
-.linked-task-pr {
-  color: var(--color-teal);
-  font-size: var(--text-small);
-  flex-shrink: 0;
-}
-
-.sub-time {
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-dim);
 }
 
 .body.chat-messages {
@@ -1213,17 +1335,6 @@ watch(
   color: var(--color-red);
 }
 
-.close-btn {
-  background: transparent;
-  border-color: var(--color-red);
-  color: var(--color-red);
-}
-
-.close-btn:hover {
-  background: rgba(255, 80, 80, 0.12);
-  box-shadow: none;
-}
-
 @media (max-width: 1024px) {
   .conversation-detail {
     padding-left: env(safe-area-inset-left);
@@ -1235,12 +1346,17 @@ watch(
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    max-height: 35%;
+    max-height: 55%;
     overflow: auto;
   }
 
-  .conversation-heading .pane-header {
-    padding: 8px 10px;
+  .conversation-heading .conversation-header {
+    padding: 8px 4px 8px 12px;
+  }
+
+  .header-btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .conversation-detail .reply-row {
@@ -1264,8 +1380,7 @@ watch(
     font-size: max(16px, var(--text-input));
   }
 
-  .send-btn,
-  .header-toggle {
+  .send-btn {
     min-width: 44px;
     min-height: 44px;
   }
