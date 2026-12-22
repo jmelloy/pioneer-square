@@ -89,16 +89,19 @@ def test_messages_refresh_and_reactivate_all_bindings(client, sender):
 
 
 @pytest.mark.parametrize(
-    "sender,message_type,role",
+    "sender,message_type,role,source",
     [
-        ("worker", "activity", None),
-        ("github", "activity", None),
-        ("system", "chat", None),
-        ("foreman", "chat", "tool_use"),
-        ("foreman", "chat", "tool_result"),
+        ("worker", "activity", None, "web"),
+        ("github", "activity", None, "github"),
+        ("system", "chat", None, "web"),
+        ("foreman", "chat", "tool_use", "web"),
+        ("foreman", "chat", "tool_result", "web"),
+        ("foreman", "chat", None, "foreman-automated"),
     ],
 )
-def test_system_messages_do_not_refresh_or_reactivate_bindings(client, sender, message_type, role):
+def test_system_messages_do_not_refresh_or_reactivate_bindings(
+    client, sender, message_type, role, source
+):
     _, url = client
     insert_guild(url, "g-bind")
     conv = insert_conversation(url, "g-bind")
@@ -121,6 +124,7 @@ def test_system_messages_do_not_refresh_or_reactivate_bindings(client, sender, m
                 content="Background update",
                 message_type=message_type,
                 role=role,
+                source=source,
                 created_at=datetime.now(UTC),
             )
         )

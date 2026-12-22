@@ -25,6 +25,19 @@ FOREMAN_TOOLS = [
         },
     },
     {
+        "name": "schedule_check_in",
+        "description": (
+            "Replace the current conversation's one-time Foreman check-in. "
+            "Choose 5, 15, or 60 minutes only when there is something specific to check. "
+            "Use 0 for no need (cancel any pending check-in). Events still arrive normally."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"minutes": {"type": "integer", "enum": [0, 5, 15, 60]}},
+            "required": ["minutes"],
+        },
+    },
+    {
         "name": "create_task",
         "description": (
             "Create a named foreman task. Call this before assigning worker tasks — it gives the "

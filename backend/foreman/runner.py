@@ -19,6 +19,8 @@ from database import AsyncSessionLocal, get_db
 from db.github_cache import conversation_item_filter
 from db.github_events import conversation_event_filter
 from events import broadcast_msg
+from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE, claim_due_check_in
+from foreman.classify import is_human_event
 from foreman.constants import (
     _24H_SECS,
     MAX_CONVERSATION_EVENTS,
@@ -73,7 +75,7 @@ from models import (
 )
 from sqlalchemy import delete, func, tuple_
 from sqlmodel import col, select
-from task_lifecycle import TERMINAL_STATES
+from task_lifecycle import TERMINAL_STATES, finalize_task
 from util.tasks import spawn
 from ws_types import ChatMsg, ForemanPollStatusMsg
 
@@ -751,17 +753,10 @@ async def _complete_api_request_log(
         await db.close()
 
 
-async def _fetch_pr_status_lines(guild_id: str, pr_tasks: list[dict]) -> list[str]:
-    """Fetch fresh GitHub PR status for each non-terminal task with an open PR.
-
-    Called on every periodic-check cycle so the foreman can detect merges, CI
-    failures, and review decisions without relying on webhook delivery. Best
-    effort: an individual PR fetch failure (rate limit, deleted PR, missing
-    token, etc.) is logged and skipped rather than aborting the whole poll.
-    Also upserts each fetched PR into the ``github_pull_requests`` cache (see
-    ``fetch_pr_status``) so a missed webhook doesn't leave the tasks/tree UI
-    stale indefinitely.
-    """
+async def _fetch_pr_status_lines(
+    guild_id: str, pr_tasks: list[dict], *, include_lines: bool = True
+) -> list[str]:
+    """Recover missed PR close webhooks and optionally return a check-in snapshot."""
     if not pr_tasks:
         return []
 
@@ -775,6 +770,7 @@ async def _fetch_pr_status_lines(guild_id: str, pr_tasks: list[dict]) -> list[st
     lines: list[str] = []
     db = await get_db()
     try:
+        guild_pk = await get_guild_pk(db, guild_id)
         for t in pr_tasks:
             pr_repo, pr_number = t.get("pr_repo"), t.get("pr_number")
             if not pr_repo or not pr_number:
@@ -785,7 +781,18 @@ async def _fetch_pr_status_lines(guild_id: str, pr_tasks: list[dict]) -> list[st
 
             try:
                 status = await fetch_pr_status(pr_repo, pr_number, token, db=db)
+                if guild_pk is not None and (status.get("merged") or status["state"] == "closed"):
+                    await finalize_task(
+                        db,
+                        guild_pk=guild_pk,
+                        guild_id=guild_id,
+                        task_id=t["id"],
+                        completion_reason=(
+                            "pr_merged" if status.get("merged") else "pr_closed_unmerged"
+                        ),
+                    )
             except Exception:
+                await db.rollback()
                 logger.warning(
                     "guild=%s task=%s failed to fetch PR status for %s#%s",
                     guild_id,
@@ -794,6 +801,9 @@ async def _fetch_pr_status_lines(guild_id: str, pr_tasks: list[dict]) -> list[st
                     pr_number,
                     exc_info=True,
                 )
+                continue
+
+            if not include_lines:
                 continue
 
             checks = status.get("checks") or []
@@ -1069,6 +1079,32 @@ async def _dispatch_due_poll() -> bool:
     return True
 
 
+async def _dispatch_due_check_ins() -> None:
+    while target := await claim_due_check_in():
+        guild_id, user_id, conversation_id = target
+        spawn(
+            run_foreman_ai(
+                guild_id,
+                "[conversation-check-in] Revisit what you were waiting for in this conversation. "
+                "If another check is useful, schedule it explicitly. "
+                f"If there is no meaningful update for the user, reply exactly {NO_CHANGE}.",
+                user_id=user_id,
+                trigger=CHECK_IN_TRIGGER,
+                conversation_id=conversation_id,
+            ),
+            name=f"foreman.check-in:{conversation_id}",
+        )
+
+
+async def _check_in_loop() -> None:
+    while True:
+        try:
+            await _dispatch_due_check_ins()
+        except Exception:
+            logger.exception("Foreman check-in dispatcher failed")
+        await asyncio.sleep(5)
+
+
 async def _poll_loop() -> None:
     """Recover persisted timers immediately, then dispatch due guilds."""
     from foreman.poll_schedule import ensure_schedule
@@ -1174,10 +1210,6 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
         next_interval / 60,
     )
 
-    # Always fire a [periodic-check] — even with zero active tasks. An empty
-    # board is exactly when the devReady sweep (which runs on every
-    # periodic-check) needs to pull in new work; gating on active_tasks
-    # silently stalled devReady pickup once a guild drained.
     linked_issues = {
         (t["issue_repo"], t["issue_number"])
         for t in active_tasks
@@ -1194,30 +1226,12 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
     # shows indefinitely-stale status just because its tasks finished.
     await _refresh_stale_github_links(guild_id)
 
-    if active_tasks:
-        task_summary = "; ".join(f"{t['id']} ({t['state']})" for t in active_tasks)
-        pr_tasks = [t for t in active_tasks if t.get("pr_url")]
-        pr_status_lines = await _fetch_pr_status_lines(guild_id, pr_tasks)
-
-        msg = (
-            f"[periodic-check] Automated status poll — {n} non-terminal "
-            f"task(s): {task_summary}. Check whether any are stalled. "
-            "Use get_task_status to inspect a task if it looks stuck."
-        )
-        if pr_status_lines:
-            msg += (
-                "\n\nFresh GitHub PR status (fetched this cycle for each "
-                "open-PR task):\n"
-                + "\n".join(pr_status_lines)
-                + "\nFor merged PRs, call finalize_task now. For CI failures or "
-                "requested changes on these PRs, call send_followup with concrete "
-                "fix instructions. Approved PRs with no open issues need no "
-                "further action."
-            )
-        else:
-            msg += " If everything looks healthy, no action is needed."
-    else:
-        msg = "[periodic-check] Automated status poll — no non-terminal tasks."
+    await _fetch_pr_status_lines(
+        guild_id,
+        [t for t in active_tasks if t.get("pr_url") or t.get("pr_number")],
+        include_lines=False,
+    )
+    msg = "[periodic-check] Guild maintenance: only act on ready issues or title fixes below."
 
     # Pre-fetched devReady issues ready for pickup (see prompt "Periodic
     # ps:ready issue pickup"). Injecting them here saves the foreman a
@@ -1245,18 +1259,9 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
             "(at most 48 characters), preserving its topic. Do not narrate these renames."
         )
 
-    # Only bother the foreman (and, through it, every user with an
-    # active conversation) when there's actually something to check:
-    # a non-terminal task to watch, a devReady issue to pick up, or a title to shorten.
-    # Without this guard, a guild with zero active tasks kept firing
-    # an identical "no non-terminal tasks" narration into every active
-    # conversation on every cycle forever (bounded only by the
-    # POLL_MAX_SECS backoff ceiling) — from inside one of those
-    # conversations this reads as a stuck loop endlessly repeating
-    # the same status message (#1314). Sweeps above (closed-issue,
-    # stale-github-link, thread-health) still run unconditionally
-    # every cycle regardless of this guard.
-    if active_tasks or devready_lines or naming_candidates:
+    # Routine task-status LLM calls are opt-in per conversation. Guild-wide ready
+    # issue pickup and title cleanup still run independently.
+    if devready_lines or naming_candidates:
         # periodic-check is never a human-originated event (see
         # foreman.classify.is_human_event), so it never needs
         # foreman.triggers.trigger_foreman's thread-ensure side effect —
@@ -1270,8 +1275,7 @@ async def _poll_loop_once(guild_id: str, interval: float) -> float:
         )
     else:
         logger.debug(
-            "guild=%s periodic-check: nothing to report (no active tasks, no "
-            "devReady issues or titles to shorten) — skipping foreman narration this cycle",
+            "guild=%s periodic-check: no ready issues or titles to shorten",
             guild_id,
         )
 
@@ -1362,7 +1366,7 @@ async def run_foreman_ai(
 
     Uses the ``busy`` flag on the ``_GuildRunLock`` stored in ``_guild_locks``.
     If a run is already in progress, GitHub webhook batches, worker lifecycle
-    events, and human invocations are queued. Other automated snapshots
+    events, scheduled check-ins, and human invocations are queued. Other automated snapshots
     (periodic-check, task review escalations) are dropped; the poll loop
     re-triggers on the next tick.
     Dropping is preferred over queuing for these to avoid unbounded build-up
@@ -1402,6 +1406,11 @@ async def run_foreman_ai(
     lock_key = execution_scope.lock_key if execution_scope else (guild_id, user_id)
     state = _guild_locks.setdefault(lock_key, _GuildRunLock())
     if state.busy:
+        if trigger == CHECK_IN_TRIGGER and len(_human_queues.get(lock_key, ())) >= _HUMAN_QUEUE_MAX:
+            logger.info(
+                "guild=%s key=%s queue full; skipping scheduled check-in", guild_id, lock_key[1]
+            )
+            return
         if (
             execution_scope is not None
             and trigger != "periodic-check"
@@ -1435,6 +1444,7 @@ async def run_foreman_ai(
                 "github-event-observer",
                 "worker-online",
                 "worker-offline",
+                CHECK_IN_TRIGGER,
             }
         ):
             _enqueue_human_turn(
@@ -1494,7 +1504,8 @@ def _reconstructible_queued_event(lock_key: RunLockKey, is_human: bool) -> _Queu
             (
                 turn
                 for turn in _human_queues.get(lock_key, ())
-                if turn.trigger in {"worker-online", "worker-offline", "github-event-observer"}
+                if turn.trigger
+                in {"worker-online", "worker-offline", "github-event-observer", CHECK_IN_TRIGGER}
             ),
             None,
         )
@@ -1561,7 +1572,13 @@ def _evict_legacy_queued_turn(lock_key, queue, guild_id, trigger) -> bool:
             turn
             for turn in queue
             if turn.trigger
-            in {"github-event", "github-event-observer", "worker-online", "worker-offline"}
+            in {
+                "github-event",
+                "github-event-observer",
+                "worker-online",
+                "worker-offline",
+                CHECK_IN_TRIGGER,
+            }
         ),
         None,
     )
@@ -1789,7 +1806,18 @@ async def _run_foreman_ai(
         if guild_pk_val is None:
             raise ValueError(f"Guild not found: {guild_id}")
         # Maintenance has no conversation; all other runs resolve their scope first.
-        if execution_scope is not None:
+        if trigger == CHECK_IN_TRIGGER:
+            if conversation_id is None:
+                return
+            conversation = await db.get(Conversation, conversation_id)
+            if (
+                conversation is None
+                or conversation.guild_id != guild_pk_val
+                or conversation.status != "active"
+                or conversation.next_check_at is not None
+            ):
+                return
+        elif execution_scope is not None:
             conversation_id = execution_scope.conversation_id
         elif trigger == "periodic-check":
             conversation_id = None
@@ -1810,6 +1838,8 @@ async def _run_foreman_ai(
                 col(Task.issue_repo),
                 col(Task.branch),
                 col(Task.pr_url),
+                col(Task.pr_repo),
+                col(Task.pr_number),
                 col(Task.finished_at),
             )
             .where(
@@ -1831,6 +1861,17 @@ async def _run_foreman_ai(
         await db.close()
 
     try:
+        if trigger == CHECK_IN_TRIGGER:
+            pr_status_lines = await _fetch_pr_status_lines(
+                guild_id,
+                [
+                    t
+                    for t in task_rows
+                    if (t.get("pr_url") or t.get("pr_number")) and t["state"] not in TERMINAL_STATES
+                ],
+            )
+            if pr_status_lines:
+                extra_context += "\n\nFresh GitHub PR status:\n" + "\n".join(pr_status_lines)
         workers_block = json.dumps(
             [
                 {
@@ -1924,6 +1965,7 @@ async def _run_foreman_ai(
                     discord_task_id=task_id,
                     discord_channel_id=reply_channel_id,
                     conversation_id=conversation_id,
+                    automated=trigger is not None and not is_human_event(trigger),
                 ),
                 events=RealEvents(),
                 scheduler=RealScheduler(),
