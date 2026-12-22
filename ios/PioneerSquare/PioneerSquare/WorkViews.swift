@@ -32,7 +32,17 @@ struct RunsView: View {
 
     var body: some View {
         List {
-            if inbox {
+            if inbox && !workspace.supportsInbox {
+                ContentUnavailableView {
+                    Label("Inbox needs a server update", systemImage: "tray")
+                } description: {
+                    Text(
+                        "Work and existing conversations are available. Refresh after the server updates."
+                    )
+                } actions: {
+                    Button("Refresh") { Task { await workspace.refresh() } }
+                }
+            } else if inbox {
                 ForEach(Run.Inbox.allCases, id: \.self) { category in
                     let items = workspace.runs.filter { $0.section == category }
                     if !items.isEmpty {

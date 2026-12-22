@@ -38,6 +38,7 @@ struct PioneerClient {
     struct Unauthorized: Error {}
 
     struct Unavailable: Error {}
+    struct HTMLResponse: Error {}
 
     func request<T: Decodable>(
         _ url: URL, method: String = "GET", token: String? = nil, body: [String: String]? = nil
@@ -56,6 +57,7 @@ struct PioneerClient {
         if status == 401 { throw Unauthorized() }
         if status == 403 || status == 404 { throw Unavailable() }
         guard let status, (200...299).contains(status) else { throw URLError(.badServerResponse) }
+        if response.mimeType == "text/html" { throw HTMLResponse() }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(T.self, from: data)

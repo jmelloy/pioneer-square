@@ -98,8 +98,15 @@ struct WorkspaceAPI {
         try await client.request(base, token: token)
     }
 
-    func runs() async throws -> [Run] {
-        try await client.request(base.appending(path: "tasks/inbox"), token: token)
+    func runs() async throws -> (items: [Run], supportsInbox: Bool) {
+        do {
+            return (
+                try await client.request(base.appending(path: "tasks/inbox"), token: token), true
+            )
+        } catch is PioneerClient.HTMLResponse {
+            // Before the Inbox route rolls out, the SPA serves its index for this path.
+            return (try await client.request(base.appending(path: "tasks"), token: token), false)
+        }
     }
 
     func logs(taskID: String, cursor: Int) async throws -> LogPage {
