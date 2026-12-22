@@ -16,7 +16,6 @@ FORBIDDEN = (
     "task_logs",
     "llm_usage",
     "api_request_log",
-    "workers",
 )
 
 
@@ -33,6 +32,7 @@ def fake_fetch(calls):
             {"id": 10, "conversation_id": 1, "task_id": "t-a"},
             {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
         ],
+        "workers": [{"id": "w", "auth_token": "w-tok", "container_id": "c", "state": "busy"}],
         "tasks": [
             {"id": "t-a", "guild_id": 7, "worker_id": "w", "thread_id": "th", "pr_repo": None},
             {"id": "t-other-guild", "guild_id": 8, "worker_id": None, "thread_id": None},
@@ -63,16 +63,24 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert not any(t in sql for sql in calls for t in FORBIDDEN)
     assert data["guilds"][0]["webhook_secret"] is None
     assert [t["id"] for t in data["tasks"]] == ["t-a"]
-    assert data["tasks"][0]["worker_id"] is None and data["tasks"][0]["thread_id"] is None
+    assert data["tasks"][0]["worker_id"] == "w" and data["tasks"][0]["thread_id"] is None
+    worker = data["workers"][0]
+    assert worker["auth_token"] is None and worker["container_id"] is None
+    assert worker["state"] == "offline" and worker["disabled"] is True
     assert [r["id"] for r in data["conversation_tasks"]] == [1, 3]
     assert data["messages"][1] == {"id": 11, "conversation_id": None, "task_id": None}
     assert data["github_pull_requests"][0]["conversation_id"] is None
 
     sql = copier.build_sql(data, "o'brien")
     inserts = re.findall(r"INSERT INTO (\w+) SELECT", sql)
-    assert inserts == ["guilds", "conversations", "tasks", "conversation_tasks", "messages"] + [
-        "github_pull_requests"
-    ]
-    assert "s3cret" not in sql
+    assert inserts == [
+        "guilds",
+        "workers",
+        "conversations",
+        "tasks",
+        "conversation_tasks",
+        "messages",
+    ] + ["github_pull_requests"]
+    assert "s3cret" not in sql and "w-tok" not in sql
     assert "github_login='o''brien'" in sql
     assert sql.startswith("BEGIN;") and sql.endswith("COMMIT;\n")

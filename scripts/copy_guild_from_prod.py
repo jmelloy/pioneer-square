@@ -3,11 +3,13 @@
 into the local docker Postgres, to check UI changes against real data.
 
 Smaller than scripts/dump_prod_db: no EC2 tunnel, and no credential tables.
-Copies guilds, conversations, conversation_tasks, tasks, messages,
+Copies guilds, workers, conversations, conversation_tasks, tasks, messages,
 github_issues and github_pull_requests. Never reads github_tokens,
 user_sessions, claude_credentials, guild_keys, push_tokens, task_logs,
-llm_usage or api_request_log; nulls guilds.webhook_secret and the
-tasks.worker_id / tasks.thread_id links (workers and threads are not copied).
+llm_usage or api_request_log. Nulls guilds.webhook_secret,
+workers.auth_token, workers.container_id, workers.user_id and
+tasks.thread_id, and marks copied workers offline and disabled so the
+local backend never probes, reaps or respawns them.
 
 Usage:
   DEBUG_TOKEN=... scripts/copy_guild_from_prod.py --guild 3 --dry-run
@@ -45,6 +47,7 @@ CHUNK = 200
 # Foreign-key order: each table only points at tables earlier in this list.
 LOAD_ORDER = (
     "guilds",
+    "workers",
     "conversations",
     "tasks",
     "conversation_tasks",
@@ -53,7 +56,12 @@ LOAD_ORDER = (
     "github_pull_requests",
 )
 # Columns that hold a secret or point at a table that is not copied.
-NULLED = {"guilds": ("webhook_secret",), "tasks": ("worker_id", "thread_id")}
+# workers.user_id points at users, which are not copied.
+NULLED = {
+    "guilds": ("webhook_secret",),
+    "workers": ("auth_token", "container_id", "user_id"),
+    "tasks": ("thread_id",),
+}
 
 
 def lit(value) -> str:
@@ -112,6 +120,7 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
     if not conversations:
         task_ids |= {r["id"] for r in fetch_all(fetch, "tasks", f"{g} AND created_at>={since}")}
     tasks = [t for t in fetch_by_ids(fetch, "tasks", task_ids) if t["guild_id"] == guild]
+    workers = fetch_by_ids(fetch, "workers", {t["worker_id"] for t in tasks if t.get("worker_id")})
 
     refs = {(r["repo"], r["pr_number"]) for r in links if r.get("pr_number")}
     refs |= {
@@ -141,6 +150,7 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
     return {
         "guilds": guilds,
         "conversations": convs,
+        "workers": workers,
         "tasks": tasks,
         "conversation_tasks": links,
         "messages": messages,
@@ -156,6 +166,12 @@ def scrub(data: dict[str, list[dict]]) -> dict[str, list[dict]]:
     for table, columns in NULLED.items():
         for row in data[table]:
             row.update(dict.fromkeys(columns))
+    worker_ids = {w["id"] for w in data["workers"]}
+    for row in data["workers"]:
+        row.update(state="offline", disabled=True)
+    for row in data["tasks"]:
+        if row.get("worker_id") not in worker_ids:
+            row["worker_id"] = None
     for table in ("messages", "github_issues", "github_pull_requests"):
         for row in data[table]:
             if row.get("conversation_id") not in conv_ids:
@@ -192,7 +208,7 @@ def build_sql(data: dict[str, list[dict]], member: str | None) -> str:
             f"INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, "
             f"{lit(payload)}::json) ON CONFLICT DO NOTHING;"
         )
-        if table != "tasks":
+        if table not in ("tasks", "workers"):
             out.append(
                 f"SELECT setval(pg_get_serial_sequence('{table}','id'), "
                 f"GREATEST((SELECT max(id) FROM {table}), 1));"
