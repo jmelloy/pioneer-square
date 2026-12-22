@@ -179,6 +179,7 @@ class TaskUpdateMsg(_WS):
     worktreePath: str | None = None
     prUrl: str | None = None
     finishedAt: str | None = None
+    completionReason: Literal["pr_merged", "pr_closed_unmerged"] | None = None
     phase: str | None = None
     # Present on the worker's state="error" report — a plain task-update, not
     # a task-complete/task-followup-done, so these ride along here instead.

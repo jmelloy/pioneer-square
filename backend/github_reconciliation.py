@@ -107,7 +107,7 @@ async def apply_observation(db, repo: str, kind: str, node: dict, targets: list[
                     guild_pk=guild_pk,
                     guild_id=slug,
                     task_id=task_id,
-                    outcome="done" if payload["merged"] else "failed",
+                    completion_reason=("pr_merged" if payload["merged"] else "pr_closed_unmerged"),
                 )
 
 

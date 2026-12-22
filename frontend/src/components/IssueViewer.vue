@@ -150,7 +150,7 @@
                 <span class="tl-name">{{ task.name || task.id }}</span>
                 <span v-if="task.phase" class="tl-phase">{{ task.phase }}</span>
                 <span class="tl-state" :class="'tl-state-' + task.state.replace(/[^a-z]/g, '-')">{{
-                  tasksStore.stateLabel(task.state)
+                  tasksStore.stateLabel(task.state, task.completion_reason)
                 }}</span>
                 <span v-if="task.worker_id" class="tl-worker">{{ task.worker_id }}</span>
                 <a

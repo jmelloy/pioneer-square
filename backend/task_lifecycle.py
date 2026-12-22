@@ -46,8 +46,8 @@ class FinalizeResult:
 
     ``status`` is ``finalized`` only when this call is the one that made the
     transition — a concurrent finalize that lost the race gets
-    ``already_terminal`` and no broadcast, so the UI never sees a task flip
-    states twice.
+    ``already_terminal``. Late PR outcomes may broadcast metadata only; the UI
+    never sees a task flip states twice.
     """
 
     status: Literal["finalized", "already_terminal", "not_found"]
@@ -113,6 +113,7 @@ async def finalize_task(
     guild_id: str,
     task_id: str,
     outcome: str = "done",
+    completion_reason: Literal["pr_merged", "pr_closed_unmerged"] | None = None,
 ) -> FinalizeResult:
     """Move a task to a terminal state and clean up everything that trails it.
 
@@ -152,9 +153,28 @@ async def finalize_task(
             col(Task.guild_id) == guild_pk,
             col(Task.state).notin_(list(TERMINAL_STATES)),
         )
-        .values(state=outcome, finished_at=finished_at)
+        .values(state=outcome, finished_at=finished_at, completion_reason=completion_reason)
     )
     if (getattr(upd, "rowcount", 0) or 0) == 0:
+        # PRs can close after task completion, or merge after an unmerged closure.
+        if completion_reason is not None:
+            metadata = await db.exec(
+                update(Task)
+                .where(
+                    col(Task.id) == task_id,
+                    col(Task.guild_id) == guild_pk,
+                    col(Task.completion_reason).is_distinct_from(completion_reason),
+                    # A merged PR cannot reopen; ignore delayed unmerged closures.
+                    col(Task.completion_reason).is_distinct_from("pr_merged"),
+                )
+                .values(completion_reason=completion_reason)
+            )
+            await db.commit()
+            if (getattr(metadata, "rowcount", 0) or 0) > 0:
+                await broadcast_msg(
+                    guild_id,
+                    TaskUpdateMsg(taskId=task_id, completionReason=completion_reason),
+                )
         return FinalizeResult("already_terminal", task=task, finished_at=prior_finished_at)
 
     await LockService(db).release(f"task:{task_id}")
@@ -186,6 +206,7 @@ async def finalize_task(
         TaskUpdateMsg(
             taskId=task_id,
             state=outcome,
+            completionReason=completion_reason,
             finishedAt=finished_at.isoformat() if finished_at is not None else None,
         ),
     )

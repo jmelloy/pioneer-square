@@ -253,7 +253,7 @@ class TestBuildSummary:
             "pull_request", "closed", payload, "owner/repo", 42, "t-1", "human"
         )
         assert "without merging" in s.lower()
-        assert "automatically marked as failed" in s
+        assert "automatically marked done with completion_reason=pr_closed_unmerged" in s
 
     def test_review_changes_requested(self):
         payload = {"review": {"state": "changes_requested", "body": "needs work"}}
@@ -370,10 +370,12 @@ def test_pr_merge_webhook_auto_finalizes_task(client):
         resp = test_client.post("/webhooks/github/gd-merge-1", content=body, headers=headers)
     assert resp.status_code == 202
     assert _get_task_state(db_url, "t-merge-1") == "done"
+    with _sync_session(db_url) as session:
+        assert session.get(Task, "t-merge-1").completion_reason == "pr_merged"
 
 
-def test_pr_close_unmerged_webhook_auto_fails_task(client):
-    """PR closed without merge must directly set task state to 'failed'."""
+def test_pr_close_unmerged_webhook_auto_completes_task(client):
+    """PR closure completes work without claiming it merged or failed."""
     test_client, db_url = client
     insert_guild(db_url, "gd-close-1")
     _set_webhook_secret(db_url, "gd-close-1", "secret-c1")
@@ -394,36 +396,47 @@ def test_pr_close_unmerged_webhook_auto_fails_task(client):
         mock_q.schedule = AsyncMock()
         resp = test_client.post("/webhooks/github/gd-close-1", content=body, headers=headers)
     assert resp.status_code == 202
-    assert _get_task_state(db_url, "t-close-1") == "failed"
+    assert _get_task_state(db_url, "t-close-1") == "done"
+    with _sync_session(db_url) as session:
+        task = session.get(Task, "t-close-1")
+        assert task.completion_reason == "pr_closed_unmerged"
+        assert task.finished_at is not None
 
 
-def test_pr_merge_skips_already_terminal_task(client):
-    """Auto-finalize on PR merge must not overwrite a task already in a terminal state."""
+@pytest.mark.parametrize("merged", [True, False])
+@pytest.mark.parametrize("state", ["done", "failed", "cancelled", "error"])
+def test_pr_close_skips_already_terminal_task(client, merged, state):
+    """Neither PR outcome may overwrite genuine failure/abandonment or prior completion."""
     test_client, db_url = client
-    insert_guild(db_url, "gd-term-1")
-    _set_webhook_secret(db_url, "gd-term-1", "secret-t1")
-    insert_worker(db_url, "gd-term-1", "w-term-1", state="online")
+    guild = f"gd-term-{state}-{merged}"
+    task_id = f"t-term-{state}-{merged}"
+    insert_guild(db_url, guild)
+    _set_webhook_secret(db_url, guild, "secret-t1")
+    insert_worker(db_url, guild, f"w-{guild}", state="online")
     insert_task(
         db_url,
-        "gd-term-1",
-        "t-term-1",
-        worker_id="w-term-1",
-        state="cancelled",
+        guild,
+        task_id,
+        worker_id=f"w-{guild}",
+        state=state,
         pr_url="https://github.com/o/r/pull/12",
         pr_number=12,
         pr_repo="o/r",
     )
     payload = _pr_payload(
-        action="closed", repo="o/r", number=12, pull_request_extra={"merged": True}
+        action="closed", repo="o/r", number=12, pull_request_extra={"merged": merged}
     )
     body = json.dumps(payload).encode()
-    headers = _signed_headers("secret-t1", body, event="pull_request", delivery="d-term-1")
+    headers = _signed_headers("secret-t1", body, event="pull_request", delivery=f"d-{guild}")
     with patch("routes.webhooks._debounce_queue") as mock_q:
         mock_q.schedule = AsyncMock()
-        resp = test_client.post("/webhooks/github/gd-term-1", content=body, headers=headers)
+        resp = test_client.post(f"/webhooks/github/{guild}", content=body, headers=headers)
     assert resp.status_code == 202
-    # State must remain cancelled — not overwritten to done
-    assert _get_task_state(db_url, "t-term-1") == "cancelled"
+    assert _get_task_state(db_url, task_id) == state
+    with _sync_session(db_url) as session:
+        assert session.get(Task, task_id).completion_reason == (
+            "pr_merged" if merged else "pr_closed_unmerged"
+        )
 
 
 def test_webhook_does_not_start_pr_conversation_when_no_context_matches(client):

@@ -78,6 +78,7 @@ export interface Task {
   phase?: TaskPhase
   task_type?: TaskType
   state: TaskState
+  completion_reason?: 'pr_merged' | 'pr_closed_unmerged' | null
   worker_id?: string
   parent_task_id?: string | null
   conversation_id?: number | null
@@ -328,6 +329,7 @@ export interface TaskUpdateWS {
   prUrl?: string
   worktreePath?: string
   finishedAt?: string | null
+  completionReason?: Task['completion_reason']
 }
 
 export interface TaskCompleteWS {
@@ -494,7 +496,16 @@ export const WS_INBOUND_FIELDS: { [K in WSInbound['type']]: readonly string[] } 
     'phase',
     'parentTaskId',
   ],
-  'task-update': ['taskId', 'state', 'workerId', 'branch', 'prUrl', 'worktreePath', 'finishedAt'],
+  'task-update': [
+    'taskId',
+    'state',
+    'workerId',
+    'branch',
+    'prUrl',
+    'worktreePath',
+    'finishedAt',
+    'completionReason',
+  ],
   'task-complete': ['taskId', 'workerId', 'agentId', 'branch', 'prUrl'],
   'task-followup-done': ['taskId', 'agentId'],
   'needs-input': ['workerId', 'description'],

@@ -250,6 +250,92 @@ async def test_late_worker_progress_preserves_terminal_task(
 
 
 class TestFinalizeTask:
+    @pytest.mark.parametrize("reason", ["pr_merged", "pr_closed_unmerged"])
+    @pytest.mark.parametrize("issue_open", [True, False])
+    async def test_pr_completion_reason_is_atomic_and_broadcast(
+        self, db_url, monkeypatch, reason, issue_open
+    ):
+        from unittest.mock import AsyncMock
+
+        import task_lifecycle
+
+        _seed(
+            db_url,
+            "g-reason",
+            "t-reason",
+            issue_number=7 if issue_open else None,
+            issue_state="open" if issue_open else None,
+        )
+        _hold_lock(db_url, "t-reason")
+        _queue_event(db_url, "t-reason")
+        broadcast = AsyncMock()
+        monkeypatch.setattr(task_lifecycle, "broadcast_msg", broadcast)
+        db = await get_db()
+        try:
+            pk = await get_guild_pk(db, "g-reason")
+            result = await finalize_task(
+                db,
+                guild_pk=pk,
+                guild_id="g-reason",
+                task_id="t-reason",
+                completion_reason=reason,
+            )
+            assert result.finalized
+            duplicate = await finalize_task(
+                db, guild_pk=pk, guild_id="g-reason", task_id="t-reason", outcome="failed"
+            )
+            assert duplicate.status == "already_terminal"
+        finally:
+            await db.close()
+        with _sync_session(db_url) as session:
+            task = session.get(Task, "t-reason")
+            assert task.state == "done"
+            assert task.completion_reason == reason
+            assert (task.finished_at is None) == issue_open
+        assert _counts(db_url, "t-reason") == (0, 0)
+        assert broadcast.await_count == 2
+        update = broadcast.call_args_list[1].args[1]
+        assert update.state == "done"
+        assert update.completionReason == reason
+
+    @pytest.mark.parametrize("state", ["done", "failed", "cancelled", "error"])
+    async def test_late_pr_outcomes_only_update_metadata(self, db_url, monkeypatch, state):
+        from unittest.mock import AsyncMock
+
+        import task_lifecycle
+
+        _seed(db_url, "g-late", "t-late")
+        await _finalize(db_url, "g-late", "t-late", outcome=state)
+        original = _read(db_url, "t-late")
+        broadcast = AsyncMock()
+        labels = AsyncMock()
+        monkeypatch.setattr(task_lifecycle, "broadcast_msg", broadcast)
+        monkeypatch.setattr(task_lifecycle, "finalize_issue_phase", labels)
+        db = await get_db()
+        try:
+            pk = await get_guild_pk(db, "g-late")
+            for reason in ("pr_closed_unmerged", "pr_merged", "pr_merged", "pr_closed_unmerged"):
+                result = await finalize_task(
+                    db,
+                    guild_pk=pk,
+                    guild_id="g-late",
+                    task_id="t-late",
+                    completion_reason=reason,
+                )
+                assert result.status == "already_terminal"
+                assert _read(db_url, "t-late") == original
+                with _sync_session(db_url) as session:
+                    expected = "pr_closed_unmerged" if broadcast.await_count == 1 else "pr_merged"
+                    assert session.get(Task, "t-late").completion_reason == expected
+        finally:
+            await db.close()
+        with _sync_session(db_url) as session:
+            assert session.get(Task, "t-late").completion_reason == "pr_merged"
+        labels.assert_not_awaited()
+        assert broadcast.await_count == 2
+        for call in broadcast.call_args_list:
+            assert call.args[1].model_fields_set == {"taskId", "completionReason"}
+
     @pytest.mark.parametrize("via_agent", [False, True])
     async def test_ui_cancellation_syncs_phase_labels(self, db_url, monkeypatch, via_agent):
         from unittest.mock import AsyncMock

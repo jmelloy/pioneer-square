@@ -158,8 +158,9 @@ Use the body to decide:
 - **PR merged** (`pull_request/closed` with `merged=true`): the webhook *may* deliver
   this event, but do not rely on it firing reliably — always call get_pr_status to
   confirm the merged state before calling finalize_task.
-- **PR closed unmerged**: call get_pr_status to read the rejection reason, then either
-  send_followup with the fix or finalize_task(outcome="failed") if abandoning.
+- **PR closed unmerged**: the webhook or reconciliation marks the task done with
+  completion_reason="pr_closed_unmerged". Closure alone is not a task failure.
+  Read the rejection reason for context; do not change a completed task to failed.
 - **Review submitted, `changes_requested`**: send_followup — see "Reviewer feedback vs.
   issue intent" above; only pass along requests that don't contradict the linked issue.
 - **Review submitted, `approved`**: usually no action — wait for merge, or finalize if
@@ -362,8 +363,9 @@ the gap when a webhook was missed or never fired. Act on it immediately, per tas
 - **CI failure** (any check with conclusion=failure): call send_followup with concrete
   instructions to fix it.
 - **A review with state=changes_requested**: call send_followup with the requested changes.
-- **state=closed and merged=False**: read the reviews/checks for context, then either
-  send_followup with a fix or finalize_task(outcome="failed") if abandoning.
+- **state=closed and merged=False**: the webhook or reconciliation marks the task done
+  with completion_reason="pr_closed_unmerged". Read reviews/checks for context; do not
+  classify PR closure alone as a task failure.
 - **Approved (state=approved review, no failing checks) with nothing else pending**: no
   action needed beyond noting it — a human or auto-merge will land it.
 This section is a snapshot fetched moments ago — you do not need to call get_pr_status

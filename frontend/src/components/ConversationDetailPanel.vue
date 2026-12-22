@@ -127,7 +127,7 @@
             <span
               class="linked-task-state"
               :class="'task-color-' + tasksStore.stateColor(task.state)"
-              >{{ tasksStore.stateLabel(task.state) }}</span
+              >{{ tasksStore.stateLabel(task.state, task.completion_reason) }}</span
             >
             <a
               v-if="task.pr_url"
