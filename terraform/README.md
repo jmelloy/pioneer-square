@@ -77,6 +77,33 @@ workload replacement. Validate backend health, worker dispatch, and a migration 
 before deleting the gateway. Keep the old gateway until checks pass; after deletion,
 rollback to private compute requires recreating NAT and its default routes first.
 
+### IPv4 + IPv6 dual stack
+
+The VPC receives an Amazon-provided IPv6 CIDR; public ALB/compute subnets get /64s,
+automatic IPv6 assignment, and an IPv6 internet gateway route alongside IPv4. The
+ALB serves both families; target groups stay IPv4, task ingress stays ALB-only,
+and private RDS subnets are unchanged. This adds IPv6 reachability, not IPv4 cost
+savings: public IPv4 addresses and their charges remain.
+
+ECS requires the regional account setting `dualStackIPv6` enabled for the task
+launching identity; it is already enabled in the live account and is not managed
+here. Existing tasks need replacement (for example, a normal rolling deployment)
+to receive IPv6 addresses; subnet changes do not retrofit running task ENIs.
+
+External DNS (currently Linode) must CNAME the application hostname to the
+`alb_dns_name` output, not pin ALB IP addresses. The CNAME lets DNS resolve both A
+and AAAA records; Terraform does not manage this external record. After deployment
+and DNS propagation, check the application hostname from a client with IPv6 access:
+
+```bash
+dig AAAA <application-hostname>
+curl -4 -I https://<application-hostname>/
+curl -6 -I -w '\nRemote IP: %{remote_ip}\n' https://<application-hostname>/
+```
+
+Confirm the remote IP is native IPv6, not an IPv4-mapped `::ffff:` address; a
+mapped address does not prove IPv6 connectivity.
+
 ### Metabase manual start and nightly shutdown
 
 Start or stop Metabase on demand (service names are also in `ecs_service_names`):

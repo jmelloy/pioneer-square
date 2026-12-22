@@ -1,5 +1,8 @@
 # Mocked apply exercises the resource graph without AWS credentials or changes.
 mock_provider "aws" {
+  mock_resource "aws_vpc" {
+    defaults = { ipv6_cidr_block = "2600:1f18:1234:5600::/56" }
+  }
   mock_resource "aws_iam_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/test" }
   }
@@ -54,6 +57,50 @@ run "fargate_and_midnight_shutdown" {
   command = apply
 
   assert {
+    condition = (
+      aws_vpc.main.assign_generated_ipv6_cidr_block &&
+      aws_vpc.main.cidr_block == var.vpc_cidr &&
+      alltrue([for i, subnet in aws_subnet.public :
+        subnet.ipv6_cidr_block == cidrsubnet("2600:1f18:1234:5600::/56", 8, i) &&
+        subnet.assign_ipv6_address_on_creation &&
+        subnet.cidr_block == cidrsubnet(var.vpc_cidr, 4, i) &&
+        subnet.map_public_ip_on_launch
+      ]) &&
+      length(aws_route_table.public.route) == 2 &&
+      anytrue([for route in aws_route_table.public.route :
+        route.cidr_block == "0.0.0.0/0" && route.gateway_id == aws_internet_gateway.main.id
+      ]) &&
+      anytrue([for route in aws_route_table.public.route :
+        route.ipv6_cidr_block == "::/0" && route.gateway_id == aws_internet_gateway.main.id
+      ])
+    )
+    error_message = "Public subnets must retain IPv4 and gain distinct /64 IPv6 ranges, automatic IPv6 assignment, and both internet gateway default routes."
+  }
+
+  assert {
+    condition = (
+      aws_lb.main.ip_address_type == "dualstack" &&
+      aws_lb_target_group.backend.ip_address_type == "ipv4" &&
+      aws_lb_target_group.metabase.ip_address_type == "ipv4" &&
+      length(aws_security_group.alb.ingress) == 2 &&
+      toset([for rule in aws_security_group.alb.ingress : rule.from_port]) == toset([80, 443]) &&
+      alltrue([for rule in aws_security_group.alb.ingress :
+        rule.from_port == rule.to_port && rule.protocol == "tcp" &&
+        toset(rule.cidr_blocks) == toset(["0.0.0.0/0"]) &&
+        toset(rule.ipv6_cidr_blocks) == toset(["::/0"])
+      ]) &&
+      alltrue([for sg in [aws_security_group.alb, aws_security_group.ecs_tasks] :
+        length(sg.egress) == 1 && alltrue([for rule in sg.egress :
+          rule.protocol == "-1" && rule.from_port == 0 && rule.to_port == 0 &&
+          toset(rule.cidr_blocks) == toset(["0.0.0.0/0"]) &&
+          toset(rule.ipv6_cidr_blocks) == toset(["::/0"])
+        ])
+      ])
+    )
+    error_message = "The ALB must accept HTTP/HTTPS over IPv4 and IPv6 with IPv4 targets, and ALB/shared task egress must allow both address families."
+  }
+
+  assert {
     condition     = contains(aws_ecs_cluster.main.setting, { name = "containerInsights", value = "enhanced" })
     error_message = "The cluster must enable enhanced Container Insights for task-level CPU and memory metrics (#1661)."
   }
@@ -94,6 +141,11 @@ run "fargate_and_midnight_shutdown" {
       !strcontains(file("${path.module}/vpc.tf"), "aws_nat_gateway") &&
       !strcontains(file("${path.module}/vpc.tf"), "aws_eip") &&
       alltrue([for rt in aws_route_table.private : length(rt.route) == 0]) &&
+      alltrue([for i, subnet in aws_subnet.private :
+        subnet.cidr_block == cidrsubnet(var.vpc_cidr, 4, i + var.az_count) &&
+        !coalesce(subnet.assign_ipv6_address_on_creation, false) &&
+        coalesce(subnet.ipv6_cidr_block, "none") == "none"
+      ]) &&
       aws_db_subnet_group.main.subnet_ids == toset(aws_subnet.private[*].id) &&
       !aws_db_instance.postgres.publicly_accessible &&
       length(aws_security_group.ecs_tasks.ingress) == 1 &&
