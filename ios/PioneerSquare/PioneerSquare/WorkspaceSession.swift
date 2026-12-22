@@ -1,4 +1,5 @@
 import AuthenticationServices
+import Network
 import Observation
 
 @MainActor @Observable
@@ -6,6 +7,8 @@ final class WorkspaceSession {
     private let client: PioneerClient
     private let keychain: any SessionStorage
     private var token: String?
+    private var monitor: NWPathMonitor?
+    private var connectivity = Connectivity.background
     private(set) var account: Account?
     private(set) var guilds: [Guild] = []
     private(set) var workspace: GuildWorkspace?
@@ -17,6 +20,28 @@ final class WorkspaceSession {
     init(client: PioneerClient, keychain: any SessionStorage) {
         self.client = client
         self.keychain = keychain
+    }
+
+    func setForeground(_ active: Bool) {
+        guard active else {
+            monitor?.cancel()
+            monitor = nil
+            connectivity = .background
+            workspace?.setConnectivity(.background)
+            return
+        }
+        guard monitor == nil else { return }
+        let watch = NWPathMonitor()
+        monitor = watch
+        watch.pathUpdateHandler = { [weak self, weak watch] path in
+            Task { @MainActor in
+                guard let self, let watch, self.monitor === watch else { return }
+                let type = path.availableInterfaces.first { path.usesInterfaceType($0.type) }?.type
+                self.connectivity = path.status == .unsatisfied ? .offline : .online(type ?? .other)
+                self.workspace?.setConnectivity(self.connectivity)
+            }
+        }
+        watch.start(queue: .main)
     }
 
     private var selectionKey: String {
@@ -34,6 +59,7 @@ final class WorkspaceSession {
             guard self?.token == token, self?.guildID == id else { return }
             self?.handle(PioneerClient.Unauthorized())
         }
+        workspace?.setConnectivity(connectivity)
         UserDefaults.standard.set(id, forKey: selectionKey)
     }
 

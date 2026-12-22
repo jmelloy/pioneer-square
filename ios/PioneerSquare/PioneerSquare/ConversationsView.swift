@@ -87,8 +87,16 @@ final class ThreadModel {
             try Task.checkCancellation()
             let seen = Set(messages.map(\.id))
             let added = page.filter { !seen.contains($0.id) }
-            if earlier || messages.isEmpty { hasEarlier = page.count == 100 }
-            if earlier { messages.insert(contentsOf: added, at: 0) } else { messages += added }
+            if earlier {
+                hasEarlier = page.count == 100
+                messages.insert(contentsOf: added, at: 0)
+            } else if messages.isEmpty || (page.count == 100 && added.count == page.count) {
+                // A whole page may have arrived during sleep. Keep older history reachable by cursor.
+                hasEarlier = page.count == 100
+                messages = page
+            } else {
+                messages += added
+            }
             loadError = nil
         } catch {
             if Task.isCancelled { return }
@@ -164,7 +172,10 @@ struct ThreadView: View {
             model.conversation?.title ?? (model.id == nil ? "New conversation" : "Conversation")
         )
         .safeAreaInset(edge: .bottom) { composer }
-        .task(id: model.id.flatMap { model.workspace.historyRevision[$0] }) {
+        .task(id: [
+            model.workspace.syncRevision,
+            model.id.flatMap { model.workspace.historyRevision[$0] } ?? 0,
+        ]) {
             await model.load()
         }
     }

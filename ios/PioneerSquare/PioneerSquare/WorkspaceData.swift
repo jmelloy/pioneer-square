@@ -62,9 +62,22 @@ struct ChatLine: Identifiable, Decodable {
 }
 
 struct LogPage: Decodable {
-    struct Entry: Decodable { let line: String }
+    struct Entry: Decodable {
+        let line: String
+        let timestamp: String?
+
+        // REST and WebSocket encoders may spell the same UTC offset differently.
+        var key: String? {
+            timestamp.map { $0.replacingOccurrences(of: "+00:00", with: "Z") + "\n" + line }
+        }
+    }
     let logs: [Entry]
     let nextCursor: Int?
+
+    func unsaved(_ live: [Entry]) -> [Entry] {
+        let saved = Set(logs.compactMap(\.key))
+        return live.filter { $0.key.map(saved.contains) != true }
+    }
 }
 
 struct GuildRoster: Decodable {

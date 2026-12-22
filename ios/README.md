@@ -37,8 +37,11 @@ clears local credentials but cannot revoke the server session.
 - **Work** lists online workers and active tasks. Open a task to see its PR, the
   latest output, up to 50 live lines and pages of 100 saved log entries.
 
-The app opens a guild socket after a successful workspace load. Use Retry if live
-updates stop. Automatic recovery after suspension and push alerts are separate work.
+All windows share one guild connection. The app closes it in the background, then
+rechecks membership and refreshes tasks, open conversations and log pages when it
+returns or the network changes. If live updates stop, the app retries with backoff
+(up to 30 seconds). **Retry** starts another attempt immediately when online.
+Drafts stay in memory during reconnects; the app never resends a directive for you.
 
 ## Build and check
 
@@ -70,10 +73,18 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work (#1704) | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Active tasks plus up to 100 recent non-cancelled results. New questions are recorded from deployment onward. |
-| Live state (#1705) | `WSS /ws/{guild}?token=…` | Refresh from REST after sleep. Never log the URL. |
+| Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register` | Add native registration, dispatch and tap routing. Keep signing credentials local. |
 
 Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.
+
+## Reconnect smoke test
+
+1. Open a task conversation and type a draft without sending it.
+2. Lock the device. Finish the task or send a reply from another client.
+3. Unlock. Check the conversation, draft, task result and latest output. Confirm no duplicate reply.
+4. Switch from Wi-Fi to cellular, then enable and disable airplane mode. Check that the offline notice clears and live updates resume.
+5. Switch guilds during a refresh. Confirm the previous guild's messages and logs do not appear.
 
 ## Signed-device smoke test after #1703–1708
 

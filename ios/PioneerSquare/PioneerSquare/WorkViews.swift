@@ -140,20 +140,14 @@ private struct RunDetail: View {
                 }
                 Section("Latest output") {
                     let live = workspace.liveOutput[taskID] ?? []
-                    if let latest = live.last ?? run.latestOutput {
+                    if let latest = live.last?.line ?? run.latestOutput {
                         Text(latest).font(.callout.monospaced()).textSelection(.enabled)
                     } else {
                         Text("No output yet").foregroundStyle(.secondary)
                     }
                     DisclosureGroup("Task logs", isExpanded: $expanded) {
                         if expanded {
-                            if !live.isEmpty {
-                                Text("Live · most recent first").font(.caption).foregroundStyle(
-                                    .secondary)
-                                Text(live.reversed().joined(separator: "\n"))
-                                    .font(.caption.monospaced()).textSelection(.enabled)
-                            }
-                            LogHistory(api: workspace.api, taskID: taskID)
+                            LogHistory(workspace: workspace, taskID: taskID)
                         }
                     }
                 }
@@ -167,7 +161,7 @@ private struct RunDetail: View {
 }
 
 private struct LogHistory: View {
-    let api: WorkspaceAPI
+    let workspace: GuildWorkspace
     let taskID: String
     @State private var page: LogPage?
     @State private var cursors = [0]
@@ -175,6 +169,13 @@ private struct LogHistory: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            let live = workspace.liveOutput[taskID] ?? []
+            let tail = page?.unsaved(live) ?? live
+            if !tail.isEmpty {
+                Text("Live · most recent first").font(.caption).foregroundStyle(.secondary)
+                Text(tail.reversed().map(\.line).joined(separator: "\n"))
+                    .font(.caption.monospaced()).textSelection(.enabled)
+            }
             Text("Saved logs · page \(cursors.count)").font(.caption).foregroundStyle(.secondary)
             if let page {
                 Text(
@@ -193,14 +194,14 @@ private struct LogHistory: View {
                 if let cursor = page?.nextCursor { Button("Next") { cursors.append(cursor) } }
             }.buttonStyle(.borderless)
         }
-        .task(id: cursors.last) { await load() }
+        .task(id: [cursors.last ?? 0, workspace.syncRevision]) { await load() }
     }
 
     private func load() async {
         page = nil
         failed = false
         do {
-            let result = try await api.logs(taskID: taskID, cursor: cursors.last ?? 0)
+            let result = try await workspace.api.logs(taskID: taskID, cursor: cursors.last ?? 0)
             if !Task.isCancelled { page = result }
         } catch { if !Task.isCancelled { failed = true } }
     }

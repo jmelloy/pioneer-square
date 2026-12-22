@@ -11,6 +11,7 @@ struct GuildEvent: Decodable {
     let state: String?
     let conversationId: Int?
     let line: String?
+    let timestamp: String?
 }
 
 struct Account: Decodable {
