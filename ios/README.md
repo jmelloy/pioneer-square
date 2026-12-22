@@ -26,8 +26,19 @@ and check that it is restored only if membership is still valid. Sign out, then
 verify that a different account cannot see the previous guild. If offline, sign-out
 clears local credentials but cannot revoke the server session.
 
-Inbox, Conversations and Work are placeholders. No guild socket opens at launch
-and the app does not request notification permission.
+## Workspace
+
+- **Inbox** lists worker questions, failures, PRs awaiting review and recent results.
+  Open a task and choose **Open conversation** to reply in context. When there is no
+  linked thread, the task owner can start one. Replies from the task include its ID:
+  an unrelated chat in the same thread must not dismiss a pending question.
+- **Conversations** shows history and live replies. Use compose to start a new thread.
+  If delivery cannot be confirmed, check history before resending the retained draft.
+- **Work** lists online workers and active tasks. Open a task to see its PR, the
+  latest output, up to 50 live lines and pages of 100 saved log entries.
+
+The app opens a guild socket after a successful workspace load. Use Retry if live
+updates stop. Automatic recovery after suspension and push alerts are separate work.
 
 ## Build and check
 
@@ -47,7 +58,7 @@ xcrun simctl launch booted com.jmelloy.PioneerSquare
 
 # Offline checks with a stub server and in-memory credentials (bash or zsh):
 mkdir -p build
-swiftc -swift-version 6 PioneerSquare/{AppConfig,NativeLogin,PioneerClient,SessionKeychain,WorkspaceSession}.swift \
+swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSquareApp.swift) \
   Tests/*.swift -o build/client-checks && build/client-checks
 ```
 
@@ -57,9 +68,9 @@ swiftc -swift-version 6 PioneerSquare/{AppConfig,NativeLogin,PioneerClient,Sessi
 | --- | --- | --- |
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
-| Conversations (#1704) | `GET /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Load history and send directives in the selected thread. |
-| Work (#1704) | `GET /guilds/{guild}/tasks`, `GET /guilds/{guild}/tasks/{task}/logs`, `GET /api/task/{task}/log` | The default task list excludes finished tasks. Check history coverage before building Inbox. |
-| Live state (#1705) | `WSS /ws/{guild}?token=…` | `guildSocket` returns a suspended task. Verify membership, resume it, reconcile events with REST after sleep. Never log the URL. |
+| Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
+| Inbox and Work (#1704) | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Active tasks plus up to 100 recent non-cancelled results. New questions are recorded from deployment onward. |
+| Live state (#1705) | `WSS /ws/{guild}?token=…` | Refresh from REST after sleep. Never log the URL. |
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register` | Add native registration, dispatch and tap routing. Keep signing credentials local. |
 
 Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.

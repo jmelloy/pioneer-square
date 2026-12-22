@@ -874,6 +874,18 @@ async def handle_task_rejected(ctx: WSContext, msg: TaskRejectedMsg) -> None:
     reset_foreman_poll(ctx.guild_id)
 
 
+async def _clear_needs_input(ctx: WSContext, task_id: str) -> None:
+    await ctx.db.exec(
+        delete(TaskEvent).where(
+            col(TaskEvent.task_id) == task_id,
+            col(TaskEvent.event_type) == "needs-input",
+            col(Task.id) == col(TaskEvent.task_id),
+            col(Task.guild_id) == ctx.guild_pk,
+            col(Task.worker_id).in_(ctx.registered_worker_ids),
+        )
+    )
+
+
 async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
     task_id = msg.taskId
     if not task_id:
@@ -929,6 +941,8 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
                 msg.state = saved.state
                 msg.finishedAt = saved.finished_at.isoformat() if saved.finished_at else None
                 update_values.pop("state")
+        if update_values.get("state") == "working":
+            await _clear_needs_input(ctx, task_id)
         if "prUrl" in fields_set:
             await link_task_context(ctx.db, task_id)
         if terminal_state:
@@ -1070,6 +1084,7 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
             .where(col(Task.id) == task_id, col(Task.state) == "working")
             .values(state=next_state)
         )
+        await _clear_needs_input(ctx, task_id)
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_url:
             await link_task_context(ctx.db, task_id)
@@ -1155,6 +1170,7 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
                 .where(col(Task.id) == task_id, col(Task.state).in_(list(TERMINAL_STATES)))
                 .values(**pr_update)
             )
+        await _clear_needs_input(ctx, task_id)
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_update:
             await link_task_context(ctx.db, task_id)
@@ -1208,16 +1224,53 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
 
 
 async def handle_needs_input(ctx: WSContext, msg: NeedsInputMsg) -> None:
-    await broadcast_msg(ctx.guild_id, msg, exclude=ctx.websocket)
-    wid = msg.workerId or "a worker"
     task_id = msg.taskId or ""
-    description = msg.description or ""
-    stop_reason = msg.stopReason or ""
-    last_msg = msg.lastMessage or ""
+    task_uid = None
+    description = msg.description
+    last_msg = (msg.lastMessage or "").strip()
+    if task_id:
+        if msg.workerId not in ctx.registered_worker_ids:
+            return
+        # Serialize replacement with other questions and finalization, which purges events.
+        task = (
+            await ctx.db.exec(
+                select(Task.user_id, Task.description, Task.state, Task.finished_at)
+                .where(
+                    col(Task.id) == task_id,
+                    col(Task.guild_id) == ctx.guild_pk,
+                    col(Task.worker_id) == msg.workerId,
+                )
+                .with_for_update()
+            )
+        ).one_or_none()
+        if task is None:
+            return
+        task_uid = task.user_id
+        description = task.description
+        # Some workers report failure before escalating. Still notify the Foreman.
+        if task.finished_at is None and task.state not in TERMINAL_STATES:
+            await _clear_needs_input(ctx, task_id)
+            ctx.db.add(
+                TaskEvent(
+                    task_id=task_id,
+                    event_type="needs-input",
+                    payload_json=json.dumps(
+                        {"question": last_msg or msg.description or description}
+                    ),
+                    created_at=datetime.now(UTC),
+                )
+            )
+        await ctx.db.commit()
+    # Guild-wide notifications should prompt a refresh, not carry the private question.
+    notice = msg.model_copy(update={"lastMessage": None, "description": description})
+    await broadcast_msg(ctx.guild_id, notice, exclude=ctx.websocket)
     escalation = triggers.format_needs_input_message(
-        wid, task_id, description, stop_reason, last_msg
+        msg.workerId or "a worker",
+        task_id,
+        msg.description or description or "",
+        msg.stopReason or "",
+        last_msg,
     )
-    task_uid = await _task_user_id(ctx.db, task_id) if task_id else None
     await triggers.trigger_foreman(
         ctx.guild_id,
         "needs-input",

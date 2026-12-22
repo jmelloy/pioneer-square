@@ -31,7 +31,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
 from foreman.provider_audit import ProviderCallMetadata
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter
 
 if TYPE_CHECKING:
     from models import Task
@@ -324,7 +324,9 @@ class NeedsInputMsg(_WS):
     taskId: str | None = None
     description: str | None = None
     stopReason: str | None = None
-    lastMessage: str | None = None
+    lastMessage: str | None = Field(
+        default=None, validation_alias=AliasChoices("lastMessage", "lastText")
+    )
 
 
 class WorkerStateMsg(_WS):

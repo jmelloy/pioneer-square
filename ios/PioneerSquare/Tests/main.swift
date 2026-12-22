@@ -37,4 +37,5 @@ let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
 precondition(items == [URLQueryItem(name: "token", value: "test&other=value")])
 precondition((try? client.guildSocket(guild: "../wrong", token: "test")) == nil)
 await checkSession()
+try await checkWorkspace()
 print("Pioneer Square client checks passed")

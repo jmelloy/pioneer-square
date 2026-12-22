@@ -1098,7 +1098,10 @@ class Lock(SQLModel, table=True):
 
 
 class TaskEvent(SQLModel, table=True):
-    """Queued follow-up triggers that arrived while a task was locked.
+    """Queued follow-ups and worker questions for a task.
+
+    ``needs-input`` stores the latest question until a task-scoped owner reply,
+    worker progress or finalization.
 
     When send_followup is called on a task that already holds a follow-up lock,
     the call is serialised here instead of spawning a second worker. On lock
@@ -1110,9 +1113,8 @@ class TaskEvent(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     task_id: str = Field(foreign_key="tasks.id")
-    # "pending-followup" is the only event_type currently; reserved for future use.
-    event_type: str
-    payload_json: str  # JSON: instructions, preferred_worker_id
+    event_type: str  # "pending-followup" or "needs-input"
+    payload_json: str  # JSON: follow-up instructions and options, or a question
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
 

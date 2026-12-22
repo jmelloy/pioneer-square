@@ -8,7 +8,8 @@ final class WorkspaceSession {
     private var token: String?
     private(set) var account: Account?
     private(set) var guilds: [Guild] = []
-    private(set) var guildID: String?
+    private(set) var workspace: GuildWorkspace?
+    var guildID: String? { workspace?.api.guild }
     private(set) var busy = false
     private(set) var needsRestore = true
     private(set) var message: String?
@@ -23,8 +24,16 @@ final class WorkspaceSession {
     }
 
     func selectGuild(_ id: String) {
-        guard guilds.contains(where: { $0.id == id }) else { return }
-        guildID = id
+        guard guildID != id, let account, let token, guilds.contains(where: { $0.id == id }) else {
+            return
+        }
+        workspace?.stop()
+        workspace = GuildWorkspace(
+            api: WorkspaceAPI(client: client, guild: id, token: token), userID: account.githubUserId
+        ) { [weak self] in
+            guard self?.token == token, self?.guildID == id else { return }
+            self?.handle(PioneerClient.Unauthorized())
+        }
         UserDefaults.standard.set(id, forKey: selectionKey)
     }
 
@@ -76,7 +85,9 @@ final class WorkspaceSession {
         account = user
         guilds = memberships
         let last = UserDefaults.standard.string(forKey: selectionKey)
-        guildID = memberships.first(where: { $0.id == last })?.id ?? memberships.first?.id
+        if let selected = memberships.first(where: { $0.id == last }) ?? memberships.first {
+            selectGuild(selected.id)
+        }
     }
 
     func signOut() async {
@@ -101,7 +112,8 @@ final class WorkspaceSession {
         if account != nil { UserDefaults.standard.removeObject(forKey: selectionKey) }
         token = nil
         account = nil
-        guildID = nil
+        workspace?.stop()
+        workspace = nil
         guilds = []
         do {
             try keychain.remove()

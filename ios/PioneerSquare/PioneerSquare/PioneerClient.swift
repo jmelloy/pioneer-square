@@ -9,6 +9,8 @@ struct GuildEvent: Decodable {
     let type: String
     let taskId: String?
     let state: String?
+    let conversationId: Int?
+    let line: String?
 }
 
 struct Account: Decodable {
@@ -35,7 +37,9 @@ struct PioneerClient {
 
     struct Unauthorized: Error {}
 
-    private func request<T: Decodable>(
+    struct Unavailable: Error {}
+
+    func request<T: Decodable>(
         _ url: URL, method: String = "GET", token: String? = nil, body: [String: String]? = nil
     ) async throws -> T {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
@@ -50,7 +54,8 @@ struct PioneerClient {
         let (data, response) = try await session.data(for: request, delegate: NoRedirects())
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw Unauthorized() }
-        guard status == 200 else { throw URLError(.badServerResponse) }
+        if status == 403 || status == 404 { throw Unavailable() }
+        guard let status, (200...299).contains(status) else { throw URLError(.badServerResponse) }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(T.self, from: data)
