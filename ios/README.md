@@ -6,16 +6,28 @@ press **⌘R**. One SwiftUI target supports iOS/iPadOS 18+ and native macOS 15+.
 No Vue server, signing team or third-party packages are needed for local development.
 Install simulator runtimes in Xcode → Settings → Components if the device list is empty.
 
-## What works in #1702
+## Connect and sign in
 
-The app starts offline in Inbox. Each section has its own navigation stack. Open
-**Server details**, switch sections, then return to check that navigation is preserved.
+The app opens in Inbox. Each section has its own navigation stack. Open
+**More → Server details**, switch sections, then return to check that navigation is preserved.
 Choose **Check connection** to read the public agent card and display the server name
 and version. This checks reachability, not authentication. Set `PIONEER_BACKEND_URL`
 in `PioneerSquare/Info.plist` to an HTTPS origin without credentials, path or query.
 
-The workspace screens are placeholders. No credentials are stored, no guild socket
-is opened at launch and the app does not request notification permission.
+Choose **More → Sign in with GitHub**. The deployment must serve the native routes
+below and configure GitHub OAuth with `GITHUB_REDIRECT_URI` pointing at the backend’s
+HTTPS `/auth/github/callback`, not the SPA. The browser returns a one-time code via
+`pioneersquare://oauth/callback`. The app trades it and its PKCE verifier for a
+session. The five-minute login and 60-second handoff are process-local: all three
+requests must reach the same backend process. Restart sign-in after a deploy.
+
+Only the app session token goes in Keychain. Under More, select a guild, relaunch
+and check that it is restored only if membership is still valid. Sign out, then
+verify that a different account cannot see the previous guild. If offline, sign-out
+clears local credentials but cannot revoke the server session.
+
+Inbox, Conversations and Work are placeholders. No guild socket opens at launch
+and the app does not request notification permission.
 
 ## Build and check
 
@@ -33,10 +45,10 @@ xcodebuild -project PioneerSquare.xcodeproj -scheme PioneerSquare \
 xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/PioneerSquare.app
 xcrun simctl launch booted com.jmelloy.PioneerSquare
 
-# Offline checks for configuration, JSON payloads and the WebSocket handshake URL:
+# Offline checks with a stub server and in-memory credentials (bash or zsh):
 mkdir -p build
-swiftc -swift-version 6 PioneerSquare/AppConfig.swift PioneerSquare/PioneerClient.swift \
-  Tests/main.swift -o build/client-checks && build/client-checks
+swiftc -swift-version 6 PioneerSquare/{AppConfig,NativeLogin,PioneerClient,SessionKeychain,WorkspaceSession}.swift \
+  Tests/*.swift -o build/client-checks && build/client-checks
 ```
 
 ## Backend integration map
@@ -44,7 +56,7 @@ swiftc -swift-version 6 PioneerSquare/AppConfig.swift PioneerSquare/PioneerClien
 | Work | Existing backend routes | Remaining work |
 | --- | --- | --- |
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
-| Session (#1703) | `GET /auth/github/login`, `POST /auth/github/exchange`, `GET /auth/me`, `GET /guilds` | Add a native OAuth handoff and Keychain storage. Do not reuse the browser redirect. |
+| Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Load history and send directives in the selected thread. |
 | Work (#1704) | `GET /guilds/{guild}/tasks`, `GET /guilds/{guild}/tasks/{task}/logs`, `GET /api/task/{task}/log` | The default task list excludes finished tasks. Check history coverage before building Inbox. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | `guildSocket` returns a suspended task. Verify membership, resume it, reconcile events with REST after sleep. Never log the URL. |

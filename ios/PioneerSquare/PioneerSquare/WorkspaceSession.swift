@@ -1,0 +1,129 @@
+import AuthenticationServices
+import Observation
+
+@MainActor @Observable
+final class WorkspaceSession {
+    private let client: PioneerClient
+    private let keychain: any SessionStorage
+    private var token: String?
+    private(set) var account: Account?
+    private(set) var guilds: [Guild] = []
+    private(set) var guildID: String?
+    private(set) var busy = false
+    private(set) var needsRestore = true
+    private(set) var message: String?
+
+    init(client: PioneerClient, keychain: any SessionStorage) {
+        self.client = client
+        self.keychain = keychain
+    }
+
+    private var selectionKey: String {
+        "guild.\(client.origin.absoluteString).\(account?.githubUserId ?? "")"
+    }
+
+    func selectGuild(_ id: String) {
+        guard guilds.contains(where: { $0.id == id }) else { return }
+        guildID = id
+        UserDefaults.standard.set(id, forKey: selectionKey)
+    }
+
+    func restore() async {
+        guard needsRestore, !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            token = try keychain.read()
+            if let token { try await loadWorkspace(token) }
+            needsRestore = false
+        } catch {
+            handle(error)
+        }
+    }
+
+    func signIn(authenticate: (URL) async throws -> URL) async {
+        guard !busy, !needsRestore, account == nil else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            let verifier = NativeLogin.newVerifier()
+            let login = try await client.startLogin(verifier: verifier)
+            let callback = try await authenticate(login.url)
+            let credential = try await client.exchange(
+                login: login, callback: callback, verifier: verifier)
+            do {
+                try keychain.save(credential)
+            } catch {
+                try? await client.logout(token: credential)
+                throw error
+            }
+            token = credential
+            needsRestore = true
+            try await loadWorkspace(credential)
+            needsRestore = false
+        } catch ASWebAuthenticationSessionError.canceledLogin {
+            return
+        } catch {
+            handle(error)
+        }
+    }
+
+    private func loadWorkspace(_ credential: String) async throws {
+        let user = try await client.account(token: credential)
+        let memberships = try await client.guilds(token: credential)
+        account = user
+        guilds = memberships
+        let last = UserDefaults.standard.string(forKey: selectionKey)
+        guildID = memberships.first(where: { $0.id == last })?.id ?? memberships.first?.id
+    }
+
+    func signOut() async {
+        guard !busy else { return }
+        busy = true
+        message = nil
+        defer { busy = false }
+        let credential = token
+        clearSession()
+        if let credential {
+            do {
+                try await client.logout(token: credential)
+            } catch {
+                if !needsRestore {
+                    message = "Signed out locally. The server could not confirm session removal."
+                }
+            }
+        }
+    }
+
+    private func clearSession() {
+        if account != nil { UserDefaults.standard.removeObject(forKey: selectionKey) }
+        token = nil
+        account = nil
+        guildID = nil
+        guilds = []
+        do {
+            try keychain.remove()
+            needsRestore = false
+        } catch {
+            needsRestore = true
+            message = "Could not remove the saved session from Keychain. Try signing out again."
+        }
+    }
+
+    private func handle(_ error: Error) {
+        switch error {
+        case is PioneerClient.Unauthorized:
+            message = "Session expired. Sign in again."
+            clearSession()
+        case is SessionKeychain.Failure:
+            message = "Could not access Keychain. Unlock it and try again."
+        default:
+            message =
+                needsRestore
+                ? "Could not load your account. Check the connection and retry."
+                : "GitHub sign-in failed. Check that the server supports native sign-in and try again."
+        }
+    }
+}

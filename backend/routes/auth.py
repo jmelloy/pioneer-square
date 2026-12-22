@@ -38,8 +38,17 @@ from models import (
     User,
     UserSession,
 )
-from oauth import FRONTEND_URL, GITHUB_CLIENT_ID, create_session, get_return_to, make_authorize_url
-from pydantic import BaseModel
+from oauth import (
+    FRONTEND_URL,
+    GITHUB_CLIENT_ID,
+    create_session,
+    exchange_native_login,
+    get_return_to,
+    make_authorize_url,
+    native_callback,
+    start_native_login,
+)
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, or_
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -53,6 +62,28 @@ router = APIRouter()
 class CodeExchangeRequest(BaseModel):
     code: str
     state: str
+
+
+class NativeCodeExchangeRequest(CodeExchangeRequest):
+    code_verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
+
+
+@router.get("/auth/github/native/login")
+async def github_native_login(
+    response: Response, code_challenge: str = Query(pattern=r"^[A-Za-z0-9_-]{43}$")
+):
+    if not GITHUB_CLIENT_ID:
+        raise HTTPException(
+            status_code=500, detail="GitHub OAuth not configured (missing GITHUB_CLIENT_ID)"
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return start_native_login(code_challenge)
+
+
+@router.post("/auth/github/native/exchange")
+async def github_native_exchange(body: NativeCodeExchangeRequest, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return await exchange_native_login(body.code, body.state, body.code_verifier)
 
 
 @router.get("/auth/github/login")
@@ -76,8 +107,13 @@ async def github_exchange(body: CodeExchangeRequest):
 
 
 @router.get("/auth/github/callback")
-async def github_callback(code: str = Query(...), state: str = Query(...)):
-    """Legacy backend OAuth callback — redirects to the frontend with session params in the query string."""
+async def github_callback(state: str, code: str | None = None, error: str | None = None):
+    """Route native handoffs separately from the legacy frontend redirect."""
+    redirect = native_callback(state, code, error)
+    if redirect:
+        return RedirectResponse(url=redirect, headers={"Cache-Control": "no-store"})
+    if code is None:
+        raise HTTPException(status_code=422, detail="Missing OAuth code")
     return_to = get_return_to(state)  # peek before create_session pops the state
     payload = await create_session(code, state)
     qs = urllib.parse.urlencode(payload)
