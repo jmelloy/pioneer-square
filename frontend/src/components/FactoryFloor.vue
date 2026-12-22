@@ -125,7 +125,7 @@ onBeforeUnmount(() => {
 
 function agentTitle(agent: (typeof agents.value)[number]) {
   const task = agent.taskId ? taskById.value.get(agent.taskId) : undefined
-  return `${agent.name}: ${agent.state}${agent.activity ? ` / ${agent.activity}` : ''}${task ? ` — ${task.name || task.id} (${tasksStore.stateLabel(task.state)})` : ''}`
+  return `${agent.name}: ${agent.state}${agent.activity ? ` / ${agent.activity}` : ''}${task ? ` — ${task.name || task.id} (${tasksStore.stateLabel(task.state, task.completion_reason)})` : ''}`
 }
 
 const tickerMessages = computed(() => {

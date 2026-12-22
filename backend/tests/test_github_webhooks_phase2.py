@@ -434,7 +434,9 @@ def test_pr_close_skips_already_terminal_task(client, merged, state):
     assert resp.status_code == 202
     assert _get_task_state(db_url, task_id) == state
     with _sync_session(db_url) as session:
-        assert session.get(Task, task_id).completion_reason is None
+        assert session.get(Task, task_id).completion_reason == (
+            "pr_merged" if merged else "pr_closed_unmerged"
+        )
 
 
 def test_webhook_does_not_start_pr_conversation_when_no_context_matches(client):

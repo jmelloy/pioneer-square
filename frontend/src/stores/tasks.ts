@@ -168,7 +168,7 @@ export const useTasksStore = defineStore('tasks', () => {
       const task = tasks.value.find((t) => t.id === data.taskId)
       if (task) {
         if (data.state) task.state = data.state
-        if (data.completionReason !== undefined) task.completion_reason = data.completionReason
+        if (data.completionReason != null) task.completion_reason = data.completionReason
         // A rejected/unassigned task returns to pending with workerId=null
         // (see handle_task_rejected in backend/ws_handlers.py) — without this
         // branch the row kept showing the worker that just gave it back.

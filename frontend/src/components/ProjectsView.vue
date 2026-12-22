@@ -214,7 +214,12 @@
                       class="task-state"
                       :class="tasksStore.stateColor(taskFor(row.issue)!.state)"
                       >● {{ taskFor(row.issue)!.worker_id ?? 'unassigned' }} ·
-                      {{ tasksStore.stateLabel(taskFor(row.issue)!.state) }}</span
+                      {{
+                        tasksStore.stateLabel(
+                          taskFor(row.issue)!.state,
+                          taskFor(row.issue)!.completion_reason,
+                        )
+                      }}</span
                     >
                     <span v-if="statusName(row.issue)" class="board-status">{{
                       statusName(row.issue)

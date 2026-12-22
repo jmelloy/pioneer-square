@@ -156,6 +156,23 @@ async def finalize_task(
         .values(state=outcome, finished_at=finished_at, completion_reason=completion_reason)
     )
     if (getattr(upd, "rowcount", 0) or 0) == 0:
+        # PRs can close after task completion, or merge after an unmerged closure.
+        if completion_reason is not None:
+            metadata = await db.exec(
+                update(Task)
+                .where(
+                    col(Task.id) == task_id,
+                    col(Task.guild_id) == guild_pk,
+                    col(Task.completion_reason).is_distinct_from(completion_reason),
+                )
+                .values(completion_reason=completion_reason)
+            )
+            await db.commit()
+            if (getattr(metadata, "rowcount", 0) or 0) > 0:
+                await broadcast_msg(
+                    guild_id,
+                    TaskUpdateMsg(taskId=task_id, completionReason=completion_reason),
+                )
         return FinalizeResult("already_terminal", task=task, finished_at=prior_finished_at)
 
     await LockService(db).release(f"task:{task_id}")

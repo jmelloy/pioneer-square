@@ -103,6 +103,18 @@ describe('useTasksStore', () => {
       },
     )
 
+    it('does not erase the PR outcome when an ordinary patch carries default null metadata', () => {
+      const store = useTasksStore()
+      store.tasks.push({ id: 't-reason', state: 'done', completion_reason: 'pr_closed_unmerged' })
+      store.handleWebSocketMessage({
+        type: 'task-update',
+        taskId: 't-reason',
+        branch: 'late-branch',
+        completionReason: null,
+      })
+      expect(store.tasks[0].completion_reason).toBe('pr_closed_unmerged')
+    })
+
     it('updates state, branch, prUrl, worktreePath on task-update', () => {
       const store = useTasksStore()
       store.tasks.push({ id: 't-1', state: 'pending' })
