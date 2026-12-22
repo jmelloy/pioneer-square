@@ -25,6 +25,7 @@ import database as database_module
 import foreman.conversation_maintenance as conversation_maintenance
 from _test_config import TEST_DATABASE_URL
 from auth_deps import get_guild_pk
+from conversation_activity import publish_activity
 from foreman.conversation_service import get_or_create_active_conversation
 from helpers import create_db, insert_guild, insert_task, truncate_all
 from models import Conversation, ConversationTask, GithubIssue, GithubPullRequest, Guild
@@ -179,6 +180,35 @@ class TestSweepConversations:
         should_archive = state in {"done", "failed"}
         assert summary == {"archived": int(should_archive), "closed": 0}
         assert await _status(conv_id) == ("archived" if should_archive else "active")
+
+    async def test_worker_update_does_not_delay_archiving(self, db_session):
+        insert_guild(db_session, "g-sweep-worker")
+        conv_id = await _new_conversation("g-sweep-worker")
+        old = datetime.now(UTC) - timedelta(hours=5)
+        await _backdate(conv_id, old)
+        insert_task(db_session, "g-sweep-worker", "t-sweep", state="done", conversation_id=conv_id)
+        guild_pk = await _guild_pk("g-sweep-worker")
+        async with database_module.AsyncSessionLocal() as db:
+            await db.execute(update(ConversationTask).values(last_message_at=old))
+            await db.commit()
+            with patch("conversation_activity.broadcast_msg", AsyncMock()):
+                await publish_activity(
+                    db,
+                    guild_id="g-sweep-worker",
+                    guild_pk=guild_pk,
+                    conversation_id=conv_id,
+                    task_id="t-sweep",
+                    sender="worker",
+                    content="Task complete",
+                    source="worker",
+                    mirror=False,
+                )
+
+        with patch("discord_notifier.is_configured", return_value=False):
+            summary = await conversation_maintenance.sweep_conversations("g-sweep-worker")
+
+        assert summary == {"archived": 1, "closed": 0}
+        assert await _status(conv_id) == "archived"
 
     async def test_keeps_conversation_idle_less_than_4_hours(self, db_session):
         insert_guild(db_session, "g-sweep-recent")
