@@ -11,10 +11,29 @@ Install simulator runtimes in Xcode → Settings → Components if the device li
 The app opens in Inbox. Each section has its own navigation stack. Open
 **More → Server details**, switch sections, then return to check that navigation is preserved.
 Choose **Check connection** to read the public agent card and display the server name
-and version. This checks reachability, not authentication. Set `PIONEER_BACKEND_URL`
-in `PioneerSquare/Info.plist` to an HTTPS origin without credentials, path or query.
+and version. This checks reachability, not authentication.
 
-Choose **More → Sign in with GitHub**. The deployment must serve the native routes
+### Choose a backend
+
+The shared scheme defaults to the hosted server. For a local server on your Mac:
+
+1. In Xcode open **Product → Scheme → Edit Scheme → Run → Arguments**.
+2. Under **Environment Variables**, enable `PIONEER_BACKEND_URL`. Use
+   `http://localhost:8000` for `pioneer serve` or `http://localhost:8056` for Docker Compose.
+3. Run again and check **More → Server details**. Uncheck the variable to switch back.
+
+The override applies only to Debug launches from Xcode. It takes precedence over the
+`PIONEER_BACKEND_URL` build setting in `App.xcconfig`. For a different deployment,
+pass `PIONEER_BACKEND_URL=https://your-server.example` to `xcodebuild`. Use an origin
+without credentials, path, query or fragment. Release accepts only HTTPS and uses WSS.
+Debug also allows HTTP/WS on `localhost`, `127.0.0.1` or `[::1]`. In Simulator these
+reach the Mac; on a physical device loopback means the device itself. Sessions are
+separate per server. No certificate trust settings are changed.
+
+### GitHub login
+
+Changing the server address does not configure OAuth. Choose **More → Sign in with GitHub**.
+The deployment must serve the native routes
 below and configure GitHub OAuth with `GITHUB_REDIRECT_URI` pointing at the backend’s
 HTTPS `/auth/github/callback`, not the SPA. The browser returns a one-time code via
 `pioneersquare://oauth/callback`. The app trades it and its PKCE verifier for a

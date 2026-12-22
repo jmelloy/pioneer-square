@@ -108,7 +108,7 @@ struct PioneerClient {
         guard !guild.isEmpty, guild.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "-" }),
             !token.isEmpty, var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false)
         else { throw URLError(.badURL) }
-        parts.scheme = "wss"
+        parts.scheme = origin.scheme?.lowercased() == "http" ? "ws" : "wss"
         parts.path = "/ws/\(guild)"
         parts.queryItems = [URLQueryItem(name: "token", value: token)]
         guard let url = parts.url else { throw URLError(.badURL) }

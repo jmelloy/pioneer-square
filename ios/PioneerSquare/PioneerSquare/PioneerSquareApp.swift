@@ -14,7 +14,7 @@ struct PioneerSquareApp: App {
                 WorkspaceView(session: session)
                     .task { await session.restore() }
             } else {
-                Text("Set PIONEER_BACKEND_URL to an HTTPS origin in Info.plist.")
+                Text(AppConfig.configurationError)
             }
         }
         // App-level phase combines all windows on iPad and Mac.
@@ -222,7 +222,7 @@ private struct ServerView: View {
                     Text(result)
                 }
             } else {
-                Text("Set PIONEER_BACKEND_URL to an HTTPS origin in Info.plist.")
+                Text(AppConfig.configurationError)
             }
         }
         .formStyle(.grouped)
