@@ -20,17 +20,21 @@ struct ConversationsView: View {
                 ContentUnavailableView(
                     "No conversations", systemImage: "bubble.left.and.bubble.right",
                     description: Text(
-                        "Start a conversation with the Foreman using the compose button."))
+                        workspace.supportsInbox
+                            ? "Start a conversation with the Foreman using the compose button."
+                            : "Starting a conversation requires a server update."))
             }
         }
         .navigationDestination(for: Int.self) { id in
             ThreadView(workspace: workspace, conversationID: id, task: nil)
         }
         .toolbar {
-            NavigationLink {
-                ThreadView(workspace: workspace, conversationID: nil, task: nil)
-            } label: {
-                Label("New conversation", systemImage: "square.and.pencil")
+            if workspace.supportsInbox {
+                NavigationLink {
+                    ThreadView(workspace: workspace, conversationID: nil, task: nil)
+                } label: {
+                    Label("New conversation", systemImage: "square.and.pencil")
+                }
             }
         }
         .refreshable { await workspace.refresh() }

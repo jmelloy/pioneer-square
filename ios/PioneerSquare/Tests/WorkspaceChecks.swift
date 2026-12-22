@@ -11,7 +11,11 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         let json: String
         var status = 200
         switch (request.httpMethod, url.path) {
-        case ("GET", "/guilds/a"):
+        case ("GET", "/guilds/legacy/tasks/inbox"):
+            json = "<!doctype html><title>Pioneer Square</title>"
+        case ("GET", "/guilds/legacy/tasks"):
+            json = #"[{"id":"t1","description":"Fix tests","state":"working"}]"#
+        case ("GET", "/guilds/a"), ("GET", "/guilds/legacy"):
             json =
                 #"{"agents":[{"worker_id":"w1","worker_name":"Mill","state":"working"},{"worker_id":"w1","state":"idle"}]}"#
         case ("GET", "/guilds/a/tasks/inbox"):
@@ -26,7 +30,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
-        case ("GET", "/api/guilds/a/conversations"):
+        case ("GET", "/api/guilds/a/conversations"), ("GET", "/api/guilds/legacy/conversations"):
             json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
         case ("GET", "/api/guilds/a/conversations/7"):
             json = #"{"id":7,"name":"Testing","user_id":"user"}"#
@@ -53,7 +57,11 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json = "{}"
         }
         let response = HTTPURLResponse(
-            url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            url: url, statusCode: status, httpVersion: nil,
+            headerFields: [
+                "Content-Type": json.hasPrefix("<")
+                    ? "text/html; charset=utf-8" : "application/json"
+            ])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -75,7 +83,7 @@ func checkWorkspace() async throws {
     }
     let first = workspace("a")
     await first.refresh()
-    precondition(first.runs.compactMap(\.section) == Run.Inbox.allCases)
+    precondition(first.supportsInbox && first.runs.compactMap(\.section) == Run.Inbox.allCases)
     precondition(first.runs[1].pullRequest == nil && first.workers.count == 1)
     let page = try await first.api.logs(taskID: "t1", cursor: 12)
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
@@ -107,6 +115,11 @@ func checkWorkspace() async throws {
     failed.draft = "Keep this draft"
     await failed.send()
     precondition(failed.draft == "Keep this draft" && failed.sendError != nil && failed.id == nil)
+    let legacy = workspace("legacy")
+    await legacy.refresh()
+    precondition(legacy.error == nil, legacy.error ?? "Unexpected workspace error")
+    precondition(legacy.conversations.count == 1 && legacy.workers.count == 1)
+    precondition(!legacy.supportsInbox && legacy.runs.first?.id == "t1")
     let unavailable = workspace("revoked")
     await unavailable.refresh()
     precondition(unavailable.runs.isEmpty && unavailable.error != nil)

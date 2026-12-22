@@ -7,6 +7,7 @@ final class GuildWorkspace: Identifiable {
     let api: WorkspaceAPI
     let userID: String
     private(set) var runs: [Run] = []
+    private(set) var supportsInbox = false
     private(set) var workers: [String: String] = [:]
     private(set) var conversations: [Conversation] = []
     private(set) var historyRevision: [Int: Int] = [:]
@@ -39,8 +40,9 @@ final class GuildWorkspace: Identifiable {
             guard current == refreshID, !Task.isCancelled else { return }
             workers = names
             rosterDirty = false
-            runs = newRuns
-            let active = Set(newRuns.filter { $0.finishedAt == nil }.map(\.id))
+            runs = newRuns.items
+            supportsInbox = newRuns.supportsInbox
+            let active = Set(runs.filter { $0.finishedAt == nil }.map(\.id))
             liveOutput = liveOutput.filter { active.contains($0.key) }
             conversations = newThreads
             error = nil
