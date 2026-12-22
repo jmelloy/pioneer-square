@@ -1,8 +1,7 @@
 """Tests for tasks.finished_at (replaced the deleted_at soft delete).
 
-A task is active while ``finished_at`` is NULL. It is stamped at
-finalize/cancel, except successful tasks tied to a still-open issue, which stay
-NULL until the issue closes. Finished rows are kept, just hidden from lists.
+A task is active while ``finished_at`` is NULL. Finalize and cancel stamp the
+field regardless of issue state. Finished rows are kept, just hidden from active lists.
 """
 
 from __future__ import annotations
@@ -10,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
@@ -22,7 +22,7 @@ from helpers import (  # noqa: E402
     make_auth_token,
     raw_conn,
 )
-from models import Task, should_keep_until_issue_closed  # noqa: E402
+from models import Task  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
 from sqlmodel import col  # noqa: E402
 
@@ -81,25 +81,6 @@ def test_migration_replaces_deleted_at_with_finished_at(client):
         """)
         cols = {r["column_name"] for r in cur.fetchall()}
     assert cols == {"finished_at"}
-
-
-# ---------------------------------------------------------------------------
-# should_keep_until_issue_closed
-# ---------------------------------------------------------------------------
-
-
-def test_done_with_open_issue_is_kept():
-    assert should_keep_until_issue_closed("done", 42, "open")
-    assert should_keep_until_issue_closed("done", 42, None)  # unknown ⇒ treat as open
-
-
-def test_other_outcomes_finish_now():
-    assert not should_keep_until_issue_closed("done", 42, "closed")
-    assert not should_keep_until_issue_closed("done", None, None)
-    assert not should_keep_until_issue_closed("failed", 42, "open")
-    assert not should_keep_until_issue_closed("cancelled", 42, "open")
-    # A phase='issue' root IS the issue proxy — finalizing it finishes it.
-    assert not should_keep_until_issue_closed("done", 42, "open", phase="issue")
 
 
 # ---------------------------------------------------------------------------
@@ -195,7 +176,9 @@ def test_finalize_endpoint_stamps_now(client):
     assert _read_task(db_url, task_id)["finished_at"] == parsed
 
 
-def test_finalize_endpoint_keeps_open_issue_task_live(client):
+def test_finalize_endpoint_finishes_task_without_closing_its_issue(client, monkeypatch):
+    monkeypatch.setattr("task_lifecycle.finalize_issue_phase", AsyncMock())
+    monkeypatch.setattr("task_lifecycle.sync_task_links", AsyncMock())
     test_client, db_url = client
     insert_guild(db_url, "gsd05")
     worker_id = _create_worker(test_client, "gsd05")
@@ -204,14 +187,14 @@ def test_finalize_endpoint_keeps_open_issue_task_live(client):
 
     resp = test_client.post(f"/guilds/gsd05/tasks/{task_id}/finalize", headers=_auth(db_url))
     assert resp.status_code == 200, resp.text
-    assert resp.json()["finishedAt"] is None
     row = _read_task(db_url, task_id)
     assert row["state"] == "done"
-    assert row["finished_at"] is None  # still live — issue is open
+    assert row["finished_at"] is not None
+    assert row["finished_at"] == datetime.fromisoformat(resp.json()["finishedAt"])
+    assert (row["issue_number"], row["issue_state"]) == (7, "open")
 
-    # Still listed while the issue stays open.
     ids = {t["id"] for t in test_client.get("/guilds/gsd05/tasks", headers=_auth(db_url)).json()}
-    assert task_id in ids
+    assert task_id not in ids
 
 
 # ---------------------------------------------------------------------------

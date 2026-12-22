@@ -148,7 +148,7 @@ def test_terminal_state_vocabulary_is_not_respelled():
         ("error", 42, True),
         ("cancelled", 42, True),
         ("done", None, True),
-        ("done", 42, False),
+        ("done", 42, True),
         ("working", None, False),
     ],
 )
@@ -291,7 +291,7 @@ class TestFinalizeTask:
             task = session.get(Task, "t-reason")
             assert task.state == "done"
             assert task.completion_reason == reason
-            assert (task.finished_at is None) == issue_open
+            assert task.finished_at is not None
         assert _counts(db_url, "t-reason") == (0, 0)
         assert broadcast.await_count == 2
         update = broadcast.call_args_list[1].args[1]
@@ -448,13 +448,6 @@ class TestFinalizeTask:
         assert res.finalized
         assert _read(db_url, "t-failed") == ("failed", res.finished_at)
         assert res.finished_at is not None
-
-    async def test_done_with_open_issue_stays_live(self, db_url):
-        _seed(db_url, "g-tl-open", "t-open", issue_repo="o/r", issue_number=9, issue_state="open")
-        res = await _finalize(db_url, "g-tl-open", "t-open")
-        assert res.finalized
-        assert res.finished_at is None
-        assert _read(db_url, "t-open") == ("done", None)
 
     @pytest.mark.parametrize("prior", sorted(TERMINAL_STATES))
     async def test_already_terminal_is_not_overwritten(self, db_url, prior):

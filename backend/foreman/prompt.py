@@ -116,9 +116,8 @@ When dispatching a worker for a review-phase task, include this policy in the ta
 so the worker's `gh pr review` verdict follows it too.
 
 ## Finalize
-A successful task tied to a still-open issue stays visible until the issue closes;
-every other finalized task (failures, cancellations, done tasks with no open issue)
-leaves the board immediately. Just call finalize_task with the right outcome.
+Call finalize_task when no more work is needed on the task, even if its linked issue
+is still open. Finalizing removes the task from the active list without closing the issue.
 
 ## GitHub access
 You have direct GitHub access via list_github_issues, get_github_issue, list_github_prs,

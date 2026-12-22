@@ -427,7 +427,7 @@ async def test_resolved_and_reopened_results_do_not_leave_stale_notifications(cl
     stale = f"{url}/{task_id}/notifications/{failed['notification_id']}/read"
     assert api.post(stale, headers=headers).status_code == 404
     done = api.get(f"{url}/inbox", headers=headers).json()[0]
-    assert done["finished_at"] is None and done["inbox_kind"] == "notification"
+    assert done["finished_at"] is not None and done["inbox_kind"] == "notification"
     assert done["notification_id"] != failed["notification_id"]
     assert datetime.fromisoformat(done["inbox_at"]) > datetime.fromisoformat(failed["inbox_at"])
 
