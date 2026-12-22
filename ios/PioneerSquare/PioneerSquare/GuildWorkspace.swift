@@ -28,6 +28,10 @@ final class GuildWorkspace: Identifiable {
     private(set) var supportsInbox = false
     private(set) var workers: [String: String] = [:]
     private(set) var conversations: [Conversation] = []
+    var showAllConversations = false
+    var visibleConversations: [Conversation] {
+        showAllConversations ? conversations : conversations.filter { $0.status == "active" }
+    }
     private(set) var historyRevision: [Int: Int] = [:]
     private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
     private(set) var syncRevision = 0

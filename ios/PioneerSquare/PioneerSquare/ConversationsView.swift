@@ -1,10 +1,11 @@
 import SwiftUI
 
 struct ConversationsView: View {
-    let workspace: GuildWorkspace
+    @Bindable var workspace: GuildWorkspace
 
     var body: some View {
-        List(workspace.conversations) { thread in
+        let threads = workspace.visibleConversations
+        List(threads) { thread in
             NavigationLink(value: thread.id) {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(thread.title).font(.headline).lineLimit(2)
@@ -23,7 +24,21 @@ struct ConversationsView: View {
                         workspace.supportsInbox
                             ? "Start a conversation with the Foreman using the compose button."
                             : "Starting a conversation requires a server update."))
+            } else if threads.isEmpty {
+                ContentUnavailableView(
+                    "No active conversations", systemImage: "bubble.left.and.bubble.right",
+                    description: Text("Select All to see archived and closed conversations."))
             }
+        }
+        .safeAreaInset(edge: .top) {
+            Picker("Conversations", selection: $workspace.showAllConversations) {
+                Text("Active").tag(false)
+                Text("All").tag(true)
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal)
+            .padding(.vertical, 8)
+            .background(.bar)
         }
         .navigationDestination(for: Int.self) { id in
             ThreadView(workspace: workspace, conversationID: id, task: nil)

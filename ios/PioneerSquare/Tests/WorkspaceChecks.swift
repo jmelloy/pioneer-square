@@ -56,7 +56,13 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
-        case ("GET", "/api/guilds/a/conversations"), ("GET", "/api/guilds/legacy/conversations"):
+        case ("GET", "/api/guilds/a/conversations"):
+            json = #"""
+                [{"id":8,"status":"archived"},
+                 {"id":7,"name":"Testing","user_id":"user","status":"active"},
+                 {"id":9,"status":"closed"}]
+                """#
+        case ("GET", "/api/guilds/legacy/conversations"):
             json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
         case ("GET", "/api/guilds/a/conversations/7"):
             json = #"{"id":7,"name":"Testing","user_id":"user"}"#
@@ -115,6 +121,9 @@ func checkWorkspace() async throws {
     await first.refresh()
     precondition(first.supportsInbox && first.runs.compactMap(\.section) == Run.Inbox.allCases)
     precondition(first.runs[1].pullRequest == nil && first.workers.count == 1)
+    precondition(first.visibleConversations.map(\.id) == [7])
+    first.showAllConversations = true
+    precondition(first.visibleConversations.map(\.id) == [8, 7, 9])
     let page = try await first.api.logs(taskID: "t1", cursor: 12)
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
