@@ -15,12 +15,14 @@ from database import get_db_dep
 from events import broadcast, broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from foreman import triggers
+from foreman.github_url_parser import parse_github_urls
 from github_labels import finalize_issue_phase
 from lock_service import LockService
 from models import (
     Agent,
     Conversation,
     ConversationTask,
+    GithubPullRequest,
     Guild,
     GuildMember,
     Task,
@@ -32,7 +34,7 @@ from models import (
     task_in_conversation,
 )
 from pydantic import BaseModel
-from sqlalchemy import JSON, and_, cast, func, true, update
+from sqlalchemy import JSON, and_, cast, func, true, tuple_, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from task_lifecycle import TERMINAL_STATES, finalize_task
@@ -150,11 +152,44 @@ async def list_guild_tasks(
     if issue_repo is not None:
         stmt = stmt.where(col(Task.issue_repo) == issue_repo)
     if conversation_id is not None:
-        stmt = stmt.where(task_in_conversation(conversation_id))
+        stmt = stmt.add_columns(col(Task.pr_repo), col(Task.pr_number)).where(
+            task_in_conversation(conversation_id)
+        )
     else:
         stmt = stmt.where(col(Task.finished_at).is_(None)).limit(100)
     result = await db.exec(stmt)
-    return [dict(r._mapping) for r in result.all()]
+    tasks = [dict(r._mapping) for r in result.all()]
+    if conversation_id is not None:
+        await _add_cached_pr_states(db, tasks)
+    return tasks
+
+
+async def _add_cached_pr_states(db: AsyncSession, tasks: list[dict]) -> None:
+    keys = {}
+    for task in tasks:
+        repo, number = task.pop("pr_repo"), task.pop("pr_number")
+        if repo and number:
+            keys[task["id"]] = (repo, number)
+        elif task["pr_url"]:
+            # Some older tasks only stored the PR URL.
+            for ref in parse_github_urls(task["pr_url"]):
+                if ref.ref_type == "pull":
+                    keys[task["id"]] = (ref.slug, ref.number)
+                    break
+    if not keys:
+        return
+    pr = GithubPullRequest
+    result = await db.exec(
+        select(col(pr.repo), col(pr.number), col(pr.state), col(pr.merged)).where(
+            tuple_(col(pr.repo), col(pr.number)).in_(set(keys.values()))
+        )
+    )
+    states = {
+        (repo, number): "merged" if merged else state for repo, number, state, merged in result
+    }
+    for task in tasks:
+        if state := states.get(keys.get(task["id"])):
+            task["pr_state"] = state
 
 
 async def _inbox_member(

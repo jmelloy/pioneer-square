@@ -85,6 +85,7 @@ export interface Task {
   conversation_ids?: number[] | null
   branch?: string
   pr_url?: string
+  pr_state?: 'merged' | 'closed' | 'open'
   worktree_path?: string
   issue_number?: number | null
   issue_repo?: string | null

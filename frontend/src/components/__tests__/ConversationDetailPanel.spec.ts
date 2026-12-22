@@ -579,7 +579,9 @@ describe('ConversationDetailPanel linked task', () => {
     expect(text).toContain('Fix bug')
     expect(text).toContain('working')
     expect(text).not.toContain('Other')
-    expect(wrapper.find('.linked-task-pr').attributes('href')).toBe('https://x/pr/1')
+    const pr = wrapper.get('.linked-task-pr')
+    expect(pr.attributes('href')).toBe('https://x/pr/1')
+    expect(pr.text()).toBe('PR ↗')
   })
 
   it('groups tasks under their issue and labels PR outcomes', async () => {
@@ -588,20 +590,22 @@ describe('ConversationDetailPanel linked task', () => {
     useConversationsStore().conversations = [
       { ...CONVERSATION, linked_issues: [{ repo: 'o/app', issue_number: 1 }] },
     ]
+    const mergedTask = {
+      id: 'merged',
+      state: 'done' as const,
+      pr_url: 'https://github.com/o/app/pull/11',
+      issue_repo: 'o/app',
+      issue_number: 1,
+      conversation_id: 42,
+    }
+    useTasksStore().tasks = [mergedTask]
     apiMock.mockResolvedValueOnce([])
     apiMock.mockResolvedValueOnce([
-      {
-        id: 'merged',
-        state: 'done',
-        completion_reason: 'pr_merged',
-        pr_url: 'https://github.com/o/app/pull/11',
-        issue_repo: 'o/app',
-        issue_number: 1,
-        conversation_id: 42,
-      },
+      { ...mergedTask, pr_state: 'merged' },
       {
         id: 'open',
         state: 'done',
+        pr_state: 'open',
         pr_url: 'https://github.com/o/app/pull/12',
         issue_repo: 'o/app',
         issue_number: 2,

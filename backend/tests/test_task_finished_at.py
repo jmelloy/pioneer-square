@@ -22,7 +22,7 @@ from helpers import (  # noqa: E402
     make_auth_token,
     raw_conn,
 )
-from models import Task  # noqa: E402
+from models import GithubPullRequest, Task  # noqa: E402
 from sqlalchemy import select, update  # noqa: E402
 from sqlmodel import col  # noqa: E402
 
@@ -129,6 +129,42 @@ def test_conversation_tasks_include_finished_and_secondary_links(client):
     )
     assert resp.status_code == 200
     assert resp.json() == []
+
+
+def test_conversation_task_pr_status_comes_from_cache(client):
+    api, db_url = client
+    guild = "g-pr-history"
+    insert_guild(db_url, guild)
+    conv = insert_conversation(db_url, guild)
+    insert_task(
+        db_url,
+        guild,
+        "t-pr-history",
+        conversation_id=conv,
+        state="done",
+        pr_url="https://github.com/o/app/pull/4339",
+    )
+    _set_finished_at(db_url, "t-pr-history", datetime.now(UTC))
+    with _sync_session(db_url) as db:
+        now = datetime.now(UTC)
+        db.add(
+            GithubPullRequest(
+                repo="o/app",
+                number=4339,
+                title="Cleanup",
+                state="merged",
+                merged=True,
+                created_at=now,
+                updated_at=now,
+            )
+        )
+        db.commit()
+
+    response = api.get(f"/guilds/{guild}/tasks?conversation_id={conv}", headers=_auth(db_url))
+    assert response.status_code == 200
+    [task] = response.json()
+    assert task["completion_reason"] is None
+    assert task.get("pr_state") == "merged"
 
 
 def test_get_task_logs_accessible_after_finish(client):
