@@ -398,12 +398,10 @@ const issueGroups = computed<IssueGroup[]>(() => {
   return groups
 })
 
-// completion_reason arrives when the PR closes; a PR on unfinished work is still open.
-function prState(task: Task): 'merged' | 'closed' | 'open' | undefined {
-  if (task.completion_reason === 'pr_merged') return 'merged'
+function prState(task: Task): Task['pr_state'] {
+  if (task.pr_state === 'merged' || task.completion_reason === 'pr_merged') return 'merged'
   if (task.completion_reason === 'pr_closed_unmerged') return 'closed'
-  if (task.state === 'failed' || task.state === 'cancelled') return undefined
-  return 'open'
+  return task.pr_state
 }
 
 function prLabel(task: Task): string {
@@ -470,11 +468,19 @@ const conversationTasks = ref<Task[]>([])
 let tasksRequest = 0
 
 // Keep history separate from the active-work store, while using its live updates.
-const linkedTasks = computed(() =>
-  [
-    ...new Map([...conversationTasks.value, ...tasksStore.tasks].map((t) => [t.id, t])).values(),
-  ].filter((t) => t.conversation_id === props.id || t.conversation_ids?.includes(props.id)),
-)
+const linkedTasks = computed(() => {
+  const tasks = new Map(conversationTasks.value.map((task) => [task.id, task]))
+  for (const task of tasksStore.tasks) {
+    const cached = tasks.get(task.id)
+    tasks.set(task.id, {
+      ...task,
+      pr_state: task.pr_state ?? (cached?.pr_url === task.pr_url ? cached?.pr_state : undefined),
+    })
+  }
+  return [...tasks.values()].filter(
+    (task) => task.conversation_id === props.id || task.conversation_ids?.includes(props.id),
+  )
+})
 
 async function loadConversationTasks() {
   const guildId = guildStore.currentGuild?.id
