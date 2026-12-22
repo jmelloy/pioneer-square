@@ -877,6 +877,30 @@ class ForemanTurn(SQLModel, table=True):
     )
 
 
+class ForemanCheckpoint(SQLModel, table=True):
+    """Immutable derived memory; source ForemanTurn rows remain authoritative."""
+
+    __tablename__ = "foreman_checkpoints"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "generation", name="uq_foreman_checkpoint_generation"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    guild_id: int = Field(foreign_key="guilds.id")
+    conversation_id: int = Field(foreign_key="conversations.id")
+    generation: int
+    predecessor_id: int | None = Field(default=None, foreign_key="foreman_checkpoints.id")
+    renderer_version: int
+    source_start_id: int
+    source_end_id: int
+    source_count: int
+    source_digest: str
+    summary_json: str
+    model: str
+    prompt_version: str
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class GithubAppLifecycleDelivery(SQLModel, table=True):
     __tablename__ = "github_app_lifecycle_deliveries"
 

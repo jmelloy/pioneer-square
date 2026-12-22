@@ -32,6 +32,7 @@ from __future__ import annotations
 import database
 from foreman.classify import is_human_event
 from foreman.conversation_service import ensure_conversation
+from foreman.execution_scope import scope_routing_enabled
 from foreman.runner import run_foreman_ai
 from models import Conversation, Guild
 from sqlmodel import col, select
@@ -79,7 +80,8 @@ async def trigger_foreman(
     resolve a *different* conversation for a user with more than one
     (#1296) at worst.
     """
-    if event in {"worker-online", "worker-offline"} and conversation_id is None:
+    scoped = scope_routing_enabled()
+    if not scoped and event in {"worker-online", "worker-offline"} and conversation_id is None:
         async with database.AsyncSessionLocal() as db:
             conversations = (
                 await db.exec(
@@ -121,7 +123,13 @@ async def trigger_foreman(
         and user_id
         and not skip_conversation_ensure
     ):
-        await ensure_conversation(guild_id, user_id, human_message)
+        conversation = await ensure_conversation(
+            guild_id, user_id, human_message, **({"force_new": True} if scoped else {})
+        )
+        if scoped:
+            if conversation is None:
+                raise ValueError("Unable to bind Foreman request to a conversation")
+            conversation_id = conversation.id
 
     spawn(
         run_foreman_ai(

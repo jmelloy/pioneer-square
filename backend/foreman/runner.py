@@ -26,6 +26,7 @@ from foreman.constants import (
     MAX_FOREMAN_ROUNDS,
 )
 from foreman.conversation_service import resolve_conversation_id
+from foreman.execution_scope import ExecutionScope, resolve_execution_scope, scope_routing_enabled
 from foreman.history import ConversationHistory
 from foreman.journal import ForemanReply, TurnJournal
 from foreman.llm import (
@@ -126,7 +127,8 @@ class _GuildRunLock:
     busy: bool = False
 
 
-_guild_locks: dict[tuple[str, str | None], _GuildRunLock] = {}
+RunLockKey = tuple[str, str | None | tuple[str, int | None]]
+_guild_locks: dict[RunLockKey, _GuildRunLock] = {}
 
 
 # Bound queued human/GitHub work per (guild, user); overflow favors human input.
@@ -134,7 +136,7 @@ _HUMAN_QUEUE_MAX = 50
 
 # FIFO work arriving while the foreman is busy, keyed like ``_guild_locks``.
 # shortcut: in-memory queues lose work on restart; use a durable inbox for guaranteed delivery.
-_human_queues: dict[tuple[str, str | None], "deque[_QueuedHumanTurn]"] = {}
+_human_queues: dict[RunLockKey, "deque[_QueuedHumanTurn]"] = {}
 
 
 @dataclass
@@ -150,6 +152,8 @@ class _QueuedHumanTurn:
     reply_channel_id: str | None = None
     trigger: str | None = None
     conversation_id: int | None = None
+    execution_scope: ExecutionScope | None = None
+    is_human: bool = False
 
 
 # Monotonic timestamp (time.monotonic()) of the last foreman run that made at
@@ -1344,6 +1348,10 @@ async def run_foreman_ai(
 ) -> None:
     """Serialise per-context and delegate to ``_run_foreman_ai``.
 
+    With default-off ``FOREMAN_SCOPE_ROUTING_ENABLED``, validate and pin the
+    conversation/guild scope before locking. Actor identity remains separate.
+    The legacy behavior below remains the default until rollout gates are met.
+
     ``conversation_id``, when given, pins the run to that exact
     :class:`Conversation` instead of letting ``_run_foreman_ai`` resolve one
     from *task_id*/*user_id* (see ``foreman.conversation_service.resolve_conversation_id``).
@@ -1380,15 +1388,54 @@ async def run_foreman_ai(
     # within the same guild share key (guild_id, None) and serialize against
     # each other.  This is intentional — system runs are per-guild work and
     # should not overlap with themselves.
-    lock_key = (guild_id, user_id)
+    execution_scope = None
+    if scope_routing_enabled():
+        execution_scope = await resolve_execution_scope(
+            guild_id,
+            conversation_id=conversation_id,
+            task_id=task_id,
+            user_id=user_id,
+            is_human=is_human,
+            trigger=trigger,
+        )
+        conversation_id = execution_scope.conversation_id
+    lock_key = execution_scope.lock_key if execution_scope else (guild_id, user_id)
     state = _guild_locks.setdefault(lock_key, _GuildRunLock())
     if state.busy:
-        if is_human or trigger in {
-            "github-event",
-            "github-event-observer",
-            "worker-online",
-            "worker-offline",
-        }:
+        if (
+            execution_scope is not None
+            and trigger != "periodic-check"
+            and len(_human_queues.get(lock_key, ())) >= _HUMAN_QUEUE_MAX
+        ):
+            await _notify_queued_turn_failure(
+                lock_key,
+                _QueuedHumanTurn(
+                    guild_id,
+                    human_message,
+                    extra_context,
+                    user_id,
+                    task_id,
+                    datetime.now(UTC).isoformat(),
+                    reply_channel_id,
+                    trigger,
+                    conversation_id,
+                    execution_scope,
+                    is_human,
+                ),
+                ValueError("Foreman scope queue is full; retry the request"),
+            )
+            return
+        if (
+            (execution_scope is not None and trigger != "periodic-check")
+            or is_human
+            or trigger
+            in {
+                "github-event",
+                "github-event-observer",
+                "worker-online",
+                "worker-offline",
+            }
+        ):
             _enqueue_human_turn(
                 lock_key,
                 guild_id,
@@ -1399,6 +1446,8 @@ async def run_foreman_ai(
                 reply_channel_id,
                 trigger=trigger,
                 conversation_id=conversation_id,
+                execution_scope=execution_scope,
+                is_human=is_human,
             )
         else:
             logger.info(
@@ -1418,6 +1467,11 @@ async def run_foreman_ai(
             reply_channel_id=reply_channel_id,
             trigger=trigger,
             conversation_id=conversation_id,
+            **(
+                {"execution_scope": execution_scope, "is_human": is_human}
+                if execution_scope
+                else {}
+            ),
         )
     except Exception:
         # Context-loading errors must not strand human messages behind a released lock.
@@ -1434,7 +1488,7 @@ async def run_foreman_ai(
 
 
 def _enqueue_human_turn(
-    lock_key: tuple[str, str | None],
+    lock_key: RunLockKey,
     guild_id: str,
     human_message: str,
     extra_context: str,
@@ -1443,6 +1497,8 @@ def _enqueue_human_turn(
     reply_channel_id: str | None = None,
     trigger: str | None = None,
     conversation_id: int | None = None,
+    execution_scope: ExecutionScope | None = None,
+    is_human: bool = False,
 ) -> None:
     """Append a message to the busy queue for *lock_key*, bounded and FIFO.
 
@@ -1452,6 +1508,8 @@ def _enqueue_human_turn(
     """
     queue = _human_queues.setdefault(lock_key, deque())
     if len(queue) >= _HUMAN_QUEUE_MAX:
+        if execution_scope is not None:
+            raise ValueError("Foreman scope queue is full; retry the request")
         dropped = next(
             (
                 turn
@@ -1496,6 +1554,8 @@ def _enqueue_human_turn(
             reply_channel_id=reply_channel_id,
             trigger=trigger,
             conversation_id=conversation_id,
+            execution_scope=execution_scope,
+            is_human=is_human,
         )
     )
     logger.info(
@@ -1506,7 +1566,7 @@ def _enqueue_human_turn(
     )
 
 
-async def _drain_human_queue(lock_key: tuple[str, str | None]) -> None:
+async def _drain_human_queue(lock_key: RunLockKey) -> None:
     """Process every human message queued for *lock_key*, in FIFO order.
 
     Called while the caller still holds the lock for *lock_key*, so queued
@@ -1548,6 +1608,11 @@ async def _drain_human_queue(lock_key: tuple[str, str | None]) -> None:
                     reply_channel_id=turn.reply_channel_id,
                     trigger=turn.trigger,
                     conversation_id=turn.conversation_id,
+                    **(
+                        {"execution_scope": turn.execution_scope, "is_human": turn.is_human}
+                        if turn.execution_scope
+                        else {}
+                    ),
                 )
             except Exception as exc:
                 logger.exception(
@@ -1562,7 +1627,7 @@ async def _drain_human_queue(lock_key: tuple[str, str | None]) -> None:
 
 
 async def _notify_queued_turn_failure(
-    lock_key: tuple[str, str | None], turn: "_QueuedHumanTurn", exc: Exception
+    lock_key: RunLockKey, turn: "_QueuedHumanTurn", exc: Exception
 ) -> None:
     """Best-effort error reply to the human whose queued message failed to process.
 
@@ -1578,7 +1643,11 @@ async def _notify_queued_turn_failure(
         try:
             guild_pk_val = await get_guild_pk(db, turn.guild_id)
             conversation_id = turn.conversation_id
-            if conversation_id is None and guild_pk_val is not None:
+            if (
+                conversation_id is None
+                and guild_pk_val is not None
+                and turn.execution_scope is None
+            ):
                 conversation_id = await resolve_conversation_id(
                     db, guild_pk_val, task_id=turn.task_id, user_id=turn.user_id
                 )
@@ -1591,7 +1660,9 @@ async def _notify_queued_turn_failure(
             user_id=turn.user_id,
             reply=ForemanReply(
                 guild_id=turn.guild_id,
-                user_id=turn.user_id,
+                user_id=(
+                    None if turn.execution_scope and conversation_id is None else turn.user_id
+                ),
                 task_id=turn.task_id,
                 discord_task_id=turn.task_id,
                 discord_channel_id=turn.reply_channel_id,
@@ -1620,6 +1691,8 @@ async def _run_foreman_ai(
     reply_channel_id: str | None = None,
     trigger: str | None = None,
     conversation_id: int | None = None,
+    execution_scope: ExecutionScope | None = None,
+    is_human: bool = False,
 ):
     """Process a human message (or system escalation) through the Claude foreman AI.
 
@@ -1635,6 +1708,18 @@ async def _run_foreman_ai(
     tasks/thread lookups, prompt rendering — stays plain DB reads) and
     delegates the round loop itself to ``ForemanRun`` (see ``foreman.run``).
     """
+    if execution_scope is not None:
+        checked_scope = await resolve_execution_scope(
+            guild_id,
+            conversation_id=execution_scope.conversation_id,
+            task_id=task_id,
+            user_id=user_id,
+            is_human=is_human,
+            trigger=trigger,
+        )
+        if checked_scope != execution_scope:
+            raise ValueError("Foreman execution scope changed while queued")
+        conversation_id = execution_scope.conversation_id
     proxy_available = has_foreman_proxy(guild_id)
     if not HAS_ANTHROPIC and not proxy_available:
         now = datetime.now(UTC).isoformat()
@@ -1645,11 +1730,16 @@ async def _run_foreman_ai(
                 to="user",
                 content="Foreman AI offline (install `anthropic` package or connect a foreman proxy).",
                 createdAt=now,
+                **(
+                    {"conversationId": conversation_id, "taskId": task_id}
+                    if execution_scope
+                    else {}
+                ),
             ),
         )
         return
 
-    if not user_id:
+    if not user_id and execution_scope is None:
         user_id = await _get_guild_user_id(guild_id) or guild_id
 
     # Load per-guild foreman config; fall back to env-var defaults for any unset field.
@@ -1673,7 +1763,9 @@ async def _run_foreman_ai(
         if guild_pk_val is None:
             raise ValueError(f"Guild not found: {guild_id}")
         # Maintenance has no conversation; all other runs resolve their scope first.
-        if trigger == "periodic-check":
+        if execution_scope is not None:
+            conversation_id = execution_scope.conversation_id
+        elif trigger == "periodic-check":
             conversation_id = None
         elif conversation_id is None:
             conversation_id = await resolve_conversation_id(
@@ -1782,6 +1874,7 @@ async def _run_foreman_ai(
                 trigger=trigger,
                 max_rounds=cfg_max_rounds,
                 conversation_id=conversation_id,
+                guild_scope=execution_scope is not None and conversation_id is None,
             ),
             llm=RealLLM(
                 guild_id=guild_id,
@@ -1800,7 +1893,7 @@ async def _run_foreman_ai(
                 user_id=user_id,
                 reply=ForemanReply(
                     guild_id=guild_id,
-                    user_id=user_id,
+                    user_id=None if execution_scope and conversation_id is None else user_id,
                     task_id=task_id,
                     discord_task_id=task_id,
                     discord_channel_id=reply_channel_id,
@@ -1823,7 +1916,17 @@ async def _run_foreman_ai(
         now = datetime.now(UTC).isoformat()
         await broadcast_msg(
             guild_id,
-            ChatMsg(from_="foreman", to="user", content=f"Foreman error: {exc}", createdAt=now),
+            ChatMsg(
+                from_="foreman",
+                to="user",
+                content=f"Foreman error: {exc}",
+                createdAt=now,
+                **(
+                    {"conversationId": conversation_id, "taskId": task_id}
+                    if execution_scope
+                    else {}
+                ),
+            ),
         )
 
 

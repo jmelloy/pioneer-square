@@ -75,7 +75,7 @@ class RealToolExecutor:
 @dataclass
 class RunConfig:
     guild_id: str
-    user_id: str
+    user_id: str | None
     task_id: str | None
     trigger: str | None
     max_rounds: int
@@ -84,6 +84,8 @@ class RunConfig:
     # set -> the whole conversation, trimmed only by the explicit token budget
     # (#1294); None -> the legacy window, except periodic-check starts fresh.
     conversation_id: int | None = None
+    # Guild routing stays tool-free until its maintenance authority/allowlist is approved.
+    guild_scope: bool = False
 
 
 class ForemanRun:
@@ -113,7 +115,7 @@ class ForemanRun:
         _inject_state_preamble(current, state_preamble)
         await self._journal.system(audit_system)
         await self._journal.human(current[0]["content"])
-        if self._cfg.trigger == "periodic-check":
+        if self._cfg.guild_scope or self._cfg.trigger == "periodic-check":
             # Guild maintenance must neither replay nor extend a human conversation.
             messages = current
         else:
@@ -178,17 +180,16 @@ class ForemanRun:
             estimate_tokens(messages),
         )
 
+        read_only = self._cfg.guild_scope or self._cfg.trigger == "github-event-observer"
         result = await self._llm.call(
             system_blocks=system_blocks,
             messages=messages,
-            tools=[] if self._cfg.trigger == "github-event-observer" else FOREMAN_TOOLS,
-            tool_choice=None if self._cfg.trigger == "github-event-observer" else tool_choice,
+            tools=[] if read_only else FOREMAN_TOOLS,
+            tool_choice=None if read_only else tool_choice,
             max_tokens=1024,
         )
-        if self._cfg.trigger == "github-event-observer" and any(
-            block.type == "tool_use" for block in result.content
-        ):
-            raise ValueError("Webhook observers cannot execute tools")
+        if read_only and any(block.type == "tool_use" for block in result.content):
+            raise ValueError("Guild maintenance and webhook observers cannot execute tools")
         turn_id = await self._journal.assistant_turn(result.content, api_log_id=result.api_log_id)
         # Re-parse through the DB serializer so `messages` stays plain dicts
         # (not SDK content-block objects), matching what a reloaded history
