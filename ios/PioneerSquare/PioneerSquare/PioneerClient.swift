@@ -99,6 +99,13 @@ struct PioneerClient {
         try await request(origin.appending(path: "guilds"), token: token)
     }
 
+    func updatePush(device: String, token: String, enabled: Bool) async throws {
+        let result: [String: String] = try await request(
+            origin.appending(path: "api/push/register"), method: enabled ? "POST" : "DELETE",
+            token: token, body: ["token": device])
+        guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+    }
+
     func logout(token: String) async throws {
         let _: [String: String] = try await request(
             origin.appending(path: "auth/logout"), method: "DELETE", token: token)

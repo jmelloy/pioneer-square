@@ -4,6 +4,9 @@ import SwiftUI
 @main
 struct PioneerSquareApp: App {
     @Environment(\.scenePhase) private var scenePhase
+    #if os(iOS)
+        @UIApplicationDelegateAdaptor(AlertDelegate.self) private var delegate
+    #endif
     @State private var session = AppConfig.backendURL.map {
         WorkspaceSession(client: PioneerClient(origin: $0), keychain: SessionKeychain(origin: $0))
     }
@@ -12,7 +15,12 @@ struct PioneerSquareApp: App {
         WindowGroup {
             if let session {
                 WorkspaceView(session: session)
-                    .task { await session.restore() }
+                    .task {
+                        #if os(iOS)
+                            session.alerts = delegate.alerts
+                        #endif
+                        await session.restore()
+                    }
             } else {
                 Text(AppConfig.configurationError)
             }
@@ -186,6 +194,11 @@ private struct AccountView: View {
                 if let message = session.message { Text(message) }
             }
             .disabled(session.busy)
+            #if os(iOS)
+                if session.account != nil, let alerts = session.alerts {
+                    AlertSettings(alerts: alerts).disabled(session.busy)
+                }
+            #endif
             NavigationLink("Server details") {
                 ServerView(connection: connection)
             }

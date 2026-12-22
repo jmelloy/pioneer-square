@@ -99,7 +99,7 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work (#1704) | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Active tasks plus up to 100 recent non-cancelled results. New questions are recorded from deployment onward. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
-| Alerts (#1706–1708) | `POST/DELETE /api/push/register` | Add native registration, dispatch and tap routing. Keep signing credentials local. |
+| Alerts (#1706–1708) | `POST/DELETE /api/push/register` | iPhone and iPad registration only. Delivery and tap routing are separate. |
 
 Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.
 
@@ -110,6 +110,18 @@ Use the public guild slug in paths. The backend, not the app, runs the Foreman a
 3. Unlock. Check the conversation, draft, task result and latest output. Confirm no duplicate reply.
 4. Switch from Wi-Fi to cellular, then enable and disable airplane mode. Check that the offline notice clears and live updates resume.
 5. Switch guilds during a refresh. Confirm the previous guild's messages and logs do not appear.
+
+## Task alerts on iPhone and iPad
+
+Enable Push Notifications on the app identifier and use a matching provisioning profile.
+`Push.entitlements` requests the development environment; distribution signing uses the
+profile’s APNs environment. Keep signing keys local. A simulator build does not prove delivery.
+
+1. Sign in and open **More → Task alerts**. Confirm there is no system prompt until you enable alerts.
+2. Deny permission, open Settings from More, allow notifications and return. Confirm **Alerts enabled**.
+3. Relaunch. Check `GET /api/push/tokens` as the same account for one matching token suffix.
+4. Disable alerts and check removal. Enable again, sign out offline and verify delivered alerts disappear.
+5. Sign in as a different user. Alerts should be off. A failed removal is retried when the original account signs back in; the backend only deletes tokens still owned by that account.
 
 ## Signed-device smoke test after #1703–1708
 

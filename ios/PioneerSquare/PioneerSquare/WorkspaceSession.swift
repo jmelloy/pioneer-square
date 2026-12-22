@@ -9,6 +9,7 @@ final class WorkspaceSession {
     private var token: String?
     private var monitor: NWPathMonitor?
     private var connectivity = Connectivity.background
+    var alerts: TaskAlerts?
     private(set) var account: Account?
     private(set) var guilds: [Guild] = []
     private(set) var workspace: GuildWorkspace?
@@ -30,6 +31,7 @@ final class WorkspaceSession {
             workspace?.setConnectivity(.background)
             return
         }
+        if account != nil && !busy { alerts?.refresh() }
         guard monitor == nil else { return }
         let watch = NWPathMonitor()
         monitor = watch
@@ -114,6 +116,7 @@ final class WorkspaceSession {
         let user = try await client.account(token: credential)
         let memberships = try await client.guilds(token: credential)
         account = user
+        alerts?.start(user: user.githubUserId, credential: credential)
         guilds = memberships
         let last = UserDefaults.standard.string(forKey: selectionKey)
         if let selected = memberships.first(where: { $0.id == last }) ?? memberships.first {
@@ -128,6 +131,9 @@ final class WorkspaceSession {
         defer { busy = false }
         let credential = token
         clearSession()
+        if await alerts?.signOut() == false && !needsRestore {
+            message = "Signed out locally. The server could not confirm alert removal."
+        }
         if let credential {
             do {
                 try await client.logout(token: credential)
@@ -159,6 +165,7 @@ final class WorkspaceSession {
         switch error {
         case is PioneerClient.Unauthorized:
             message = "Session expired. Sign in again."
+            alerts?.expire()
             clearSession()
         case is SessionKeychain.Failure:
             message = "Could not access Keychain. Unlock it and try again."
