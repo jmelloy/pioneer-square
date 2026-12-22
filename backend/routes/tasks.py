@@ -165,6 +165,28 @@ async def get_task_inbox(
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
+    return await _inbox_rows(db, guild_pk, github_user_id)
+
+
+@router.get("/guilds/{guild_id}/tasks/{task_id}/alert")
+async def get_alert_task(
+    guild_id: str,
+    task_id: str,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Resolve a notification against the current member, not the device's previous owner."""
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is not None:
+        rows = await _inbox_rows(db, guild_pk, github_user_id, task_id)
+        if rows:
+            return rows[0]
+    raise HTTPException(status_code=404, detail="Task not found")
+
+
+async def _inbox_rows(
+    db: AsyncSession, guild_pk: int, github_user_id: str, task_id: str | None = None
+):
     recent = (
         select(Task.id)
         .where(
@@ -210,14 +232,15 @@ async def get_task_inbox(
             question.label("question"),
             latest_output.label("latest_output"),
         )
-        .where(
-            col(Task.guild_id) == guild_pk,
-            col(Task.finished_at).is_(None) | col(Task.id).in_(recent),
-        )
+        .where(col(Task.guild_id) == guild_pk)
         .order_by(
             col(Task.finished_at).desc().nulls_first(), col(Task.created_at).desc(), col(Task.id)
         )
     )
+    if task_id is None:
+        stmt = stmt.where(col(Task.finished_at).is_(None) | col(Task.id).in_(recent))
+    else:
+        stmt = stmt.where(col(Task.id) == task_id, col(Task.user_id) == github_user_id)
     tasks = []
     for row in (await db.exec(stmt)).all():
         task = dict(row._mapping)

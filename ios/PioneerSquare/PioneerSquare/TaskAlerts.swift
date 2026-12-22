@@ -13,6 +13,7 @@ final class TaskAlerts {
     enum Status { case off, pending, enabled, denied, failed }
     private(set) var status = Status.off
     private(set) var optedIn = false
+    var pending: TaskAlert?
     private let client: PioneerClient
     private let device: any AlertDevice
     private let defaults: UserDefaults
@@ -149,6 +150,7 @@ final class TaskAlerts {
     }
 
     func signOut() async -> Bool {
+        pending = nil
         guard credential != nil else {
             expire()
             return true

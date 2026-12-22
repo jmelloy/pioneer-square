@@ -39,6 +39,7 @@ def test_inbox_access_and_recent_results(client):
                 Task(
                     id=f"t-result-{i}",
                     guild_id=pk,
+                    user_id="gh-user-test",
                     description="Result",
                     state="failed" if i == 0 else "done",
                     created_at=now - timedelta(days=1),
@@ -52,6 +53,28 @@ def test_inbox_access_and_recent_results(client):
     assert body[1]["state"] == "failed" and body[1]["finished_at"]
     assert body[1]["can_start_conversation"] is True
     assert body[2]["state"] == "done" and body[2]["question"] is None
+    older = api.get("/guilds/inbox/tasks/t-result-100/alert", headers=_auth(db_url))
+    assert older.json()["id"] == "t-result-100"
+
+
+def test_alert_requires_current_membership_and_exact_task_owner(client):
+    api, db_url = client
+    insert_guild(db_url, "abc123")
+    insert_guild(db_url, "other")
+    insert_member(db_url, "abc123", "peer")
+    insert_task(db_url, "abc123", "t-example", user_id="gh-user-test")
+    insert_task(db_url, "abc123", "t-unowned")
+    url = "/guilds/abc123/tasks/t-example/alert"
+    assert api.get(url).status_code == 401
+    assert api.get(url, headers=_auth(db_url, "outsider")).status_code == 403
+    assert api.get(url, headers=_auth(db_url, "peer")).status_code == 404
+    headers = _auth(db_url)
+    assert api.get(url.replace("abc123", "other"), headers=headers).status_code == 404
+    for task in ("t-unowned", "t-missing"):
+        assert api.get(url.replace("t-example", task), headers=headers).status_code == 404
+    task = api.get(url, headers=headers).json()
+    assert task["id"] == "t-example" and task["can_start_conversation"]
+    assert "user_id" not in task
 
 
 @pytest.fixture
@@ -127,6 +150,8 @@ def test_inbox_owner_question(client, worker, monkeypatch):
     send("agent-state", state="idle", taskId=None)
     url = f"/guilds/{guild}/tasks/inbox"
     headers = _auth(db_url, owner)
+    alert = api.get(f"/guilds/{guild}/tasks/{task_id}/alert", headers=headers).json()
+    assert alert["question"] == "Which branch?" and alert["conversation_id"] == first
     assert api.get(url, headers=headers).json() == [
         {
             "id": task_id,

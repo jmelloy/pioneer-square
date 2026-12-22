@@ -100,13 +100,19 @@ struct RunsView: View {
     }
 }
 
-private struct RunDetail: View {
+struct RunDetail: View {
     let workspace: GuildWorkspace
     let taskID: String
+    var fromAlert = false
     @State private var expanded = false
 
+    private var currentRun: Run? {
+        if fromAlert { return workspace.alertRun?.id == taskID ? workspace.alertRun : nil }
+        return workspace.runs.first(where: { $0.id == taskID })
+    }
+
     var body: some View {
-        if let run = workspace.runs.first(where: { $0.id == taskID }) {
+        if let run = currentRun {
             List {
                 Section {
                     Label(run.statusLabel, systemImage: run.symbol).foregroundStyle(run.tint)

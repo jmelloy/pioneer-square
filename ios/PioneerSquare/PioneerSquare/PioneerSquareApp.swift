@@ -61,6 +61,14 @@ private struct WorkspaceView: View {
     let session: WorkspaceSession
     @State private var selection = SectionTab.inbox
     @State private var connection = ServerConnection()
+    @State private var unavailable = false
+    @State private var navigationIDs: [SectionTab: UUID] = [:]
+
+    private func showUnavailable() {
+        selection = .inbox
+        navigationIDs[.inbox] = UUID()
+        unavailable = true
+    }
 
     var body: some View {
         TabView(selection: $selection) {
@@ -107,10 +115,36 @@ private struct WorkspaceView: View {
                         }
                     }
                     .id(session.workspace?.id)
+                    .id(navigationIDs[tab])
                 }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .onChange(of: session.alerts?.pending?.id, initial: true) { _, id in
+            if id != nil && session.account == nil { selection = .more }
+        }
+        .task(id: session.readyAlertID) {
+            switch await session.openAlert() {
+            case .opened:
+                unavailable = false
+                navigationIDs[.work] = UUID()
+                selection = .work
+            case .unavailable: showUnavailable()
+            case .ignored:
+                if session.alerts?.pending != nil && session.account == nil { selection = .more }
+            }
+        }
+        .onChange(of: session.workspace?.alertUnavailable) { _, failed in
+            if failed == true {
+                session.workspace?.alertUnavailable = false
+                showUnavailable()
+            }
+        }
+        .alert("Task unavailable", isPresented: $unavailable) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("This task could not be opened for your account.")
+        }
         .safeAreaInset(edge: .top) {
             if let workspace = session.workspace, let error = workspace.error {
                 HStack {
@@ -139,6 +173,14 @@ private struct WorkspaceView: View {
                     RunsView(workspace: workspace, inbox: tab == .inbox)
                 }
             }
+        }
+        .navigationDestination(
+            item: Binding<String?>(
+                get: { tab == .work ? workspace.alertRun?.id : nil },
+                set: { if $0 == nil && tab == .work { workspace.dismissAlert() } }
+            )
+        ) { id in
+            RunDetail(workspace: workspace, taskID: id, fromAlert: true)
         }
     }
 }
