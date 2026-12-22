@@ -168,10 +168,22 @@ private struct WorkspaceView: View {
                 {
                     ContentUnavailableView(
                         "Workspace unavailable", systemImage: "wifi.exclamationmark")
-                } else if tab == .conversations {
-                    ConversationsView(workspace: workspace)
+                } else if tab == .work {
+                    RunsView(workspace: workspace, inbox: false)
                 } else {
-                    RunsView(workspace: workspace, inbox: tab == .inbox)
+                    Group {
+                        if tab == .conversations {
+                            ConversationsView(workspace: workspace)
+                        } else {
+                            RunsView(workspace: workspace, inbox: true)
+                        }
+                    }
+                    .modifier(
+                        ConversationStarter(
+                            workspace: workspace,
+                            guildName: session.guilds.first { $0.id == workspace.api.guild }?.name
+                                ?? workspace.api.guild,
+                            inbox: tab == .inbox))
                 }
             }
         }

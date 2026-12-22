@@ -17,6 +17,24 @@ final class TestDevice: AlertDevice {
     func stop() { stopped = true }
 }
 
+extension URLRequest {
+    func testBody() -> [String: String] {
+        var data = httpBody ?? Data()
+        if let stream = httpBodyStream {
+            stream.open()
+            defer { stream.close() }
+            var buffer = [UInt8](repeating: 0, count: 512)
+            while true {
+                let count = stream.read(&buffer, maxLength: buffer.count)
+                precondition(count >= 0)
+                if count == 0 { break }
+                data.append(contentsOf: buffer.prefix(count))
+            }
+        }
+        return try! JSONDecoder().decode([String: String].self, from: data)
+    }
+}
+
 private final class PushServer: URLProtocol, @unchecked Sendable {
     static let calls = Mutex<[String]>([])
     static let offline = Mutex(false)
@@ -29,17 +47,7 @@ private final class PushServer: URLProtocol, @unchecked Sendable {
         let url = request.url!
         precondition(url.path == "/api/push/register" && url.query == nil)
         let auth = request.value(forHTTPHeaderField: "Authorization")!
-        let data: Data
-        if let stream = request.httpBodyStream {
-            stream.open()
-            defer { stream.close() }
-            var buffer = [UInt8](repeating: 0, count: 512)
-            let count = stream.read(&buffer, maxLength: buffer.count)
-            data = Data(buffer.prefix(count))
-        } else {
-            data = request.httpBody!
-        }
-        let body = try! JSONDecoder().decode([String: String].self, from: data)
+        let body = request.testBody()
         Self.calls.withLock { $0.append("\(request.httpMethod!) \(auth) \(body["token"]!)") }
         let status = Self.offline.withLock { $0 } ? 503 : 200
         let response = HTTPURLResponse(

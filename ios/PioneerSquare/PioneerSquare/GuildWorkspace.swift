@@ -38,9 +38,26 @@ final class GuildWorkspace: Identifiable {
     private(set) var workers: [String: String] = [:]
     private(set) var conversations: [Conversation] = []
     var showAllConversations = false
-    var visibleConversations: [Conversation] {
-        showAllConversations ? conversations : conversations.filter { $0.status == "active" }
+    private let pinsKey: String
+    private(set) var pinned: Set<Int>
+    var visibleConversations: [Conversation] { ordered(conversations) }
+
+    func ordered(_ items: [Conversation]) -> [Conversation] {
+        let visible = showAllConversations ? items : items.filter { $0.status == "active" }
+        return visible.sorted { pinned.contains($0.id) && !pinned.contains($1.id) }
     }
+
+    func togglePin(_ id: Int) {
+        if !pinned.insert(id).inserted { pinned.remove(id) }
+        UserDefaults.standard.set(Array(pinned), forKey: pinsKey)
+    }
+
+    func change(_ thread: Conversation, to change: WorkspaceAPI.ConversationChange) async throws {
+        guard thread.canEdit(user: userID) else { throw PioneerClient.Unavailable() }
+        try await api.updateConversation(thread.id, change: change)
+        await refresh(includeRoster: false)
+    }
+
     private(set) var historyRevision: [Int: Int] = [:]
     private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
     private(set) var syncRevision = 0
@@ -66,6 +83,9 @@ final class GuildWorkspace: Identifiable {
     ) {
         self.api = api
         self.userID = userID
+        let key = "pinned.\(api.client.origin.absoluteString).\(userID).\(api.guild)"
+        pinsKey = key
+        pinned = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
         self.expired = expired
         self.makeChannel =
             makeChannel ?? {

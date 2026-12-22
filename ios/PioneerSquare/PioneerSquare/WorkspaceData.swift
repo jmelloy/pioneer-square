@@ -56,13 +56,19 @@ struct Run: Identifiable, Decodable {
     }
 }
 
-struct Conversation: Identifiable, Decodable {
+struct Conversation: Identifiable, Decodable, Equatable {
     let id: Int
     let userId: String?
     let name: String?
     let preview: String?
     let status: String?
     var title: String { name ?? "Conversation #\(id)" }
+
+    func canEdit(user: String) -> Bool { userId == nil || userId == user }
+
+    static func normalizedName(_ name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }
 
 struct ChatLine: Identifiable, Decodable {
@@ -152,8 +158,31 @@ struct WorkspaceAPI {
         return try await client.request(url, token: token)
     }
 
-    func conversations() async throws -> [Conversation] {
-        try await client.request(threads, token: token)
+    func conversations(query: String = "", activeOnly: Bool = false) async throws -> [Conversation]
+    {
+        var filters: [URLQueryItem] = []
+        if !query.isEmpty { filters.append(URLQueryItem(name: "q", value: query)) }
+        if activeOnly { filters.append(URLQueryItem(name: "status", value: "active")) }
+        let url = filters.isEmpty ? threads : threads.appending(queryItems: filters)
+        return try await client.request(url, token: token)
+    }
+
+    enum ConversationChange: Equatable {
+        case rename(String)
+        case archive, reopen
+    }
+
+    func updateConversation(_ id: Int, change: ConversationChange) async throws {
+        var url = threads.appending(component: String(id))
+        let body: [String: String]
+        switch change {
+        case .rename(let name): body = ["name": Conversation.normalizedName(name)]
+        case .archive, .reopen:
+            url.append(path: "status")
+            body = ["status": change == .archive ? "archived" : "active"]
+        }
+        let _: Conversation = try await client.request(
+            url, method: "PATCH", token: token, body: body)
     }
 
     func conversation(_ id: Int) async throws -> Conversation {
@@ -169,11 +198,14 @@ struct WorkspaceAPI {
         return try await client.request(url, token: token)
     }
 
-    func post(_ content: String, to id: Int?, taskID: String?) async throws -> Int {
+    func post(_ content: String, to id: Int?, taskID: String?, name: String = "") async throws
+        -> Int
+    {
         struct Receipt: Decodable { let conversationId: Int }
         let url = id.map { threads.appending(path: "\($0)/messages") } ?? threads
         var body = ["content": content]
         body["task_id"] = taskID
+        if id == nil && !name.isEmpty { body["name"] = name }
         let receipt: Receipt = try await client.request(
             url, method: "POST", token: token, body: body)
         return receipt.conversationId

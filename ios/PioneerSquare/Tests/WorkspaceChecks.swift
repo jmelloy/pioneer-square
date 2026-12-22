@@ -4,6 +4,8 @@ import Synchronization
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
     static let read = Mutex(false)
+    static let starts = Mutex(0)
+    static let changes = Mutex<[[String: String]]>([])
     static let heldRequest = Mutex<(@Sendable () -> Void)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -68,6 +70,18 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
+        case ("GET", "/api/guilds/a/conversations") where url.query != nil:
+            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
+            precondition(filters.contains(URLQueryItem(name: "q", value: "old & new")))
+            json =
+                filters.contains(URLQueryItem(name: "status", value: "active"))
+                ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
+        case ("PATCH", "/api/guilds/a/conversations/7"),
+            ("PATCH", "/api/guilds/a/conversations/7/status"):
+            let body = request.testBody()
+            precondition(url.path.hasSuffix("/status") == (body["status"] != nil))
+            Self.changes.withLock { $0.append(body) }
+            json = #"{"id":7,"name":"New name","status":"active"}"#
         case ("GET", "/api/guilds/a/conversations"):
             json = #"""
                 [{"id":8,"status":"archived"},
@@ -84,6 +98,13 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("POST", "/api/guilds/a/conversations/7/messages"):
             json = #"{"conversationId":7,"id":9}"#
         case ("POST", "/api/guilds/a/conversations"):
+            let body = request.testBody()
+            if body["task_id"] == nil {
+                precondition(body == ["content": "Review this", "name": "First review"])
+                Self.starts.withLock { $0 += 1 }
+            } else {
+                precondition(body["task_id"] == "t4" && body["name"] == nil)
+            }
             json = #"{"conversationId":7,"id":9}"#
         case ("GET", "/api/guilds/a/conversations/8"):
             json = #"{"id":8,"user_id":"other"}"#
@@ -151,6 +172,42 @@ func checkWorkspace() async throws {
     precondition(first.visibleConversations.map(\.id) == [7])
     first.showAllConversations = true
     precondition(first.visibleConversations.map(\.id) == [8, 7, 9])
+    first.togglePin(9)
+    precondition(first.visibleConversations.map(\.id) == [9, 8, 7])
+    precondition(workspace("a").pinned == [9] && workspace("b").pinned.isEmpty)
+    let other = GuildWorkspace(api: first.api, userID: "other") {}
+    precondition(other.pinned.isEmpty)
+    first.showAllConversations = false
+    precondition(first.visibleConversations.map(\.id) == [7])
+    first.togglePin(9)
+    let active = try await first.api.conversations(query: "old & new", activeOnly: true)
+    let all = try await first.api.conversations(query: "old & new")
+    precondition(active.isEmpty && all.map(\.id) == [2000])
+    let selected = first.visibleConversations[0]
+    do {
+        try await other.change(selected, to: .archive)
+        fatalError("Cannot archive another user's thread")
+    } catch is PioneerClient.Unavailable {}
+    let composer = ThreadModel(workspace: first, conversationID: nil, task: nil)
+    composer.name = "  First    review  "
+    await composer.send()
+    precondition(!composer.canSend && composer.id == nil)
+    composer.draft = "Review this"
+    composer.name = String(repeating: "x", count: 49)
+    precondition(!composer.canSend)
+    composer.name = "  First    review  "
+    for change: WorkspaceAPI.ConversationChange in [.rename(" New   name "), .archive, .reopen] {
+        try await first.change(selected, to: change)
+    }
+    precondition(
+        WorkspaceServer.changes.withLock { $0 } == [
+            ["name": "New name"], ["status": "archived"], ["status": "active"],
+        ])
+    precondition(composer.draft == "Review this" && WorkspaceServer.starts.withLock { $0 } == 0)
+    let send = Task { await composer.send() }
+    await composer.send()
+    await send.value
+    precondition(composer.id == 7 && WorkspaceServer.starts.withLock { $0 } == 1)
     let page = try await first.api.logs(taskID: "t1", cursor: 12)
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
@@ -179,7 +236,9 @@ func checkWorkspace() async throws {
     precondition(second.runs.isEmpty && second.conversations.isEmpty && second.liveOutput.isEmpty)
     let failed = ThreadModel(workspace: second, conversationID: nil, task: nil)
     failed.draft = "Keep this draft"
+    failed.name = "Keep this name"
     await failed.send()
+    precondition(failed.name == "Keep this name")
     precondition(failed.draft == "Keep this draft" && failed.sendError != nil && failed.id == nil)
     let legacy = workspace("legacy")
     await legacy.refresh()

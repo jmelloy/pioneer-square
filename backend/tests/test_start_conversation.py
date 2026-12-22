@@ -30,9 +30,17 @@ def _stub_dispatch(monkeypatch):
     monkeypatch.setattr(conversations, "reset_foreman_poll", Mock())
 
 
-def test_start_conversation_is_fresh_and_dispatches_once(client):
+@pytest.mark.parametrize(
+    "case,fields,expected_name",
+    [
+        ("derived", {}, "New request"),
+        ("blank", {"name": "  \n\t "}, "New request"),
+        ("named", {"name": "  Deploy\n pipeline \t"}, "Deploy pipeline"),
+    ],
+)
+def test_start_conversation_is_fresh_and_dispatches_once(client, case, fields, expected_name):
     api, db_url = client
-    guild = "g-start-fresh"
+    guild = f"g-start-fresh-{case}"
     insert_guild(db_url, guild)
     insert_member(db_url, guild, "starter")
     old_id = insert_conversation(db_url, guild, user_id="starter")
@@ -40,7 +48,7 @@ def test_start_conversation_is_fresh_and_dispatches_once(client):
     response = api.post(
         f"/api/guilds/{guild}/conversations",
         headers={"Authorization": f"Bearer {token}"},
-        json={"content": "  New\nrequest  "},
+        json={"content": "  New\nrequest  ", **fields},
     )
     assert response.status_code == 200, response.text
     body = response.json()
@@ -50,7 +58,7 @@ def test_start_conversation_is_fresh_and_dispatches_once(client):
         conversation = db.get(Conversation, cid)
         assert conversation.guild_id == db.get(Conversation, old_id).guild_id
         assert conversation.user_id == "starter"
-        assert conversation.name == "New request"
+        assert conversation.name == expected_name
         message = db.scalars(select(Message).where(Message.guild_id == conversation.guild_id)).one()
         assert message.conversation_id == cid
         assert message.user_id == "starter"
@@ -60,7 +68,9 @@ def test_start_conversation_is_fresh_and_dispatches_once(client):
         assert message.created_at.isoformat() == body["createdAt"]
 
     conversation_service.broadcast.assert_awaited_once()
-    assert conversation_service.broadcast.await_args.args[1]["conversationId"] == cid
+    created = conversation_service.broadcast.await_args.args[1]
+    assert created["conversationId"] == cid
+    assert created["name"] == expected_name
     conversations.broadcast_msg.assert_awaited_once()
     slug, chat = conversations.broadcast_msg.await_args.args
     assert slug == guild
@@ -130,6 +140,8 @@ def test_start_conversation_rejects_invalid_requests_before_creation(client):
     for payload, status in [
         ({}, 422),
         ({"content": " \n\t"}, 400),
+        ({"content": "hi", "name": "x" * 49}, 422),
+        ({"content": "hi", "name": 42}, 422),
         ({"content": "hi", "task_id": " "}, 422),
         ({"content": "hi", "task_id": "t-start-missing"}, 404),
         ({"content": "hi", "task_id": "t-start-foreign"}, 404),

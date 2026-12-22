@@ -1,9 +1,4 @@
-"""Tests for routes/conversations.py — Conversation rename/close (#1278).
-
-Covered directly rather than through the HTTP layer — the auth/HTTP wiring
-is exercised elsewhere; this focuses on the route handlers'
-Conversation<->Discord mirroring side effect.
-"""
+"""Conversation routes, including authorization and Discord mirroring."""
 
 from __future__ import annotations
 
@@ -18,6 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -122,6 +118,103 @@ class TestRenameConversationRoute:
                     "g-conv-missing", 999999, ConversationRename(name="x"), "user-1", db
                 )
         assert exc_info.value.status_code == 404
+
+
+class TestConversationStatusRoute:
+    @pytest.mark.parametrize(
+        "initial,target,owner",
+        [
+            ("active", "archived", "gh-user-test"),
+            ("archived", "active", "gh-user-test"),
+            ("closed", "active", None),
+        ],
+    )
+    def test_changes_status_without_posting(self, client, initial, target, owner):
+        api, db_url = client
+        guild = f"g-status-{initial}"
+        insert_guild(db_url, guild)
+        cid = insert_conversation(db_url, guild, user_id=owner)
+        headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+        url = f"/api/guilds/{guild}/conversations/{cid}/status"
+        with _sync_session(db_url) as db:
+            conversation = db.get(Conversation, cid)
+            before = conversation.updated_at
+            conversation.status = initial
+            conversation.discord_thread_id = f"mirror-{cid}"
+            if initial == "active":
+                conversation.next_check_at = before + timedelta(hours=1)
+            db.execute(link_conversation_entity(cid, issue_number=42, repo="acme/widgets"))
+            db.commit()
+
+        with (
+            patch("foreman.conversation_service.broadcast", new_callable=AsyncMock) as broadcast,
+            patch("discord.thread_mirror.on_thread_updated", new_callable=AsyncMock) as mirror,
+            patch.object(triggers, "trigger_foreman", new_callable=AsyncMock) as trigger,
+        ):
+            response = api.patch(url, headers=headers, json={"status": target})
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["id"] == cid and body["status"] == target
+            assert body["linked_issues"] == [{"repo": "acme/widgets", "issue_number": 42}]
+            assert api.patch(url, headers=headers, json={"status": target}).json() == body
+
+        with _sync_session(db_url) as db:
+            conversation = db.get(Conversation, cid)
+            assert conversation.status == target
+            assert before < conversation.updated_at == datetime.fromisoformat(body["updated_at"])
+            assert conversation.next_check_at is None
+            assert db.scalar(select(Message.id).where(Message.conversation_id == cid)) is None
+        trigger.assert_not_awaited()
+        mirror.assert_awaited_once_with(f"mirror-{cid}", status=target)
+        broadcast.assert_awaited_once_with(
+            guild,
+            {
+                "type": "conversation-updated",
+                "conversationId": cid,
+                "status": target,
+                "discordThreadId": f"mirror-{cid}",
+            },
+        )
+
+    def test_rejects_close_as_status(self, client):
+        api, db_url = client
+        guild = "g-status-invalid"
+        insert_guild(db_url, guild)
+        cid = insert_conversation(db_url, guild)
+        response = api.patch(
+            f"/api/guilds/{guild}/conversations/{cid}/status",
+            headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+            json={"status": "closed"},
+        )
+        assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path,field,value", [("", "name", "Shared"), ("/status", "status", "archived")]
+)
+def test_conversation_edit_requires_membership_and_owner_or_shared(client, path, field, value):
+    api, db_url = client
+    guild = f"g-edit-{field}"
+    payload = {field: value}
+    insert_guild(db_url, guild)
+    insert_guild(db_url, guild + "-other")
+    private = insert_conversation(db_url, guild, user_id="other-user")
+    foreign = insert_conversation(db_url, guild + "-other")
+    shared = insert_conversation(db_url, guild)
+    url = f"/api/guilds/{guild}/conversations"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    outsider = {"Authorization": f"Bearer {make_auth_token(db_url, user_id='outsider')}"}
+    assert api.patch(f"{url}/{shared}{path}", json=payload).status_code == 401
+    for cid, auth, expected in [
+        (shared, outsider, 403),
+        (foreign, headers, 404),
+        (private, headers, 403),
+    ]:
+        response = api.patch(f"{url}/{cid}{path}", headers=auth, json=payload)
+        assert response.status_code == expected, response.text
+    response = api.patch(f"{url}/{shared}{path}", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()[field] == value
 
 
 class TestCloseConversationRoute:

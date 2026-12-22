@@ -1,4 +1,4 @@
-"""Conversation-level lifecycle routes: rename, close (issue #1278).
+"""Conversation-level lifecycle routes: rename, archive, reopen and close.
 
 ``Conversation.discord_thread_id`` is the source of truth for a
 conversation's Discord binding (see its docstring in ``models.py``) — these
@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 import discord_notifier
 from auth_deps import get_guild_pk, require_member
@@ -31,6 +31,7 @@ from foreman.conversation_service import (
     name_from_message,
     reactivate_conversation,
     rename_conversation,
+    set_conversation_status,
     touch_conversation,
 )
 from foreman.runner import reset_foreman_poll
@@ -166,6 +167,10 @@ class ConversationRename(BaseModel):
         return name
 
 
+class ConversationStatusUpdate(BaseModel):
+    status: Literal["archived", "active"]
+
+
 class ConversationBindingCreate(BaseModel):
     task_id: str | None = Field(default=None, min_length=1)
     pr_number: int | None = Field(default=None, gt=0)
@@ -219,6 +224,11 @@ async def create_conversation_binding(
     await db.commit()
 
 
+def _require_owner_or_shared(conversation: Conversation, github_user_id: str) -> None:
+    if conversation.user_id is not None and conversation.user_id != github_user_id:
+        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+
+
 @router.patch(
     "/api/guilds/{guild_id}/conversations/{conversation_id}", response_model=ConversationOut
 )
@@ -231,8 +241,27 @@ async def rename_conversation_route(
 ):
     """Rename a conversation, renaming its mirrored Discord thread to match."""
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
     await rename_conversation(db, conversation, body.name)
     await db.refresh(conversation)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
+
+
+@router.patch(
+    "/api/guilds/{guild_id}/conversations/{conversation_id}/status", response_model=ConversationOut
+)
+async def update_conversation_status(
+    guild_id: str,
+    conversation_id: int,
+    body: ConversationStatusUpdate,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Archive or reopen a conversation without posting a message."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    if conversation.status != body.status:
+        await set_conversation_status(db, conversation, body.status)
     return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
@@ -290,6 +319,15 @@ class ConversationMessageCreate(BaseModel):
     task_id: str | None = Field(default=None, pattern=r"\S")
 
 
+class ConversationStart(ConversationMessageCreate):
+    name: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name: str | None) -> str | None:
+        return ConversationRename.validate_name(name) if name and name.strip() else None
+
+
 class ConversationMessageOut(BaseModel):
     id: int
     conversationId: int
@@ -310,7 +348,7 @@ def _prepare_message(content: str, github_user_id: str) -> str:
 @router.post("/api/guilds/{guild_id}/conversations", response_model=ConversationMessageOut)
 async def start_conversation(
     guild_id: str,
-    body: ConversationMessageCreate,
+    body: ConversationStart,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
@@ -342,7 +380,7 @@ async def start_conversation(
             raise HTTPException(status_code=409, detail="Task already has a conversation")
 
     conversation = await create_conversation(
-        db, guild_pk, github_user_id, name=name_from_message(content)
+        db, guild_pk, github_user_id, name=body.name or name_from_message(content)
     )
     if body.task_id is not None:
         await db.exec(link_conversation_task(conversation.id, body.task_id))
@@ -389,8 +427,7 @@ async def _send_conversation_message(
     content: str,
     task_id: str | None,
 ) -> ConversationMessageOut:
-    if conversation.user_id is not None and conversation.user_id != github_user_id:
-        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+    _require_owner_or_shared(conversation, github_user_id)
 
     if task_id is not None:
         linked = await db.exec(

@@ -2,22 +2,67 @@ import SwiftUI
 
 struct ConversationsView: View {
     @Bindable var workspace: GuildWorkspace
+    @State private var query = ""
+    @State private var matches: [Conversation]?
+    @State private var searchFailed = false
+    @State private var revision = 0
+    @State private var renaming: Conversation?
+    @State private var archiving: Conversation?
+    @State private var name = ""
+    @State private var saving = false
+    @State private var saveFailed = false
+
+    private struct Search: Equatable {
+        let query: String
+        let all: Bool
+        let revision: Int
+    }
 
     var body: some View {
-        let threads = workspace.visibleConversations
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let search = Search(query: term, all: workspace.showAllConversations, revision: revision)
+        let threads =
+            term.isEmpty ? workspace.visibleConversations : workspace.ordered(matches ?? [])
         List(threads) { thread in
-            NavigationLink(value: thread.id) {
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(thread.title).font(.headline).lineLimit(2)
-                    if let preview = thread.preview {
-                        Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+            HStack {
+                NavigationLink(value: thread.id) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            if workspace.pinned.contains(thread.id) {
+                                Image(systemName: "pin.fill").accessibilityLabel("Pinned")
+                            }
+                            Text(thread.title).font(.headline).lineLimit(2)
+                        }
+                        if let status = thread.status, status != "active" {
+                            Text(status.capitalized).font(.caption).foregroundStyle(.secondary)
+                        }
+                        if let preview = thread.preview {
+                            Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(
+                                2)
+                        }
                     }
+                    .padding(.vertical, 5)
                 }
-                .padding(.vertical, 5)
+                actions(thread)
             }
         }
+        .searchable(text: $query, prompt: "Search names and messages")
+        .task(id: search) { await find(search) }
+        .onChange(of: workspace.conversations) { revision += 1 }
         .overlay {
-            if workspace.conversations.isEmpty {
+            if !term.isEmpty {
+                if searchFailed {
+                    ContentUnavailableView {
+                        Label("Search unavailable", systemImage: "wifi.exclamationmark")
+                    } actions: {
+                        Button("Retry") { revision += 1 }
+                    }
+                } else if matches == nil {
+                    ProgressView("Searching…")
+                } else if threads.isEmpty {
+                    ContentUnavailableView.search(text: term)
+                }
+            } else if workspace.conversations.isEmpty {
                 ContentUnavailableView(
                     "No conversations", systemImage: "bubble.left.and.bubble.right",
                     description: Text(
@@ -38,21 +83,99 @@ struct ConversationsView: View {
             .pickerStyle(.segmented)
             .padding(.horizontal)
             .padding(.vertical, 8)
-            .background(.bar)
+            .background(.bar, ignoresSafeAreaEdges: [])
         }
         .navigationDestination(for: Int.self) { id in
             ThreadView(workspace: workspace, conversationID: id, task: nil)
         }
-        .toolbar {
-            if workspace.supportsInbox {
-                NavigationLink {
-                    ThreadView(workspace: workspace, conversationID: nil, task: nil)
-                } label: {
-                    Label("New conversation", systemImage: "square.and.pencil")
+        .alert(
+            "Rename conversation",
+            isPresented: Binding(
+                get: { renaming != nil }, set: { if !$0 { renaming = nil } }
+            ), presenting: renaming
+        ) { thread in
+            TextField("Conversation name", text: $name)
+            Button("Cancel", role: .cancel) {}
+            Button("Save") { apply(.rename(name), to: thread) }
+                .disabled(
+                    !(1...48).contains(Conversation.normalizedName(name).unicodeScalars.count))
+        } message: { _ in
+            Text("Use up to 48 characters.")
+        }
+        .confirmationDialog(
+            "Archive conversation?",
+            isPresented: Binding(
+                get: { archiving != nil }, set: { if !$0 { archiving = nil } }
+            ), titleVisibility: .visible, presenting: archiving
+        ) { thread in
+            Button("Archive") { apply(.archive, to: thread) }
+        } message: { thread in
+            Text(
+                "Archiving “\(thread.title)” cancels any scheduled Foreman check-in. You can reopen it from All."
+            )
+        }
+        .alert("Couldn’t update conversation", isPresented: $saveFailed) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Check your access and connection, then try again.")
+        }
+        .refreshable {
+            await workspace.refresh()
+            revision += 1
+        }
+    }
+
+    private func actions(_ thread: Conversation) -> some View {
+        Menu {
+            let pinned = workspace.pinned.contains(thread.id)
+            Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.slash" : "pin") {
+                workspace.togglePin(thread.id)
+            }
+            if thread.canEdit(user: workspace.userID) {
+                Button("Rename", systemImage: "pencil") {
+                    name = thread.name ?? ""
+                    renaming = thread
+                }
+                if thread.status == "active" {
+                    Button("Archive", systemImage: "archivebox") { archiving = thread }
+                } else if thread.status == "archived" || thread.status == "closed" {
+                    Button("Reopen", systemImage: "arrow.uturn.backward") {
+                        apply(.reopen, to: thread)
+                    }
                 }
             }
+        } label: {
+            Image(systemName: "ellipsis.circle").frame(minWidth: 44, minHeight: 44)
         }
-        .refreshable { await workspace.refresh() }
+        .menuStyle(.borderlessButton)
+        .accessibilityLabel("Actions for \(thread.title)")
+        .disabled(saving)
+    }
+
+    private func apply(_ change: WorkspaceAPI.ConversationChange, to thread: Conversation) {
+        guard !saving else { return }
+        saving = true
+        Task {
+            defer { saving = false }
+            do {
+                try await workspace.change(thread, to: change)
+                revision += 1
+            } catch { saveFailed = true }
+        }
+    }
+
+    private func find(_ search: Search) async {
+        matches = nil
+        searchFailed = false
+        guard !search.query.isEmpty else { return }
+        do {
+            try await Task.sleep(for: .milliseconds(300))
+            let results = try await workspace.api.conversations(
+                query: search.query, activeOnly: !search.all)
+            if !Task.isCancelled { matches = results }
+        } catch {
+            if !Task.isCancelled { searchFailed = true }
+        }
     }
 }
 
@@ -69,6 +192,8 @@ final class ThreadModel {
     private(set) var loadError: String?
     private(set) var sendError: String?
     var draft = ""
+    var name = ""
+    var nameValid: Bool { Conversation.normalizedName(name).unicodeScalars.count <= 48 }
 
     init(workspace: GuildWorkspace, conversationID: Int?, task: Run?) {
         self.workspace = workspace
@@ -79,11 +204,12 @@ final class ThreadModel {
     var canWrite: Bool {
         guard id != nil else { return true }
         guard let conversation else { return false }
-        return conversation.userId == nil || conversation.userId == workspace.userID
+        return conversation.canEdit(user: workspace.userID)
     }
 
     var canSend: Bool {
-        canWrite && !sending && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        canWrite && !sending && nameValid
+            && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     func load(earlier: Bool = false) async {
@@ -132,9 +258,12 @@ final class ThreadModel {
         sendError = nil
         defer { sending = false }
         do {
-            id = try await workspace.api.post(draft, to: id, taskID: context?.id)
+            let starting = id == nil && context == nil
+            id = try await workspace.api.post(
+                draft, to: id, taskID: context?.id,
+                name: Conversation.normalizedName(name))
             draft = ""
-            await load()
+            if !starting { await load() }
             await workspace.refresh(includeRoster: false)
         } catch {
             sendError = "Couldn’t confirm delivery. Check the conversation before trying again."
