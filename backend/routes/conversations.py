@@ -28,6 +28,7 @@ from foreman import triggers
 from foreman.conversation_service import (
     close_conversation,
     create_conversation,
+    name_from_message,
     reactivate_conversation,
     rename_conversation,
     touch_conversation,
@@ -42,10 +43,12 @@ from models import (
     Guild,
     Message,
     Task,
+    TaskEvent,
     link_conversation_entity,
+    link_conversation_task,
 )
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
-from sqlalchemy import func, literal_column
+from sqlalchemy import delete, func, literal_column
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
@@ -262,7 +265,7 @@ async def get_conversation(
     return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
-# Basic per-user rate limit for reply posting (#1311): blunts accidental
+# Basic per-user rate limit for starts and replies (#1311): blunts accidental
 # double-submits and naive spam. Per-process, in-memory only — fine for the
 # single-backend-instance deployment today; move to a shared store if the
 # backend ever runs replicated.
@@ -284,6 +287,7 @@ def _check_rate_limit(user_id: str) -> None:
 
 class ConversationMessageCreate(BaseModel):
     content: str
+    task_id: str | None = Field(default=None, pattern=r"\S")
 
 
 class ConversationMessageOut(BaseModel):
@@ -293,6 +297,58 @@ class ConversationMessageOut(BaseModel):
     createdAt: str
     authorName: str | None = None
     authorAvatar: str | None = None
+
+
+def _prepare_message(content: str, github_user_id: str) -> str:
+    content = content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="content must not be empty")
+    _check_rate_limit(github_user_id)
+    return content
+
+
+@router.post("/api/guilds/{guild_id}/conversations", response_model=ConversationMessageOut)
+async def start_conversation(
+    guild_id: str,
+    body: ConversationMessageCreate,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Start a fresh Foreman conversation, optionally for an unlinked task."""
+    content = _prepare_message(body.content, github_user_id)
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+
+    if body.task_id is not None:
+        # Serialize competing starts before checking links in a fresh statement.
+        task = (
+            await db.exec(
+                select(Task)
+                .where(col(Task.id) == body.task_id, col(Task.guild_id) == guild_pk)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.user_id is not None and task.user_id != github_user_id:
+            raise HTTPException(status_code=403, detail="Not the owner of this task")
+        links = await db.exec(
+            select(ConversationTask.id)
+            .where(col(ConversationTask.task_id) == body.task_id)
+            .limit(1)
+        )
+        if links.first() is not None:
+            raise HTTPException(status_code=409, detail="Task already has a conversation")
+
+    conversation = await create_conversation(
+        db, guild_pk, github_user_id, name=name_from_message(content)
+    )
+    if body.task_id is not None:
+        await db.exec(link_conversation_task(conversation.id, body.task_id))
+    return await _send_conversation_message(
+        db, guild_id, conversation, github_user_id, content, body.task_id
+    )
 
 
 @router.post(
@@ -318,18 +374,49 @@ async def post_conversation_message(
     call ``send_followup`` on one of them or reply directly — the "followups
     inside a conversation" pattern from Epic #1271.
     """
-    content = body.content.strip()
-    if not content:
-        raise HTTPException(status_code=400, detail="content must not be empty")
-
-    _check_rate_limit(github_user_id)
-
+    content = _prepare_message(body.content, github_user_id)
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    return await _send_conversation_message(
+        db, guild_id, conversation, github_user_id, content, body.task_id
+    )
+
+
+async def _send_conversation_message(
+    db: AsyncSession,
+    guild_id: str,
+    conversation: Conversation,
+    github_user_id: str,
+    content: str,
+    task_id: str | None,
+) -> ConversationMessageOut:
     if conversation.user_id is not None and conversation.user_id != github_user_id:
         raise HTTPException(status_code=403, detail="Not the owner of this conversation")
 
+    if task_id is not None:
+        linked = await db.exec(
+            select(Task.id, Task.user_id)
+            .join(ConversationTask, col(ConversationTask.task_id) == col(Task.id))
+            .where(
+                col(Task.id) == task_id,
+                col(Task.guild_id) == conversation.guild_id,
+                col(ConversationTask.conversation_id) == conversation.id,
+            )
+        )
+        task = linked.one_or_none()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not linked to this conversation")
+        # An ordinary chat message must not dismiss every question in a shared thread.
+        if task.user_id == github_user_id:
+            await db.exec(
+                delete(TaskEvent).where(
+                    col(TaskEvent.task_id) == task_id,
+                    col(TaskEvent.event_type) == "needs-input",
+                )
+            )
+
     created_at = datetime.now(UTC)
     message = Message(
+        task_id=task_id,
         guild_id=conversation.guild_id,
         from_agent="user",
         to_agent="foreman",
@@ -361,6 +448,7 @@ async def post_conversation_message(
                 "createdAt": created_at.isoformat(),
                 "userId": github_user_id,
                 "conversationId": conversation.id,
+                "taskId": task_id,
                 **author,
             }
         ),
@@ -372,7 +460,9 @@ async def post_conversation_message(
     await triggers.trigger_foreman(
         guild_id,
         "conversation-message",
-        triggers.format_conversation_message(conversation.id, content),
+        triggers.format_conversation_message(
+            conversation.id, f"[task {task_id}] {content}" if task_id else content
+        ),
         user_id=github_user_id,
         conversation_id=conversation.id,
         task_name=f"foreman.conversation-message:{conversation.id}",

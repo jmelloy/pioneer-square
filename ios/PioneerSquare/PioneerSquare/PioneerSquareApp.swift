@@ -48,6 +48,7 @@ private struct WorkspaceView: View {
     let session: WorkspaceSession
     @State private var selection = SectionTab.inbox
     @State private var connection = ServerConnection()
+    @State private var retry = UUID()
 
     var body: some View {
         TabView(selection: $selection) {
@@ -56,26 +57,81 @@ private struct WorkspaceView: View {
                     NavigationStack {
                         if tab == .more {
                             AccountView(session: session, connection: connection)
+                        } else if let workspace = session.workspace {
+                            workspaceContent(workspace, tab: tab)
+                                .navigationTitle(tab.rawValue)
+                                .toolbar {
+                                    ToolbarItem(placement: .primaryAction) {
+                                        Menu {
+                                            ForEach(session.guilds) { guild in
+                                                Button(guild.name ?? guild.id) {
+                                                    session.selectGuild(guild.id)
+                                                }
+                                            }
+                                        } label: {
+                                            Text(
+                                                session.guilds.first {
+                                                    $0.id == workspace.api.guild
+                                                }?.name ?? workspace.api.guild
+                                            )
+                                            .lineLimit(1)
+                                        }
+                                        .accessibilityHint("Switch guilds")
+                                    }
+                                }
                         } else {
                             ContentUnavailableView {
                                 Label(tab.rawValue, systemImage: tab.icon)
                             } description: {
-                                Text(tab.summary)
+                                Text(
+                                    session.account == nil
+                                        ? tab.summary : "No guilds available for this account.")
                             } actions: {
                                 if session.account == nil {
                                     Button("Go to sign-in") { selection = .more }
                                 }
                             }
-                            .navigationTitle(
-                                session.guilds.first { $0.id == session.guildID }?.name
-                                    ?? session.guildID ?? "Pioneer Square")
+                            .navigationTitle("Pioneer Square")
                         }
                     }
-                    .id(session.guildID)
+                    .id(session.workspace?.id)
                 }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+        .task(id: [session.workspace?.id, retry]) { await session.workspace?.start() }
+    }
+
+    @ViewBuilder
+    private func workspaceContent(_ workspace: GuildWorkspace, tab: SectionTab) -> some View {
+        VStack(spacing: 0) {
+            if workspace.loading {
+                ProgressView("Loading workspace…")
+            } else {
+                if let error = workspace.error
+                    ?? (workspace.disconnected ? "Live updates paused." : nil)
+                {
+                    HStack {
+                        Text(error).font(.callout)
+                        Spacer()
+                        Button("Retry") {
+                            workspace.stop()
+                            retry = UUID()
+                        }
+                    }.padding()
+                }
+                if workspace.error != nil && workspace.runs.isEmpty
+                    && workspace.conversations.isEmpty
+                {
+                    ContentUnavailableView(
+                        "Workspace unavailable", systemImage: "wifi.exclamationmark")
+                } else if tab == .conversations {
+                    ConversationsView(workspace: workspace)
+                } else {
+                    RunsView(workspace: workspace, inbox: tab == .inbox)
+                }
+            }
+        }
     }
 }
 

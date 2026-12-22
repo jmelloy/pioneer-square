@@ -1,0 +1,113 @@
+import Foundation
+
+private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
+        let json: String
+        var status = 200
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/guilds/a"):
+            json =
+                #"{"agents":[{"worker_id":"w1","worker_name":"Mill","state":"working"},{"worker_id":"w1","state":"idle"}]}"#
+        case ("GET", "/guilds/a/tasks/inbox"):
+            json = #"""
+                [
+                  {"id":"t1","description":"Fix tests","state":"awaiting-review","question":"Which branch?","conversation_id":7},
+                  {"id":"t2","description":"Build","state":"failed","finished_at":"today","pr_url":"https://example.org"},
+                  {"id":"t3","description":"Review","state":"awaiting-review","pr_url":"https://github.com/a/b/pull/1"},
+                  {"id":"t4","description":"Done","state":"done","can_start_conversation":true}
+                ]
+                """#
+        case ("GET", "/guilds/a/tasks/t1/logs"):
+            precondition(url.query?.contains("cursor=12") == true)
+            json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
+        case ("GET", "/api/guilds/a/conversations"):
+            json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
+        case ("GET", "/api/guilds/a/conversations/7"):
+            json = #"{"id":7,"name":"Testing","user_id":"user"}"#
+        case ("GET", "/api/guilds/a/conversations/7/messages"):
+            json =
+                #"[{"id":8,"created_at":"today","content":"Which branch?","from_agent":"foreman"}]"#
+        case ("POST", "/api/guilds/a/conversations/7/messages"):
+            json = #"{"conversationId":7,"id":9}"#
+        case ("POST", "/api/guilds/a/conversations"):
+            json = #"{"conversationId":7,"id":9}"#
+        case ("GET", "/api/guilds/a/conversations/8"):
+            json = #"{"id":8,"user_id":"other"}"#
+        case ("GET", "/api/guilds/a/conversations/8/messages"):
+            json = "[]"
+        case ("GET", "/guilds/b"):
+            json = #"{"agents":[]}"#
+        case ("GET", "/guilds/b/tasks/inbox"), ("GET", "/api/guilds/b/conversations"):
+            json = "[]"
+        case ("POST", "/api/guilds/b/conversations"):
+            status = 500
+            json = "{}"
+        default:
+            status = 403
+            json = "{}"
+        }
+        let response = HTTPURLResponse(
+            url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+func checkWorkspace() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [WorkspaceServer.self]
+    let client = PioneerClient(
+        origin: URL(string: "https://example.invalid")!, session: URLSession(configuration: config))
+    func workspace(_ guild: String) -> GuildWorkspace {
+        GuildWorkspace(
+            api: WorkspaceAPI(client: client, guild: guild, token: "session"), userID: "user"
+        ) {
+            fatalError("Unexpected session expiry")
+        }
+    }
+    let first = workspace("a")
+    await first.refresh()
+    precondition(first.runs.compactMap(\.section) == Run.Inbox.allCases)
+    precondition(first.runs[1].pullRequest == nil && first.workers.count == 1)
+    let page = try await first.api.logs(taskID: "t1", cursor: 12)
+    precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
+    let decoder = JSONDecoder()
+    first.receive(
+        try decoder.decode(
+            GuildEvent.self,
+            from: Data(#"{"type":"terminal-output","taskId":"t1","line":"output"}"#.utf8)))
+    precondition(first.liveOutput["t1"] == ["output"])
+
+    let task = first.runs[0]
+    let thread = ThreadModel(workspace: first, conversationID: task.conversationId, task: task)
+    await thread.load()
+    precondition(thread.messages.first?.content == task.question && thread.canWrite)
+    thread.draft = "Use main"
+    await thread.send()
+    precondition(thread.id == 7 && thread.draft.isEmpty && thread.messages.count == 1)
+    let start = ThreadModel(workspace: first, conversationID: nil, task: first.runs[3])
+    start.draft = "Summarize this task"
+    await start.send()
+    precondition(start.id == 7 && start.draft.isEmpty)
+    let readOnly = ThreadModel(workspace: first, conversationID: 8, task: nil)
+    await readOnly.load()
+    precondition(!readOnly.canWrite)
+    let second = workspace("b")
+    await second.refresh()
+    precondition(second.runs.isEmpty && second.conversations.isEmpty && second.liveOutput.isEmpty)
+    let failed = ThreadModel(workspace: second, conversationID: nil, task: nil)
+    failed.draft = "Keep this draft"
+    await failed.send()
+    precondition(failed.draft == "Keep this draft" && failed.sendError != nil && failed.id == nil)
+    let unavailable = workspace("revoked")
+    await unavailable.refresh()
+    precondition(unavailable.runs.isEmpty && unavailable.error != nil)
+}

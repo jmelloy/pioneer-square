@@ -24,13 +24,14 @@ from models import (
     ConversationTask,
     Guild,
     Task,
+    TaskEvent,
     TaskLog,
     Worker,
     task_conversation_id,
     task_in_conversation,
 )
 from pydantic import BaseModel
-from sqlalchemy import func, update
+from sqlalchemy import JSON, cast, func, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from task_lifecycle import TERMINAL_STATES, finalize_task
@@ -152,6 +153,79 @@ async def list_guild_tasks(
         stmt = stmt.where(col(Task.finished_at).is_(None)).limit(100)
     result = await db.exec(stmt)
     return [dict(r._mapping) for r in result.all()]
+
+
+@router.get("/guilds/{guild_id}/tasks/inbox")
+async def get_task_inbox(
+    guild_id: str,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Active work and the last 100 results, with unanswered questions for their owner."""
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    recent = (
+        select(Task.id)
+        .where(
+            col(Task.guild_id) == guild_pk,
+            col(Task.finished_at).is_not(None),
+            col(Task.state).in_(TERMINAL_STATES - {"cancelled"}),
+        )
+        .order_by(col(Task.finished_at).desc(), col(Task.id))
+        .limit(100)
+    )
+    question = (
+        select(cast(col(TaskEvent.payload_json), JSON)["question"].as_string())
+        .where(
+            col(TaskEvent.task_id) == col(Task.id),
+            col(TaskEvent.event_type) == "needs-input",
+            col(Task.user_id) == github_user_id,
+            col(Task.finished_at).is_(None),
+            col(Task.state).not_in(TERMINAL_STATES),
+        )
+        .order_by(col(TaskEvent.id).desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    latest_output = (
+        select(TaskLog.line)
+        .where(col(TaskLog.task_id) == col(Task.id))
+        .order_by(col(TaskLog.id).desc())
+        .limit(1)
+        .scalar_subquery()
+    )
+    stmt = (
+        select(
+            Task.id,
+            Task.description,
+            Task.state,
+            Task.name,
+            Task.worker_id,
+            Task.pr_url,
+            Task.issue_repo,
+            Task.finished_at,
+            Task.user_id,
+            task_conversation_id().label("conversation_id"),
+            question.label("question"),
+            latest_output.label("latest_output"),
+        )
+        .where(
+            col(Task.guild_id) == guild_pk,
+            col(Task.finished_at).is_(None) | col(Task.id).in_(recent),
+        )
+        .order_by(
+            col(Task.finished_at).desc().nulls_first(), col(Task.created_at).desc(), col(Task.id)
+        )
+    )
+    tasks = []
+    for row in (await db.exec(stmt)).all():
+        task = dict(row._mapping)
+        task["can_start_conversation"] = (
+            task.pop("user_id") in (None, github_user_id) and task["conversation_id"] is None
+        )
+        tasks.append(task)
+    return tasks
 
 
 @router.get("/guilds/{guild_id}/tasks/{task_id}/logs")
