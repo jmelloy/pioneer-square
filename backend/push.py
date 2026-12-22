@@ -21,15 +21,16 @@ import logging
 import os
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from database import get_db
-from models import PushToken
+from models import Guild, GuildMember, PushToken, Task
 from sqlalchemy import delete, select
+from sqlmodel import col
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,38 @@ async def _delete_tokens(tokens: list[str]) -> None:
         await db.commit()
     finally:
         await db.close()
+
+
+async def send_task_alert(
+    guild_id: str, task_id: str, user_id: str, kind: Literal["needs-input", "task-result"]
+) -> None:
+    """Recheck the initiating user's access in the background, after the event commits."""
+    db = await get_db()
+    try:
+        result = await db.exec(
+            select(Task.user_id)
+            .join(Guild, Guild.id == Task.guild_id)
+            .join(GuildMember, GuildMember.guild_id == Guild.id)
+            .where(
+                Task.id == task_id,
+                Task.user_id == user_id,
+                Guild.slug == guild_id,
+                col(Guild.deleted_at).is_(None),
+                GuildMember.user_id == user_id,
+                col(GuildMember.deleted_at).is_(None),
+            )
+        )
+        if not result.scalar_one_or_none():
+            return
+    finally:
+        await db.close()
+
+    await send_to_user(
+        user_id,
+        title="Pioneer Square",
+        body="A task needs your input." if kind == "needs-input" else "A task has finished.",
+        data={"version": 1, "kind": kind, "guild_id": guild_id, "task_id": task_id},
+    )
 
 
 async def send_to_user(
