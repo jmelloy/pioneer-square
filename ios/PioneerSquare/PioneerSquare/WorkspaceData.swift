@@ -48,6 +48,7 @@ struct Conversation: Identifiable, Decodable {
     let userId: String?
     let name: String?
     let preview: String?
+    let status: String?
     var title: String { name ?? "Conversation #\(id)" }
 }
 
