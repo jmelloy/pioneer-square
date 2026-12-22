@@ -49,7 +49,7 @@ from oauth import (
     start_native_login,
 )
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, or_
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -455,7 +455,7 @@ async def guest_login(db: AsyncSession = Depends(get_db_dep)):
     db.add(UserSession(token=login_token, github_user_id=guest_user_id, created_at=now))
 
     # Find or create the persistent dev guild
-    _not_deleted = or_(col(Guild.deleted_at).is_(None), col(Guild.deleted_at) == "")
+    _not_deleted = col(Guild.deleted_at).is_(None)
     guild_res = await db.exec(
         select(col(Guild.slug))
         .where(col(Guild.github_user_id) == guest_user_id, _not_deleted)
