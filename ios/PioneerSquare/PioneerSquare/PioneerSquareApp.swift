@@ -1,10 +1,20 @@
+import AuthenticationServices
 import SwiftUI
 
 @main
 struct PioneerSquareApp: App {
+    @State private var session = AppConfig.backendURL.map {
+        WorkspaceSession(client: PioneerClient(origin: $0), keychain: SessionKeychain(origin: $0))
+    }
+
     var body: some Scene {
         WindowGroup {
-            WorkspaceView()
+            if let session {
+                WorkspaceView(session: session)
+                    .task { await session.restore() }
+            } else {
+                Text("Set PIONEER_BACKEND_URL to an HTTPS origin in Info.plist.")
+            }
         }
     }
 }
@@ -29,12 +39,13 @@ private enum SectionTab: String, CaseIterable {
         case .inbox: "Worker questions and task results will appear here."
         case .conversations: "Start a conversation with the Foreman or return to a thread."
         case .work: "Track active workers, task progress and pull requests."
-        case .more: "Check the connection to your Pioneer Square server."
+        case .more: "Manage your account and guild."
         }
     }
 }
 
 private struct WorkspaceView: View {
+    let session: WorkspaceSession
     @State private var selection = SectionTab.inbox
     @State private var connection = ServerConnection()
 
@@ -43,21 +54,81 @@ private struct WorkspaceView: View {
             ForEach(SectionTab.allCases, id: \.self) { tab in
                 Tab(tab.rawValue, systemImage: tab.icon, value: tab) {
                     NavigationStack {
-                        ContentUnavailableView {
-                            Label(tab.rawValue, systemImage: tab.icon)
-                        } description: {
-                            Text(tab.summary)
-                        } actions: {
-                            NavigationLink("Server details") {
-                                ServerView(connection: connection)
+                        if tab == .more {
+                            AccountView(session: session, connection: connection)
+                        } else {
+                            ContentUnavailableView {
+                                Label(tab.rawValue, systemImage: tab.icon)
+                            } description: {
+                                Text(tab.summary)
+                            } actions: {
+                                if session.account == nil {
+                                    Button("Go to sign-in") { selection = .more }
+                                }
                             }
+                            .navigationTitle(
+                                session.guilds.first { $0.id == session.guildID }?.name
+                                    ?? session.guildID ?? "Pioneer Square")
                         }
-                        .navigationTitle("Pioneer Square")
                     }
+                    .id(session.guildID)
                 }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
+    }
+}
+
+private struct AccountView: View {
+    let session: WorkspaceSession
+    let connection: ServerConnection
+    @Environment(\.webAuthenticationSession) private var browser
+
+    var body: some View {
+        Form {
+            Section("GitHub") {
+                if let account = session.account {
+                    LabeledContent("Account", value: account.githubUsername ?? account.githubUserId)
+                    if let selected = session.guildID {
+                        Picker(
+                            "Guild",
+                            selection: Binding(
+                                get: { session.guildID ?? selected }, set: session.selectGuild
+                            )
+                        ) {
+                            ForEach(session.guilds) { guild in
+                                Text(guild.name ?? guild.id).tag(guild.id)
+                            }
+                        }
+                    } else {
+                        Text("No guilds available for this account.")
+                    }
+                } else if session.needsRestore {
+                    Button("Retry") { Task { await session.restore() } }
+                } else {
+                    Button("Sign in with GitHub") {
+                        Task {
+                            await session.signIn { url in
+                                try await browser.authenticate(
+                                    using: url, callbackURLScheme: NativeLogin.scheme,
+                                    preferredBrowserSession: .ephemeral)
+                            }
+                        }
+                    }
+                }
+                if session.account != nil || session.needsRestore {
+                    Button("Sign out", role: .destructive) { Task { await session.signOut() } }
+                }
+                if session.busy { ProgressView() }
+                if let message = session.message { Text(message) }
+            }
+            .disabled(session.busy)
+            NavigationLink("Server details") {
+                ServerView(connection: connection)
+            }
+        }
+        .formStyle(.grouped)
+        .navigationTitle("More")
     }
 }
 
