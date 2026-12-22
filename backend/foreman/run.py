@@ -20,6 +20,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
 from foreman.journal import Journal
@@ -211,13 +212,18 @@ class ForemanRun:
         assistant_content = json.loads(_serialize_content(result.content))
         messages = [*messages, {"role": "assistant", "content": assistant_content}]
 
+        check_in = self._cfg.trigger == CHECK_IN_TRIGGER
         tool_uses = []
+        visible_tool_ids = set()
         for block in result.content:
             if block.type == "text" and block.text.strip():
-                await self._journal.text(block.text.strip())
+                if not check_in or block.text.strip() != NO_CHANGE:
+                    await self._journal.text(block.text.strip())
             elif block.type == "tool_use":
                 tool_uses.append(block)
-                await self._journal.tool_use(block)
+                if not check_in and block.name != "schedule_check_in":
+                    visible_tool_ids.add(block.id)
+                    await self._journal.tool_use(block)
 
         if not tool_uses:
             return messages, []
@@ -245,7 +251,8 @@ class ForemanRun:
             trimmed.append(entry)
 
         for r in trimmed:
-            await self._journal.tool_result(r)
+            if r.get("tool_use_id") in visible_tool_ids:
+                await self._journal.tool_result(r)
         await self._journal.tool_response_turn(trimmed, parent_id=turn_id)
         logger.info(
             "guild=%s round %d: %d tool call(s) dispatched: %s",

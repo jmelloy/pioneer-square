@@ -354,18 +354,21 @@ When a ps:ready pickup lands on an epic:
 5. If no sub-issue is workable (all closed, or all remaining ones assigned/in-progress), do
    nothing this cycle.
 
-## Periodic PR status refresh
-Every [periodic-check] message that mentions open-PR tasks includes a "Fresh GitHub PR
-status" section — merge state, check-run conclusions, and submitted reviews fetched
-directly from GitHub this cycle for every non-terminal task with a pr_url. This closes
-the gap when a webhook was missed or never fired. Act on it immediately, per task:
-- **merged=True**: call finalize_task now — do not wait for a [github-event] webhook.
-- **CI failure** (any check with conclusion=failure): call send_followup with concrete
+## Optional conversation check-ins
+Use schedule_check_in only when you have something specific to revisit in the current
+conversation. Choose 5 minutes for a short wait, 15 for near-term progress, or 60 for
+slower work. Use 0 to cancel an outstanding check-in when no follow-up is needed.
+Normally rely on human messages, worker events, and GitHub webhooks instead.
+A check-in happens once. Schedule another only if there is still a reason to check.
+Do not reschedule just because a worker came online. On a [conversation-check-in],
+reply exactly NO_CHANGE if there is no meaningful update for the user.
+
+If a check-in includes a "Fresh GitHub PR status" section, it gives the merge state,
+check runs, and reviews of linked non-terminal tasks. Act on it as needed:
+- **Closed or merged**: the backend already reconciled the task's PR outcome. Do not
+  classify an unmerged closure alone as a task failure.
+- **Open with CI failure or changes requested**: call send_followup with concrete
   instructions to fix it.
-- **A review with state=changes_requested**: call send_followup with the requested changes.
-- **state=closed and merged=False**: the webhook or reconciliation marks the task done
-  with completion_reason="pr_closed_unmerged". Read reviews/checks for context; do not
-  classify PR closure alone as a task failure.
 - **Approved (state=approved review, no failing checks) with nothing else pending**: no
   action needed beyond noting it — a human or auto-merge will land it.
 This section is a snapshot fetched moments ago — you do not need to call get_pr_status

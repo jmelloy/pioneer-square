@@ -3343,10 +3343,32 @@ async def _handle_rename_conversation(inp: dict, ctx: ToolContext) -> tuple[str,
     return f"Conversation {conversation_id} named {name!r}.", False
 
 
+async def _handle_schedule_check_in(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    minutes = inp.get("minutes")
+    if type(minutes) is not int or minutes not in (0, 5, 15, 60):
+        return "Choose 5, 15, or 60 minutes, or 0 to cancel.", True
+    if ctx.conversation_id is None:
+        return "A check-in requires an active conversation.", True
+    result = await ctx.db.exec(
+        update(Conversation)
+        .where(
+            col(Conversation.id) == ctx.conversation_id,
+            col(Conversation.guild_id) == ctx.guild_pk,
+            col(Conversation.status) == "active",
+        )
+        .values(next_check_at=datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None)
+    )
+    if result.rowcount == 0:
+        return "A check-in requires an active conversation.", True
+    await ctx.db.commit()
+    return (f"Checking back in {minutes} minutes." if minutes else "No check-in scheduled."), False
+
+
 _TOOL_REGISTRY: dict[str, ForemanTool] = {
     t.name: t
     for t in [
         ForemanTool("rename_conversation", _CTX_DB, _handle_rename_conversation),
+        ForemanTool("schedule_check_in", _CTX_DB, _handle_schedule_check_in),
         ForemanTool("create_task", _CTX_DB, _handle_create_task),
         ForemanTool("assign_task", _CTX_DB, _handle_assign_task),
         ForemanTool("send_followup", _CTX_DB, _handle_send_followup),

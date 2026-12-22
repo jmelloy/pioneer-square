@@ -16,6 +16,7 @@ from types import SimpleNamespace
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
+from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.ports import LLMResult
 from foreman.run import ForemanRun, RunConfig
 
@@ -135,6 +136,26 @@ async def test_end_turn_with_no_tool_use_stops_after_one_round():
     kinds = [c[0] for c in journal.calls]
     assert kinds == ["system", "human", "assistant_turn", "text"]
     assert journal.calls[-1] == ("text", "all done")
+
+
+async def test_check_in_can_reschedule_without_narrating_no_change():
+    tu = _tool_use_block("schedule_check_in", "tu-1", {"minutes": 15})
+    journal = RecordingJournal()
+    tools = ScriptedToolExecutor(
+        {"tu-1": {"type": "tool_result", "tool_use_id": "tu-1", "content": "scheduled"}}
+    )
+    run = ForemanRun(
+        _run_config(trigger=CHECK_IN_TRIGGER, conversation_id=12),
+        llm=FakeLLM([[tu], [_text_block(NO_CHANGE)]]),
+        tools=tools,
+        journal=journal,
+        history=FakeHistory(),
+    )
+
+    await run.execute("check in", system_blocks=[], state_preamble="", audit_system="sys")
+
+    assert tools.batches == [[tu]]
+    assert not {"text", "tool_use", "tool_result"}.intersection(c[0] for c in journal.calls)
 
 
 async def test_tool_use_round_dispatches_tools_and_continues():
