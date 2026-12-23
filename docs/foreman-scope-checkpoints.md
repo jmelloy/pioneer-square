@@ -111,6 +111,10 @@ source history. Do not silently pool null-conversation or per-user histories int
 
 ## Verification
 
+- #1759 generation: **400 passed** across `tests/test_foreman*.py`,
+  `tests/test_provider_audit.py`, `tests/test_provider_metadata.py` and
+  `tests/test_conversation_history.py`, including 31 checkpoint tests. Calls are mocked
+  at the provider boundary; request logs and checkpoints use the test PostgreSQL DB.
 - Relevant Foreman/conversation/worker/credential/Discord/A2A suites on an isolated
   PostgreSQL database: **821 passed, 1 deselected**. The deselected test is
   `test_real_dnsid_sdk_signature_is_accepted`; it fails identically on the unchanged
