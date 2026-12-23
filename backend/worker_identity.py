@@ -87,7 +87,10 @@ async def initialize_worker_identity(guild_id: str, guild_pk: int, worker_id: st
     async with await get_db() as db:
         values = {"avatar_description": identity.avatar_description}
         # Preserve user-supplied names and any edits made during generation.
-        if not original_name or original_name == fallback_name:
+        if not original_name or original_name in (
+            fallback_name,
+            worker_display_name(worker_id),
+        ):
             values["name"] = identity.name
         await db.exec(
             update(Worker)

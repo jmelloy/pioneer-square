@@ -61,6 +61,29 @@ async def test_failure_keeps_fallback_without_retry(registered_worker, monkeypat
     assert worker_id in worker.avatar_description
 
 
+async def test_spawned_worker_default_name_is_replaced_after_hostname_registration(
+    registered_worker, monkeypatch
+):
+    from utils import worker_display_name
+
+    db_url, guild_pk, worker_id, _ = registered_worker
+    # Spawn pre-registration uses the ID-only default; worker-register later
+    # supplies the hostname without changing that stored name.
+    with _sync_session(db_url) as db:
+        worker = db.get(Worker, worker_id)
+        worker.name = worker_display_name(worker_id)
+        assert worker.hostname == "factory"
+        db.commit()
+    monkeypatch.setattr(
+        "worker_identity._generate_identity",
+        AsyncMock(return_value=WorkerIdentity(name="Rivet", avatar_description="A blue hat.")),
+    )
+    await initialize_worker_identity("identity", guild_pk, worker_id)
+    worker = read_worker(db_url, worker_id)
+    assert worker.name == "Rivet"
+    assert worker.avatar_description == "A blue hat."
+
+
 async def test_custom_name_preserved(registered_worker, monkeypatch):
     db_url, guild_pk, worker_id, _ = registered_worker
     with _sync_session(db_url) as db:
