@@ -1,22 +1,40 @@
 name: iOS TestFlight
 
 on:
+  pull_request:
+    paths: ['ios/**', '.github/workflows/testflight.yml']
   push:
     branches: [main]
-    paths: ['ios/**']
+    paths: ['ios/**', '.github/workflows/testflight.yml']
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-testflight
+  group: ios-testflight-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  archive:
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check unsigned iOS Release archive
+        working-directory: ios/PioneerSquare
+        run: |
+          xcodebuild -version
+          xcodebuild archive -project PioneerSquare.xcodeproj -scheme PioneerSquare \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -archivePath "$RUNNER_TEMP/app.xcarchive" CODE_SIGNING_ALLOWED=NO
+
   upload:
     if: github.ref == 'refs/heads/main'
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: testflight
     timeout-minutes: 45
     defaults:
