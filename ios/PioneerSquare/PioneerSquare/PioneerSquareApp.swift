@@ -1,7 +1,9 @@
 import AuthenticationServices
 import SwiftUI
 
-@main
+#if !NOTIFICATION_NAVIGATION_CHECKS
+    @main
+#endif
 struct PioneerSquareApp: App {
     @Environment(\.scenePhase) private var scenePhase
     #if os(iOS)
@@ -57,7 +59,7 @@ private enum SectionTab: String, CaseIterable {
     }
 }
 
-private struct WorkspaceView: View {
+struct WorkspaceView: View {
     let session: WorkspaceSession
     @State private var selection = SectionTab.inbox
     @State private var connection = ServerConnection()
