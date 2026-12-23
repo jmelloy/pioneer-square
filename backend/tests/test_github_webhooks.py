@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import AsyncMock
 
 import pytest
@@ -390,6 +392,92 @@ def test_webhook_dedupes_redelivery(client):
             .where(col(GithubEvent.delivery_id) == "dup-1")
         )
     assert n == 1
+
+
+def test_webhook_claims_concurrent_delivery_before_task_lookup(client, monkeypatch):
+    import routes.webhooks as webhooks
+
+    test_client, db_url = client
+    insert_guild(db_url, "g-claim-concurrent")
+    _set_webhook_secret(db_url, "g-claim-concurrent", "claim-secret")
+    body = json.dumps(_pr_payload(action="opened", repo="owner/repo", number=101)).encode()
+    headers = _signed_headers(
+        "claim-secret", body, event="pull_request", delivery="claim-concurrent"
+    )
+    find_task = webhooks._find_task
+
+    async def check_claim(db, guild_pk, *args, **kwargs):
+        claimed = (
+            await db.exec(
+                select(GithubEvent.id).where(
+                    GithubEvent.guild_id == guild_pk,
+                    GithubEvent.delivery_id == "claim-concurrent",
+                )
+            )
+        ).first()
+        assert claimed is not None
+        await asyncio.sleep(0.05)
+        return await find_task(db, guild_pk, *args, **kwargs)
+
+    lookup = AsyncMock(side_effect=check_claim)
+    monkeypatch.setattr(webhooks, "_find_task", lookup)
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        requests = [
+            executor.submit(
+                test_client.post,
+                "/webhooks/github/g-claim-concurrent",
+                content=body,
+                headers=headers,
+            )
+            for _ in range(2)
+        ]
+        assert [request.result().status_code for request in requests] == [202, 202]
+
+    assert lookup.await_count == 1
+    with _sync_session(db_url) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(GithubEvent)
+                .where(GithubEvent.delivery_id == "claim-concurrent")
+            )
+            == 1
+        )
+
+
+def test_webhook_failed_claim_can_be_retried(client, monkeypatch):
+    import routes.webhooks as webhooks
+
+    test_client, db_url = client
+    insert_guild(db_url, "g-claim-retry")
+    _set_webhook_secret(db_url, "g-claim-retry", "retry-secret")
+    body = json.dumps(_pr_payload(action="opened", repo="owner/repo", number=102)).encode()
+    headers = _signed_headers("retry-secret", body, event="pull_request", delivery="claim-retry")
+    with monkeypatch.context() as patch:
+        patch.setattr(webhooks, "_find_task", AsyncMock(side_effect=RuntimeError("lookup failed")))
+        with pytest.raises(RuntimeError, match="lookup failed"):
+            test_client.post("/webhooks/github/g-claim-retry", content=body, headers=headers)
+
+    with _sync_session(db_url) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(GithubEvent)
+                .where(GithubEvent.delivery_id == "claim-retry")
+            )
+            == 0
+        )
+    response = test_client.post("/webhooks/github/g-claim-retry", content=body, headers=headers)
+    assert response.status_code == 202
+    with _sync_session(db_url) as session:
+        assert (
+            session.scalar(
+                select(func.count())
+                .select_from(GithubEvent)
+                .where(GithubEvent.delivery_id == "claim-retry")
+            )
+            == 1
+        )
 
 
 def test_webhook_check_run_extracts_pr_from_pull_requests_array(client):

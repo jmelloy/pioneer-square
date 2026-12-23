@@ -52,7 +52,6 @@ from models import task_conversation_id as primary_conversation_id
 from pydantic import BaseModel
 from sqlalchemy import func, or_, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.exc import IntegrityError
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from task_lifecycle import TERMINAL_STATES, finalize_closed_issue, finalize_task
@@ -809,29 +808,44 @@ async def process_github_delivery(
     payload: dict,
 ) -> Response:
     """Process an authenticated delivery from either webhook transport."""
-    # Serialize concurrent redeliveries before any conversation-creation side effects.
-    await db.exec(
-        select(
-            func.pg_advisory_xact_lock(
-                func.hashtextextended(f"github-delivery:{guild_pk}:{delivery_id}", 0)
-            )
-        )
-    )
-    # Avoid conversation-creation side effects on already accepted redeliveries.
-    if (
-        await db.exec(
-            select(GithubEvent.id).where(
-                GithubEvent.guild_id == guild_pk, GithubEvent.delivery_id == delivery_id
-            )
-        )
-    ).first():
-        return Response(status_code=202)
-
     action = payload.get("action") if isinstance(payload.get("action"), str) else None
     pr_number, pr_url, repo = _extract_pr_info(payload)
     sender = payload.get("sender") or {}
     sender_login = sender.get("login") if isinstance(sender, dict) else None
     sender_avatar_url = sender.get("avatar_url") if isinstance(sender, dict) else None
+
+    # Claim the delivery before side effects; the unique index serializes redeliveries.
+    body_text = body.decode("utf-8", errors="replace")
+    if len(body_text) > _MAX_PAYLOAD_BYTES:
+        body_text = body_text[:_MAX_PAYLOAD_BYTES] + "\n…[truncated]"
+    created_at = datetime.now(UTC)
+    result = await db.exec(
+        pg_insert(GithubEvent)
+        .values(
+            guild_id=guild_pk,
+            delivery_id=delivery_id,
+            event_type=event_type,
+            action=action,
+            repo=repo or "",
+            pr_number=pr_number,
+            pr_url=pr_url,
+            sender_login=sender_login,
+            sender_avatar_url=sender_avatar_url,
+            payload_json=body_text,
+            created_at=created_at,
+        )
+        .on_conflict_do_nothing(index_elements=["guild_id", "delivery_id"])
+        .returning(GithubEvent.id)
+    )
+    event_id = result.scalar_one_or_none()
+    if event_id is None:
+        logger.info(
+            "github webhook duplicate delivery guild=%s delivery=%s event=%s",
+            guild_id,
+            delivery_id,
+            event_type,
+        )
+        return Response(status_code=202)
 
     issue_payload = payload.get("issue") or {}
     issue_number = issue_payload.get("number") if isinstance(issue_payload, dict) else None
@@ -980,50 +994,13 @@ async def process_github_delivery(
                 )
             )
 
-    # Trim the persisted payload so a runaway diff hunk can't balloon the DB.
-    body_text = body.decode("utf-8", errors="replace")
-    if len(body_text) > _MAX_PAYLOAD_BYTES:
-        body_text = body_text[:_MAX_PAYLOAD_BYTES] + "\n…[truncated]"
-
-    created_at = datetime.now(UTC)
-    stmt = (
-        pg_insert(GithubEvent)
-        .values(
-            guild_id=guild_pk,
-            task_id=task_id,
-            conversation_id=task_conversation_id,
-            delivery_id=delivery_id,
-            event_type=event_type,
-            action=action,
-            repo=repo or "",
-            pr_number=pr_number,
-            pr_url=pr_url,
-            sender_login=sender_login,
-            sender_avatar_url=sender_avatar_url,
-            payload_json=body_text,
-            created_at=created_at,
+    if task_id is not None or task_conversation_id is not None:
+        await db.exec(
+            update(GithubEvent)
+            .where(col(GithubEvent.id) == event_id)
+            .values(task_id=task_id, conversation_id=task_conversation_id)
         )
-        .on_conflict_do_nothing(index_elements=["guild_id", "delivery_id"])
-    )
-    try:
-        result = await db.exec(stmt)
-    except IntegrityError:
-        await db.rollback()
-        result = None
     await db.commit()
-
-    # ``rowcount`` is 0 when ON CONFLICT DO NOTHING fired — i.e. GitHub
-    # redelivered an event we already accepted. Return 202 so GitHub stops
-    # retrying without re-triggering downstream side effects.
-    is_duplicate = result is None or (getattr(result, "rowcount", 0) or 0) == 0
-    if is_duplicate:
-        logger.info(
-            "github webhook duplicate delivery guild=%s delivery=%s event=%s",
-            guild_id,
-            delivery_id,
-            event_type,
-        )
-        return Response(status_code=202)
 
     if task_pr_url_updated:
         # github-event does not patch task state in already-open tabs.
