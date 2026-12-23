@@ -57,6 +57,7 @@ precondition(url.host == "example.org" && url.port == 8443 && url.path == "/ws/a
 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
 precondition(items == [URLQueryItem(name: "token", value: "test&other=value")])
 precondition((try? client.guildSocket(guild: "../wrong", token: "test")) == nil)
+try checkMarkdown()
 await checkSession()
 await checkAlerts()
 try await checkWorkspace()

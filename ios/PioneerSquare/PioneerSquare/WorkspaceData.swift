@@ -86,8 +86,14 @@ struct ChatLine: Identifiable, Decodable {
 
 struct LogPage: Decodable {
     struct Entry: Decodable {
+        struct Detail: Decodable {
+            let toolType: String?
+        }
+
         let line: String
         let timestamp: String?
+        var level: String? = nil
+        var detail: Detail? = nil
 
         // REST and WebSocket encoders may spell the same UTC offset differently.
         var key: String? {
