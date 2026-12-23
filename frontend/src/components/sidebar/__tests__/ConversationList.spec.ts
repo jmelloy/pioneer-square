@@ -136,9 +136,6 @@ describe('ConversationList', () => {
     expect(wrapper.findAll('.conversation-entry')).toHaveLength(1)
     expect(wrapper.get('.interaction-context').text()).toContain('Deploy pipeline, Fix login')
     expect(wrapper.text()).not.toContain('Task t-parent')
-    // The promoted session's done child folds away until opened.
-    expect(wrapper.text()).not.toContain('Task t-child')
-    await wrapper.get('.finished-fold').trigger('click')
     expect(wrapper.text()).toContain('Task t-child')
     await wrapper.get('.conversation-entry').trigger('click')
     expect(useUiStore().selectedTaskId).toBe('t-parent')

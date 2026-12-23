@@ -49,19 +49,7 @@
     </div>
     <div v-if="expanded && tasks.length" class="conversation-tasks">
       <TaskTreeRow v-for="task in liveTasks" :key="task.id" :task="task" :depth="0" />
-      <button
-        v-if="finishedCount"
-        class="finished-fold"
-        :aria-expanded="showFinished"
-        @click="showFinished = !showFinished"
-      >
-        <span aria-hidden="true">{{ showFinished ? '▾' : '▸' }}</span>
-        <span class="fold-label">{{ finishedCount }} done, waiting on open issues</span>
-        <span v-if="mergedCount" class="fold-merged">{{ mergedCount }} merged</span>
-      </button>
-      <template v-if="showFinished">
-        <TaskTreeRow v-for="task in finishedTasks" :key="task.id" :task="task" :depth="0" />
-      </template>
+      <TaskTreeRow v-for="task in finishedTasks" :key="task.id" :task="task" :depth="0" />
     </div>
   </div>
 </template>
@@ -98,14 +86,9 @@ function flatten(tasks: TaskTreeNode[]): TaskTreeNode[] {
   return tasks.flatMap((t) => [t, ...flatten(t.children)])
 }
 
-// Live work first; finished trees (kept unfinished only because their issue is open) fold away.
+// Live work first, then finished trees (shown dimmed by TaskTreeRow).
 const liveTasks = computed(() => props.tasks.filter((t) => hasActive([t])))
 const finishedTasks = computed(() => props.tasks.filter((t) => !hasActive([t])))
-const finished = computed(() => flatten(finishedTasks.value).filter((t) => t.phase !== 'issue'))
-const finishedCount = computed(() => finished.value.length)
-const mergedCount = computed(
-  () => finished.value.filter((t) => t.completion_reason === 'pr_merged').length,
-)
 
 const SUMMARY_STATES: Array<[string, string]> = [
   ['awaiting-review', 'review'],
@@ -126,7 +109,6 @@ const summary = computed(() => {
 
 // ponytail: expansion is per-mount, not persisted; conversations with live work start open.
 const expanded = ref(hasActive(props.tasks))
-const showFinished = ref(false)
 const isSelected = computed(() => uiStore.selectedConversationId === props.conversation.id)
 
 function open() {
@@ -242,40 +224,6 @@ function open() {
 .summary-working,
 .summary-planning {
   color: var(--color-green);
-}
-
-.finished-fold {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  min-height: 36px;
-  padding: 0 10px 0 25px;
-  background: none;
-  border: none;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
-  color: var(--color-text-dim);
-  font: var(--text-small) / 1.4 var(--font-ui);
-  text-align: left;
-  cursor: pointer;
-}
-
-.finished-fold:hover {
-  color: var(--color-text);
-}
-
-.fold-label {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.fold-merged {
-  font-weight: 600;
-  color: var(--color-gem, #b97ce7);
-  flex-shrink: 0;
 }
 
 .status-pill {

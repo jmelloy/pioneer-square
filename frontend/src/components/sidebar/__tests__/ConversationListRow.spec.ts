@@ -24,7 +24,7 @@ const task = (
 describe('ConversationListRow', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('shows live work first and folds finished trees behind a count', async () => {
+  it('shows live work first, then finished trees inline', async () => {
     const tasks = [
       task('live', 'awaiting-review', { phase: 'execute' }, [task('live-review', 'done')]),
       task('m1', 'done', { completion_reason: 'pr_merged' }),
@@ -36,13 +36,14 @@ describe('ConversationListRow', () => {
     expect(wrapper.get('.task-summary').text()).toBe('1 review')
     expect(wrapper.text()).toContain('Task live')
     expect(wrapper.text()).toContain('Task live-review')
-    expect(wrapper.text()).not.toContain('Task m1')
-    const fold = wrapper.get('.finished-fold')
-    expect(fold.text()).toContain('3 done, waiting on open issues')
-    expect(fold.get('.fold-merged').text()).toBe('2 merged')
-
-    await fold.trigger('click')
-    expect(wrapper.text()).toContain('Task m1')
+    expect(wrapper.find('.finished-fold').exists()).toBe(false)
+    expect(wrapper.findAll('.task-name').map((n) => n.text())).toEqual([
+      'Task live',
+      'Task live-review',
+      'Task m1',
+      'Task m2',
+      'Task c1',
+    ])
     expect(wrapper.findAll('.outcome-merged')).toHaveLength(2)
     expect(wrapper.get('.outcome-closed').text()).toBe('PR closed')
   })
