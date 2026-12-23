@@ -339,8 +339,10 @@ export const useGitHubStore = defineStore('github', () => {
     repo: string,
     issueNumber: number,
   ): Promise<{ issue: GitHubIssueDetail; comments: GitHubComment[] }> {
+    const guildId = guildStore.currentGuild?.id
+    const query = guildId ? `?guild_id=${encodeURIComponent(guildId)}` : ''
     const data = await api<{ issue: GitHubIssueDetail; comments: GitHubComment[] }>(
-      `/api/issues/${owner}/${repo}/${issueNumber}`,
+      `/api/issues/${owner}/${repo}/${issueNumber}${query}`,
     )
     return data
   }
