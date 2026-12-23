@@ -127,7 +127,7 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
                   {"id":"w1","name":"Mill","state":"\#(phase == 1 ? "offline" : "online")"},
                   {"id":"w2","name":"Mill","state":"online"},
                   {"id":"w3","state":"error"},
-                  {"id":"w4","state":"online"}],
+                  {"id":"w4","state":"\#(phase == 3 ? "spawn_failed" : "online")"}],
                  "agents":[\#(slots),
                   {"id":"a-idle","worker_id":"w2","state":"idle"},
                   {"id":"foreman","type":"foreman","worker_id":"w1","state":"working"}]}
@@ -198,6 +198,12 @@ private func checkWorkerDashboard() async throws {
     precondition(workspace.roster.dashboard[0].agents.compactMap(\.id) == ["a-new"])
     precondition(workspace.roster.dashboard[0].occupied == 0)
     precondition(channels.count == 2 && channels[0].closed.withLock { $0 })
+
+    RosterServer.phase.withLock { $0 = 3 }
+    channels[1].events.continuation.yield(
+        .string(#"{"type":"worker-state","workerId":"w4","state":"spawn_failed"}"#))
+    try await until { workspace.roster.dashboard[3].state == "Error" }
+    precondition(workspace.roster.dashboard[3].agents.isEmpty)
     workspace.stop()
     let other = GuildWorkspace(
         api: WorkspaceAPI(client: client, guild: "other", token: "session"), userID: "user",

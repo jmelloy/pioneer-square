@@ -152,7 +152,7 @@ reported values belong to the linked task, not the worker's default configuratio
 
 The connection checks cover concurrent assignments, identical worker/slot names, duplicate
 and offline agent records, idle/error/unknown workers, disconnect during an assignment,
-worker restart with a new agent ID, and an empty guild after switching.
+worker restart with a new agent ID, worker-only spawn failures, and an empty guild after switching.
 
 ## Reconnect smoke test
 

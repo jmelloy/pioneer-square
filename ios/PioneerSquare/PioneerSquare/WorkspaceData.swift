@@ -164,7 +164,7 @@ struct GuildRoster: Decodable {
             if slots.isEmpty {
                 switch worker?.state {
                 case "offline": state = "Offline"
-                case "error": state = "Error"
+                case "error", "spawn_failed": state = "Error"
                 default: state = "Unknown"
                 }
             } else if slots.contains(where: { $0.state == "error" }) {

@@ -280,7 +280,7 @@ final class GuildWorkspace: Identifiable {
             return
         }
         if event.type == "agent-state" || event.type == "agent-joined"
-            || event.type == "worker-disconnect"
+            || event.type == "worker-disconnect" || event.type == "worker-state"
         {
             // Activity changes also emit agent-state, without changing the slot.
             if event.type == "agent-state", !rosterDirty, let id = event.agentId,
