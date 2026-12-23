@@ -79,12 +79,13 @@ struct RunsView: View {
                         Label("Start interactive task", systemImage: "play.circle")
                     }
                 }
-                if workspace.roster.dashboard.isEmpty {
+                let online = workspace.roster.dashboard
+                if online.isEmpty {
                     Section("Workers") {
-                        Text("No workers reported").foregroundStyle(.secondary)
+                        Text("No workers online").foregroundStyle(.secondary)
                     }
                 }
-                ForEach(workspace.roster.dashboard) { worker in
+                ForEach(online) { worker in
                     WorkerDashboardSection(workspace: workspace, worker: worker)
                 }
                 Section("Active tasks") {
@@ -276,7 +277,7 @@ struct RunDetail: View {
                     }
                     if let repo = run.issueRepo { LabeledContent("Repository", value: repo) }
                     if let id = run.workerId {
-                        LabeledContent("Worker", value: workspace.workers[id] ?? id)
+                        LabeledContent("Worker", value: workspace.roster.workerName(id))
                     }
                 }
                 Section {

@@ -112,6 +112,8 @@ struct GuildRoster: Decodable {
         let workerName: String?
         let state: String
         let currentTaskId: String?
+
+        var isLiveWorker: Bool { state != "offline" && (type == nil || type == "worker") }
     }
     struct Slot: Identifiable, Hashable {
         let id: String
@@ -133,7 +135,7 @@ struct GuildRoster: Decodable {
             agents.count { $0.currentTaskId != nil || !["idle", "error"].contains($0.state) }
         }
         var capacity: String {
-            agents.isEmpty ? "Slots unknown" : "\(occupied)/\(agents.count) live slots occupied"
+            "\(occupied)/\(agents.count) live slots occupied"
         }
     }
     let agents: [Agent]
@@ -147,27 +149,19 @@ struct GuildRoster: Decodable {
 
     var dashboard: [DashboardWorker] {
         var live: [String: Agent] = [:]
-        for agent in agents {
+        for agent in agents where agent.isLiveWorker {
             guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId,
-                !workerID.isEmpty, agent.type == nil || agent.type == "worker",
-                agent.state != "offline"
+                !workerID.isEmpty
             else { continue }
             live[id] = agent
         }
         let grouped = Dictionary(grouping: live.values, by: { $0.workerId! })
-        let registered = registeredWorkers ?? []
-        let ids = Set(registered.map(\.id)).union(grouped.keys)
-        return ids.sorted().map { id in
-            let worker = registered.first { $0.id == id }
+        // Registrations outlive worker processes. Only live slots establish presence.
+        return grouped.keys.sorted().map { id in
+            let worker = registeredWorkers?.first { $0.id == id }
             let slots = (grouped[id] ?? []).sorted { $0.id! < $1.id! }
             let state: String
-            if slots.isEmpty {
-                switch worker?.state {
-                case "offline": state = "Offline"
-                case "error", "spawn_failed": state = "Error"
-                default: state = "Unknown"
-                }
-            } else if slots.contains(where: { $0.state == "error" }) {
+            if slots.contains(where: { $0.state == "error" }) {
                 state = "Error"
             } else if slots.contains(where: {
                 $0.currentTaskId != nil || ["working", "busy", "thinking"].contains($0.state)
@@ -180,6 +174,10 @@ struct GuildRoster: Decodable {
                 id: id, name: worker?.name ?? slots.first?.workerName ?? id,
                 state: state, agents: slots)
         }
+    }
+
+    func workerName(_ id: String) -> String {
+        registeredWorkers?.first { $0.id == id }?.name ?? workers[id] ?? id
     }
 
     var freeSlots: [Slot] {
@@ -197,7 +195,7 @@ struct GuildRoster: Decodable {
     var workers: [String: String] {
         var names = Dictionary(uniqueKeysWithValues: dashboard.map { ($0.id, $0.name) })
         // Older servers can omit live agent IDs but still supply worker names.
-        for agent in agents where agent.state != "offline" {
+        for agent in agents where agent.isLiveWorker {
             if let id = agent.workerId { names[id] = agent.workerName ?? names[id] ?? id }
         }
         return names

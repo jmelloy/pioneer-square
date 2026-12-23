@@ -146,8 +146,9 @@ Use the public guild slug in paths. The backend, not the app, runs the Foreman a
 
 Work groups workers by stable worker ID and slots by live agent ID, not display names.
 Occupied/total counts describe **live slots**, not configured capacity (the server does not
-report a configured maximum). Offline workers show unknown capacity and retain task links
-without assigning those tasks to stale slots. Missing tool/model values show **Unknown**;
+report a configured maximum). Only workers with a live slot appear. After disconnect,
+assigned tasks stay in the task list and their details retain the worker name.
+Missing tool/model values show **Unknown**;
 reported values belong to the linked task, not the worker's default configuration.
 
 The connection checks cover concurrent assignments, identical worker/slot names, duplicate

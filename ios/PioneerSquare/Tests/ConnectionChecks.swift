@@ -133,7 +133,7 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
                   {"id":"foreman","type":"foreman","worker_id":"w1","state":"working"}]}
                 """#
         case "/guilds/other":
-            json = #"{"workers":[],"agents":[]}"#
+            json = #"{"workers":[{"id":"old","state":"offline"}],"agents":[]}"#
         case "/guilds/roster/tasks/inbox":
             json = #"""
                 [{"id":"t1","worker_id":"w1","description":"First","state":"working","tool":"pi","model":"provider/model"},
@@ -178,17 +178,25 @@ private func checkWorkerDashboard() async throws {
     let idle = workspace.roster.dashboard[1]
     precondition(idle.id == "w2" && idle.state == "Idle" && idle.occupied == 0)
     precondition(idle.capacity == "0/1 live slots occupied" && idle.name == busy.name)
-    precondition(workspace.roster.dashboard[2].state == "Error")
-    precondition(workspace.roster.dashboard[3].state == "Unknown")
+    precondition(workspace.roster.dashboard.map(\.id) == ["w1", "w2"])
+    let live = try JSONDecoder().decode(
+        GuildRoster.self,
+        from: Data(
+            #"""
+            {"agents":[{"id":"1","workerId":"a","state":"idle"},
+                       {"id":"2","workerId":"b","state":"working"},
+                       {"id":"3","workerId":"c","state":"error"},
+                       {"id":"4","workerId":"d","state":"other"}]}
+            """#.utf8))
+    precondition(live.dashboard.map(\.state) == ["Idle", "Busy", "Error", "Unknown"])
     precondition(workspace.runs[0].tool == "pi" && workspace.runs[0].model == "provider/model")
     precondition(workspace.runs[1].model == nil)
 
     RosterServer.phase.withLock { $0 = 1 }
     channels[0].events.continuation.yield(
         .string(#"{"type":"agent-state","agentId":"a-1","state":"offline"}"#))
-    try await until { workspace.roster.dashboard[0].state == "Offline" }
-    let offline = workspace.roster.dashboard[0]
-    precondition(offline.agents.isEmpty && offline.capacity == "Slots unknown")
+    try await until { workspace.roster.dashboard.map(\.id) == ["w2"] }
+    precondition(workspace.workers["w1"] == nil && workspace.roster.workerName("w1") == "Mill")
     precondition(workspace.runs.count == 2 && workspace.runs.allSatisfy(\.isActive))
     precondition(workspace.roster.freeSlots.map(\.id) == ["a-idle"])
 
@@ -202,8 +210,8 @@ private func checkWorkerDashboard() async throws {
     RosterServer.phase.withLock { $0 = 3 }
     channels[1].events.continuation.yield(
         .string(#"{"type":"worker-state","workerId":"w4","state":"spawn_failed"}"#))
-    try await until { workspace.roster.dashboard[3].state == "Error" }
-    precondition(workspace.roster.dashboard[3].agents.isEmpty)
+    try await until { workspace.roster.registeredWorkers?.last?.state == "spawn_failed" }
+    precondition(workspace.roster.dashboard.map(\.id) == ["w1", "w2"])
     workspace.stop()
     let other = GuildWorkspace(
         api: WorkspaceAPI(client: client, guild: "other", token: "session"), userID: "user",
