@@ -170,6 +170,47 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 4. Switch from Wi-Fi to cellular, then enable and disable airplane mode. Check that the offline notice clears and live updates resume.
 5. Switch guilds during a refresh. Confirm the previous guild's messages and logs do not appear.
 
+## Internal TestFlight builds
+
+`.github/workflows/testflight.yml` runs on pushes to `main` that change `ios/**` and
+manually under **Actions → iOS TestFlight → Run workflow** on `main`. It runs the Swift
+checks, archives the Release app for iPhone and iPad, and uploads an internal-only build.
+The archive starts with the workflow run number and attempt; Xcode can increase the
+build number during upload. This does not publish to the App Store or build for Mac.
+
+### One-time setup
+
+1. In App Store Connect, create or select the iOS app for `life.melloy.PioneerSquare`.
+   This is the TestFlight bundle ID. The local simulator default is different.
+2. In Xcode's account settings, create or select an **Apple Distribution** certificate.
+   In Keychain Access, export that identity including its private key as a password-protected
+   `.p12`. In the Apple Developer portal, download an **App Store Connect** distribution
+   profile for that certificate and app ID with Push Notifications enabled.
+3. In **App Store Connect → Users and Access → Integrations**, create a dedicated team
+   API key with the Developer role for uploads. Save the key securely; Apple allows only
+   one download. **Do not use the APNs key.**
+4. In GitHub, restrict the `testflight` environment to the `main` branch only. Configure
+   these environment values, not repository-wide secrets. Never commit signing files.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Secret | `DISTRIBUTION_P12` | Base64 of the exported `.p12` |
+| Secret | `DISTRIBUTION_PASSWORD` | Password for that export |
+| Secret | `APP_STORE_PROFILE` | Base64 of the `.mobileprovision` file |
+| Secret | `ASC_PRIVATE_KEY` | Raw App Store Connect `.p8` contents, including PEM lines |
+| Variable | `ASC_KEY_ID`, `ASC_ISSUER_ID` | Key ID and issuer UUID from App Store Connect |
+| Variable | `EXPORT_COMPLIANCE` | Set `exempt` only after verifying the app uses no non-exempt encryption. Otherwise complete compliance in App Store Connect. |
+
+5. In the app's **TestFlight → Internal Testing**, create a group with automatic
+   distribution enabled and invite your App Store Connect user. After processing,
+   accept the invite on your iPhone, install the first build in TestFlight, and turn on
+   **Automatic Updates** for Pioneer Square. Check for missing compliance information
+   if a build is not available. Apple controls processing and update timing.
+
+TestFlight replaces a local install with the same bundle ID. It uses production APNs,
+not the development sandbox. Uploading does not configure push delivery on the server.
+Renew the distribution identity and profile before expiration.
+
 ## Task alerts on iPhone and iPad
 
 Enable Push Notifications on the app identifier and use a matching provisioning profile.

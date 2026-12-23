@@ -1,0 +1,43 @@
+name: iOS TestFlight
+
+on:
+  push:
+    branches: [main]
+    paths: ['ios/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight
+  cancel-in-progress: false
+
+jobs:
+  upload:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-26
+    environment: testflight
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios/PioneerSquare
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check the Swift client
+        run: |
+          xcodebuild -version
+          swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSquareApp.swift) Tests/*.swift -o "$RUNNER_TEMP/checks"
+          "$RUNNER_TEMP/checks"
+      - name: Sign and upload for internal testing
+        env:
+          DISTRIBUTION_P12: ${{ secrets.DISTRIBUTION_P12 }}
+          DISTRIBUTION_PASSWORD: ${{ secrets.DISTRIBUTION_PASSWORD }}
+          APP_STORE_PROFILE: ${{ secrets.APP_STORE_PROFILE }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          EXPORT_COMPLIANCE: ${{ vars.EXPORT_COMPLIANCE }}
+        run: bash ../testflight.sh
