@@ -432,10 +432,11 @@ class Worker(SQLModel, table=True):
     # predate the auth requirement — those workers must re-register to get a
     # token before they can fetch credentials.
     auth_token: str | None = None
-    # Human-readable label: ``hostname[:3]/worker_id`` (e.g. ``tok/w-g2otus``).
-    # NULL on rows created before this column was added; the API falls back to
-    # worker_id for those legacy rows.
+    # Chosen display name, custom label, or ID-derived fallback for legacy workers.
     name: str | None = None
+    # A non-NULL description also records that one-time identity initialization
+    # was attempted, including when generation failed or was interrupted.
+    avatar_description: str | None = None
     # Docker container id for this worker process (full 64-char hex or short 12-char).
     # NULL for workers started outside of Docker (compose, manual CLI).
     # Used by the lifecycle module to force-kill stale containers on version change.
