@@ -79,14 +79,13 @@ struct RunsView: View {
                         Label("Start interactive task", systemImage: "play.circle")
                     }
                 }
-                Section("Workers") {
-                    let workers = workspace.roster.dashboard
-                    if workers.isEmpty {
+                if workspace.roster.dashboard.isEmpty {
+                    Section("Workers") {
                         Text("No workers reported").foregroundStyle(.secondary)
                     }
-                    ForEach(workers) { worker in
-                        WorkerDashboardRow(workspace: workspace, worker: worker)
-                    }
+                }
+                ForEach(workspace.roster.dashboard) { worker in
+                    WorkerDashboardSection(workspace: workspace, worker: worker)
                 }
                 Section("Active tasks") {
                     let active = workspace.runs.filter(\.isActive)
@@ -184,16 +183,15 @@ struct RunsView: View {
     }
 }
 
-private struct WorkerDashboardRow: View {
+private struct WorkerDashboardSection: View {
     let workspace: GuildWorkspace
     let worker: GuildRoster.DashboardWorker
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        Section(worker.name) {
             HStack(alignment: .top) {
                 BoilerRobot().frame(width: 36, height: 36).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(worker.name).font(.headline)
                     Text(worker.id).font(.caption).foregroundStyle(.secondary)
                     Text("\(worker.state) · \(worker.capacity)")
                         .font(.subheadline)
@@ -214,16 +212,18 @@ private struct WorkerDashboardRow: View {
                 }
             }
             let liveTasks = Set(worker.agents.compactMap(\.currentTaskId))
-            ForEach(workspace.runs.filter {
-                $0.isActive && $0.workerId == worker.id && !liveTasks.contains($0.id)
-            }) { run in
+            ForEach(
+                workspace.runs.filter {
+                    $0.isActive && $0.workerId == worker.id && !liveTasks.contains($0.id)
+                }
+            ) { run in
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Assigned task · live slot unknown").font(.caption)
                         .foregroundStyle(.secondary)
                     assignment(run.id)
                 }
             }
-        }.padding(.vertical, 5)
+        }
     }
 
     private func assignment(_ taskID: String) -> some View {

@@ -142,9 +142,12 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
         default:
             json = "[]"
         }
-        client?.urlProtocol(self, didReceive: HTTPURLResponse(
-            url: request.url!, statusCode: 200, httpVersion: nil,
-            headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(
+            self,
+            didReceive: HTTPURLResponse(
+                url: request.url!, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"])!,
+            cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
     }
@@ -155,7 +158,8 @@ private func checkWorkerDashboard() async throws {
     RosterServer.phase.withLock { $0 = 0 }
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [RosterServer.self]
-    let client = PioneerClient(origin: URL(string: "https://example.org")!, session: URLSession(configuration: config))
+    let client = PioneerClient(
+        origin: URL(string: "https://example.org")!, session: URLSession(configuration: config))
     var channels: [TestChannel] = []
     let workspace = GuildWorkspace(
         api: WorkspaceAPI(client: client, guild: "roster", token: "session"), userID: "user",
@@ -180,7 +184,8 @@ private func checkWorkerDashboard() async throws {
     precondition(workspace.runs[1].model == nil)
 
     RosterServer.phase.withLock { $0 = 1 }
-    channels[0].events.continuation.yield(.string(#"{"type":"agent-state","agentId":"a-1","state":"offline"}"#))
+    channels[0].events.continuation.yield(
+        .string(#"{"type":"agent-state","agentId":"a-1","state":"offline"}"#))
     try await until { workspace.roster.dashboard[0].state == "Offline" }
     let offline = workspace.roster.dashboard[0]
     precondition(offline.agents.isEmpty && offline.capacity == "Slots unknown")
