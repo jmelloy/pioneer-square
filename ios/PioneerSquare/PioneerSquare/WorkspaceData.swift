@@ -1,306 +1,307 @@
 import Foundation
 
 struct Run: Identifiable, Decodable {
-  let id: String
-  let name: String?
-  let description: String
-  let state: String
-  let question: String?
-  let issueRepo: String?
-  let workerId: String?
-  let tool: String?
-  let model: String?
-  let taskType: String?
-  let conversationId: Int?
-  let canStartConversation: Bool?
-  let createdAt: String?
-  let finishedAt: String?
-  private let inboxKind: String?
-  private let inboxAt: String?
-  let notificationId: Int?
-  let latestOutput: String?
-  private let prUrl: String?
+    let id: String
+    let name: String?
+    let description: String
+    let state: String
+    let question: String?
+    let issueRepo: String?
+    let workerId: String?
+    let tool: String?
+    let model: String?
+    let taskType: String?
+    let conversationId: Int?
+    let canStartConversation: Bool?
+    let createdAt: String?
+    let finishedAt: String?
+    private let inboxKind: String?
+    private let inboxAt: String?
+    let notificationId: Int?
+    let latestOutput: String?
+    private let prUrl: String?
 
-  var title: String {
-    if let name, !name.isEmpty { return name }
-    return description
-  }
-  var pullRequest: URL? {
-    guard let prUrl, let url = URL(string: prUrl), url.scheme == "https",
-      url.host == "github.com", url.user == nil, url.password == nil
-    else { return nil }
-    return url
-  }
-
-  enum Inbox: String, CaseIterable {
-    case question = "Needs input"
-    case review = "Needs review"
-    case notification = "Notifications"
-  }
-
-  var section: Inbox? {
-    // Work is guild-wide. Only the server knows which events belong in my Inbox.
-    switch inboxKind {
-    case "needs-input": return .question
-    case "needs-review": return .review
-    case "notification": return .notification
-    default: return question == nil ? nil : .question
+    var title: String {
+        if let name, !name.isEmpty { return name }
+        return description
     }
-  }
+    var pullRequest: URL? {
+        guard let prUrl, let url = URL(string: prUrl), url.scheme == "https",
+            url.host == "github.com", url.user == nil, url.password == nil
+        else { return nil }
+        return url
+    }
 
-  var isActive: Bool {
-    finishedAt == nil && !["done", "failed", "error", "cancelled"].contains(state)
-  }
+    enum Inbox: String, CaseIterable {
+        case question = "Needs input"
+        case review = "Needs review"
+        case notification = "Notifications"
+    }
 
-  func timestamp(inbox: Bool) -> Date? {
-    guard let value = (inbox ? inboxAt : nil) ?? finishedAt ?? createdAt else { return nil }
-    let format = Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains("."))
-    return try? format.parse(value)
-  }
+    var section: Inbox? {
+        // Work is guild-wide. Only the server knows which events belong in my Inbox.
+        switch inboxKind {
+        case "needs-input": return .question
+        case "needs-review": return .review
+        case "notification": return .notification
+        default: return question == nil ? nil : .question
+        }
+    }
+
+    var isActive: Bool {
+        finishedAt == nil && !["done", "failed", "error", "cancelled"].contains(state)
+    }
+
+    func timestamp(inbox: Bool) -> Date? {
+        guard let value = (inbox ? inboxAt : nil) ?? finishedAt ?? createdAt else { return nil }
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: value.contains("."))
+        return try? format.parse(value)
+    }
 }
 
 struct Conversation: Identifiable, Decodable, Equatable {
-  let id: Int
-  let userId: String?
-  let name: String?
-  let preview: String?
-  let status: String?
-  var title: String { name ?? "Conversation #\(id)" }
+    let id: Int
+    let userId: String?
+    let name: String?
+    let preview: String?
+    let status: String?
+    var title: String { name ?? "Conversation #\(id)" }
 
-  func canEdit(user: String) -> Bool { userId == nil || userId == user }
+    func canEdit(user: String) -> Bool { userId == nil || userId == user }
 
-  static func normalizedName(_ name: String) -> String {
-    name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-  }
+    static func normalizedName(_ name: String) -> String {
+        name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
 }
 
 struct ChatLine: Identifiable, Decodable {
-  let id: Int
-  let content: String
-  let authorName: String?
-  let fromAgent: String?
-  let role: String?
-  let userId: String?
-  let createdAt: String
+    let id: Int
+    let content: String
+    let authorName: String?
+    let fromAgent: String?
+    let role: String?
+    let userId: String?
+    let createdAt: String
 }
 
 struct LogPage: Decodable {
-  struct Entry: Decodable {
-    struct Detail: Decodable {
-      let toolType: String?
+    struct Entry: Decodable {
+        struct Detail: Decodable {
+            let toolType: String?
+        }
+
+        let line: String
+        let timestamp: String?
+        var level: String? = nil
+        var detail: Detail? = nil
+
+        // REST and WebSocket encoders may spell the same UTC offset differently.
+        var key: String? {
+            timestamp.map { $0.replacingOccurrences(of: "+00:00", with: "Z") + "\n" + line }
+        }
     }
+    let logs: [Entry]
+    let nextCursor: Int?
 
-    let line: String
-    let timestamp: String?
-    var level: String? = nil
-    var detail: Detail? = nil
-
-    // REST and WebSocket encoders may spell the same UTC offset differently.
-    var key: String? {
-      timestamp.map { $0.replacingOccurrences(of: "+00:00", with: "Z") + "\n" + line }
+    func unsaved(_ live: [Entry]) -> [Entry] {
+        let saved = Set(logs.compactMap(\.key))
+        return live.filter { $0.key.map(saved.contains) != true }
     }
-  }
-  let logs: [Entry]
-  let nextCursor: Int?
-
-  func unsaved(_ live: [Entry]) -> [Entry] {
-    let saved = Set(logs.compactMap(\.key))
-    return live.filter { $0.key.map(saved.contains) != true }
-  }
 }
 
 struct GuildRoster: Decodable {
-  struct Agent: Decodable {
-    let id: String?
-    let name: String?
-    let type: String?
-    let workerId: String?
-    let workerName: String?
-    let state: String
-    let currentTaskId: String?
+    struct Agent: Decodable {
+        let id: String?
+        let name: String?
+        let type: String?
+        let workerId: String?
+        let workerName: String?
+        let state: String
+        let currentTaskId: String?
 
-    var isLiveWorker: Bool { state != "offline" && (type == nil || type == "worker") }
-  }
-  struct Slot: Identifiable, Hashable {
-    let id: String
-    let workerID: String
-    let label: String
-  }
-  struct Worker: Decodable {
-    let id: String
-    let name: String?
-    let state: String
-  }
-  struct DashboardWorker: Identifiable {
-    let id: String
-    let name: String
-    let state: String
+        var isLiveWorker: Bool { state != "offline" && (type == nil || type == "worker") }
+    }
+    struct Slot: Identifiable, Hashable {
+        let id: String
+        let workerID: String
+        let label: String
+    }
+    struct Worker: Decodable {
+        let id: String
+        let name: String?
+        let state: String
+    }
+    struct DashboardWorker: Identifiable {
+        let id: String
+        let name: String
+        let state: String
+        let agents: [Agent]
+
+        var occupied: Int {
+            agents.count { $0.currentTaskId != nil || !["idle", "error"].contains($0.state) }
+        }
+        var capacity: String {
+            "\(occupied)/\(agents.count) live slots occupied"
+        }
+    }
     let agents: [Agent]
+    let canStartInteractive: Bool?
+    var registeredWorkers: [Worker]? = nil
 
-    var occupied: Int {
-      agents.count { $0.currentTaskId != nil || !["idle", "error"].contains($0.state) }
+    enum CodingKeys: String, CodingKey {
+        case agents, canStartInteractive
+        case registeredWorkers = "workers"
     }
-    var capacity: String {
-      "\(occupied)/\(agents.count) live slots occupied"
-    }
-  }
-  let agents: [Agent]
-  let canStartInteractive: Bool?
-  var registeredWorkers: [Worker]? = nil
 
-  enum CodingKeys: String, CodingKey {
-    case agents, canStartInteractive
-    case registeredWorkers = "workers"
-  }
-
-  var dashboard: [DashboardWorker] {
-    var live: [String: Agent] = [:]
-    for agent in agents where agent.isLiveWorker {
-      guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId,
-        !workerID.isEmpty
-      else { continue }
-      live[id] = agent
+    var dashboard: [DashboardWorker] {
+        var live: [String: Agent] = [:]
+        for agent in agents where agent.isLiveWorker {
+            guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId,
+                !workerID.isEmpty
+            else { continue }
+            live[id] = agent
+        }
+        let grouped = Dictionary(grouping: live.values, by: { $0.workerId! })
+        // Registrations outlive worker processes. Only live slots establish presence.
+        return grouped.keys.sorted().map { id in
+            let worker = registeredWorkers?.first { $0.id == id }
+            let slots = (grouped[id] ?? []).sorted { $0.id! < $1.id! }
+            let state: String
+            if slots.contains(where: { $0.state == "error" }) {
+                state = "Error"
+            } else if slots.contains(where: {
+                $0.currentTaskId != nil || ["working", "busy", "thinking"].contains($0.state)
+            }) {
+                state = "Busy"
+            } else {
+                state = slots.allSatisfy { $0.state == "idle" } ? "Idle" : "Unknown"
+            }
+            return DashboardWorker(
+                id: id, name: worker?.name ?? slots.first?.workerName ?? id,
+                state: state, agents: slots)
+        }
     }
-    let grouped = Dictionary(grouping: live.values, by: { $0.workerId! })
-    // Registrations outlive worker processes. Only live slots establish presence.
-    return grouped.keys.sorted().map { id in
-      let worker = registeredWorkers?.first { $0.id == id }
-      let slots = (grouped[id] ?? []).sorted { $0.id! < $1.id! }
-      let state: String
-      if slots.contains(where: { $0.state == "error" }) {
-        state = "Error"
-      } else if slots.contains(where: {
-        $0.currentTaskId != nil || ["working", "busy", "thinking"].contains($0.state)
-      }) {
-        state = "Busy"
-      } else {
-        state = slots.allSatisfy { $0.state == "idle" } ? "Idle" : "Unknown"
-      }
-      return DashboardWorker(
-        id: id, name: worker?.name ?? slots.first?.workerName ?? id,
-        state: state, agents: slots)
-    }
-  }
 
-  func workerName(_ id: String) -> String {
-    registeredWorkers?.first { $0.id == id }?.name ?? workers[id] ?? id
-  }
-
-  var freeSlots: [Slot] {
-    guard canStartInteractive == true else { return [] }
-    return agents.compactMap { agent in
-      guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId, !workerID.isEmpty,
-        agent.type == nil || agent.type == "worker", agent.currentTaskId == nil,
-        agent.state == "idle" || agent.state == "error"
-      else { return nil }
-      return Slot(
-        id: id, workerID: workerID,
-        label: "\(agent.workerName ?? workerID) · \(agent.name ?? id)")
-    }.sorted { $0.label < $1.label }
-  }
-  var workers: [String: String] {
-    var names = Dictionary(uniqueKeysWithValues: dashboard.map { ($0.id, $0.name) })
-    // Older servers can omit live agent IDs but still supply worker names.
-    for agent in agents where agent.isLiveWorker {
-      if let id = agent.workerId { names[id] = agent.workerName ?? names[id] ?? id }
+    func workerName(_ id: String) -> String {
+        registeredWorkers?.first { $0.id == id }?.name ?? workers[id] ?? id
     }
-    return names
-  }
+
+    var freeSlots: [Slot] {
+        guard canStartInteractive == true else { return [] }
+        return agents.compactMap { agent in
+            guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId, !workerID.isEmpty,
+                agent.type == nil || agent.type == "worker", agent.currentTaskId == nil,
+                agent.state == "idle" || agent.state == "error"
+            else { return nil }
+            return Slot(
+                id: id, workerID: workerID,
+                label: "\(agent.workerName ?? workerID) · \(agent.name ?? id)")
+        }.sorted { $0.label < $1.label }
+    }
+    var workers: [String: String] {
+        var names = Dictionary(uniqueKeysWithValues: dashboard.map { ($0.id, $0.name) })
+        // Older servers can omit live agent IDs but still supply worker names.
+        for agent in agents where agent.isLiveWorker {
+            if let id = agent.workerId { names[id] = agent.workerName ?? names[id] ?? id }
+        }
+        return names
+    }
 }
 
 struct WorkspaceAPI {
-  let client: PioneerClient
-  let guild: String
-  let token: String
+    let client: PioneerClient
+    let guild: String
+    let token: String
 
-  var base: URL { client.origin.appending(path: "guilds").appending(component: guild) }
-  private var threads: URL {
-    client.origin.appending(path: "api/guilds").appending(component: guild)
-      .appending(path: "conversations")
-  }
-
-  func roster() async throws -> GuildRoster {
-    try await client.request(base, token: token)
-  }
-
-  func runs() async throws -> (items: [Run], supportsInbox: Bool) {
-    do {
-      return (
-        try await client.request(base.appending(path: "tasks/inbox"), token: token), true
-      )
-    } catch is PioneerClient.HTMLResponse {
-      // Before the Inbox route rolls out, the SPA serves its index for this path.
-      return (try await client.request(base.appending(path: "tasks"), token: token), false)
+    var base: URL { client.origin.appending(path: "guilds").appending(component: guild) }
+    private var threads: URL {
+        client.origin.appending(path: "api/guilds").appending(component: guild)
+            .appending(path: "conversations")
     }
-  }
 
-  func markRead(taskID: String, notificationID: Int) async throws {
-    let url = base.appending(path: "tasks").appending(component: taskID)
-      .appending(path: "notifications/\(notificationID)/read")
-    let result: [String: String] = try await client.request(url, method: "POST", token: token)
-    guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
-  }
-
-  func logs(taskID: String, cursor: Int? = nil) async throws -> LogPage {
-    let query =
-      cursor.map { URLQueryItem(name: "cursor", value: String($0)) }
-      ?? URLQueryItem(name: "tail", value: "true")
-    let url = base.appending(path: "tasks").appending(component: taskID).appending(path: "logs")
-      .appending(queryItems: [
-        query, URLQueryItem(name: "limit", value: cursor == nil ? "50" : "100"),
-      ])
-    return try await client.request(url, token: token)
-  }
-
-  func conversations(query: String = "", activeOnly: Bool = false) async throws -> [Conversation] {
-    var filters: [URLQueryItem] = []
-    if !query.isEmpty { filters.append(URLQueryItem(name: "q", value: query)) }
-    if activeOnly { filters.append(URLQueryItem(name: "status", value: "active")) }
-    let url = filters.isEmpty ? threads : threads.appending(queryItems: filters)
-    return try await client.request(url, token: token)
-  }
-
-  enum ConversationChange: Equatable {
-    case rename(String)
-    case archive, reopen
-  }
-
-  func updateConversation(_ id: Int, change: ConversationChange) async throws {
-    var url = threads.appending(component: String(id))
-    let body: [String: String]
-    switch change {
-    case .rename(let name): body = ["name": Conversation.normalizedName(name)]
-    case .archive, .reopen:
-      url.append(path: "status")
-      body = ["status": change == .archive ? "archived" : "active"]
+    func roster() async throws -> GuildRoster {
+        try await client.request(base, token: token)
     }
-    let _: Conversation = try await client.request(
-      url, method: "PATCH", token: token, body: body)
-  }
 
-  func conversation(_ id: Int) async throws -> Conversation {
-    try await client.request(threads.appending(component: String(id)), token: token)
-  }
-
-  func history(_ id: Int, before: Int? = nil) async throws -> [ChatLine] {
-    var url = threads.appending(path: "\(id)/messages")
-    if let before {
-      url = url.appending(queryItems: [URLQueryItem(name: "before_id", value: String(before))]
-      )
+    func runs() async throws -> (items: [Run], supportsInbox: Bool) {
+        do {
+            return (
+                try await client.request(base.appending(path: "tasks/inbox"), token: token), true
+            )
+        } catch is PioneerClient.HTMLResponse {
+            // Before the Inbox route rolls out, the SPA serves its index for this path.
+            return (try await client.request(base.appending(path: "tasks"), token: token), false)
+        }
     }
-    return try await client.request(url, token: token)
-  }
 
-  func post(_ content: String, to id: Int?, taskID: String?, name: String = "") async throws
-    -> Int
-  {
-    struct Receipt: Decodable { let conversationId: Int }
-    let url = id.map { threads.appending(path: "\($0)/messages") } ?? threads
-    var body = ["content": content]
-    body["task_id"] = taskID
-    if id == nil && !name.isEmpty { body["name"] = name }
-    let receipt: Receipt = try await client.request(
-      url, method: "POST", token: token, body: body)
-    return receipt.conversationId
-  }
+    func markRead(taskID: String, notificationID: Int) async throws {
+        let url = base.appending(path: "tasks").appending(component: taskID)
+            .appending(path: "notifications/\(notificationID)/read")
+        let result: [String: String] = try await client.request(url, method: "POST", token: token)
+        guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+    }
+
+    func logs(taskID: String, cursor: Int? = nil) async throws -> LogPage {
+        let query =
+            cursor.map { URLQueryItem(name: "cursor", value: String($0)) }
+            ?? URLQueryItem(name: "tail", value: "true")
+        let url = base.appending(path: "tasks").appending(component: taskID).appending(path: "logs")
+            .appending(queryItems: [
+                query, URLQueryItem(name: "limit", value: cursor == nil ? "50" : "100"),
+            ])
+        return try await client.request(url, token: token)
+    }
+
+    func conversations(query: String = "", activeOnly: Bool = false) async throws -> [Conversation]
+    {
+        var filters: [URLQueryItem] = []
+        if !query.isEmpty { filters.append(URLQueryItem(name: "q", value: query)) }
+        if activeOnly { filters.append(URLQueryItem(name: "status", value: "active")) }
+        let url = filters.isEmpty ? threads : threads.appending(queryItems: filters)
+        return try await client.request(url, token: token)
+    }
+
+    enum ConversationChange: Equatable {
+        case rename(String)
+        case archive, reopen
+    }
+
+    func updateConversation(_ id: Int, change: ConversationChange) async throws {
+        var url = threads.appending(component: String(id))
+        let body: [String: String]
+        switch change {
+        case .rename(let name): body = ["name": Conversation.normalizedName(name)]
+        case .archive, .reopen:
+            url.append(path: "status")
+            body = ["status": change == .archive ? "archived" : "active"]
+        }
+        let _: Conversation = try await client.request(
+            url, method: "PATCH", token: token, body: body)
+    }
+
+    func conversation(_ id: Int) async throws -> Conversation {
+        try await client.request(threads.appending(component: String(id)), token: token)
+    }
+
+    func history(_ id: Int, before: Int? = nil) async throws -> [ChatLine] {
+        var url = threads.appending(path: "\(id)/messages")
+        if let before {
+            url = url.appending(queryItems: [URLQueryItem(name: "before_id", value: String(before))]
+            )
+        }
+        return try await client.request(url, token: token)
+    }
+
+    func post(_ content: String, to id: Int?, taskID: String?, name: String = "") async throws
+        -> Int
+    {
+        struct Receipt: Decodable { let conversationId: Int }
+        let url = id.map { threads.appending(path: "\($0)/messages") } ?? threads
+        var body = ["content": content]
+        body["task_id"] = taskID
+        if id == nil && !name.isEmpty { body["name"] = name }
+        let receipt: Receipt = try await client.request(
+            url, method: "POST", token: token, body: body)
+        return receipt.conversationId
+    }
 }

@@ -3,308 +3,308 @@ import Network
 import Observation
 
 enum Connectivity: Equatable {
-  case background, offline
-  case online(NWInterface.InterfaceType)
+    case background, offline
+    case online(NWInterface.InterfaceType)
 }
 
 protocol GuildChannel: Sendable {
-  func resume()
-  func send(_ message: URLSessionWebSocketTask.Message) async throws
-  func receive() async throws -> URLSessionWebSocketTask.Message
-  func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?)
+    func resume()
+    func send(_ message: URLSessionWebSocketTask.Message) async throws
+    func receive() async throws -> URLSessionWebSocketTask.Message
+    func cancel(with: URLSessionWebSocketTask.CloseCode, reason: Data?)
 }
 
 extension URLSessionWebSocketTask: GuildChannel {}
 
 @MainActor @Observable
 final class GuildWorkspace: Identifiable {
-  let id = UUID()
-  let api: WorkspaceAPI
-  let userID: String
-  private(set) var runs: [Run] = []
-  var unreadCount: Int { runs.count { $0.notificationId != nil } }
+    let id = UUID()
+    let api: WorkspaceAPI
+    let userID: String
+    private(set) var runs: [Run] = []
+    var unreadCount: Int { runs.count { $0.notificationId != nil } }
 
-  func inboxItems(_ section: Run.Inbox) -> [Run] {
-    runs.filter { $0.section == section }.sorted {
-      ($0.timestamp(inbox: true) ?? .distantPast)
-        > ($1.timestamp(inbox: true) ?? .distantPast)
-    }
-  }
-
-  private(set) var alertRun: Run?
-  var alertUnavailable = false
-
-  private(set) var supportsInbox = false
-  private(set) var roster = GuildRoster(agents: [], canStartInteractive: false)
-  var workers: [String: String] { roster.workers }
-  private(set) var conversations: [Conversation] = []
-  var showAllConversations = false
-  private let pinsKey: String
-  private(set) var pinned: Set<Int>
-  var visibleConversations: [Conversation] { ordered(conversations) }
-
-  func ordered(_ items: [Conversation]) -> [Conversation] {
-    let visible = showAllConversations ? items : items.filter { $0.status == "active" }
-    return visible.sorted { pinned.contains($0.id) && !pinned.contains($1.id) }
-  }
-
-  func togglePin(_ id: Int) {
-    if !pinned.insert(id).inserted { pinned.remove(id) }
-    UserDefaults.standard.set(Array(pinned), forKey: pinsKey)
-  }
-
-  func change(_ thread: Conversation, to change: WorkspaceAPI.ConversationChange) async throws {
-    guard thread.canEdit(user: userID) else { throw PioneerClient.Unavailable() }
-    try await api.updateConversation(thread.id, change: change)
-    await refresh(includeRoster: false)
-  }
-
-  private(set) var historyRevision: [Int: Int] = [:]
-  private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
-  private(set) var syncRevision = 0
-  private(set) var loading = true
-  private var refreshError: String?
-  private var reconnecting = false
-  var error: String? {
-    if connectivity == .offline { return "Offline. Updates will resume when connected." }
-    return reconnecting ? "Live updates paused. Reconnecting…" : refreshError
-  }
-  private var connectivity = Connectivity.background
-  private var connection: Task<Void, Never>?
-  private var pending: Task<Void, Never>?
-  private var refreshID = 0
-  private var rosterDirty = true
-  private var resyncPending = false
-  private let expired: () -> Void
-  private let makeChannel: () throws -> any GuildChannel
-
-  init(
-    api: WorkspaceAPI, userID: String, makeChannel: (() throws -> any GuildChannel)? = nil,
-    expired: @escaping () -> Void
-  ) {
-    self.api = api
-    self.userID = userID
-    let key = "pinned.\(api.client.origin.absoluteString).\(userID).\(api.guild)"
-    pinsKey = key
-    pinned = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
-    self.expired = expired
-    self.makeChannel =
-      makeChannel ?? {
-        try api.client.guildSocket(guild: api.guild, token: api.token)
-      }
-  }
-
-  func showAlert(_ run: Run) {
-    liveOutput[run.id] = nil
-    alertUnavailable = false
-    alertRun = run
-  }
-
-  func dismissAlert() { alertRun = nil }
-
-  func discardAlert(_ tap: TaskAlert) {
-    dismissAlert()
-    guard tap.guild == api.guild else { return }
-    runs.removeAll { $0.id == tap.task }
-    liveOutput[tap.task] = nil
-  }
-
-  func setConnectivity(_ value: Connectivity) {
-    guard value != connectivity else { return }
-    connectivity = value
-    retry()
-  }
-
-  func retry() {
-    stop()
-    switch connectivity {
-    case .background: return
-    case .offline: loading = false
-    case .online:
-      reconnecting = !loading
-      connection = Task { await listen() }
-    }
-  }
-
-  func stop() {
-    refreshID += 1
-    reconnecting = false
-    pending?.cancel()
-    pending = nil
-    connection?.cancel()
-    connection = nil
-  }
-
-  private func listen() async {
-    var delay = 1
-    while !Task.isCancelled {
-      do {
-        // Check membership before opening the socket. Subscribe before reading the
-        // snapshot so changes made during the fetch are queued, not lost.
-        let roster = try await api.roster()
-        try Task.checkCancellation()
-        self.roster = roster
-        rosterDirty = false
-        let channel = try makeChannel()
-        try await withTaskCancellationHandler {
-          channel.resume()
-          defer { channel.cancel(with: .goingAway, reason: nil) }
-          try await channel.send(.string(#"{"type":"ping"}"#))
-          try Task.checkCancellation()
-          // A concurrent pull-to-refresh can supersede this request. The first
-          // accepted snapshot must still invalidate open history and log pages.
-          resyncPending = true
-          await refresh()
-          try Task.checkCancellation()
-          guard refreshError == nil else { throw URLError(.badServerResponse) }
-          reconnecting = false
-          while !Task.isCancelled {
-            let data: Data
-            switch try await channel.receive() {
-            case .string(let text): data = Data(text.utf8)
-            case .data(let bytes): data = bytes
-            @unknown default: continue
-            }
-            try Task.checkCancellation()
-            delay = 1
-            if let event = try? JSONDecoder().decode(GuildEvent.self, from: data) {
-              receive(event)
-            }
-          }
-        } onCancel: {
-          channel.cancel(with: .goingAway, reason: nil)
+    func inboxItems(_ section: Run.Inbox) -> [Run] {
+        runs.filter { $0.section == section }.sorted {
+            ($0.timestamp(inbox: true) ?? .distantPast)
+                > ($1.timestamp(inbox: true) ?? .distantPast)
         }
-      } catch {
-        guard !Task.isCancelled else { return }
-        if handleAccessError(error) { return }
-        if loading && !rosterDirty { await refresh(includeRoster: false) }
-        guard !Task.isCancelled else { return }
-        loading = false
-        reconnecting = true
-        do { try await Task.sleep(for: .seconds(delay)) } catch { return }
-        delay = min(delay * 2, 30)
-      }
     }
-  }
 
-  private func handleAccessError(_ failure: Error) -> Bool {
-    if failure is PioneerClient.Unauthorized {
-      stop()
-      expired()
-      return true
-    }
-    guard failure is PioneerClient.Unavailable else { return false }
-    stop()
-    if alertRun != nil {
-      dismissAlert()
-      alertUnavailable = true
-    }
-    runs = []
-    conversations = []
-    roster = GuildRoster(agents: [], canStartInteractive: false)
-    liveOutput = [:]
-    loading = false
-    syncRevision = 0
-    refreshError = "This guild is no longer available."
-    return true
-  }
+    private(set) var alertRun: Run?
+    var alertUnavailable = false
 
-  func markRead(_ run: Run) async throws {
-    guard let id = run.notificationId else { return }
-    do {
-      try await api.markRead(taskID: run.id, notificationID: id)
-      await refresh(includeRoster: false)
-    } catch {
-      if error is PioneerClient.Unauthorized { expired() }
-      // Another device may already have reopened the task and replaced this result.
-      if error is PioneerClient.Unavailable { await refresh() }
-      throw error
-    }
-  }
+    private(set) var supportsInbox = false
+    private(set) var roster = GuildRoster(agents: [], canStartInteractive: false)
+    var workers: [String: String] { roster.workers }
+    private(set) var conversations: [Conversation] = []
+    var showAllConversations = false
+    private let pinsKey: String
+    private(set) var pinned: Set<Int>
+    var visibleConversations: [Conversation] { ordered(conversations) }
 
-  func refresh(includeRoster: Bool = true) async {
-    rosterDirty = rosterDirty || includeRoster
-    refreshID += 1
-    let current = refreshID
-    do {
-      async let tasks = api.runs()
-      async let threads = api.conversations()
-      let newRoster = rosterDirty ? try await api.roster() : roster
-      let (newRuns, newThreads) = try await (tasks, threads)
-      if let id = alertRun?.id, current == refreshID {
-        // A notification can point outside the Inbox window. Never fall back to a
-        // guild-visible row when the owner-only lookup no longer succeeds.
-        do {
-          let fresh = try await api.alertTask(id)
-          if current == refreshID && alertRun?.id == id { alertRun = fresh }
-        } catch is PioneerClient.Unavailable {
-          if current == refreshID && alertRun?.id == id {
+    func ordered(_ items: [Conversation]) -> [Conversation] {
+        let visible = showAllConversations ? items : items.filter { $0.status == "active" }
+        return visible.sorted { pinned.contains($0.id) && !pinned.contains($1.id) }
+    }
+
+    func togglePin(_ id: Int) {
+        if !pinned.insert(id).inserted { pinned.remove(id) }
+        UserDefaults.standard.set(Array(pinned), forKey: pinsKey)
+    }
+
+    func change(_ thread: Conversation, to change: WorkspaceAPI.ConversationChange) async throws {
+        guard thread.canEdit(user: userID) else { throw PioneerClient.Unavailable() }
+        try await api.updateConversation(thread.id, change: change)
+        await refresh(includeRoster: false)
+    }
+
+    private(set) var historyRevision: [Int: Int] = [:]
+    private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
+    private(set) var syncRevision = 0
+    private(set) var loading = true
+    private var refreshError: String?
+    private var reconnecting = false
+    var error: String? {
+        if connectivity == .offline { return "Offline. Updates will resume when connected." }
+        return reconnecting ? "Live updates paused. Reconnecting…" : refreshError
+    }
+    private var connectivity = Connectivity.background
+    private var connection: Task<Void, Never>?
+    private var pending: Task<Void, Never>?
+    private var refreshID = 0
+    private var rosterDirty = true
+    private var resyncPending = false
+    private let expired: () -> Void
+    private let makeChannel: () throws -> any GuildChannel
+
+    init(
+        api: WorkspaceAPI, userID: String, makeChannel: (() throws -> any GuildChannel)? = nil,
+        expired: @escaping () -> Void
+    ) {
+        self.api = api
+        self.userID = userID
+        let key = "pinned.\(api.client.origin.absoluteString).\(userID).\(api.guild)"
+        pinsKey = key
+        pinned = Set(UserDefaults.standard.array(forKey: key) as? [Int] ?? [])
+        self.expired = expired
+        self.makeChannel =
+            makeChannel ?? {
+                try api.client.guildSocket(guild: api.guild, token: api.token)
+            }
+    }
+
+    func showAlert(_ run: Run) {
+        liveOutput[run.id] = nil
+        alertUnavailable = false
+        alertRun = run
+    }
+
+    func dismissAlert() { alertRun = nil }
+
+    func discardAlert(_ tap: TaskAlert) {
+        dismissAlert()
+        guard tap.guild == api.guild else { return }
+        runs.removeAll { $0.id == tap.task }
+        liveOutput[tap.task] = nil
+    }
+
+    func setConnectivity(_ value: Connectivity) {
+        guard value != connectivity else { return }
+        connectivity = value
+        retry()
+    }
+
+    func retry() {
+        stop()
+        switch connectivity {
+        case .background: return
+        case .offline: loading = false
+        case .online:
+            reconnecting = !loading
+            connection = Task { await listen() }
+        }
+    }
+
+    func stop() {
+        refreshID += 1
+        reconnecting = false
+        pending?.cancel()
+        pending = nil
+        connection?.cancel()
+        connection = nil
+    }
+
+    private func listen() async {
+        var delay = 1
+        while !Task.isCancelled {
+            do {
+                // Check membership before opening the socket. Subscribe before reading the
+                // snapshot so changes made during the fetch are queued, not lost.
+                let roster = try await api.roster()
+                try Task.checkCancellation()
+                self.roster = roster
+                rosterDirty = false
+                let channel = try makeChannel()
+                try await withTaskCancellationHandler {
+                    channel.resume()
+                    defer { channel.cancel(with: .goingAway, reason: nil) }
+                    try await channel.send(.string(#"{"type":"ping"}"#))
+                    try Task.checkCancellation()
+                    // A concurrent pull-to-refresh can supersede this request. The first
+                    // accepted snapshot must still invalidate open history and log pages.
+                    resyncPending = true
+                    await refresh()
+                    try Task.checkCancellation()
+                    guard refreshError == nil else { throw URLError(.badServerResponse) }
+                    reconnecting = false
+                    while !Task.isCancelled {
+                        let data: Data
+                        switch try await channel.receive() {
+                        case .string(let text): data = Data(text.utf8)
+                        case .data(let bytes): data = bytes
+                        @unknown default: continue
+                        }
+                        try Task.checkCancellation()
+                        delay = 1
+                        if let event = try? JSONDecoder().decode(GuildEvent.self, from: data) {
+                            receive(event)
+                        }
+                    }
+                } onCancel: {
+                    channel.cancel(with: .goingAway, reason: nil)
+                }
+            } catch {
+                guard !Task.isCancelled else { return }
+                if handleAccessError(error) { return }
+                if loading && !rosterDirty { await refresh(includeRoster: false) }
+                guard !Task.isCancelled else { return }
+                loading = false
+                reconnecting = true
+                do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                delay = min(delay * 2, 30)
+            }
+        }
+    }
+
+    private func handleAccessError(_ failure: Error) -> Bool {
+        if failure is PioneerClient.Unauthorized {
+            stop()
+            expired()
+            return true
+        }
+        guard failure is PioneerClient.Unavailable else { return false }
+        stop()
+        if alertRun != nil {
             dismissAlert()
             alertUnavailable = true
-          }
         }
-      }
-      guard current == refreshID, !Task.isCancelled else { return }
-      roster = newRoster
-      // A newer slot change may be waiting in the next batch.
-      if pending == nil { rosterDirty = false }
-      runs = newRuns.items
-      supportsInbox = newRuns.supportsInbox
-      if resyncPending {
-        resyncPending = false
+        runs = []
+        conversations = []
+        roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
-        syncRevision += 1
-      } else {
-        let active = Set(runs.filter(\.isActive).map(\.id))
-        liveOutput = liveOutput.filter { active.contains($0.key) }
-      }
-      conversations = newThreads
-      refreshError = nil
-    } catch {
-      guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }
-      refreshError = "Couldn’t refresh this guild."
+        loading = false
+        syncRevision = 0
+        refreshError = "This guild is no longer available."
+        return true
     }
-    loading = false
-  }
 
-  func receive(_ event: GuildEvent) {
-    if event.type == "terminal-output" {
-      guard let id = event.taskId, let line = event.line,
-        runs.contains(where: { $0.id == id })
-      else { return }
-      let entry = LogPage.Entry(
-        line: line, timestamp: event.timestamp, level: event.level, detail: event.detail)
-      var tail = liveOutput[id] ?? []
-      if let key = entry.key, tail.contains(where: { $0.key == key }) { return }
-      tail.append(entry)
-      liveOutput[id] = Array(tail.suffix(50))
-      return
+    func markRead(_ run: Run) async throws {
+        guard let id = run.notificationId else { return }
+        do {
+            try await api.markRead(taskID: run.id, notificationID: id)
+            await refresh(includeRoster: false)
+        } catch {
+            if error is PioneerClient.Unauthorized { expired() }
+            // Another device may already have reopened the task and replaced this result.
+            if error is PioneerClient.Unavailable { await refresh() }
+            throw error
+        }
     }
-    if event.type == "agent-state" || event.type == "agent-joined"
-      || event.type == "worker-disconnect" || event.type == "worker-state"
-    {
-      // Activity changes also emit agent-state, without changing the slot.
-      if event.type == "agent-state", !rosterDirty, let id = event.agentId,
-        let agent = roster.agents.first(where: { $0.id == id }),
-        agent.state == event.state, agent.currentTaskId == event.taskId
-      {
-        return
-      }
-      rosterDirty = true
-    } else if event.type != "chat" && event.type != "needs-input"
-      && !event.type.hasPrefix("task-") && !event.type.hasPrefix("conversation-")
-    {
-      return
+
+    func refresh(includeRoster: Bool = true) async {
+        rosterDirty = rosterDirty || includeRoster
+        refreshID += 1
+        let current = refreshID
+        do {
+            async let tasks = api.runs()
+            async let threads = api.conversations()
+            let newRoster = rosterDirty ? try await api.roster() : roster
+            let (newRuns, newThreads) = try await (tasks, threads)
+            if let id = alertRun?.id, current == refreshID {
+                // A notification can point outside the Inbox window. Never fall back to a
+                // guild-visible row when the owner-only lookup no longer succeeds.
+                do {
+                    let fresh = try await api.alertTask(id)
+                    if current == refreshID && alertRun?.id == id { alertRun = fresh }
+                } catch is PioneerClient.Unavailable {
+                    if current == refreshID && alertRun?.id == id {
+                        dismissAlert()
+                        alertUnavailable = true
+                    }
+                }
+            }
+            guard current == refreshID, !Task.isCancelled else { return }
+            roster = newRoster
+            // A newer slot change may be waiting in the next batch.
+            if pending == nil { rosterDirty = false }
+            runs = newRuns.items
+            supportsInbox = newRuns.supportsInbox
+            if resyncPending {
+                resyncPending = false
+                liveOutput = [:]
+                syncRevision += 1
+            } else {
+                let active = Set(runs.filter(\.isActive).map(\.id))
+                liveOutput = liveOutput.filter { active.contains($0.key) }
+            }
+            conversations = newThreads
+            refreshError = nil
+        } catch {
+            guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }
+            refreshError = "Couldn’t refresh this guild."
+        }
+        loading = false
     }
-    if event.type == "chat", let id = event.conversationId {
-      historyRevision[id, default: 0] += 1
+
+    func receive(_ event: GuildEvent) {
+        if event.type == "terminal-output" {
+            guard let id = event.taskId, let line = event.line,
+                runs.contains(where: { $0.id == id })
+            else { return }
+            let entry = LogPage.Entry(
+                line: line, timestamp: event.timestamp, level: event.level, detail: event.detail)
+            var tail = liveOutput[id] ?? []
+            if let key = entry.key, tail.contains(where: { $0.key == key }) { return }
+            tail.append(entry)
+            liveOutput[id] = Array(tail.suffix(50))
+            return
+        }
+        if event.type == "agent-state" || event.type == "agent-joined"
+            || event.type == "worker-disconnect" || event.type == "worker-state"
+        {
+            // Activity changes also emit agent-state, without changing the slot.
+            if event.type == "agent-state", !rosterDirty, let id = event.agentId,
+                let agent = roster.agents.first(where: { $0.id == id }),
+                agent.state == event.state, agent.currentTaskId == event.taskId
+            {
+                return
+            }
+            rosterDirty = true
+        } else if event.type != "chat" && event.type != "needs-input"
+            && !event.type.hasPrefix("task-") && !event.type.hasPrefix("conversation-")
+        {
+            return
+        }
+        if event.type == "chat", let id = event.conversationId {
+            historyRevision[id, default: 0] += 1
+        }
+        // Batch bursts of worker changes without delaying them indefinitely.
+        guard pending == nil else { return }
+        pending = Task {
+            do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
+            pending = nil
+            await refresh(includeRoster: false)
+        }
     }
-    // Batch bursts of worker changes without delaying them indefinitely.
-    guard pending == nil else { return }
-    pending = Task {
-      do { try await Task.sleep(for: .milliseconds(500)) } catch { return }
-      pending = nil
-      await refresh(includeRoster: false)
-    }
-  }
 }
