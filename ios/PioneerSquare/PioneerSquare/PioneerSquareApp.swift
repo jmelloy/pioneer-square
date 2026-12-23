@@ -132,7 +132,7 @@ struct WorkspaceView: View {
             switch await session.openAlert() {
             case .opened:
                 unavailable = false
-                navigationIDs[.work] = UUID()
+                // Replacing the stack here tears down the task destination just opened above.
                 selection = .work
             case .unavailable: showUnavailable()
             case .ignored:

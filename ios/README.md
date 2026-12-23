@@ -131,7 +131,16 @@ xcrun simctl launch booted com.jmelloy.PioneerSquare
 mkdir -p build
 swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSquareApp.swift) \
   Tests/*.swift -o build/client-checks && build/client-checks
+
+# SwiftUI notification routing check on Mac (opens a test window, then exits):
+swiftc -swift-version 6 -D NOTIFICATION_NAVIGATION_CHECKS PioneerSquare/*.swift \
+  Tests/NotificationNavigationChecks.swift -o build/notification-navigation-checks
+build/notification-navigation-checks
 ```
+
+The notification routing check uses a stub server and in-memory credentials. It covers
+initial, repeated, different-task and cross-guild completion alerts through the real
+SwiftUI stacks. It does not verify APNs delivery or the system notification callback.
 
 ## Backend integration map
 
