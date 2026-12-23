@@ -14,6 +14,7 @@ import urllib.parse
 from datetime import UTC, datetime
 
 import httpx
+import sentry_sdk
 from auth_deps import (
     http_bearer,
     require_user,
@@ -49,6 +50,7 @@ from oauth import (
     start_native_login,
 )
 from pydantic import BaseModel, Field
+from sentry_sdk import logger as sentry_logger
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -269,6 +271,7 @@ async def get_publish_token(
         raise HTTPException(
             status_code=503, detail="Configure this guild's GitHub App installation"
         )
+    installation_id = None
     try:
         installation_id = await asyncio.to_thread(
             get_repo_installation_id, repo, guild.app_installation_ids
@@ -277,6 +280,20 @@ async def get_publish_token(
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPStatusError as exc:
+        span = sentry_sdk.get_current_span()
+        context = {
+            "guild": guild_id,
+            "repo": repo,
+            "installation_id": installation_id or "unresolved",
+            "bound_installation_ids": ",".join(guild.app_installation_ids),
+            "github_method": exc.request.method,
+            "github_path": exc.request.url.path,
+            "github_status": exc.response.status_code,
+            "github_request_id": exc.response.headers.get("X-GitHub-Request-Id", "unknown"),
+            "trace_id": span.trace_id if span else "none",
+        }
+        logger.warning("GitHub App credential request failed %s", context)
+        sentry_logger.warning("GitHub App credential request failed", attributes=context)
         raise HTTPException(
             status_code=502,
             detail=f"GitHub rejected the App credential request (HTTP {exc.response.status_code})",

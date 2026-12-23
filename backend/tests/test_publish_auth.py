@@ -188,20 +188,60 @@ def test_publication_never_falls_back_to_personal_token(publication):
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 500])
-def test_publication_identifies_upstream_github_errors(publication, status):
+@pytest.mark.parametrize("stage", ["lookup", "mint"])
+@pytest.mark.parametrize("trace_id", [None, "trace-123"])
+def test_publication_identifies_upstream_github_errors(
+    publication, status, stage, trace_id, monkeypatch, caplog
+):
+    path = (
+        "/repos/owner/repo/installation"
+        if stage == "lookup"
+        else "/app/installations/123/access_tokens"
+    )
+    method = "GET" if stage == "lookup" else "POST"
     response = httpx.Response(
         status,
         request=httpx.Request(
-            "POST", "https://api.github.com", headers={"Authorization": "secret"}
+            method,
+            f"https://api.github.com{path}?token=secret",
+            headers={"Authorization": "secret"},
         ),
+        headers={"X-GitHub-Request-Id": "github-request-123"},
+        text="secret response body",
     )
-    publication[3].side_effect = httpx.HTTPStatusError(
+    error = httpx.HTTPStatusError(
         "secret must not leak", request=response.request, response=response
+    )
+    if stage == "lookup":
+        monkeypatch.setattr(auth, "get_repo_installation_id", Mock(side_effect=error))
+    else:
+        publication[3].side_effect = error
+    sentry_log = Mock()
+    monkeypatch.setattr("sentry_sdk.logger.warning", sentry_log)
+    monkeypatch.setattr(
+        "sentry_sdk.get_current_span", lambda: Mock(trace_id=trace_id) if trace_id else None
     )
     result = request(publication)
     assert result.status_code == 502
     assert result.json()["detail"] == f"GitHub rejected the App credential request (HTTP {status})"
     assert "secret" not in result.text
+    sentry_log.assert_called_once()
+    context = sentry_log.call_args.kwargs["attributes"]
+    assert context == {
+        "guild": "g-publish",
+        "repo": "owner/repo",
+        "installation_id": "unresolved" if stage == "lookup" else "123",
+        "bound_installation_ids": "123",
+        "github_method": method,
+        "github_path": path,
+        "github_status": status,
+        "github_request_id": "github-request-123",
+        "trace_id": trace_id or "none",
+    }
+    assert "GitHub App credential request failed" in caplog.text
+    assert (trace_id or "none") in caplog.text
+    assert "secret" not in caplog.text
+    assert "secret" not in str(sentry_log.call_args)
 
 
 def test_publication_identifies_github_connection_failure(publication):
