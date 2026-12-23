@@ -181,8 +181,10 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 
 ## Internal TestFlight builds
 
-`.github/workflows/testflight.yml` runs on pushes to `main` that change `ios/**` and
-manually under **Actions → iOS TestFlight → Run workflow** on `main`. It runs the Swift
+`.github/workflows/testflight.yml` checks an unsigned Release archive on the `xcode-27`
+runner for PRs that change `ios/**` or the workflow. Pushes to `main` touching those paths
+trigger distribution, as does **Actions → iOS TestFlight → Run workflow** on `main`.
+The distribution job runs the Swift
 checks, archives the Release app for iPhone and iPad, and uploads an internal-only build.
 The archive starts with the workflow run number and attempt; Xcode can increase the
 build number during upload. This does not publish to the App Store or build for Mac.
