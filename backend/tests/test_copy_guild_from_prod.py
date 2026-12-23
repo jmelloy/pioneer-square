@@ -1,6 +1,10 @@
 import importlib.util
+import io
 import re
+import urllib.error
 from pathlib import Path
+
+import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "scripts/copy_guild_from_prod.py"
 spec = importlib.util.spec_from_file_location("copy_guild_from_prod", SCRIPT)
@@ -52,6 +56,95 @@ def fake_fetch(calls):
         return rows[: copier.PAGE_SIZE]
 
     return fetch
+
+
+def test_logged_query_reports_progress_without_rows_or_token(monkeypatch, capsys):
+    rows = [{"webhook_secret": "private-row-data"}]
+    monkeypatch.setattr(copier, "query", lambda *args: rows)
+    times = iter([10.0, 12.5])
+    monkeypatch.setattr(copier.time, "monotonic", lambda: next(times))
+
+    assert (
+        copier.logged_query("https://example.com", "private-token", "SELECT * FROM guilds") == rows
+    )
+
+    output = capsys.readouterr()
+    assert "Query: SELECT * FROM guilds" in output.err
+    assert "1 rows in 2.50s" in output.err
+    assert "private" not in output.err
+    assert not output.out
+
+
+@pytest.mark.parametrize(
+    ("body", "detail"),
+    [
+        (
+            b'{"detail":"Query exceeded the 30s statement timeout"}',
+            "Query exceeded the 30s statement timeout",
+        ),
+        (b'{"detail":"private-row-data"}', "response body omitted"),
+        (b"<html>private-row-data</html>", "response body omitted"),
+    ],
+)
+def test_main_reports_timed_out_query_safely(monkeypatch, capsys, body, detail):
+    monkeypatch.setenv("DEBUG_TOKEN", "private-token")
+    monkeypatch.setattr("sys.argv", [str(SCRIPT), "--guild", "7", "--dry-run"])
+    times = iter([10.0, 40.1])
+    monkeypatch.setattr(copier.time, "monotonic", lambda: next(times))
+
+    def fail(*args):
+        raise urllib.error.HTTPError(
+            "https://example.com/debug/query", 504, "Gateway Timeout", {}, io.BytesIO(body)
+        )
+
+    monkeypatch.setattr(copier, "query", fail)
+    assert copier.main() == 1
+
+    output = capsys.readouterr()
+    assert "Query: SELECT * FROM guilds WHERE id=7" in output.err
+    assert "Failed after 30.10s" in output.err
+    assert f"Copy failed: HTTP 504 ({detail})" in output.err
+    assert "private" not in output.err
+    assert not output.out
+
+
+def test_fetch_by_ids_uses_small_batches_without_losing_rows():
+    calls = []
+    ids = set(range(125))
+
+    def fetch(sql):
+        calls.append(sql)
+        batch = {int(value) for value in re.search(r"IN \(([\d,]+)\)", sql).group(1).split(",")}
+        assert len(batch) <= 50
+        assert sql.endswith("LIMIT 50")
+        after = re.search(r"AND id>(\d+)", sql)
+        return [
+            {"id": value} for value in sorted(batch) if after is None or value > int(after.group(1))
+        ][:50]
+
+    rows = copier.fetch_by_ids(fetch, "conversations", ids)
+
+    assert {row["id"] for row in rows} == ids
+    assert len(rows) == len(ids)
+    assert len(calls) == 5  # Two full batches need an empty page; the last is partial.
+
+
+@pytest.mark.parametrize(
+    ("conversations", "where"),
+    [([], "guild_id=7"), ([1, 2], "guild_id=7 AND id IN (1,2)")],
+)
+def test_collect_conversations_without_history_filter(conversations, where):
+    calls = []
+    copier.collect(fake_fetch(calls), 7, 14, conversations)
+
+    conversation_queries = [sql for sql in calls if sql.startswith("SELECT * FROM conversations ")]
+    assert conversation_queries == [
+        f"SELECT * FROM conversations WHERE ({where}) ORDER BY id LIMIT 50"
+    ]
+    message_query = next(sql for sql in calls if sql.startswith("SELECT * FROM messages "))
+    assert "created_at>=now() - interval '14 days'" in message_query
+    if conversations:
+        assert "conversation_id IN (1,2)" in message_query
 
 
 def test_collect_pages_scrubs_and_orders(monkeypatch):

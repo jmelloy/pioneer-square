@@ -4,7 +4,9 @@ into the local docker Postgres, to check UI changes against real data.
 
 Smaller than scripts/dump_prod_db: no EC2 tunnel, and no credential tables.
 Copies guilds, workers, conversations, conversation_tasks, tasks, messages,
-github_issues and github_pull_requests. Never reads github_tokens,
+github_issues and github_pull_requests. Includes all guild conversations unless
+--conversation is supplied; --since limits recent history, not conversations.
+Never reads github_tokens,
 user_sessions, claude_credentials, guild_keys, push_tokens, task_logs,
 llm_usage or api_request_log. Nulls guilds.webhook_secret,
 workers.auth_token, workers.container_id, workers.user_id and
@@ -34,6 +36,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -42,8 +45,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_task_log_fixtures import query  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE_SIZE = 500  # /debug/query caps every result at 500 rows.
-CHUNK = 200
+PAGE_SIZE = 50
+CHUNK = 50
 # Foreign-key order: each table only points at tables earlier in this list.
 LOAD_ORDER = (
     "guilds",
@@ -62,6 +65,26 @@ NULLED = {
     "workers": ("auth_token", "container_id", "user_id"),
     "tasks": ("thread_id",),
 }
+
+
+def logged_query(backend_url: str, token: str, sql: str) -> list[dict]:
+    print(f"[copy-guild] Query: {sql}", file=sys.stderr, flush=True)
+    started = time.monotonic()
+    try:
+        rows = query(backend_url, token, sql)
+    except (OSError, ValueError):
+        print(
+            f"[copy-guild] Failed after {time.monotonic() - started:.2f}s",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise
+    print(
+        f"[copy-guild] {len(rows)} rows in {time.monotonic() - started:.2f}s",
+        file=sys.stderr,
+        flush=True,
+    )
+    return rows
 
 
 def lit(value) -> str:
@@ -106,10 +129,7 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
         conv_where = f"{g} AND id IN ({lits(conversations)})"
         msg_where = f"{g} AND created_at>={since} AND conversation_id IN ({lits(conversations)})"
     else:
-        conv_where = (
-            f"{g} AND (updated_at>={since} OR id IN "
-            f"(SELECT conversation_id FROM messages WHERE {g} AND created_at>={since}))"
-        )
+        conv_where = g
         msg_where = f"{g} AND created_at>={since}"
     convs = fetch_all(fetch, "conversations", conv_where)
     conv_ids = {c["id"] for c in convs}
@@ -263,14 +283,22 @@ def main() -> int:
     try:
         data = scrub(
             collect(
-                lambda sql: query(args.backend_url, token, sql),
+                lambda sql: logged_query(args.backend_url, token, sql),
                 args.guild,
                 args.since,
                 args.conversation,
             )
         )
     except urllib.error.HTTPError as exc:
-        print(f"Copy failed: HTTP {exc.code} (response body omitted)", file=sys.stderr)
+        detail = "response body omitted"
+        # Only expose the known timeout message; other errors can contain private row data.
+        try:
+            body = json.loads(exc.read(4096))
+            if body == {"detail": "Query exceeded the 30s statement timeout"}:
+                detail = body["detail"]
+        except (OSError, ValueError):
+            pass
+        print(f"Copy failed: HTTP {exc.code} ({detail})", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError) as exc:
         print(f"Copy failed: {exc}", file=sys.stderr)
