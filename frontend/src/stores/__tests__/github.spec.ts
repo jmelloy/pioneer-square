@@ -86,6 +86,22 @@ describe('useGitHubStore', () => {
     expect(useAuthStore().githubAuthorization).toBeNull()
   })
 
+  it.each([
+    ['g1', '/api/issues/example/repo/1?guild_id=g1'],
+    ['guild/with space', '/api/issues/example/repo/1?guild_id=guild%2Fwith%20space'],
+    [null, '/api/issues/example/repo/1'],
+  ])('fetches issue details with current guild %s', async (guildId, url) => {
+    const data = { issue: { number: 1 }, comments: [] }
+    const fetchMock = vi.fn().mockResolvedValue(Response.json(data))
+    vi.stubGlobal('fetch', fetchMock)
+    const store = useGitHubStore()
+    useGuildStore().currentGuild = guildId ? { id: guildId } : null
+
+    expect(await store.fetchIssueDetail('example', 'repo', 1)).toEqual(data)
+    expect(fetchMock).toHaveBeenCalledOnce()
+    expect(fetchMock.mock.calls[0]![0]).toBe(url)
+  })
+
   describe('fetchIssues', () => {
     const gh = (id: number) => ({
       id,
