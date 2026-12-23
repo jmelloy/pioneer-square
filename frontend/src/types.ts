@@ -129,6 +129,8 @@ export interface Conversation {
   // List endpoint only: latest plain chat message and distinct senders.
   preview?: string | null
   participants?: string[]
+  // List endpoint only: unfinished task trees, as in /tasks/tree.
+  tasks?: TaskTreeNode[]
 }
 
 export interface Guild {

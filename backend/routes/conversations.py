@@ -17,7 +17,7 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 import discord_notifier
 from auth_deps import get_guild_pk, require_member
@@ -49,6 +49,7 @@ from models import (
     link_conversation_task,
 )
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from routes.tasks import conversation_task_trees
 from sqlalchemy import delete, func, literal_column
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -75,6 +76,8 @@ class ConversationOut(BaseModel):
     # List endpoint only: latest plain Foreman reply and distinct plain-chat senders.
     preview: str | None = None
     participants: list[str] = []
+    # List endpoint only: unfinished task trees, as in /tasks/tree.
+    tasks: list[dict[str, Any]] = []
 
 
 def _to_out(conversation: Conversation) -> ConversationOut:
@@ -645,6 +648,10 @@ async def list_conversations(
             sender = from_agent or user_id
             if sender and sender not in conv.participants:
                 conv.participants.append(sender)
+        for conversation_id, tasks in (
+            await conversation_task_trees(db, guild_pk, list(by_id))
+        ).items():
+            by_id[conversation_id].tasks = tasks
     return await _with_linked_issues(db, out)
 
 
