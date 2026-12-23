@@ -75,8 +75,9 @@ The GitHub Actions deploy workflow now reads these **repository variables**:
 Provision a **repository secret** named `SENTRY_AUTH_TOKEN` with source-map upload access to
 `jeffrey-melloy`. Use a dedicated organization token, or a personal token with Project Read &
 Write and Release Admin permissions. Do not use Known's `SENTRY_TOKEN`, and do not store the
-short-lived CLI OAuth token in CI. Both repository DSN variables are provisioned in
-`jmelloy/pioneer-square`; the upload secret still needs provisioning.
+short-lived CLI OAuth token in CI. Both repository DSN variables and the upload secret are
+provisioned in `jmelloy/pioneer-square`. The GitHub-stored upload token has not yet been
+validated by a deployment build.
 
 The backend runtime receives the server DSN through Terraform's optional `sentry_dsn` variable.
 Its environment is the deployment name (`staging` for the existing live deployment), and its
