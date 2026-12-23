@@ -751,6 +751,12 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
         )
     )
     agent_count = count_res.one()
+    from worker_identity import initialize_worker_identity
+
+    spawn(
+        initialize_worker_identity(ctx.guild_id, ctx.guild_pk, worker_id),
+        name=f"worker-identity:{worker_id}",
+    )
     await triggers.trigger_foreman(
         ctx.guild_id,
         "worker-online",
