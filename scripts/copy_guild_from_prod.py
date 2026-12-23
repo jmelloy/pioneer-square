@@ -34,6 +34,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -62,6 +63,26 @@ NULLED = {
     "workers": ("auth_token", "container_id", "user_id"),
     "tasks": ("thread_id",),
 }
+
+
+def logged_query(backend_url: str, token: str, sql: str) -> list[dict]:
+    print(f"[copy-guild] Query: {sql}", file=sys.stderr, flush=True)
+    started = time.monotonic()
+    try:
+        rows = query(backend_url, token, sql)
+    except (OSError, ValueError):
+        print(
+            f"[copy-guild] Failed after {time.monotonic() - started:.2f}s",
+            file=sys.stderr,
+            flush=True,
+        )
+        raise
+    print(
+        f"[copy-guild] {len(rows)} rows in {time.monotonic() - started:.2f}s",
+        file=sys.stderr,
+        flush=True,
+    )
+    return rows
 
 
 def lit(value) -> str:
@@ -263,14 +284,22 @@ def main() -> int:
     try:
         data = scrub(
             collect(
-                lambda sql: query(args.backend_url, token, sql),
+                lambda sql: logged_query(args.backend_url, token, sql),
                 args.guild,
                 args.since,
                 args.conversation,
             )
         )
     except urllib.error.HTTPError as exc:
-        print(f"Copy failed: HTTP {exc.code} (response body omitted)", file=sys.stderr)
+        detail = "response body omitted"
+        # Only expose the known timeout message; other errors can contain private row data.
+        try:
+            body = json.loads(exc.read(4096))
+            if body == {"detail": "Query exceeded the 30s statement timeout"}:
+                detail = body["detail"]
+        except (OSError, ValueError):
+            pass
+        print(f"Copy failed: HTTP {exc.code} ({detail})", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError) as exc:
         print(f"Copy failed: {exc}", file=sys.stderr)
