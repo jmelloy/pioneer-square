@@ -129,6 +129,24 @@ def test_fetch_by_ids_uses_small_batches_without_losing_rows():
     assert len(calls) == 5  # Two full batches need an empty page; the last is partial.
 
 
+@pytest.mark.parametrize(
+    ("conversations", "where"),
+    [([], "guild_id=7"), ([1, 2], "guild_id=7 AND id IN (1,2)")],
+)
+def test_collect_conversations_without_history_filter(conversations, where):
+    calls = []
+    copier.collect(fake_fetch(calls), 7, 14, conversations)
+
+    conversation_queries = [sql for sql in calls if sql.startswith("SELECT * FROM conversations ")]
+    assert conversation_queries == [
+        f"SELECT * FROM conversations WHERE ({where}) ORDER BY id LIMIT 50"
+    ]
+    message_query = next(sql for sql in calls if sql.startswith("SELECT * FROM messages "))
+    assert "created_at>=now() - interval '14 days'" in message_query
+    if conversations:
+        assert "conversation_id IN (1,2)" in message_query
+
+
 def test_collect_pages_scrubs_and_orders(monkeypatch):
     monkeypatch.setattr(copier, "PAGE_SIZE", 2)
     calls = []

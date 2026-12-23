@@ -4,7 +4,9 @@ into the local docker Postgres, to check UI changes against real data.
 
 Smaller than scripts/dump_prod_db: no EC2 tunnel, and no credential tables.
 Copies guilds, workers, conversations, conversation_tasks, tasks, messages,
-github_issues and github_pull_requests. Never reads github_tokens,
+github_issues and github_pull_requests. Includes all guild conversations unless
+--conversation is supplied; --since limits recent history, not conversations.
+Never reads github_tokens,
 user_sessions, claude_credentials, guild_keys, push_tokens, task_logs,
 llm_usage or api_request_log. Nulls guilds.webhook_secret,
 workers.auth_token, workers.container_id, workers.user_id and
@@ -127,10 +129,7 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
         conv_where = f"{g} AND id IN ({lits(conversations)})"
         msg_where = f"{g} AND created_at>={since} AND conversation_id IN ({lits(conversations)})"
     else:
-        conv_where = (
-            f"{g} AND (updated_at>={since} OR id IN "
-            f"(SELECT conversation_id FROM messages WHERE {g} AND created_at>={since}))"
-        )
+        conv_where = g
         msg_where = f"{g} AND created_at>={since}"
     convs = fetch_all(fetch, "conversations", conv_where)
     conv_ids = {c["id"] for c in convs}
