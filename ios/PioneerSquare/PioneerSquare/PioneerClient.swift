@@ -7,6 +7,7 @@ struct AgentCard: Decodable {
 
 struct GuildEvent: Decodable {
     let type: String
+    let agentId: String?
     let taskId: String?
     let state: String?
     let conversationId: Int?

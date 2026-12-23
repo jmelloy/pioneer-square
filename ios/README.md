@@ -71,8 +71,24 @@ clears local credentials but cannot revoke the server session.
   returning up to 200 results. Use the row menu to pin a thread locally for this account
   and guild. Pins respect the current filter. Owners can rename, archive or reopen their
   threads, and members can manage shared threads. These actions send no chat messages.
-- **Work** lists guild-wide online workers, active tasks and recent history. Open a task to see its PR, the
-  latest output, up to 50 live lines and pages of 100 saved log entries.
+- **Work** lists online workers, active tasks and recent history. Open a task to see its PR,
+  latest output and available actions. **Stream output** shows the 50 newest saved and live
+  lines, newest first. Pause freezes the display, not the worker. Resume jumps to current
+  output. **Task logs** still pages through the complete saved history, 100 lines at a time.
+- **Start interactive task** lets a guild owner or member pick a free agent, tool and optional
+  model (and provider for Pi). Enter a prompt and choose Start. In **Interactive session**,
+  messages go to the worker, not the Foreman. To resume a paused session, reconnect its
+  original worker and send instructions. **Close session** cancels the task.
+- **Retry task** and **Send follow-up** ask the Foreman to schedule work; acceptance is not
+  confirmation that a worker started. **Redirect** interrupts a running task. **Mark done**
+  ends review without closing the GitHub issue. Cancellation requires confirmation and
+  does not undo changes. Viewers can read output but cannot operate tasks.
+
+SwiftUI and Vue use the same action IDs. The server checks the guild role, task state and
+worker connection again on submission. After an unconfirmed send, check the output first.
+Retrying the same submission in the open form reuses its request ID. The server rejects
+ambiguous deliveries rather than sending them again. Changing the instructions or reopening
+this form creates a new request.
 
 All windows share one guild connection. The app closes it in the background, then
 rechecks membership and refreshes tasks, open conversations and log pages when it
@@ -118,6 +134,8 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. |
+| Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |
+| Interactive and streaming | `POST /guilds/{guild}/agents/{agent}/run`, `GET /guilds/{guild}/tasks/{task}/logs?tail=true&limit=50` | Roster `can_start_interactive` gates launch. The client sends a UUID `request_id`. Merge recent logs with task-scoped `terminal-output` events; reload after reconnect. |
 | Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read` | Only the owner can clear the specific result. No Apple push registration is required. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |

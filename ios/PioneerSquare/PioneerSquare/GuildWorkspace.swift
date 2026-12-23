@@ -35,7 +35,8 @@ final class GuildWorkspace: Identifiable {
     var alertUnavailable = false
 
     private(set) var supportsInbox = false
-    private(set) var workers: [String: String] = [:]
+    private(set) var roster = GuildRoster(agents: [], canStartInteractive: false)
+    var workers: [String: String] { roster.workers }
     private(set) var conversations: [Conversation] = []
     var showAllConversations = false
     private let pinsKey: String
@@ -142,7 +143,7 @@ final class GuildWorkspace: Identifiable {
                 // snapshot so changes made during the fetch are queued, not lost.
                 let roster = try await api.roster()
                 try Task.checkCancellation()
-                workers = roster.workers
+                self.roster = roster
                 rosterDirty = false
                 let channel = try makeChannel()
                 try await withTaskCancellationHandler {
@@ -200,7 +201,7 @@ final class GuildWorkspace: Identifiable {
         }
         runs = []
         conversations = []
-        workers = [:]
+        roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
         loading = false
         syncRevision = 0
@@ -228,7 +229,7 @@ final class GuildWorkspace: Identifiable {
         do {
             async let tasks = api.runs()
             async let threads = api.conversations()
-            let names = rosterDirty ? try await api.roster().workers : workers
+            let newRoster = rosterDirty ? try await api.roster() : roster
             let (newRuns, newThreads) = try await (tasks, threads)
             if let id = alertRun?.id, current == refreshID {
                 // A notification can point outside the Inbox window. Never fall back to a
@@ -244,8 +245,9 @@ final class GuildWorkspace: Identifiable {
                 }
             }
             guard current == refreshID, !Task.isCancelled else { return }
-            workers = names
-            rosterDirty = false
+            roster = newRoster
+            // A newer slot change may be waiting in the next batch.
+            if pending == nil { rosterDirty = false }
             runs = newRuns.items
             supportsInbox = newRuns.supportsInbox
             if resyncPending {
@@ -277,9 +279,16 @@ final class GuildWorkspace: Identifiable {
             liveOutput[id] = Array(tail.suffix(50))
             return
         }
-        if event.type == "agent-joined" || event.type == "worker-disconnect"
-            || (event.type == "agent-state" && event.state == "offline")
+        if event.type == "agent-state" || event.type == "agent-joined"
+            || event.type == "worker-disconnect"
         {
+            // Activity changes also emit agent-state, without changing the slot.
+            if event.type == "agent-state", !rosterDirty, let id = event.agentId,
+                let agent = roster.agents.first(where: { $0.id == id }),
+                agent.state == event.state, agent.currentTaskId == event.taskId
+            {
+                return
+            }
             rosterDirty = true
         } else if event.type != "chat" && event.type != "needs-input"
             && !event.type.hasPrefix("task-") && !event.type.hasPrefix("conversation-")

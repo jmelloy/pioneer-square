@@ -8,6 +8,7 @@ struct Run: Identifiable, Decodable {
     let question: String?
     let issueRepo: String?
     let workerId: String?
+    let taskType: String?
     let conversationId: Int?
     let canStartConversation: Bool?
     let createdAt: String?
@@ -102,11 +103,33 @@ struct LogPage: Decodable {
 
 struct GuildRoster: Decodable {
     struct Agent: Decodable {
+        let id: String?
+        let name: String?
+        let type: String?
         let workerId: String?
         let workerName: String?
         let state: String
+        let currentTaskId: String?
+    }
+    struct Slot: Identifiable, Hashable {
+        let id: String
+        let workerID: String
+        let label: String
     }
     let agents: [Agent]
+    let canStartInteractive: Bool?
+    var freeSlots: [Slot] {
+        guard canStartInteractive == true else { return [] }
+        return agents.compactMap { agent in
+            guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId, !workerID.isEmpty,
+                agent.type == nil || agent.type == "worker", agent.currentTaskId == nil,
+                agent.state == "idle" || agent.state == "error"
+            else { return nil }
+            return Slot(
+                id: id, workerID: workerID,
+                label: "\(agent.workerName ?? workerID) · \(agent.name ?? id)")
+        }.sorted { $0.label < $1.label }
+    }
     var workers: [String: String] {
         var names: [String: String] = [:]
         for agent in agents where agent.state != "offline" {
@@ -121,7 +144,7 @@ struct WorkspaceAPI {
     let guild: String
     let token: String
 
-    private var base: URL { client.origin.appending(path: "guilds").appending(component: guild) }
+    var base: URL { client.origin.appending(path: "guilds").appending(component: guild) }
     private var threads: URL {
         client.origin.appending(path: "api/guilds").appending(component: guild)
             .appending(path: "conversations")
@@ -149,11 +172,13 @@ struct WorkspaceAPI {
         guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
     }
 
-    func logs(taskID: String, cursor: Int) async throws -> LogPage {
+    func logs(taskID: String, cursor: Int? = nil) async throws -> LogPage {
+        let query =
+            cursor.map { URLQueryItem(name: "cursor", value: String($0)) }
+            ?? URLQueryItem(name: "tail", value: "true")
         let url = base.appending(path: "tasks").appending(component: taskID).appending(path: "logs")
             .appending(queryItems: [
-                URLQueryItem(name: "cursor", value: String(cursor)),
-                URLQueryItem(name: "limit", value: "100"),
+                query, URLQueryItem(name: "limit", value: cursor == nil ? "50" : "100"),
             ])
         return try await client.request(url, token: token)
     }
