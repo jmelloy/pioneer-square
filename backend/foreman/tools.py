@@ -22,6 +22,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import discord_notifier
+import sentry_sdk
 import worker_runtime
 from database import get_db
 from db import github_cache
@@ -3401,6 +3402,29 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
 
 
 async def _exec_one_tool(
+    guild_id: str, tu, user_id: str | None = None, *, conversation_id: int | None = None
+) -> dict:
+    # Model-generated unknown names can contain private content.
+    tool_name = tu.name if tu.name in _TOOL_REGISTRY else "unknown"
+    attributes: dict[str, Any] = {
+        "sentry.op": "gen_ai.execute_tool",
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": tool_name,
+        "pioneer.guild_id": guild_id,
+    }
+    if conversation_id is not None:
+        attributes["pioneer.conversation_id"] = str(conversation_id)
+    # Fork the mutable scope so concurrent tool spans remain siblings.
+    with (
+        sentry_sdk.new_scope(),
+        sentry_sdk.start_span(name=f"execute_tool {tool_name}", attributes=attributes) as span,
+    ):
+        result = await _dispatch_tool(guild_id, tu, user_id, conversation_id=conversation_id)
+        span.status = "error" if result.get("is_error") else "ok"
+        return result
+
+
+async def _dispatch_tool(
     guild_id: str, tu, user_id: str | None = None, *, conversation_id: int | None = None
 ) -> dict:
     """Dispatch a single tool call via the registry and return a tool_result block."""

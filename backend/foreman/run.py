@@ -20,6 +20,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+import sentry_sdk
 from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
@@ -111,6 +112,47 @@ class ForemanRun:
         state_preamble: str,
         audit_system: str,
     ) -> None:
+        identifiers = {"pioneer.guild_id": self._cfg.guild_id}
+        if self._cfg.conversation_id is not None:
+            identifiers["pioneer.conversation_id"] = str(self._cfg.conversation_id)
+        if self._cfg.task_id is not None:
+            identifiers["pioneer.task_id"] = self._cfg.task_id
+        with sentry_sdk.isolation_scope() as scope:
+            # A queued turn must not inherit the WebSocket, poller, or previous turn's trace.
+            sentry_sdk.new_trace()
+            scope.remove_tag("pioneer.conversation_id")
+            scope.remove_tag("pioneer.task_id")
+            scope.set_tags(identifiers)
+            with sentry_sdk.start_span(
+                name="invoke_agent Foreman",
+                parent_span=None,
+                attributes={
+                    **identifiers,
+                    "sentry.op": "gen_ai.invoke_agent",
+                    "gen_ai.operation.name": "invoke_agent",
+                    "gen_ai.agent.name": "Foreman",
+                    **(
+                        {"gen_ai.conversation.id": str(self._cfg.conversation_id)}
+                        if self._cfg.conversation_id is not None
+                        else {}
+                    ),
+                },
+            ):
+                await self._execute(
+                    human_message,
+                    system_blocks=system_blocks,
+                    state_preamble=state_preamble,
+                    audit_system=audit_system,
+                )
+
+    async def _execute(
+        self,
+        human_message: str,
+        *,
+        system_blocks: list[dict[str, Any]],
+        state_preamble: str,
+        audit_system: str,
+    ) -> None:
         human_message = _annotate_github_urls(human_message)
 
         # Persist the exact model input so later wake-ups do not remove an earlier state block.
@@ -192,13 +234,19 @@ class ForemanRun:
         tools = [] if read_only else FOREMAN_TOOLS
         if not can_request_input:
             tools = [tool for tool in tools if tool["name"] != "request_input"]
-        result = await self._llm.call(
-            system_blocks=system_blocks,
-            messages=messages,
-            tools=tools,
-            tool_choice=None if read_only else tool_choice,
-            max_tokens=1024,
-        )
+        with sentry_sdk.start_span(
+            name="Foreman model call",
+            attributes={"sentry.op": "foreman.llm", "pioneer.round": round_num},
+        ) as model_span:
+            result = await self._llm.call(
+                system_blocks=system_blocks,
+                messages=messages,
+                tools=tools,
+                tool_choice=None if read_only else tool_choice,
+                max_tokens=1024,
+            )
+            if result.model:
+                model_span.set_attribute("gen_ai.request.model", result.model)
         if read_only and any(block.type == "tool_use" for block in result.content):
             raise ValueError("Guild maintenance and webhook observers cannot execute tools")
         if not can_request_input and any(

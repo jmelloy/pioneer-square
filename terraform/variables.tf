@@ -517,6 +517,12 @@ variable "log_level" {
   default     = "INFO"
 }
 
+variable "sentry_dsn" {
+  description = "Optional backend Sentry DSN. Empty disables monitoring."
+  type        = string
+  default     = ""
+}
+
 # Discord integration (see docs/discord.md). All optional — empty disables the
 # corresponding feature, matching the docker-compose defaults.
 

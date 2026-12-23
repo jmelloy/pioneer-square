@@ -45,6 +45,33 @@ console/navigation/network events. It samples 10% of sessions and all sessions w
 Replay is omitted when the initial page has a query string or fragment because its initial
 URL metadata cannot be scrubbed. Review masking before enabling it for production users.
 
+## Trace grouping
+
+HTTP service spans follow the FastAPI request boundary. Incoming browser trace headers can
+join several service spans into the same distributed trace; this is expected.
+
+Each executed Foreman turn now starts an independent `invoke_agent Foreman` trace:
+
+```text
+invoke_agent Foreman
+├── Foreman model call (round 0)
+│   └── automatically instrumented provider call, when supported
+├── execute_tool <known tool name> (concurrent tools are siblings)
+└── Foreman model call (round 1)
+```
+
+Filter agent roots by operation `gen_ai.invoke_agent`. Root span attributes and captured error
+tags include `pioneer.guild_id`, and, when available, `pioneer.conversation_id` and
+`pioneer.task_id`. The standard `gen_ai.conversation.id` attribute groups agent runs by
+conversation. Each queued turn gets a separate trace; concurrent turns do not share their IDs.
+Tool spans record only known tool names, IDs identifying the guild/conversation, and success
+or failure. Prompts, arguments, outputs, and error-result text are not added to spans.
+
+The turn boundary starts at `ForemanRun.execute`, after runner context assembly. Startup,
+maintenance, and pre-turn context-loading spans can still appear separately; this does not
+wrap every background job or change worker/proxy instrumentation. A model-call wrapper also
+covers proxy-backed calls, but cannot expose the external proxy's internal provider spans.
+
 ## Verification
 
 Local verification used the real `pioneer serve` entrypoint with an isolated, migrated database
@@ -63,6 +90,24 @@ servers, and verification database were removed afterward.
 Automatic AI spans are configured without prompt/response capture. No paid model call was
 made to verify them. Production deployment remains pending.
 
+## Deployed verification: 2026-12-23
+
+Read-only ECS and public-asset checks found:
+
+- Backend task definition `pioneer-square-staging-backend:414` runs image release
+  `389d6ba4757f98b4c3be4c7eeb416c01bac39887`, but lacks `SENTRY_DSN` and
+  `SENTRY_ENVIRONMENT`. The original integration PR omitted the corresponding Terraform
+  changes; this change adds them. Running backend telemetry remains disabled until deployment.
+- The public frontend has the correct frontend project, `environment=staging`, and the same
+  release SHA. Its deployment build successfully uploaded hidden source maps.
+- Server telemetry queried for the preceding 24 hours was from local verification
+  (`development`); the staging-only span query returned no data.
+
+The ECS image/process environment was not inspected directly. Image-level release/version
+settings are therefore inferred from the build rather than runtime-proven. After deployment,
+verify a new backend task has all three Sentry variables and confirm staging backend spans.
+These checks did not deploy or change any AWS resources.
+
 ## Production configuration
 
 The GitHub Actions deploy workflow now reads these **repository variables**:
@@ -76,8 +121,8 @@ Provision a **repository secret** named `SENTRY_AUTH_TOKEN` with source-map uplo
 `jeffrey-melloy`. Use a dedicated organization token, or a personal token with Project Read &
 Write and Release Admin permissions. Do not use Known's `SENTRY_TOKEN`, and do not store the
 short-lived CLI OAuth token in CI. Both repository DSN variables and the upload secret are
-provisioned in `jmelloy/pioneer-square`. The GitHub-stored upload token has not yet been
-validated by a deployment build.
+provisioned in `jmelloy/pioneer-square`. The deployed frontend build successfully used the
+GitHub-stored upload token.
 
 The backend runtime receives the server DSN through Terraform's optional `sentry_dsn` variable.
 Its environment is the deployment name (`staging` for the existing live deployment), and its

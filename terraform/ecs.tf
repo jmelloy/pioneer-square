@@ -75,6 +75,9 @@ resource "aws_ecs_task_definition" "backend" {
         # reach the backend — they connect back through the ALB.
         { name = "WORKER_BACKEND_URL", value = "${local.has_certificate ? "https" : "http"}://${var.domain_name != "" ? var.domain_name : aws_lb.main.dns_name}" },
         { name = "LOG_LEVEL", value = var.log_level },
+        { name = "SENTRY_DSN", value = var.sentry_dsn },
+        { name = "SENTRY_ENVIRONMENT", value = var.environment },
+        { name = "SENTRY_RELEASE", value = var.container_image_tag },
         { name = "PIONEER_S3_BUCKET", value = aws_s3_bucket.assets.bucket },
         { name = "PIONEER_S3_PREFIX", value = "worker-sessions" },
         { name = "PIONEER_ARTIFACT_BUCKET", value = aws_s3_bucket.artifacts.bucket },

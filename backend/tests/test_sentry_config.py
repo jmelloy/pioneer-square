@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from unittest.mock import Mock
@@ -13,8 +14,17 @@ import pytest
 import sentry_config
 import sentry_sdk
 from fastapi import FastAPI, Request
+from foreman.run import ForemanRun
 from sentry_sdk.transport import Transport
 from starlette.testclient import TestClient
+from test_foreman_run import (
+    FakeHistory,
+    FakeLLM,
+    RecordingJournal,
+    ScriptedToolExecutor,
+    _run_config,
+    _text_block,
+)
 
 
 class MemoryTransport(Transport):
@@ -31,6 +41,16 @@ class MemoryTransport(Transport):
             for envelope in self.envelopes
             for item in envelope.items
             if item.headers["type"] == item_type
+        ]
+
+    def spans(self):
+        return [
+            {
+                **span,
+                "attributes": {key: value["value"] for key, value in span["attributes"].items()},
+            }
+            for payload in self.payloads("span")
+            for span in payload["items"]
         ]
 
     def serialized(self):
@@ -198,3 +218,124 @@ def test_anthropic_spans_keep_usage_without_prompts_or_responses(monitoring, mon
     assert "fastapi" in sentry_sdk.get_client().integrations
     assert "anthropic" in sentry_sdk.get_client().integrations
     assert "boto3" in sentry_sdk.get_client().integrations
+
+
+def _traced_foreman_run(guild_id, conversation_id, task_id, llm=None):
+    return ForemanRun(
+        _run_config(guild_id=guild_id, conversation_id=conversation_id, task_id=task_id),
+        llm=llm or FakeLLM([[_text_block("PRIVATE_RESPONSE")]]),
+        tools=ScriptedToolExecutor({}),
+        journal=RecordingJournal(),
+        history=FakeHistory(),
+    )
+
+
+async def _execute_traced_run(run):
+    await run.execute(
+        "PRIVATE_PROMPT", system_blocks=[], state_preamble="", audit_system="PRIVATE_SYSTEM"
+    )
+
+
+def test_http_requests_without_trace_headers_have_distinct_traces(monitoring, monkeypatch):
+    # The instrumented in-process test client must not add its own parent trace headers.
+    monkeypatch.setitem(sentry_sdk.get_client().options, "trace_propagation_targets", [])
+    app = FastAPI()
+
+    @app.get("/trace-boundary")
+    async def trace_boundary(request: Request):
+        assert "sentry-trace" not in request.headers
+        return {"trace_id": sentry_sdk.get_current_span().trace_id}
+
+    with TestClient(app) as client:
+        first = client.get("/trace-boundary")
+        second = client.get("/trace-boundary")
+    assert first.status_code == second.status_code == 200
+    assert first.json()["trace_id"] != second.json()["trace_id"]
+
+
+async def test_sequential_foreman_turns_start_separate_traces_and_restore_parent(monitoring):
+    with sentry_sdk.start_span(name="Long-lived WebSocket") as parent:
+        for conversation_id in (10, 20):
+            await _execute_traced_run(_traced_foreman_run("g1", conversation_id, "t1"))
+            assert sentry_sdk.get_current_span() is parent
+            assert "pioneer.conversation_id" not in sentry_sdk.get_isolation_scope()._tags
+    sentry_sdk.flush()
+    spans = monitoring.spans()
+    roots = [s for s in spans if s["name"] == "invoke_agent Foreman"]
+    assert len(roots) == 2
+    assert len({s["trace_id"] for s in roots}) == 2
+    assert all(s["trace_id"] != parent.trace_id for s in roots)
+    for root in roots:
+        assert not root.get("parent_span_id")
+        assert root["attributes"]["pioneer.guild_id"] == "g1"
+        assert root["attributes"]["pioneer.task_id"] == "t1"
+        conversation_id = root["attributes"]["pioneer.conversation_id"]
+        assert root["attributes"]["gen_ai.conversation.id"] == conversation_id
+        children = [s for s in spans if s.get("parent_span_id") == root["span_id"]]
+        assert any(s["attributes"]["sentry.op"] == "foreman.llm" for s in children)
+    payload = monitoring.serialized()
+    for private in (b"PRIVATE_PROMPT", b"PRIVATE_RESPONSE", b"PRIVATE_SYSTEM"):
+        assert private not in payload
+
+
+async def test_concurrent_foreman_turns_do_not_mix_identifiers(monitoring):
+    class YieldingLLM(FakeLLM):
+        async def call(self, **kwargs):
+            await asyncio.sleep(0)
+            sentry_sdk.capture_message("Turn context check")
+            return await super().call(**kwargs)
+
+    runs = [
+        _traced_foreman_run(
+            f"g{i}", i, f"t{i}", llm=YieldingLLM([[_text_block("PRIVATE_RESPONSE")]])
+        )
+        for i in (1, 2)
+    ]
+    await asyncio.gather(*(_execute_traced_run(run) for run in runs))
+    sentry_sdk.flush()
+    events = monitoring.payloads("event")
+    assert len(events) == 2
+    roots = [s for s in monitoring.spans() if s["name"] == "invoke_agent Foreman"]
+    assert len(roots) == 2
+    for i in (1, 2):
+        event = next(e for e in events if e["tags"]["pioneer.guild_id"] == f"g{i}")
+        root = next(s for s in roots if s["attributes"]["pioneer.guild_id"] == f"g{i}")
+        assert event["tags"]["pioneer.conversation_id"] == str(i)
+        assert event["tags"]["pioneer.task_id"] == f"t{i}"
+        assert event["contexts"]["trace"]["trace_id"] == root["trace_id"]
+
+
+@pytest.mark.parametrize("error", [RuntimeError("Model unavailable"), asyncio.CancelledError()])
+async def test_failed_foreman_turn_restores_trace_and_scope(monitoring, error):
+    class FailingLLM:
+        async def call(self, **kwargs):
+            raise error
+
+    with sentry_sdk.start_span(name="Caller") as parent:
+        with pytest.raises(type(error)):
+            await _execute_traced_run(_traced_foreman_run("g1", 1, "t1", llm=FailingLLM()))
+        assert sentry_sdk.get_current_span() is parent
+        assert "pioneer.task_id" not in sentry_sdk.get_isolation_scope()._tags
+    sentry_sdk.flush()
+    roots = [s for s in monitoring.spans() if s["name"] == "invoke_agent Foreman"]
+    assert len(roots) == 1
+    assert roots[0]["status"] == "error"
+
+
+async def test_guild_turn_does_not_inherit_task_or_conversation_tags(monitoring):
+    class ObservingLLM(FakeLLM):
+        async def call(self, **kwargs):
+            sentry_sdk.capture_message("Guild turn context check")
+            return await super().call(**kwargs)
+
+    with sentry_sdk.isolation_scope() as outer:
+        outer.set_tags({"pioneer.task_id": "old-task", "pioneer.conversation_id": "99"})
+        run = _traced_foreman_run(
+            "g1", None, None, llm=ObservingLLM([[_text_block("PRIVATE_RESPONSE")]])
+        )
+        await _execute_traced_run(run)
+        sentry_sdk.flush()
+        event = monitoring.payloads("event")[0]
+        assert "pioneer.task_id" not in event["tags"]
+        assert "pioneer.conversation_id" not in event["tags"]
+        assert outer._tags["pioneer.task_id"] == "old-task"
