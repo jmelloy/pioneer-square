@@ -337,9 +337,12 @@ enables them for the hosted backend. Set `apns_enabled = false` for deployments 
 | `apns_key_id` | Apple key ID |
 | `apns_team_id` | Signing team ID |
 | `apns_bundle_id` | Installed app's bundle identifier (APNs topic) |
-| `apns_use_sandbox` | `1` for development builds, `0` for distribution |
 
-These parameters are managed outside Terraform. ECS resolves the ARNs at backend startup;
+`terraform.tfvars` sets `apns_use_sandbox = false` for TestFlight and App Store builds.
+ECS sets `APNS_USE_SANDBOX=0` directly, ignoring the old SSM parameter. For development
+builds, set the variable to `true` and use a sandbox-compatible key.
+
+The four credentials are managed outside Terraform. ECS resolves the ARNs at backend startup;
 missing parameters prevent the new task from starting. After rotation, redeploy the backend.
 The backend supports one APNs environment and topic at a time. Keep the original `.p8` secure
 and never paste it into Terraform variables, command arguments, or Git.
