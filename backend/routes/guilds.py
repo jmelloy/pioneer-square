@@ -358,10 +358,20 @@ async def get_guild(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    result = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
-    guild = result.one_or_none()
-    if not guild:
+    result = await db.exec(
+        select(Guild, col(GuildMember.role))
+        .join(GuildMember, col(GuildMember.guild_id) == col(Guild.id))
+        .where(
+            col(Guild.slug) == guild_id,
+            col(Guild.deleted_at).is_(None),
+            col(GuildMember.user_id) == github_user_id,
+            col(GuildMember.deleted_at).is_(None),
+        )
+    )
+    row = result.one_or_none()
+    if not row:
         raise HTTPException(status_code=404, detail="Guild not found")
+    guild, role = row
     guild_pk = guild.id
     result = await db.exec(
         select(Agent, col(Worker.name).label("worker_name"))
@@ -384,6 +394,7 @@ async def get_guild(
     return {
         **row_to_dict(guild),
         "id": guild.slug,  # keep slug as "id" for API compatibility
+        "can_start_interactive": role in {"owner", "member"},
         "agents": [
             {**row_to_dict(row.Agent), "worker_name": row.worker_name} for row in agent_rows
         ],

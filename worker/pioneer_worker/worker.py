@@ -898,7 +898,7 @@ class Worker:
         """
         if task_id and task_id in self._interactive_queues:
             await self._interactive_queues[task_id].put(text)
-            await self._emit(f"Queued for {task_id}: {text[:80]}")
+            await self._emit(f"Message queued for {task_id}")
             return
 
         running = [s for s in self.agents if s.current_claude]
@@ -934,7 +934,7 @@ class Worker:
             return
         delivered = await handle.send_message(text)
         if delivered:
-            await self._emit(f"Injected into {target.current_task_id}: {text[:80]}")
+            await self._emit(f"Message delivered to {target.current_task_id}")
         else:
             logger.warning(
                 "Failed to inject message into %s (stdin closed?)", target.current_task_id

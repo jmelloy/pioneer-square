@@ -657,10 +657,19 @@ class TestExecToolsDispatching:
         assert "task not assigned" in content
         mock_broadcast.assert_not_awaited()
 
-    async def test_assign_task_with_existing_task_id(self, db_session):
+    @pytest.mark.parametrize("state", ["pending", "failed"])
+    async def test_assign_task_with_existing_task_id(self, db_session, state):
         insert_guild(db_session, "g-assign-existing")
         _insert_worker(db_session, "g-assign-existing", "w-wkr2")
-        _insert_task(db_session, "t-exist1", "g-assign-existing", "w-wkr2", state="pending")
+        _insert_task(
+            db_session, "t-exist1", "g-assign-existing", "w-wkr2", state=state, branch=None
+        )
+        if state == "failed":
+            with _sync_session(db_session) as session:
+                task = session.get(Task, "t-exist1")
+                task.finished_at = datetime.now(UTC)
+                task.completion_reason = "pr_closed_unmerged"
+                session.commit()
         with patch("foreman.tools.broadcast", new_callable=AsyncMock):
             results = await exec_tools(
                 "g-assign-existing",
@@ -677,6 +686,10 @@ class TestExecToolsDispatching:
             )
         assert "assigned" in results[0]["content"].lower()
         assert "t-exist1" in results[0]["content"]
+        with _sync_session(db_session) as session:
+            task = session.get(Task, "t-exist1")
+            assert task.state == "pending"
+            assert task.finished_at is None and task.completion_reason is None
 
     @pytest.mark.parametrize("created_phase", ["review", "plan", "execute"])
     @pytest.mark.parametrize("override_phase", [None, "review", "plan", "execute"])
@@ -2183,6 +2196,11 @@ class TestExecToolsDispatching:
         _insert_worker(db_session, "g-err-fu", "w-err1")
         _insert_agent(db_session, "g-err-fu", "w-err1", "a-err1")
         _insert_task(db_session, "t-err1", "g-err-fu", "w-err1", state="error")
+        with _sync_session(db_session) as session:
+            task = session.get(Task, "t-err1")
+            task.finished_at = datetime.now(UTC)
+            task.completion_reason = "pr_closed_unmerged"
+            session.commit()
 
         # No lock row — mirrors what happens after handle_task_update releases
         # the lock on the error transition (the fix we're testing).
@@ -2210,6 +2228,9 @@ class TestExecToolsDispatching:
         assert "t-err1" in results[0]["content"]
 
         with _sync_session(db_session) as session:
+            task = session.get(Task, "t-err1")
+            assert task.state == "working"
+            assert task.finished_at is None and task.completion_reason is None
             ev = session.execute(
                 select(TaskEvent).where(TaskEvent.task_id == "t-err1")
             ).scalar_one_or_none()

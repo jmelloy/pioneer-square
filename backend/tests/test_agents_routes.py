@@ -5,19 +5,22 @@ from __future__ import annotations
 import os
 import sys
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 sys.path.insert(0, os.path.dirname(__file__))
 
 import pytest
+from events import agent_owners
 from helpers import (
     _sync_session,
     insert_agent,
     insert_conversation,
     insert_guild,
+    insert_member,
     insert_worker,
     make_auth_token,
 )
-from models import Conversation, ConversationTask, Task, task_conversation_id
+from models import Agent, Conversation, ConversationTask, Task, task_conversation_id
 from sqlalchemy import select
 from sqlmodel import col  # noqa: E402
 
@@ -49,6 +52,39 @@ def test_start_agent_run_stamps_conversation_id(client, monkeypatch):
         )
     assert conversation_id is not None
     assert broadcast.call_args.args[1].conversationId == conversation_id
+
+
+def test_interactive_start_replay_returns_the_original_task_without_redispatch(client, monkeypatch):
+    test_client, db_url = client
+    broadcast = AsyncMock()
+    monkeypatch.setattr("routes.agents.broadcast_msg", broadcast)
+    insert_guild(db_url, "g-replay")
+    insert_worker(db_url, "g-replay", "w-replay")
+    insert_agent(db_url, "g-replay", "a-replay", worker_id="w-replay", state="idle")
+    headers = _auth(db_url)
+    url = "/guilds/g-replay/agents/a-replay/run"
+    body = {"tool": "pi", "prompt": "Inspect tests", "request_id": str(uuid4())}
+    first = test_client.post(url, json=body, headers=headers)
+    assert first.status_code == 200, first.text
+    replay = test_client.post(url, json=body, headers=headers)
+    assert replay.json() == first.json()
+    changed = test_client.post(url, json={**body, "prompt": "Different"}, headers=headers)
+    assert changed.status_code == 409
+    assert broadcast.await_count == 1
+
+
+def test_viewer_can_inspect_but_not_control_interactive_sessions(client):
+    test_client, db_url = client
+    insert_guild(db_url, "g-view")
+    insert_member(db_url, "g-view", "observer", role="viewer")
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url, 'observer', 'observer')}"}
+    url = "/guilds/g-view"
+    assert test_client.get(url, headers=headers).json()["can_start_interactive"] is False
+    assert test_client.get(url, headers=_auth(db_url)).json()["can_start_interactive"] is True
+    agent = f"{url}/agents/a-1/run"
+    body = {"tool": "pi", "prompt": "Run tests"}
+    assert test_client.post(agent, json=body, headers=headers).status_code == 403
+    assert test_client.delete(agent, headers=headers).status_code == 403
 
 
 def test_start_agent_run_isolates_standalone_runs_for_same_user(client):
@@ -168,10 +204,13 @@ def test_resume_and_message_preserve_interactive_task_conversation(client, monke
         conversation_id = session.scalar(select(task_conversation_id()).where(Task.id == task_id))
         task = session.get(Task, task_id)
         task.state = "awaiting-review"
+        task.branch = "interactive-session"
         session.commit()
     assert conversation_id is not None
     insert_conversation(db_url, guild_id, user_id="gh-user-test")
     monkeypatch.setattr("routes.tasks.broadcast_msg", AsyncMock())
+    monkeypatch.setitem(agent_owners, "a-context-resume", AsyncMock())
+    monkeypatch.setattr("task_actions.send_ws_message", AsyncMock())
 
     for action, payload in [
         ("redirect", {"instructions": "continue the task"}),
@@ -182,6 +221,11 @@ def test_resume_and_message_preserve_interactive_task_conversation(client, monke
         )
         assert response.status_code == 200, response.text
         with _sync_session(db_url) as session:
+            if action == "redirect":
+                agent = session.get(Agent, "a-context-resume")
+                agent.current_task_id = task_id
+                agent.state = "working"
+                session.commit()
             assert session.scalars(
                 select(ConversationTask.conversation_id).where(ConversationTask.task_id == task_id)
             ).all() == [conversation_id]
