@@ -1,6 +1,7 @@
-apns_enabled = true
-domain_name  = "pioneer-square.melloy.life"
-frontend_url = "https://pioneer-square.melloy.life"
+apns_enabled     = true
+apns_use_sandbox = false
+domain_name      = "pioneer-square.melloy.life"
+frontend_url     = "https://pioneer-square.melloy.life"
 
 foreman_provider         = "bedrock"
 foreman_bedrock_model    = "us.openai.gpt-6-luna"

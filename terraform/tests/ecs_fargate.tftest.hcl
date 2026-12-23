@@ -71,8 +71,16 @@ run "fargate_and_midnight_shutdown" {
   }
 
   assert {
+    condition = (
+      [for e in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].environment : e.value if e.name == "APNS_USE_SANDBOX"] == ["0"] &&
+      !contains(jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].secrets[*].name, "APNS_USE_SANDBOX")
+    )
+    error_message = "The hosted backend must use production APNs without an SSM override."
+  }
+
+  assert {
     condition = alltrue([
-      for key in ["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID", "APNS_USE_SANDBOX"] :
+      for key in ["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID"] :
       { for s in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].secrets : s.name => s.valueFrom }[key] == "arn:aws:ssm:us-east-1:123456789012:parameter/pioneer-square/staging/${lower(key)}"
     ]) && !strcontains(aws_ecs_task_definition.worker.container_definitions, "APNS_") && !strcontains(aws_ecs_task_definition.migrate.container_definitions, "APNS_")
     error_message = "Only the backend should receive APNs parameters from SSM."

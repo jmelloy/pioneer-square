@@ -16,7 +16,7 @@ locals {
   # Apple issues the signing key once. Reference pre-created parameters by ARN
   # so Terraform never reads the private key into a plan or state.
   apns_secrets = var.apns_enabled ? [
-    for name in ["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID", "APNS_USE_SANDBOX"] : {
+    for name in ["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID"] : {
       name      = name
       valueFrom = "arn:${local.partition}:ssm:${local.region}:${local.account_id}:parameter${local.ssm_path_prefix}/${lower(name)}"
     }

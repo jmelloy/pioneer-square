@@ -493,8 +493,14 @@ variable "aws_bearer_token_bedrock" {
 # Non-secret application configuration
 # -----------------------------------------------------------------------------
 
+variable "apns_use_sandbox" {
+  description = "Use sandbox APNs for development builds instead of production for TestFlight and App Store."
+  type        = bool
+  default     = false
+}
+
 variable "apns_enabled" {
-  description = "Inject the five externally managed APNs parameters into the backend. Populate SSM before enabling."
+  description = "Inject externally managed APNs credentials into the backend. Populate SSM before enabling."
   type        = bool
   default     = false
 }

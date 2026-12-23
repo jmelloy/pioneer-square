@@ -62,7 +62,7 @@ resource "aws_ecs_task_definition" "backend" {
       # a new task can come up alongside the old one during a deploy.
       command = ["pioneer", "serve"]
 
-      environment = [
+      environment = concat([
         { name = "GITHUB_REDIRECT_URI", value = var.frontend_url != "" ? "${var.frontend_url}/auth/github/callback" : "" },
         { name = "FRONTEND_URL", value = var.frontend_url },
         # GitHub App identity — the backend mints per-guild installation tokens so
@@ -116,7 +116,9 @@ resource "aws_ecs_task_definition" "backend" {
         # especially) before each batch triggers a foreman run — a major foreman
         # token-cost lever. Default 30s in code; raised here to cut CI-driven runs.
         { name = "WEBHOOK_DEBOUNCE_SECONDS", value = var.webhook_debounce_seconds },
-      ]
+        ], var.apns_enabled ? [
+        { name = "APNS_USE_SANDBOX", value = var.apns_use_sandbox ? "1" : "0" }
+      ] : [])
 
       secrets = concat([
         for key, param in {
