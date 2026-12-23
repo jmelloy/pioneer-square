@@ -391,6 +391,93 @@ describe('ConversationDetailPanel reply', () => {
     expect((wrapper.find('.reply-input').element as HTMLTextAreaElement).value).toBe('')
   })
 
+  it.each(['live', 'history'])('preserves human attribution across %s cells', async (delivery) => {
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const messages = [
+      {
+        from: 'user',
+        source: 'web',
+        content: 'Web reply',
+        authorName: 'Alice',
+        authorAvatar: 'https://example.com/alice.png',
+      },
+      {
+        from: 'user',
+        source: 'discord',
+        content: 'Discord reply',
+        authorName: 'Bob',
+        authorAvatar: 'https://example.com/bob.png',
+      },
+      { from: 'user', source: 'api', content: 'API reply', authorName: 'Carol' },
+      { from: 'user', content: 'Unknown author' },
+      { from: 'system', content: 'System event' },
+    ].map((message) => ({ type: 'chat' as const, conversationId: 42, ...message }))
+    apiMock.mockResolvedValueOnce(
+      delivery === 'history'
+        ? messages.map(({ from, ...message }) => ({ ...message, from_agent: from }))
+        : [],
+    )
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    if (delivery === 'live') {
+      for (const message of messages) useGuildStore().handleWebSocketMessage(message)
+      await flushPromises()
+    }
+    const cells = wrapper.findAll('.chat-message')
+    expect(cells.map((cell) => cell.get('.msg-from').text())).toEqual([
+      'Alice',
+      'Bob',
+      'Carol',
+      'USER',
+      'SYS',
+    ])
+    expect(cells[0]!.get('img.msg-avatar').attributes('src')).toBe(messages[0]!.authorAvatar)
+    expect(cells[1]!.get('img.msg-avatar').attributes('src')).toBe(messages[1]!.authorAvatar)
+    expect(cells[1]!.get('.msg-source').text()).toBe('via Discord')
+    expect(cells[2]!.get('.msg-avatar--placeholder').text()).toBe('C')
+    expect(cells[3]!.get('.msg-avatar--placeholder').text()).toBe('?')
+    expect(cells[4]!.find('.msg-avatar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps tool-cell sender and task attribution separate', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    guildStore.messages.push(
+      {
+        type: 'chat',
+        from: 'foreman',
+        role: 'tool_use',
+        toolName: 'first',
+        toolId: 'tu-1',
+        content: '',
+        conversationId: 42,
+        taskId: 't-1',
+      },
+      {
+        type: 'chat',
+        from: 'a-2',
+        role: 'tool_use',
+        toolName: 'second',
+        toolId: 'tu-2',
+        content: '',
+        conversationId: 42,
+        taskId: 't-2',
+      },
+    )
+    await flushPromises()
+    const cells = wrapper.findAll('.chat-message')
+    expect(cells).toHaveLength(2)
+    expect(cells.map((cell) => cell.get('.msg-from').text())).toEqual(['FOREMAN', 'A-2'])
+    expect(cells.map((cell) => cell.get('.msg-task-badge').text())).toEqual(['⛬ t-1', '⛬ t-2'])
+    expect(cells[0]!.find('.foreman-avatar').exists()).toBe(true)
+    expect(cells[1]!.classes()).not.toContain('from-foreman')
+    expect(cells[1]!.find('.foreman-avatar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the Foreman portrait for a live conversation reply', async () => {
     const { wrapper, guildStore } = mountPanel()
     await flushPromises()
@@ -801,6 +888,8 @@ describe('ConversationDetailPanel linked task', () => {
     }
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(1)
+    expect(wrapper.get('.from-worker .msg-from').text()).toBe('WORKER · a-1')
+    expect(wrapper.find('.from-worker .msg-avatar').exists()).toBe(false)
     expect(wrapper.findAll('.worker-continuation')).toHaveLength(1)
     await wrapper.find('.log-line--expandable').trigger('click')
     expect(wrapper.find('.log-detail-body').text()).toBe('npm test')
@@ -819,6 +908,20 @@ describe('ConversationDetailPanel linked task', () => {
     })
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(2)
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'a-2',
+      source: 'worker',
+      taskId: 't2',
+      conversationId: 42,
+      content: 'Other worker',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.from-worker .msg-from').map((label) => label.text())).toEqual([
+      'WORKER · a-1',
+      'WORKER · a-1',
+      'WORKER · a-2',
+    ])
   })
 
   it('loads earlier activity before the current page', async () => {
