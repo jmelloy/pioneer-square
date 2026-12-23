@@ -1,7 +1,7 @@
 <template>
   <!-- Workers and agent slots share the interactive task flow. -->
   <div
-    v-if="kind === 'worker' || (kind === 'agent' && !(isInteractive && taskState === 'working'))"
+    v-if="canStartInteractive && (kind === 'worker' || (kind === 'agent' && !taskId))"
     class="actions-panel"
   >
     <div class="actions-header">INTERACTIVE SESSION</div>
@@ -182,113 +182,45 @@
     </div>
   </div>
 
-  <!-- Task: redirect/cancel/followup panels — used for the task pane itself,
-         and embedded under an agent pane when that agent has an active task. -->
-  <template v-if="showTaskPanel">
-    <div v-if="isInteractive && taskState === 'working' && isWorkerTask" class="redirect-panel">
-      <div class="redirect-header">INTERACTIVE AGENT</div>
-      <div class="redirect-row">
-        <textarea
-          v-model="messageText"
-          class="redirect-input"
-          placeholder="Send a message to this interactive session…"
-          rows="2"
-          @keydown.enter="handleMessageEnter"
-        />
-      </div>
-      <div class="redirect-actions">
-        <button
-          class="pixel-btn redirect-btn"
-          @click="sendTaskMessage"
-          :disabled="!messageText.trim() || messaging"
-        >
-          {{ messaging ? '…' : '➤ Send' }}
-        </button>
-        <button
-          class="pixel-btn cancel-task-btn"
-          @click="cancelTaskAction"
-          :disabled="taskCancelling"
-        >
-          {{ taskCancelling ? '…' : '✕ Close' }}
-        </button>
-      </div>
-      <div v-if="taskCancelError" class="cancel-error redirect-cancel-error">
-        {{ taskCancelError }}
-      </div>
+  <!-- Only the selected task (or the selected agent's task) loads controls. -->
+  <div
+    v-if="taskActionsPath && (controls.length || draft || loadError || submitError || notice)"
+    class="actions-panel"
+  >
+    <div class="actions-header">
+      {{ interactiveSession ? 'INTERACTIVE AGENT' : 'TASK ACTIONS' }}
+      <span v-if="policy && policy.state !== taskState"> · {{ policy.state }}</span>
     </div>
-
-    <div v-if="!isInteractive && taskState === 'working' && isWorkerTask" class="redirect-panel">
-      <div class="redirect-header">REDIRECT AGENT</div>
-      <div class="redirect-row">
-        <textarea
-          v-model="redirectText"
-          class="redirect-input"
-          placeholder="New instructions — agent will be interrupted and resumed with full context…"
-          rows="2"
-          @keydown.ctrl.enter="sendRedirect"
-        />
-      </div>
-      <div class="redirect-actions">
-        <button
-          class="pixel-btn redirect-btn"
-          @click="sendRedirect"
-          :disabled="!redirectText.trim() || taskRedirecting"
-        >
-          {{ taskRedirecting ? '…' : '↩ Redirect' }}
-        </button>
-        <button
-          class="pixel-btn cancel-task-btn"
-          @click="cancelTaskAction"
-          :disabled="taskCancelling"
-        >
-          {{ taskCancelling ? '…' : '✕ Cancel' }}
-        </button>
-      </div>
-      <div v-if="taskCancelError" class="cancel-error redirect-cancel-error">
-        {{ taskCancelError }}
-      </div>
-    </div>
-
-    <div v-if="canCancel && taskState !== 'working'" class="cancel-panel">
-      <span v-if="taskCancelError" class="cancel-error">{{ taskCancelError }}</span>
+    <textarea
+      v-if="inputHint || draft"
+      v-model="draft"
+      class="prompt-textarea"
+      :class="allowed('message') || allowed('redirect') ? 'redirect-input' : 'followup-input'"
+      :aria-label="inputHint || 'Unsent instructions'"
+      :placeholder="inputHint"
+      :readonly="busy || !inputHint"
+      rows="2"
+      @keydown.enter="handleTaskEnter"
+    />
+    <div class="section-row">
       <button
-        class="pixel-btn cancel-task-btn"
-        @click="cancelTaskAction"
-        :disabled="taskCancelling"
+        v-for="control in controls"
+        :key="control.id"
+        class="pixel-btn"
+        :class="control.style"
+        :disabled="busy || (control.required && !draft.trim())"
+        @click="submitTaskAction(control)"
       >
-        {{ taskCancelling ? '…' : '✕ Cancel Task' }}
+        {{ taskControlLabel(control) }}
+      </button>
+      <button v-if="loadError" class="pixel-btn" :disabled="busy" @click="refresh++">
+        Refresh actions
       </button>
     </div>
-
-    <div v-if="showFollowupPanel" class="followup-panel">
-      <div class="followup-header">{{ followupPanelHeader }}</div>
-      <div class="followup-row">
-        <textarea
-          v-model="followupText"
-          class="followup-input"
-          :placeholder="followupPlaceholder"
-          rows="2"
-          @keydown.ctrl.enter="sendFollowupAction"
-        />
-      </div>
-      <div class="followup-actions">
-        <button
-          class="pixel-btn followup-btn"
-          @click="sendFollowupAction"
-          :disabled="!followupText.trim()"
-        >
-          ↺ Follow-up
-        </button>
-        <button
-          v-if="taskState === 'awaiting-review'"
-          class="pixel-btn finalize-btn"
-          @click="finalizeTaskAction"
-        >
-          ✓ Finalize
-        </button>
-      </div>
-    </div>
-  </template>
+    <div v-if="submitError" role="alert" class="action-error">{{ submitError }}</div>
+    <div v-if="loadError" role="alert" class="action-error">{{ loadError }}</div>
+    <div v-if="notice" role="status">{{ notice }}</div>
+  </div>
 </template>
 
 <script setup lang="ts">
@@ -331,6 +263,7 @@ const runProvider = ref('')
 const runError = ref('')
 const startingRun = ref(false)
 
+const canStartInteractive = computed(() => guildStore.currentGuild?.can_start_interactive !== false)
 const freeWorkerAgents = computed(() =>
   agentsStore.agents.filter(
     (agent) =>
@@ -342,6 +275,7 @@ const isRunning = computed(
 )
 const runDisabled = computed(
   () =>
+    !canStartInteractive.value ||
     startingRun.value ||
     isRunning.value ||
     (props.kind === 'worker' &&
@@ -371,19 +305,29 @@ onMounted(() => {
   if (props.kind === 'agent' || props.kind === 'worker') modelsStore.loadModels()
 })
 
+let launch: { key: string; requestId: string } | undefined
+
 async function handleRun() {
   if (!runPrompt.value.trim() || runDisabled.value) return
   const agentId = props.kind === 'worker' ? freeWorkerAgents.value[0]?.id : props.id
   if (!agentId) return
+  if (!crypto.randomUUID) {
+    runError.value = 'Interactive tasks require a secure connection (HTTPS or localhost).'
+    return
+  }
+  const options = {
+    tool: runTool.value,
+    prompt: runPrompt.value.trim(),
+    model: runModel.value.trim(),
+    provider: runProvider.value.trim(),
+  }
+  const key = JSON.stringify([guildStore.currentGuild?.id, agentId, options])
+  if (launch?.key !== key) launch = { key, requestId: crypto.randomUUID() }
   startingRun.value = true
   runError.value = ''
   try {
-    const result = await agentsStore.runAgent(agentId, {
-      tool: runTool.value,
-      prompt: runPrompt.value.trim(),
-      model: runModel.value.trim(),
-      provider: runProvider.value.trim(),
-    })
+    const result = await agentsStore.runAgent(agentId, { ...options, requestId: launch.requestId })
+    launch = undefined
     runPrompt.value = ''
     if (result && typeof result === 'object' && 'taskId' in result) {
       uiStore.openTaskTab(String(result.taskId))
@@ -540,11 +484,19 @@ async function handleRedirectTask() {
   }
 }
 
+function confirmCancellation(taskId: string) {
+  const task = tasksStore.tasks.find((task) => task.id === taskId)
+  const name = task?.name || task?.description?.slice(0, 60)
+  return window.confirm(
+    `Cancel task ${name ? `${name} (${taskId})` : taskId}? This will stop running work or remove queued work and mark the task cancelled. Existing changes and pull requests will not be undone.`,
+  )
+}
+
 async function handleCancelTask() {
   const taskId = cancelTaskId.value
   if (!taskId || workerCancelling.value) return
   const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
+  if (!guildId || !confirmCancellation(taskId)) return
   workerCancelling.value = true
   workerCancelError.value = ''
   try {
@@ -573,144 +525,183 @@ watch(
 )
 
 /* ------------------------------------------------------------------ */
-/* Task: redirect/cancel/followup panels                               */
+/* Task and agent task controls                                        */
 /* ------------------------------------------------------------------ */
 
-const showTaskPanel = computed(
-  () => props.kind === 'task' || (props.kind === 'agent' && !!props.taskId),
+const effectiveTaskId = computed(() =>
+  props.kind === 'task' ? props.id : props.kind === 'agent' ? props.taskId : undefined,
 )
-
-const effectiveTaskId = computed(() => (props.kind === 'task' ? props.id : props.taskId) ?? '')
-const taskState = computed(() => props.taskState)
-
-const isWorkerTask = computed(() => props.taskWorkerId && props.taskWorkerId !== 'foreman')
-const isInteractive = computed(() => props.taskType === 'interactive')
-
-const TASK_TERMINAL_STATES = new Set(['done', 'failed', 'cancelled', 'error'])
-
-const isTerminalState = computed(() => TASK_TERMINAL_STATES.has(props.taskState || ''))
-
-const showFollowupPanel = computed(
-  () =>
-    !isInteractive.value &&
-    isWorkerTask.value &&
-    (props.taskState === 'awaiting-review' || isTerminalState.value),
-)
-const followupPanelHeader = computed(() =>
-  isTerminalState.value ? 'SEND TO FOREMAN' : 'FOREMAN FOLLOW-UP',
-)
-
-const followupPlaceholder = computed(() =>
-  isTerminalState.value
-    ? 'Request additional work on this branch — foreman will re-assign it…'
-    : "Additional instructions (e.g. 'update tests', 'add docstrings')…",
-)
-
-const canCancel = computed(() => {
-  const s = props.taskState
-  return isWorkerTask.value && (s === 'pending' || s === 'working' || s === 'awaiting-review')
+const taskActionsPath = computed(() => {
+  const guild = guildStore.currentGuild?.id
+  const task = effectiveTaskId.value
+  return guild && task
+    ? `/guilds/${encodeURIComponent(guild)}/tasks/${encodeURIComponent(task)}/actions`
+    : ''
 })
 
-const followupText = ref('')
-const redirectText = ref('')
-const taskCancelling = ref(false)
-const taskCancelError = ref('')
-const taskRedirecting = ref(false)
-const messaging = ref(false)
-const messageText = ref('')
+// Only action IDs come from the server; labels, behavior and styles are local.
+const taskControls = [
+  { id: 'message', label: '➤ Send', style: 'redirect-btn', required: true },
+  { id: 'redirect', label: '↩ Redirect', style: 'redirect-btn', required: true },
+  { id: 'retry', label: '↺ Retry via Foreman', style: 'followup-btn', required: false },
+  { id: 'followup', label: '↺ Follow-up', style: 'followup-btn', required: true },
+  { id: 'finalize', label: '✓ Finalize', style: 'finalize-btn', required: false },
+  { id: 'cancel', label: '✕ Cancel Task', style: 'cancel-task-btn', required: false },
+] as const
+type TaskControl = (typeof taskControls)[number]
+type TaskActions = { state: string; actions: string[] }
+const policy = ref<TaskActions>()
+const draft = ref('')
+const loading = ref(false)
+let unconfirmed:
+  | { action: TaskControl['id']; state: string; instructions?: string; request_id: string }
+  | undefined
+const pending = ref('')
+const busy = computed(() => loading.value || !!pending.value)
+const loadError = ref('')
+const submitError = ref('')
+const notice = ref('')
+const refresh = ref(0)
 
-async function sendFollowupAction() {
-  const text = followupText.value.trim()
-  if (!text) return
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  try {
-    await tasksStore.sendFollowup(guildId, effectiveTaskId.value, text)
-    followupText.value = ''
-  } catch (e) {
-    console.error('Follow-up failed', e)
-  }
+function allowed(id: TaskControl['id']) {
+  return policy.value?.actions.includes(id)
+}
+const controls = computed(() => taskControls.filter(({ id }) => allowed(id)))
+const interactiveSession = computed(() => props.taskType === 'interactive' || allowed('message'))
+
+function taskControlLabel(control: TaskControl) {
+  if (interactiveSession.value && control.id === 'redirect') return '↩ Resume session'
+  if (interactiveSession.value && control.id === 'cancel') return '✕ Close session'
+  return control.label
 }
 
-async function finalizeTaskAction() {
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  try {
-    await tasksStore.finalizeTask(guildId, effectiveTaskId.value)
-  } catch (e) {
-    console.error('Finalize failed', e)
-  }
-}
+const inputHint = computed(() => {
+  if (allowed('message')) return 'Send a message to this interactive session…'
+  if (allowed('redirect') && interactiveSession.value) return 'Instructions to resume this session…'
+  if (allowed('redirect')) return 'New instructions — agent will be interrupted and resumed…'
+  if (allowed('retry')) return 'Instructions for Foreman (optional for retry)…'
+  if (allowed('followup')) return 'Follow-up instructions for Foreman…'
+  return ''
+})
 
-async function cancelTaskAction() {
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId || taskCancelling.value) return
-  taskCancelling.value = true
-  taskCancelError.value = ''
-  try {
-    await tasksStore.cancelTask(guildId, effectiveTaskId.value)
-  } catch (e) {
-    taskCancelError.value = e instanceof Error ? e.message : 'Cancellation failed'
-    console.error('Cancel failed', e)
-  } finally {
-    taskCancelling.value = false
-  }
-}
+watch(taskActionsPath, () => {
+  policy.value = undefined
+  unconfirmed = undefined
+  pending.value = ''
+  draft.value = ''
+  submitError.value = ''
+  notice.value = ''
+})
 
-function handleMessageEnter(event: KeyboardEvent) {
+// A slot can attach or reconnect after the task-state event arrives.
+const taskWorkerOnline = computed(() =>
+  agentsStore.agents.some((a) => a.workerId === props.taskWorkerId && a.state !== 'offline'),
+)
+const taskAgentId = computed(
+  () => agentsStore.agents.find((a) => a.taskId === effectiveTaskId.value)?.id,
+)
+
+watch(
+  [
+    taskActionsPath,
+    taskWorkerOnline,
+    taskAgentId,
+    () => tasksStore.tasks.find((t) => t.id === effectiveTaskId.value)?.branch,
+    canStartInteractive,
+    () => props.taskState,
+    () => props.taskType,
+    () => props.taskWorkerId,
+    pending,
+    refresh,
+  ],
+  async ([path], _, onCleanup) => {
+    if (!path || pending.value) return
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    loading.value = true
+    loadError.value = ''
+    try {
+      const result = await api<TaskActions>(path)
+      if (!result?.state || typeof result.state !== 'string' || !Array.isArray(result.actions)) {
+        throw new Error('Invalid task actions response')
+      }
+      if (!stale) policy.value = result
+    } catch (error) {
+      if (stale) return
+      policy.value = undefined
+      loadError.value = error instanceof Error ? error.message : 'Could not load task actions'
+    } finally {
+      if (!stale) loading.value = false
+    }
+  },
+  { immediate: true },
+)
+
+function handleTaskEnter(event: KeyboardEvent) {
   if (event.shiftKey || event.isComposing) return
+  const control = controls.value.find(
+    ({ id }) => id === 'message' || (event.ctrlKey && (id === 'followup' || id === 'redirect')),
+  )
+  if (!control) return
   event.preventDefault()
-  void sendTaskMessage()
+  void submitTaskAction(control)
 }
 
-async function sendTaskMessage() {
-  const text = messageText.value.trim()
-  if (!text || messaging.value) return
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  messaging.value = true
-  try {
-    await tasksStore.messageTask(guildId, effectiveTaskId.value, text)
-    messageText.value = ''
-  } catch (e) {
-    console.error('Message failed', e)
-  } finally {
-    messaging.value = false
+async function submitTaskAction(control: TaskControl) {
+  const action = control.id
+  const path = taskActionsPath.value
+  const state = policy.value?.state
+  if (!path || !state || busy.value || !allowed(action)) return
+  const instructions =
+    control.required || action === 'retry' ? draft.value.trim() || undefined : undefined
+  if (control.required && !instructions) return
+  if (action === 'cancel' && !confirmCancellation(effectiveTaskId.value)) return
+  if (!crypto.randomUUID) {
+    submitError.value = 'Task actions require a secure connection (HTTPS or localhost).'
+    return
   }
-}
-
-async function sendRedirect() {
-  const text = redirectText.value.trim()
-  if (!text || taskRedirecting.value) return
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  taskRedirecting.value = true
+  // A lost response doesn't mean the server didn't dispatch this action.
+  if (
+    unconfirmed?.action !== action ||
+    unconfirmed.state !== state ||
+    unconfirmed.instructions !== instructions
+  ) {
+    unconfirmed = { action, state, instructions, request_id: crypto.randomUUID() }
+  }
+  const requestId = unconfirmed.request_id
+  pending.value = requestId
+  submitError.value = ''
+  notice.value = ''
   try {
-    await tasksStore.redirectTask(guildId, effectiveTaskId.value, text)
-    redirectText.value = ''
-  } catch (e) {
-    console.error('Redirect failed', e)
+    const result = await api<{ status: string; taskId: string }>(path, {
+      method: 'POST',
+      json: unconfirmed,
+    })
+    if (pending.value !== requestId) return
+    if (!result?.status || result.taskId !== effectiveTaskId.value) {
+      throw new Error('Could not confirm task action. Check task output before trying again.')
+    }
+    unconfirmed = undefined
+    if (instructions) draft.value = ''
+    if (action === 'retry') notice.value = 'Retry requested through Foreman.'
+    if (action === 'followup') notice.value = 'Follow-up requested through Foreman.'
+  } catch (error) {
+    if (pending.value === requestId) {
+      submitError.value = error instanceof Error ? error.message : 'Task action failed'
+    }
   } finally {
-    taskRedirecting.value = false
+    // Refresh even on conflicts or ambiguous failures; never replay the POST.
+    if (pending.value === requestId) pending.value = ''
   }
 }
 </script>
 
 <style scoped>
-.actions-panel,
-.redirect-panel,
-.followup-panel {
-  max-height: 50%;
-  overflow-y: auto;
-  min-width: 0;
-  min-height: 0;
-}
-
 .actions-header,
 .expand-label,
-.section-header,
-.redirect-header,
-.followup-header {
+.section-header {
   font: 600 var(--text-small) / var(--leading-heading) var(--font-ui);
 }
 
@@ -720,15 +711,17 @@ async function sendRedirect() {
 .prompt-input,
 .prompt-textarea,
 .task-select,
-.phase-select,
-.redirect-input,
-.followup-input {
+.phase-select {
   font: var(--text-input) / 1.5 var(--font-ui);
   min-width: 0;
   min-height: 44px;
 }
 
 .actions-panel {
+  max-height: 50%;
+  overflow-y: auto;
+  min-width: 0;
+  min-height: 0;
   flex-shrink: 0;
   padding: 8px 12px;
   background: #0c0700;
@@ -1018,53 +1011,6 @@ async function sendRedirect() {
   cursor: not-allowed;
 }
 
-.redirect-panel {
-  flex-shrink: 0;
-  border-top: 2px solid var(--color-blue);
-  background: rgba(80, 120, 255, 0.04);
-  padding: 10px 14px;
-}
-
-.redirect-header {
-  color: var(--color-blue);
-  margin-bottom: 8px;
-}
-
-.redirect-row {
-  margin-bottom: 8px;
-}
-
-.redirect-input,
-.followup-input {
-  width: 100%;
-  background: var(--color-bg);
-  border: 2px solid var(--color-brass-dark);
-  color: var(--color-text);
-  padding: 6px 10px;
-  resize: vertical;
-  box-sizing: border-box;
-}
-.redirect-input:focus {
-  border-color: var(--color-blue);
-  box-shadow: 0 0 8px rgba(80, 120, 255, 0.2);
-}
-.followup-input:focus {
-  border-color: var(--color-amber);
-  box-shadow: 0 0 8px rgba(255, 204, 0, 0.2);
-}
-.redirect-input::placeholder,
-.followup-input::placeholder {
-  color: var(--color-text-dim);
-  font-style: italic;
-}
-
-.redirect-actions,
-.followup-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
 .redirect-btn {
   background: linear-gradient(180deg, rgba(80, 120, 255, 0.2) 0%, rgba(50, 80, 200, 0.3) 100%);
   border-color: var(--color-blue);
@@ -1080,30 +1026,6 @@ async function sendRedirect() {
   cursor: not-allowed;
 }
 
-.cancel-panel {
-  flex-shrink: 0;
-  flex-wrap: wrap;
-  padding: 6px 14px;
-  border-top: 1px solid var(--color-brass-dark);
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  justify-content: flex-end;
-}
-
-.cancel-error {
-  font-size: var(--text-small);
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--color-red);
-  flex: 1;
-}
-
-.redirect-cancel-error {
-  margin-top: 4px;
-  padding: 0 2px;
-}
-
 .cancel-task-btn {
   background: linear-gradient(180deg, rgba(220, 50, 50, 0.15) 0%, rgba(160, 30, 30, 0.25) 100%);
   border-color: var(--color-red);
@@ -1117,22 +1039,6 @@ async function sendRedirect() {
 .cancel-task-btn:disabled {
   opacity: 0.35;
   cursor: not-allowed;
-}
-
-.followup-panel {
-  flex-shrink: 0;
-  border-top: 2px solid var(--color-amber);
-  background: rgba(255, 204, 0, 0.04);
-  padding: 10px 14px;
-}
-
-.followup-header {
-  color: var(--color-amber);
-  margin-bottom: 8px;
-}
-
-.followup-row {
-  margin-bottom: 8px;
 }
 
 .followup-btn {
@@ -1156,7 +1062,11 @@ async function sendRedirect() {
   color: var(--color-teal);
   padding: 5px 12px;
 }
-.finalize-btn:hover {
+.finalize-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.finalize-btn:hover:not(:disabled) {
   background: linear-gradient(180deg, rgba(0, 187, 170, 0.4) 0%, rgba(0, 150, 140, 0.5) 100%);
   box-shadow: 0 0 8px rgba(0, 187, 170, 0.3);
 }

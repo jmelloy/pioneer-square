@@ -195,7 +195,7 @@ private struct WorkspaceView: View {
                 set: { if $0 == nil && tab == .work { workspace.dismissAlert() } }
             )
         ) { id in
-            RunDetail(workspace: workspace, taskID: id, fromAlert: true)
+            RunDetail(workspace: workspace, taskID: id, fromAlert: true).id(id)
         }
     }
 }

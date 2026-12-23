@@ -24,6 +24,8 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictStr, model_
 from sqlalchemy import update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
+from task_actions import claim_task_request
+from task_lifecycle import TERMINAL_STATES
 from ws_types import PiUiResponseMsg, TaskAssignedMsg, TaskCancelMsg, TaskUpdateMsg
 
 router = APIRouter()
@@ -51,7 +53,7 @@ async def reply_pi_ui(
     guild_id: str,
     task_id: str,
     req: PiUiResponse,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(require_member("owner", "member")),
     db: AsyncSession = Depends(get_db_dep),
 ):
     guild_pk = await get_guild_pk(db, guild_id)
@@ -94,7 +96,7 @@ async def start_agent_run(
     guild_id: str,
     agent_id: str,
     req: RunAgentRequest,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(require_member("owner", "member")),
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Create an interactive task for the selected agent's worker."""
@@ -109,16 +111,31 @@ async def start_agent_run(
     ).one_or_none()
     if agent is None or not agent.worker_id:
         raise HTTPException(status_code=404, detail="Worker-backed agent not found")
-    if agent.state not in ("idle", "error"):
-        raise HTTPException(status_code=409, detail="Agent is already running")
-
+    if not req.prompt.strip():
+        raise HTTPException(status_code=400, detail="A prompt is required")
     tool = req.tool.lower()
     if tool not in {"claude", "codex", "pi"}:
         raise HTTPException(status_code=400, detail="Unknown tool")
 
     task_id = "t-" + "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
+    if req.request_id is not None:
+        previous = await claim_task_request(
+            db,
+            user_id=github_user_id,
+            request_id=req.request_id,
+            task_id=task_id,
+            payload={
+                "guild": guild_pk,
+                "agent": agent_id,
+                "run": req.model_dump(exclude={"request_id"}),
+            },
+        )
+        if previous:
+            return {"status": "started", "agentId": agent_id, "taskId": previous, "tool": tool}
+    if agent.state not in ("idle", "error") or agent.current_task_id:
+        raise HTTPException(status_code=409, detail="Agent is already running")
     created_at = datetime.now(UTC)
-    name = req.prompt[:60] or "Interactive Pi"
+    name = req.prompt[:60]
     if req.conversation_id is not None:
         conversation = (
             await db.exec(
@@ -179,7 +196,7 @@ async def start_agent_run(
 async def stop_agent_run(
     guild_id: str,
     agent_id: str,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(require_member("owner", "member")),
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Cancel the task currently attached to this agent."""
@@ -197,16 +214,23 @@ async def stop_agent_run(
     finished_at = datetime.now(UTC)
     result = await db.exec(
         update(Task)
-        .where(col(Task.id) == agent.current_task_id, col(Task.guild_id) == guild_pk)
+        .where(
+            col(Task.id) == agent.current_task_id,
+            col(Task.guild_id) == guild_pk,
+            col(Task.worker_id) == agent.worker_id,
+            col(Task.state).notin_(TERMINAL_STATES),
+            col(Task.finished_at).is_(None),
+        )
         .values(state="cancelled", finished_at=finished_at)
         .returning(Task)
     )
     task = result.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=409, detail="Task is no longer running on this worker")
     await db.commit()
-    if task is not None:
-        await finalize_issue_phase(
-            guild_id, task.issue_repo, task.issue_number, task.phase, "cancelled"
-        )
+    await finalize_issue_phase(
+        guild_id, task.issue_repo, task.issue_number, task.phase, "cancelled"
+    )
     await broadcast_msg(
         guild_id,
         TaskCancelMsg(workerId=agent.worker_id, taskId=agent.current_task_id),

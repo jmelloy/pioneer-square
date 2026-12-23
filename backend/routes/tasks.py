@@ -9,12 +9,12 @@ import json
 from collections import defaultdict
 from datetime import UTC, datetime
 from typing import Annotated
+from uuid import UUID
 
 from auth_deps import ensure_membership, get_guild_pk, require_member, require_user
 from database import get_db_dep
 from events import broadcast, broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from foreman import triggers
 from foreman.github_url_parser import parse_github_urls
 from github_labels import finalize_issue_phase
 from lock_service import LockService
@@ -26,6 +26,7 @@ from models import (
     Guild,
     GuildMember,
     Task,
+    TaskActionRequest,
     TaskEvent,
     TaskLog,
     TaskNotification,
@@ -33,22 +34,33 @@ from models import (
     task_conversation_id,
     task_in_conversation,
 )
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict
 from sqlalchemy import JSON, and_, cast, func, true, tuple_, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-from task_lifecycle import TERMINAL_STATES, finalize_task
-from ws_types import (
-    TaskCancelMsg,
-    TaskRedirectMsg,
-    TaskUpdateMsg,
-    WorkerMessageMsg,
+from task_actions import (
+    TaskAction,
+    claim_task_request,
+    request_foreman_action,
+    send_task_command,
+    task_controls,
 )
+from task_lifecycle import TERMINAL_STATES, finalize_task
+from ws_types import TaskCancelMsg, TaskUpdateMsg
 
 router = APIRouter()
 
 LogCursor = Annotated[int, Query(ge=0, le=9223372036854775807)]
 LogLimit = Annotated[int, Query(ge=1, le=1000)]
+
+
+class TaskActionCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: TaskAction
+    state: str
+    request_id: UUID
+    instructions: str = ""
 
 
 class FollowupCreate(BaseModel):
@@ -63,7 +75,9 @@ class TaskMessageCreate(BaseModel):
     message: str
 
 
-async def _fetch_log_rows(db: AsyncSession, task_id: str, cursor: int, limit: int) -> dict:
+async def _fetch_log_rows(
+    db: AsyncSession, task_id: str, cursor: int, limit: int, *, tail: bool = False
+) -> dict:
     """Return one insertion-ordered page with decoded log details."""
     return await _fetch_log_page(
         db,
@@ -78,14 +92,22 @@ async def _fetch_log_rows(db: AsyncSession, task_id: str, cursor: int, limit: in
         ).where(col(TaskLog.task_id) == task_id),
         cursor,
         limit,
+        tail=tail,
     )
 
 
-async def _fetch_log_page(db: AsyncSession, stmt, cursor: int, limit: int) -> dict:
-    result = await db.exec(
-        stmt.where(col(TaskLog.id) > cursor).order_by(col(TaskLog.id).asc()).limit(limit + 1)
-    )
-    fetched = result.all()
+async def _fetch_log_page(
+    db: AsyncSession, stmt, cursor: int, limit: int, *, tail: bool = False
+) -> dict:
+    if tail:
+        # Snapshot the newest entries without traversing the entire task history.
+        result = await db.exec(stmt.order_by(col(TaskLog.id).desc()).limit(limit))
+        fetched = list(reversed(result.all()))
+    else:
+        result = await db.exec(
+            stmt.where(col(TaskLog.id) > cursor).order_by(col(TaskLog.id).asc()).limit(limit + 1)
+        )
+        fetched = result.all()
     rows = []
     for r in fetched[:limit]:
         row = dict(r._mapping)
@@ -312,6 +334,7 @@ async def _inbox_rows(
         select(
             Task.id,
             Task.description,
+            Task.task_type,
             Task.completion_reason,
             Task.state,
             Task.name,
@@ -391,6 +414,7 @@ async def get_task_logs(
     task_id: str,
     cursor: LogCursor = 0,
     limit: LogLimit = 1000,
+    tail: bool = False,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
@@ -406,7 +430,9 @@ async def get_task_logs(
     )
     if not result.one_or_none():
         raise HTTPException(status_code=404, detail="Task not found")
-    return await _fetch_log_rows(db, task_id, cursor, limit)
+    if tail and cursor:
+        raise HTTPException(status_code=400, detail="A tail snapshot cannot use a cursor")
+    return await _fetch_log_rows(db, task_id, cursor, limit, tail=tail)
 
 
 @router.get("/guilds/{guild_id}/logs")
@@ -466,74 +492,172 @@ async def get_guild_logs(
     return await _fetch_log_page(db, stmt, cursor, limit)
 
 
+_TASK_ACTION_ROLES = ("owner", "member")
+_require_task_operator = require_member(*_TASK_ACTION_ROLES)
+
+
+async def _action_task(db: AsyncSession, guild_id: str, task_id: str, *, lock: bool) -> Task:
+    stmt = (
+        select(Task)
+        .join(Guild, col(Guild.id) == col(Task.guild_id))
+        .where(
+            col(Task.id) == task_id, col(Guild.slug) == guild_id, col(Guild.deleted_at).is_(None)
+        )
+    )
+    if lock:
+        stmt = stmt.with_for_update(of=Task).execution_options(populate_existing=True)
+    task = (await db.exec(stmt)).one_or_none()
+    if task is None:
+        raise HTTPException(status_code=404, detail="Task not found")
+    return task
+
+
+@router.get("/guilds/{guild_id}/tasks/{task_id}/actions")
+async def get_task_actions(
+    guild_id: str,
+    task_id: str,
+    github_user_id: str = Depends(require_user),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    role = await ensure_membership(db, guild_id, github_user_id)
+    task = await _action_task(db, guild_id, task_id, lock=False)
+    actions, _ = await task_controls(db, task) if role in _TASK_ACTION_ROLES else ([], None)
+    return {"state": task.state, "actions": actions}
+
+
+@router.post("/guilds/{guild_id}/tasks/{task_id}/actions")
+async def post_task_action(
+    guild_id: str,
+    task_id: str,
+    data: TaskActionCreate,
+    github_user_id: str = Depends(_require_task_operator),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    return await _run_action(
+        db, guild_id, task_id, github_user_id, data.action, data.instructions, request=data
+    )
+
+
+_ACTION_STATUS = {
+    "retry": "queued_for_foreman",
+    "followup": "queued_for_foreman",
+    "redirect": "redirected",
+    "message": "sent",
+    "cancel": "cancelled",
+    "finalize": "finalized",
+}
+
+
+async def _run_action(
+    db: AsyncSession,
+    guild_id: str,
+    task_id: str,
+    user_id: str,
+    action: TaskAction,
+    instructions: str = "",
+    *,
+    request: TaskActionCreate | None = None,
+):
+    text = instructions.strip()
+    if action in {"message", "redirect", "followup"} and not text:
+        raise HTTPException(status_code=400, detail="Instructions required")
+    if action in {"cancel", "finalize"} and text:
+        raise HTTPException(status_code=400, detail="Action does not accept instructions")
+    response = {"status": _ACTION_STATUS[action], "taskId": task_id}
+    task = await _action_task(db, guild_id, task_id, lock=True)
+    if request is not None:
+        prior = await claim_task_request(
+            db,
+            user_id=user_id,
+            request_id=request.request_id,
+            task_id=task_id,
+            payload={"guild": task.guild_id, "task": task_id, **request.model_dump(mode="json")},
+            pending=action not in {"finalize", "cancel"},
+        )
+        if prior is not None:
+            return response
+    actions, ws = await task_controls(db, task, legacy=request is None)
+    if action not in actions or (request is not None and task.state != request.state):
+        raise HTTPException(status_code=409, detail="Task changed or action unavailable")
+
+    if action == "finalize":
+        result = await finalize_task(db, guild_pk=task.guild_id, guild_id=guild_id, task_id=task_id)
+        if not result.finalized:
+            raise HTTPException(status_code=409, detail="Task already finalized")
+        if request is None:
+            response["finishedAt"] = result.finished_at
+    elif action == "cancel":
+        await _cancel_task(db, guild_id, task)
+    else:
+        if request is not None:
+            # External sends cannot roll back. Persist the claim before dispatch,
+            # then re-lock the task and reject changes made between transactions.
+            await db.commit()
+            task = await _action_task(db, guild_id, task_id, lock=True)
+            receipt = await db.get(TaskActionRequest, (user_id, request.request_id))
+            actions, ws = await task_controls(db, task)
+            if task.state != request.state or action not in actions:
+                await db.delete(receipt)
+                await db.commit()
+                raise HTTPException(status_code=409, detail="Task changed or action unavailable")
+            receipt.pending = False
+        if action in {"followup", "retry"}:
+            await request_foreman_action(guild_id, user_id, task, action, text)
+        else:
+            await send_task_command(ws, task, action, text)
+            if action == "redirect":
+                task.state = "working"
+        await db.commit()
+        if action == "redirect":
+            await broadcast_msg(guild_id, TaskUpdateMsg(taskId=task_id, state="working"))
+    return response
+
+
+async def _cancel_task(db: AsyncSession, guild_id: str, task: Task) -> None:
+    finished_at = datetime.now(UTC)
+    result = await db.exec(
+        update(Task)
+        .where(
+            col(Task.guild_id) == task.guild_id,
+            col(Task.id) == task.id,
+            col(Task.state) == task.state,
+            col(Task.finished_at).is_(None),
+        )
+        .values(state="cancelled", finished_at=finished_at)
+    )
+    if not result.rowcount:
+        raise HTTPException(status_code=409, detail="Task state changed")
+    await LockService(db).release(f"task:{task.id}")
+    await db.commit()
+    await finalize_issue_phase(
+        guild_id, task.issue_repo, task.issue_number, task.phase, "cancelled"
+    )
+    await broadcast_msg(guild_id, TaskCancelMsg(workerId=task.worker_id, taskId=task.id))
+    await broadcast_msg(
+        guild_id,
+        TaskUpdateMsg(taskId=task.id, state="cancelled", finishedAt=finished_at.isoformat()),
+    )
+
+
 @router.post("/guilds/{guild_id}/tasks/{task_id}/followup")
 async def create_task_followup(
     guild_id: str,
     task_id: str,
     data: FollowupCreate,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(_require_task_operator),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Route a user-supplied follow-up to the foreman.
-
-    Workers no longer hold tasks open for follow-ups — the foreman owns task
-    lifecycle and decides which idle worker resumes the branch (the original
-    worker reuses its worktree if it's still idle; otherwise any idle worker
-    pulls the branch from GitHub). All follow-ups go through the foreman so
-    the same routing logic applies in every case.
-    """
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    result = await db.exec(
-        select(col(Task.worker_id), col(Task.state), col(Task.branch)).where(
-            col(Task.id) == task_id, col(Task.guild_id) == guild_pk
-        )
-    )
-    row = result.one_or_none()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task not found")
-    _worker_id, state, branch = row
-
-    await triggers.trigger_foreman(
-        guild_id,
-        "user-followup",
-        triggers.format_user_followup_message(task_id, state, branch, data.instructions),
-        user_id=github_user_id,
-        task_id=task_id,
-        task_name=f"foreman.user-followup:{task_id}",
-    )
-    return {"status": "queued_for_foreman", "taskId": task_id}
+    return await _run_action(db, guild_id, task_id, github_user_id, "followup", data.instructions)
 
 
 @router.post("/guilds/{guild_id}/tasks/{task_id}/finalize")
 async def finalize_task_endpoint(
     guild_id: str,
     task_id: str,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(_require_task_operator),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Finalize a task from the UI — no more follow-ups.
-
-    Delegates to ``task_lifecycle.finalize_task``, the same TOCTOU-safe path the
-    foreman tool and the PR webhooks use: the task lock is released, queued
-    follow-up events are discarded, and a ``phase='issue'`` root cascades
-    ``finished_at`` to already-finished descendants.
-
-    Stamps ``finished_at`` without closing the linked GitHub issue.
-    """
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    res = await finalize_task(
-        db, guild_pk=guild_pk, guild_id=guild_id, task_id=task_id, outcome="done"
-    )
-    if res.status == "not_found":
-        raise HTTPException(status_code=404, detail="Task not found")
-    if res.status == "already_terminal":
-        raise HTTPException(status_code=409, detail=f"Task is already {res.task.state}")
-    # Return raw datetime — FastAPI's jsonable_encoder handles ISO-8601 serialisation.
-    return {"status": "finalized", "taskId": task_id, "finishedAt": res.finished_at}
+    return await _run_action(db, guild_id, task_id, github_user_id, "finalize")
 
 
 @router.post("/guilds/{guild_id}/tasks/{task_id}/message")
@@ -541,71 +665,31 @@ async def message_task_endpoint(
     guild_id: str,
     task_id: str,
     data: TaskMessageCreate,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(_require_task_operator),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Inject a message into a running interactive task."""
-    text_msg = data.message.strip()
-    if not text_msg:
-        raise HTTPException(status_code=400, detail="Empty message")
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    row = (
-        await db.exec(
-            select(col(Task.worker_id), col(Task.state)).where(
-                col(Task.id) == task_id, col(Task.guild_id) == guild_pk
-            )
-        )
-    ).one_or_none()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task not found")
-    worker_id, state = row
-    if not worker_id:
-        raise HTTPException(status_code=400, detail="Task is not assigned to a worker")
-    if state != "working":
-        raise HTTPException(status_code=409, detail=f"Task is {state}, not working")
-    await broadcast_msg(
-        guild_id, WorkerMessageMsg(workerId=worker_id, message=text_msg, taskId=task_id)
-    )
-    return {"status": "sent", "taskId": task_id}
+    return await _run_action(db, guild_id, task_id, github_user_id, "message", data.message)
 
 
 @router.post("/guilds/{guild_id}/tasks/{task_id}/cancel")
 async def cancel_task_endpoint(
     guild_id: str,
     task_id: str,
-    github_user_id: str = Depends(require_member()),
+    github_user_id: str = Depends(_require_task_operator),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Cancel a running or pending task — terminates the worker's Claude subprocess."""
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    result = await db.exec(
-        select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
-    )
-    row = result.one_or_none()
-    if not row:
-        raise HTTPException(status_code=404, detail="Task not found")
-    worker_id, state = row.worker_id, row.state
-    if state in TERMINAL_STATES:
-        raise HTTPException(status_code=409, detail=f"Task is already {state}")
-    finished_at = datetime.now(UTC)
-    await db.exec(
-        update(Task)
-        .where(col(Task.id) == task_id)
-        .values(state="cancelled", finished_at=finished_at)
-    )
-    await LockService(db).release(f"task:{task_id}")
-    await db.commit()
-    await finalize_issue_phase(guild_id, row.issue_repo, row.issue_number, row.phase, "cancelled")
-    await broadcast_msg(guild_id, TaskCancelMsg(workerId=worker_id, taskId=task_id))
-    await broadcast_msg(
-        guild_id,
-        TaskUpdateMsg(taskId=task_id, state="cancelled", finishedAt=finished_at.isoformat()),
-    )
-    return {"status": "cancelled", "taskId": task_id}
+    return await _run_action(db, guild_id, task_id, github_user_id, "cancel")
+
+
+@router.post("/guilds/{guild_id}/tasks/{task_id}/redirect")
+async def redirect_task_endpoint(
+    guild_id: str,
+    task_id: str,
+    data: RedirectCreate,
+    github_user_id: str = Depends(_require_task_operator),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    return await _run_action(db, guild_id, task_id, github_user_id, "redirect", data.instructions)
 
 
 # ---------------------------------------------------------------------------
@@ -815,36 +899,6 @@ async def get_guild_tasks_tree(
     ungrouped.sort(key=lambda t: t["created_at"])
 
     return {"conversations": [e[2] for e in entries], "ungrouped": _nest_tasks(ungrouped)}
-
-
-@router.post("/guilds/{guild_id}/tasks/{task_id}/redirect")
-async def redirect_task_endpoint(
-    guild_id: str,
-    task_id: str,
-    data: RedirectCreate,
-    github_user_id: str = Depends(require_member()),
-    db: AsyncSession = Depends(get_db_dep),
-):
-    """Redirect a running task: SIGTERM the Claude subprocess and resume it with new instructions."""
-    instructions = data.instructions.strip()
-    if not instructions:
-        raise HTTPException(status_code=400, detail="instructions required")
-    guild_pk = await get_guild_pk(db, guild_id)
-    if guild_pk is None:
-        raise HTTPException(status_code=404, detail="Guild not found")
-    result = await db.exec(
-        select(Task).where(col(Task.id) == task_id, col(Task.guild_id) == guild_pk)
-    )
-    task = result.one_or_none()
-    if not task:
-        raise HTTPException(status_code=404, detail="Task not found")
-    if task.state in TERMINAL_STATES:
-        raise HTTPException(status_code=409, detail=f"Task is already {task.state}")
-    await db.exec(update(Task).where(col(Task.id) == task_id).values(state="working"))
-    await db.commit()
-    await broadcast_msg(guild_id, TaskRedirectMsg.from_task(task, instructions))
-    await broadcast_msg(guild_id, TaskUpdateMsg(taskId=task_id, state="working"))
-    return {"status": "redirected", "taskId": task_id}
 
 
 @router.get("/api/task/{task_id}/log")

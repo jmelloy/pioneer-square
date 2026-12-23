@@ -7,6 +7,7 @@ unrelated task's session, which is worse than not delivering at all.
 
 from __future__ import annotations
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -46,8 +47,18 @@ async def test_message_goes_to_the_agent_running_the_named_task():
     await worker._inject_worker_message("focus on the migration", "t-bbb")
 
     second.send_message.assert_awaited_once_with("focus on the migration")
+    assert "focus on the migration" not in str(worker._send.await_args_list)
     first.send_message.assert_not_awaited()
     third.send_message.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_interactive_message_is_queued_without_echoing_it_to_guild_logs():
+    worker = _make_worker(1)
+    queue = worker._interactive_queues["t-chat"] = asyncio.Queue()
+    await worker._inject_worker_message("private instructions", "t-chat")
+    assert queue.get_nowait() == "private instructions"
+    assert "private instructions" not in str(worker._send.await_args_list)
 
 
 @pytest.mark.asyncio

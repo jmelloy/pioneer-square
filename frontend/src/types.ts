@@ -137,6 +137,7 @@ export interface Conversation {
 
 export interface Guild {
   id: string
+  can_start_interactive?: boolean
   name?: string
   primary_repo?: string | null
   // Shared Projects browsing list; null/absent = never saved for this guild.

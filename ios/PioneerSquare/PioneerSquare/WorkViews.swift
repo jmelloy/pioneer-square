@@ -40,6 +40,9 @@ struct RunsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var readFailed = false
     @State private var markingRead: Set<Int> = []
+    @State private var startingTask = false
+    @State private var startedID: String?
+    @State private var destination: String?
 
     var body: some View {
         List {
@@ -69,14 +72,22 @@ struct RunsView: View {
                     }
                 }
             } else {
+                if workspace.roster.canStartInteractive == true {
+                    Button {
+                        startingTask = true
+                    } label: {
+                        Label("Start interactive task", systemImage: "play.circle")
+                    }
+                }
                 Section("Active workers") {
-                    if workspace.workers.isEmpty {
+                    let workers = workspace.workers
+                    if workers.isEmpty {
                         Text("No workers online").foregroundStyle(.secondary)
                     }
-                    ForEach(workspace.workers.keys.sorted(), id: \.self) { id in
+                    ForEach(workers.keys.sorted(), id: \.self) { id in
                         HStack {
                             BoilerRobot().frame(height: 36)
-                            Text(workspace.workers[id] ?? id).font(.headline)
+                            Text(workers[id] ?? id).font(.headline)
                         }
                     }
                 }
@@ -99,6 +110,21 @@ struct RunsView: View {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Check your connection and try again.")
+        }
+        .sheet(
+            isPresented: $startingTask,
+            onDismiss: {
+                destination = startedID
+                startedID = nil
+            }
+        ) {
+            StartInteractiveTask(workspace: workspace) { id in
+                startedID = id
+                startingTask = false
+            }
+        }
+        .navigationDestination(item: $destination) { taskID in
+            RunDetail(workspace: workspace, taskID: taskID)
         }
         .navigationDestination(for: String.self) { taskID in
             RunDetail(workspace: workspace, taskID: taskID)
@@ -166,10 +192,10 @@ struct RunDetail: View {
     let taskID: String
     var fromAlert = false
     @State private var expanded = false
+    @State private var controls = RunControls()
 
     private var currentRun: Run? {
-        if fromAlert { return workspace.alertRun?.id == taskID ? workspace.alertRun : nil }
-        return workspace.runs.first(where: { $0.id == taskID })
+        workspace.currentRun(taskID, fromAlert: fromAlert)
     }
 
     var body: some View {
@@ -178,6 +204,15 @@ struct RunDetail: View {
                 Section {
                     Label(run.statusLabel, systemImage: run.symbol).foregroundStyle(run.tint)
                     Text(run.title).font(.title3.bold())
+                    NavigationLink {
+                        TaskStream(
+                            workspace: workspace, taskID: taskID, fromAlert: fromAlert,
+                            controls: controls)
+                    } label: {
+                        Label(
+                            run.taskType == "interactive" ? "Interactive session" : "Stream output",
+                            systemImage: "terminal")
+                    }
                     if run.title != run.description {
                         Text(run.description).textSelection(.enabled)
                     }
@@ -205,6 +240,7 @@ struct RunDetail: View {
                 } header: {
                     if run.question != nil { Text("Needs input") }
                 }
+                TaskButtons(workspace: workspace, run: run, controls: controls)
                 Section("Latest output") {
                     let live = workspace.liveOutput[taskID] ?? []
                     if let latest = live.last?.line ?? run.latestOutput {
@@ -220,7 +256,15 @@ struct RunDetail: View {
                 }
             }
             .navigationTitle("Task")
-            .refreshable { await workspace.refresh() }
+            .task(id: workspace.controlKey(for: run)) {
+                await controls.load(workspace, run: run)
+            }
+            .refreshable {
+                await workspace.refresh()
+                if let currentRun { await controls.load(workspace, run: currentRun) }
+            }
+        } else if controls.cancelled {
+            ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
         } else {
             ContentUnavailableView("Task unavailable", systemImage: "lock")
         }

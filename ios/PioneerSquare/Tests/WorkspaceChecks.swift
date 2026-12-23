@@ -5,6 +5,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
     static let read = Mutex(false)
     static let starts = Mutex(0)
+    static let actions = Mutex<[[String: String]]>([])
     static let changes = Mutex<[[String: String]]>([])
     static let heldRequest = Mutex<(@Sendable () -> Void)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -67,6 +68,27 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("POST", "/guilds/a/tasks/t2/notifications/12/read"):
             status = 503
             json = "{}"
+        case ("GET", "/guilds/a/tasks/t1/actions"):
+            json =
+                resumed
+                ? #"{"state":"done","actions":[]}"#
+                : #"{"state":"awaiting-review","actions":["cancel","followup","unsupported"]}"#
+        case ("POST", "/guilds/a/tasks/t1/actions"):
+            let body = request.testBody()
+            precondition(body["action"] == "followup" && body["state"] == "awaiting-review")
+            precondition(UUID(uuidString: body["request_id"] ?? "") != nil)
+            let count = Self.actions.withLock {
+                $0.append(body)
+                return $0.count
+            }
+            if count == 1 {
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
+            json = #"{"taskId":"t1","status":"queued_for_foreman"}"#
+        case ("GET", "/guilds/a/tasks/t1/logs") where url.query?.contains("tail=true") == true:
+            precondition(url.query?.contains("limit=50") == true)
+            json = #"{"logs":[{"line":"saved","timestamp":"2026-12-22T10:00:00Z"}]}"#
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
@@ -217,7 +239,30 @@ func checkWorkspace() async throws {
             from: Data(#"{"type":"terminal-output","taskId":"t1","line":"output"}"#.utf8)))
     precondition(first.liveOutput["t1"]?.map(\.line) == ["output"])
 
+    let snapshot = try await first.api.logs(taskID: "t1")
+    let overlap = LogPage.Entry(line: "saved", timestamp: "2026-12-22T10:00:00+00:00")
+    let merged = snapshot.latest(with: [overlap] + (first.liveOutput["t1"] ?? []))
+    precondition(merged.map(\.line) == ["saved", "output"])
+    let burst = (1...60).map { LogPage.Entry(line: String($0), timestamp: nil) }
+    let recent = snapshot.latest(with: burst)
+    precondition(recent.count == 50 && recent.first?.line == "11" && recent.last?.line == "60")
+
     let task = first.runs[0]
+    let controls = RunControls()
+    await controls.load(first, run: task)
+    precondition(controls.actions(for: task) == [.followup, .cancel])
+    await controls.send(.followup, run: task, workspace: first)
+    precondition(WorkspaceServer.actions.withLock { $0.isEmpty })
+    controls.draft = " Check again "
+    let duplicate = Task { await controls.send(.followup, run: task, workspace: first) }
+    await controls.send(.followup, run: task, workspace: first)
+    await duplicate.value
+    precondition(
+        controls.draft == " Check again " && WorkspaceServer.actions.withLock { $0.count } == 1)
+    await controls.send(.followup, run: task, workspace: first)
+    let actions = WorkspaceServer.actions.withLock { $0 }
+    precondition(controls.draft.isEmpty && actions.count == 2 && actions[0] == actions[1])
+    precondition(actions[0]["instructions"] == "Check again")
     let thread = ThreadModel(workspace: first, conversationID: task.conversationId, task: task)
     await thread.load()
     precondition(thread.messages.first?.content == task.question && thread.canWrite)
@@ -249,6 +294,11 @@ func checkWorkspace() async throws {
     await unavailable.refresh()
     precondition(unavailable.runs.isEmpty && unavailable.error != nil)
     try await checkReconnect(client) { WorkspaceServer.afterSleep.withLock { $0 = true } }
+    await first.refresh()
+    controls.draft = "Keep me"
+    await controls.send(.cancel, run: task, workspace: first)
+    precondition(controls.draft == "Keep me" && controls.actions(for: first.runs[0]).isEmpty)
+    precondition(WorkspaceServer.actions.withLock { $0.count } == 2)
     let previous = workspace("previous")
     let stale = Task { await previous.refresh() }
     try await until { WorkspaceServer.heldRequest.withLock { $0 != nil } }

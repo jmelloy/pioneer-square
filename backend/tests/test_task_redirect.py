@@ -3,15 +3,23 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from events import agent_owners
 from foreman.tools import exec_tools
-from helpers import _sync_session, insert_guild, insert_task, insert_worker, make_auth_token
+from helpers import (
+    _sync_session,
+    insert_agent,
+    insert_guild,
+    insert_task,
+    insert_worker,
+    make_auth_token,
+)
 from models import Task
 from sqlalchemy import update
 from test_foreman import _fake_tool_use
 
 
 @pytest.mark.parametrize("entrypoint", ["foreman", "api"])
-async def test_redirect_preserves_task_metadata_on_the_wire(client, entrypoint):
+async def test_redirect_preserves_task_metadata_on_the_wire(client, entrypoint, monkeypatch):
     test_client, db_url = client
     guild_id = f"g-redirect-metadata-{entrypoint}"
     task_id = f"t-redirect-{entrypoint}"
@@ -39,8 +47,11 @@ async def test_redirect_preserves_task_metadata_on_the_wire(client, entrypoint):
         session.execute(update(Task).where(Task.id == task_id).values(name="Add DELETE /org"))
         session.commit()
 
+    if entrypoint == "api":
+        insert_agent(db_url, guild_id, "a-redirect", worker_id=worker_id)
+        monkeypatch.setitem(agent_owners, "a-redirect", AsyncMock())
     target = (
-        "foreman.tools.broadcast_msg" if entrypoint == "foreman" else "routes.tasks.broadcast_msg"
+        "foreman.tools.broadcast_msg" if entrypoint == "foreman" else "task_actions.send_ws_message"
     )
     with patch(target, new_callable=AsyncMock) as broadcast:
         if entrypoint == "foreman":

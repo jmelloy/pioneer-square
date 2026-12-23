@@ -1820,6 +1820,9 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
                     "model_tier": model_tier,
                     "provider": provider,
                     "state": "pending",
+                    # A retry before the first branch push must reappear in active work.
+                    "finished_at": None,
+                    "completion_reason": None,
                 }
                 if "phase" in inp:
                     update_values["phase"] = phase
@@ -2239,6 +2242,7 @@ async def _handle_send_followup(inp: dict, ctx: ToolContext) -> tuple[str, bool]
                 # Re-opening a terminal task: clear finished_at so it
                 # reappears in the active task list.
                 update_vals["finished_at"] = None
+                update_vals["completion_reason"] = None
             await db.exec(update(Task).where(col(Task.id) == task_id).values(**update_vals))
             # #1455: a follow-up sent from another conversation shows there too.
             if ctx.conversation_id is not None:

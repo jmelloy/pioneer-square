@@ -1,5 +1,6 @@
 import json as _json
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import (
     JSON,
@@ -7,6 +8,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKey,
     Index,
     Text,
     UniqueConstraint,
@@ -611,6 +613,24 @@ class Task(SQLModel, table=True):
     conversations: list[Conversation] = Relationship(
         back_populates="tasks", link_model=ConversationTask
     )
+
+
+class TaskActionRequest(SQLModel, table=True):
+    """Per-user replay guard. Never store the submitted message or instructions."""
+
+    __tablename__ = "task_action_requests"  # type: ignore[assignment]
+
+    user_id: str = Field(primary_key=True)
+    request_id: UUID = Field(primary_key=True)
+    task_id: str = Field(
+        sa_column=Column(
+            Text,
+            ForeignKey("tasks.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+            nullable=False,
+        )
+    )
+    payload_hash: str
+    pending: bool = False
 
 
 class TaskNotification(SQLModel, table=True):
