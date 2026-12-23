@@ -114,6 +114,13 @@ cp worker/pioneer-worker.toml.example worker/pioneer-worker.toml
 pioneer worker --config worker/pioneer-worker.toml --log-level DEBUG
 ```
 
+On its first connection, each worker gets a persistent name and avatar description
+using the guild's Foreman configuration. Generation runs in the background; failures
+keep an ID-based fallback and do not retry on restart. Custom worker names are preserved.
+The chosen name appears in existing worker lists after a reload or reconnect. Avatar
+descriptions are metadata only: no images are generated and no personality is added
+to task prompts. Reusing the worker's saved ID and token preserves its profile.
+
 Standalone Foreman API proxy:
 
 ```bash

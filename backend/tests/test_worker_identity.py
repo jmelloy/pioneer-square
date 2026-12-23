@@ -1,6 +1,7 @@
 """Persistent one-time worker profiles, including concurrent reconnects and failures."""
 
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -8,7 +9,7 @@ from helpers import _sync_session, insert_guild
 from models import Guild, Worker
 from pydantic import ValidationError
 from sqlalchemy import select
-from worker_identity import WorkerIdentity, initialize_worker_identity
+from worker_identity import WorkerIdentity, _generate_identity, initialize_worker_identity
 
 
 @pytest.fixture
@@ -108,6 +109,44 @@ async def test_generation_does_not_hold_database_session_or_block_reconnect(
     finally:
         release.set()
         await task
+
+
+async def test_generation_uses_guild_foreman_and_worker_id(monkeypatch):
+    load_config = AsyncMock(return_value={"provider": "openai"})
+    resolve = AsyncMock(return_value=(None, "openai", "guild-model"))
+    call = AsyncMock(
+        return_value=SimpleNamespace(
+            response=SimpleNamespace(
+                content=[SimpleNamespace(text='{"name":"Rivet","avatar_description":"Brass hat."}')]
+            )
+        )
+    )
+    monkeypatch.setattr("foreman.runner._load_foreman_config", load_config)
+    monkeypatch.setattr("foreman.runner.resolve_foreman_client", resolve)
+    monkeypatch.setattr("foreman.runner._call_llm", call)
+
+    identity = await _generate_identity("identity", "w-abc123")
+    assert identity.name == "Rivet"
+    load_config.assert_awaited_once_with("identity")
+    resolve.assert_awaited_once_with("identity", {"provider": "openai"})
+    assert call.call_args.args == ("identity",)
+    assert call.call_args.kwargs["provider"] == "openai"
+    assert call.call_args.kwargs["model"] == "guild-model"
+    assert "w-abc123" in call.call_args.kwargs["messages"][0]["content"]
+    assert call.call_args.kwargs["tools"] == []
+
+
+async def test_interrupted_generation_keeps_persistent_fallback(registered_worker, monkeypatch):
+    db_url, guild_pk, worker_id, fallback = registered_worker
+    generate = AsyncMock(side_effect=asyncio.CancelledError())
+    monkeypatch.setattr("worker_identity._generate_identity", generate)
+    with pytest.raises(asyncio.CancelledError):
+        await initialize_worker_identity("identity", guild_pk, worker_id)
+    await initialize_worker_identity("identity", guild_pk, worker_id)
+    generate.assert_awaited_once()
+    worker = read_worker(db_url, worker_id)
+    assert worker.name == fallback
+    assert worker_id in worker.avatar_description
 
 
 @pytest.mark.parametrize(
