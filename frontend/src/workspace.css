@@ -205,18 +205,18 @@
     url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Cpath d='m18 4 5 10 9 4-10 5-4 9-5-10-9-4 10-5z' fill='%23ae7cf0' stroke='%23573a84'/%3E%3Cpath d='M18 4v28M4 18h28' stroke='%233b285a'/%3E%3C/svg%3E")
     center / 30px no-repeat;
 }
-.app-layout .chat-messages .chat-message.from-foreman::before {
-  background-color: #073b38;
-  border-color: var(--color-teal);
-}
 .app-layout .chat-messages .worker-continuation::before {
   display: none;
 }
 /* Author avatars (or initial badges) take the diamond's slot. */
-.app-layout .chat-messages .chat-message:is(.from-user, .from-github)::before {
+.app-layout .chat-messages .chat-message:is(.from-user, .from-github, .from-foreman)::before {
   display: none;
 }
-.app-layout .chat-messages :is(.from-user, .from-github) > .msg-header > .msg-avatar {
+.app-layout
+  .chat-messages
+  :is(.from-user, .from-github, .from-foreman)
+  > .msg-header
+  > .msg-avatar {
   position: absolute;
   top: 20px;
   left: 0;
@@ -818,7 +818,11 @@
   .app-layout .chat-messages .chat-message::before {
     display: none;
   }
-  .app-layout .chat-messages :is(.from-user, .from-github) > .msg-header > .msg-avatar {
+  .app-layout
+    .chat-messages
+    :is(.from-user, .from-github, .from-foreman)
+    > .msg-header
+    > .msg-avatar {
     position: static;
     width: 16px;
     height: 16px;
