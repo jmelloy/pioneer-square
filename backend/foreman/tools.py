@@ -400,7 +400,11 @@ def _parse_review_from_claude(text: str) -> dict:
 
 
 async def _guild_github_token(
-    guild_id: str, user_id: str | None = None, *, prefer_app: bool = False
+    guild_id: str,
+    user_id: str | None = None,
+    *,
+    prefer_app: bool = False,
+    guild_pk: int | None = None,
 ) -> tuple[str, str] | None:
     """Return (access_token, github_username) to act as for this guild, or None.
 
@@ -418,7 +422,8 @@ async def _guild_github_token(
 
     db = await get_db()
     try:
-        guild_pk = await get_guild_pk(db, guild_id)
+        if guild_pk is None:
+            guild_pk = await get_guild_pk(db, guild_id)
         if guild_pk is None:
             return None
 
@@ -1436,10 +1441,38 @@ async def exec_tools(
     stamped onto any tasks created by ``create_task`` / ``assign_task`` so
     worker-driven events later route back to the same user thread.
     """
+
+    async def resolve_guild_pk() -> int | None:
+        from auth_deps import get_guild_pk
+
+        db = await get_db()
+        try:
+            return await get_guild_pk(db, guild_id)
+        finally:
+            await db.close()
+
+    # Share only identity resolution; each tool keeps its own session and error handling.
+    guild_pk_lookup = (
+        asyncio.create_task(resolve_guild_pk(), name=f"foreman.tool-guild:{guild_id}")
+        if sum(tu.name in _TOOL_REGISTRY for tu in tool_uses) > 1
+        else None
+    )
     coros = [
-        _exec_one_tool(guild_id, tu, user_id, conversation_id=conversation_id) for tu in tool_uses
+        _exec_one_tool(
+            guild_id,
+            tu,
+            user_id,
+            conversation_id=conversation_id,
+            guild_pk_lookup=guild_pk_lookup,
+        )
+        for tu in tool_uses
     ]
-    return list(await asyncio.gather(*coros))
+    try:
+        return list(await asyncio.gather(*coros))
+    finally:
+        if guild_pk_lookup is not None:
+            guild_pk_lookup.cancel()
+            await asyncio.gather(guild_pk_lookup, return_exceptions=True)
 
 
 def _full_log_content(data_json: str | None) -> str | None:
@@ -3402,7 +3435,12 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
 
 
 async def _exec_one_tool(
-    guild_id: str, tu, user_id: str | None = None, *, conversation_id: int | None = None
+    guild_id: str,
+    tu,
+    user_id: str | None = None,
+    *,
+    conversation_id: int | None = None,
+    guild_pk_lookup: asyncio.Task[int | None] | None = None,
 ) -> dict:
     # Model-generated unknown names can contain private content.
     tool_name = tu.name if tu.name in _TOOL_REGISTRY else "unknown"
@@ -3419,13 +3457,20 @@ async def _exec_one_tool(
         sentry_sdk.new_scope(),
         sentry_sdk.start_span(name=f"execute_tool {tool_name}", attributes=attributes) as span,
     ):
-        result = await _dispatch_tool(guild_id, tu, user_id, conversation_id=conversation_id)
+        result = await _dispatch_tool(
+            guild_id, tu, user_id, conversation_id=conversation_id, guild_pk_lookup=guild_pk_lookup
+        )
         span.status = "error" if result.get("is_error") else "ok"
         return result
 
 
 async def _dispatch_tool(
-    guild_id: str, tu, user_id: str | None = None, *, conversation_id: int | None = None
+    guild_id: str,
+    tu,
+    user_id: str | None = None,
+    *,
+    conversation_id: int | None = None,
+    guild_pk_lookup: asyncio.Task[int | None] | None = None,
 ) -> dict:
     """Dispatch a single tool call via the registry and return a tool_result block."""
     _ctx_token = _api_calls_ctx.set([])
@@ -3456,7 +3501,11 @@ async def _dispatch_tool(
                 guild_id=guild_id,
                 user_id=user_id,
                 db=db,
-                guild_pk=await get_guild_pk(db, guild_id),
+                guild_pk=(
+                    await guild_pk_lookup
+                    if guild_pk_lookup is not None
+                    else await get_guild_pk(db, guild_id)
+                ),
                 conversation_id=conversation_id,
                 events=RealEvents(),
                 github=RealGithub(),
@@ -3474,17 +3523,21 @@ async def _dispatch_tool(
 
             elif tool.context == _CTX_GITHUB:
                 logger.info("Executing GitHub tool %s with input %s", tu.name, inp)
-                creds = (
-                    await _guild_github_token(guild_id, user_id, prefer_app=True)
-                    if tu.name
-                    in {
-                        "review_pr_internal",
-                        "list_github_issues",
-                        "get_github_issue",
-                        "search_github_issues",
-                    }
-                    else await _guild_github_token(guild_id, user_id)
-                )
+                creds = None
+                if ctx.guild_pk is not None:
+                    creds = (
+                        await _guild_github_token(
+                            guild_id, user_id, prefer_app=True, guild_pk=ctx.guild_pk
+                        )
+                        if tu.name
+                        in {
+                            "review_pr_internal",
+                            "list_github_issues",
+                            "get_github_issue",
+                            "search_github_issues",
+                        }
+                        else await _guild_github_token(guild_id, user_id, guild_pk=ctx.guild_pk)
+                    )
                 if not creds:
                     result_text = (
                         "No GitHub token found for this guild — user must connect GitHub first."

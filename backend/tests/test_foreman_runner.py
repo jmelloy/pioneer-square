@@ -204,7 +204,7 @@ def test_exec_tools_partial_failure_still_returns_all():
     async def get_db_side_effect():
         nonlocal call_count
         call_count += 1
-        if call_count == 1:
+        if call_count == 2:
             raise RuntimeError("first tool DB error")
         return session
 
@@ -248,8 +248,10 @@ def test_exec_tools_github_http_error_sets_is_error():
         fp=None,
     )
 
+    session = _mock_session()
+    session.exec.return_value.one_or_none.return_value = 1
     with (
-        patch("foreman.tools.get_db", AsyncMock(return_value=_mock_session())),
+        patch("foreman.tools.get_db", AsyncMock(return_value=session)),
         patch("foreman.tools._guild_github_token", AsyncMock(return_value=("tok", "user"))),
         patch("foreman.tools._gh_api", side_effect=http_err),
     ):

@@ -93,7 +93,7 @@ async def test_all_calls_in_one_run_share_an_id_but_next_run_does_not(monkeypatc
     monkeypatch.setattr(runner, "_complete_api_request_log", AsyncMock())
     monkeypatch.setattr(runner, "_call_llm", AsyncMock(return_value=result))
     first = runner.RealLLM(
-        "guild", None, "owner", "chat", None, "bedrock", "model", conversation_id=1
+        "guild", None, "owner", "chat", None, "bedrock", "model", conversation_id=1, guild_pk=3
     )
     second = runner.RealLLM(
         "guild", None, "owner", "chat", None, "bedrock", "model", conversation_id=1
@@ -102,6 +102,7 @@ async def test_all_calls_in_one_run_share_an_id_but_next_run_does_not(monkeypatc
     await first.call(system_blocks=[], messages=[], tools=[])
     await second.call(system_blocks=[], messages=[], tools=[])
     ids = [call.kwargs["foreman_run_id"] for call in create.await_args_list]
+    assert [call.kwargs["guild_pk"] for call in create.await_args_list] == [3, 3, None]
     assert ids[0] == ids[1] == first.foreman_run_id
     assert ids[2] == second.foreman_run_id != ids[0]
     assert all(call.args[1]["metadata"]["outcome"] == "success" for call in save.await_args_list)
