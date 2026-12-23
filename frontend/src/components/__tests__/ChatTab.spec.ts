@@ -38,6 +38,18 @@ describe('ChatTab conversation isolation', () => {
     wrapper.unmount()
   })
 
+  it('uses the local portrait for Foreman replies and grouped tool calls only', () => {
+    useGuildStore().messages = [
+      { type: 'chat', from: 'foreman', content: 'Checking now' },
+      { type: 'chat', from: 'foreman', role: 'tool_use', toolName: 'list_tasks', content: '' },
+      { type: 'chat', from: 'user', authorName: 'Foreman', content: 'Hello' },
+    ]
+    const wrapper = mount(ChatTab)
+    expect(wrapper.findAll('img.foreman-avatar')).toHaveLength(2)
+    expect(wrapper.get('.msg-tool img').attributes('src')).toContain('foreman.jpg')
+    expect(wrapper.get('.from-user .msg-avatar--placeholder').text()).toBe('F')
+  })
+
   it('shows the GitHub activity producer and avatar instead of the generic sender', () => {
     useGuildStore().messages = [
       {

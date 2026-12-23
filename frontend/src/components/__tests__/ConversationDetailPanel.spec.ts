@@ -391,6 +391,21 @@ describe('ConversationDetailPanel reply', () => {
     expect((wrapper.find('.reply-input').element as HTMLTextAreaElement).value).toBe('')
   })
 
+  it('shows the Foreman portrait for a live conversation reply', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    guildStore.messages.push({
+      type: 'chat',
+      from: 'foreman',
+      conversationId: 42,
+      content: 'Ready',
+    })
+    await flushPromises()
+    expect(wrapper.get('.from-foreman img.msg-avatar').attributes('src')).toContain('foreman.jpg')
+    expect(wrapper.get('.msg-from--foreman').text()).toBe('FOREMAN')
+    wrapper.unmount()
+  })
+
   it.each(['before', 'after'])(
     'keeps the GitHub avatar when the broadcast arrives %s the reply response',
     async (order) => {

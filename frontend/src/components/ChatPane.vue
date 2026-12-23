@@ -1,7 +1,7 @@
 <template>
   <div class="chat-pane panel-bg" :class="{ minimized }">
     <div class="chat-header" @click="toggleMinimize">
-      <span class="chat-title">⚙ FOREMAN</span>
+      <span class="chat-title"><ForemanAvatar /> FOREMAN</span>
       <div class="header-controls">
         <span class="agent-status" v-if="foreman">
           <span class="status-dot" :class="foreman.state"></span>
@@ -39,6 +39,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useAgentsStore } from '../stores/agents'
 import ChatTab from './chat-pane/ChatTab.vue'
+import ForemanAvatar from './ForemanAvatar.vue'
 import WorkerList from './sidebar/WorkerList.vue'
 
 const guildStore = useGuildStore()

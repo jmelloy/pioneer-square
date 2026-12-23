@@ -19,6 +19,10 @@ export function isToolUseGroup(msg: GroupedMessage): msg is ToolUseGroup {
   return (msg as ToolUseGroup)._isToolUseGroup === true
 }
 
+export function msgSender(msg: GroupedMessage): string {
+  return isToolUseGroup(msg) ? msg.from : msg.from || msg.from_agent || 'unknown'
+}
+
 export function useChatGrouping(
   messages: Ref<ChatMessage[]> | ComputedRef<ChatMessage[]>,
 ): ComputedRef<GroupedMessage[]> {

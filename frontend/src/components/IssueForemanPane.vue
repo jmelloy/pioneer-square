@@ -1,7 +1,7 @@
 <template>
   <div class="ifp">
     <button type="button" class="ifp-head" :aria-expanded="expanded" @click="toggleExpanded">
-      <span class="ifp-title">⚙ Foreman</span>
+      <span class="ifp-title"><ForemanAvatar /> Foreman</span>
       <span v-if="target" class="ifp-status">● {{ target.status }}</span>
       <span class="ifp-last">{{ expanded ? '' : (recent.at(-1)?.content ?? '') }}</span>
       <span class="ifp-caret">{{ expanded ? '▾ hide' : `▸ ${recent.length || ''}` }}</span>
@@ -23,6 +23,7 @@
 
     <div v-if="expanded && recent.length" class="ifp-activity">
       <div v-for="(m, i) in recent" :key="i" class="ifp-msg" :class="'from-' + sender(m)">
+        <ForemanAvatar v-if="sender(m) === 'foreman'" />
         <span class="ifp-msg-from">{{ sender(m) === 'user' ? 'You' : sender(m) }}</span>
         <span class="ifp-msg-text">{{ m.content }}</span>
       </div>
@@ -47,6 +48,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import ForemanAvatar from './ForemanAvatar.vue'
 import { useConversationsStore } from '../stores/conversations'
 import { useGuildStore } from '../stores/guild'
 import { useUiStore } from '../stores/ui'
