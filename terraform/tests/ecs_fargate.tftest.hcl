@@ -68,6 +68,19 @@ run "fargate_and_midnight_shutdown" {
   command = apply
   variables {
     apns_enabled = true
+    sentry_dsn   = "https://public@example.invalid/1"
+  }
+
+  assert {
+    condition = (
+      { for e in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].environment : e.name => e.value if startswith(e.name, "SENTRY_") } == {
+        SENTRY_DSN         = var.sentry_dsn
+        SENTRY_ENVIRONMENT = var.environment
+        SENTRY_RELEASE     = var.container_image_tag
+      } &&
+      !strcontains(aws_ecs_task_definition.backend.container_definitions, "SENTRY_AUTH_TOKEN")
+    )
+    error_message = "The backend must receive its Sentry DSN, deployment environment, and image release, but never the build upload token."
   }
 
   assert {
