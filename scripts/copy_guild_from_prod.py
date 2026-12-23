@@ -25,8 +25,10 @@ Environment:
                        (default: postgresql://pioneer@/pioneer)
   COMPOSE_PROJECT_NAME compose project of the target stack (default: pioneer-square)
 
-Rows go in with INSERT ... ON CONFLICT DO NOTHING in one transaction, so a
-rerun is safe. A local row that already uses a copied id wins over the copy.
+Rows go in with INSERT ... ON CONFLICT DO NOTHING, one transaction per table,
+so a rerun is safe and a failed load keeps the tables before it. Messages are
+fetched and loaded last, one page per transaction, so the rest shows up first.
+A local row that already uses a copied id wins over the copy.
 """
 
 from __future__ import annotations
@@ -45,8 +47,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_task_log_fixtures import query  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE_SIZE = 50
-CHUNK = 50
+PAGE_SIZE = 1000
+CHUNK = 1000
 # Foreign-key order: each table only points at tables earlier in this list.
 LOAD_ORDER = (
     "guilds",
@@ -54,7 +56,6 @@ LOAD_ORDER = (
     "conversations",
     "tasks",
     "conversation_tasks",
-    "messages",
     "github_issues",
     "github_pull_requests",
 )
@@ -97,16 +98,21 @@ def lits(values) -> str:
     return ",".join(lit(v) for v in sorted(values, key=str))
 
 
-def fetch_all(fetch, table: str, where: str) -> list[dict]:
-    """Page through ``SELECT * FROM table WHERE where`` by ascending id."""
-    rows, after = [], None
+def fetch_pages(fetch, table: str, where: str):
+    """Yield pages of ``SELECT * FROM table WHERE where`` by ascending id."""
+    after = None
     while True:
         cursor = "" if after is None else f" AND id>{lit(after)}"
         page = fetch(f"SELECT * FROM {table} WHERE ({where}){cursor} ORDER BY id LIMIT {PAGE_SIZE}")
-        rows.extend(page)
+        if page:
+            yield page
         if len(page) < PAGE_SIZE:
-            return rows
+            return
         after = page[-1]["id"]
+
+
+def fetch_all(fetch, table: str, where: str) -> list[dict]:
+    return [row for page in fetch_pages(fetch, table, where) for row in page]
 
 
 def fetch_by_ids(fetch, table: str, ids, column: str = "id") -> list[dict]:
@@ -118,25 +124,28 @@ def fetch_by_ids(fetch, table: str, ids, column: str = "id") -> list[dict]:
     ]
 
 
+def message_where(guild: int, since_days: int, conversations: list[int]) -> str:
+    where = f"guild_id={guild} AND created_at>=now() - interval '{int(since_days)} days'"
+    if conversations:
+        where += f" AND conversation_id IN ({lits(conversations)})"
+    return where
+
+
 def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dict[str, list[dict]]:
+    """Everything but messages, which main() streams in last."""
     since = f"now() - interval '{int(since_days)} days'"
     g = f"guild_id={guild}"
     guilds = fetch(f"SELECT * FROM guilds WHERE id={guild}")
     if not guilds:
         raise ValueError(f"Guild {guild} not found")
 
-    if conversations:
-        conv_where = f"{g} AND id IN ({lits(conversations)})"
-        msg_where = f"{g} AND created_at>={since} AND conversation_id IN ({lits(conversations)})"
-    else:
-        conv_where = g
-        msg_where = f"{g} AND created_at>={since}"
+    conv_where = f"{g} AND id IN ({lits(conversations)})" if conversations else g
     convs = fetch_all(fetch, "conversations", conv_where)
     conv_ids = {c["id"] for c in convs}
     links = fetch_by_ids(fetch, "conversation_tasks", conv_ids, "conversation_id")
-    messages = fetch_all(fetch, "messages", msg_where)
 
-    task_ids = {r["task_id"] for r in links + messages if r.get("task_id")}
+    # ponytail: tasks only messages point at are not copied; those messages lose task_id.
+    task_ids = {r["task_id"] for r in links if r.get("task_id")}
     if not conversations:
         task_ids |= {r["id"] for r in fetch_all(fetch, "tasks", f"{g} AND created_at>={since}")}
     tasks = [t for t in fetch_by_ids(fetch, "tasks", task_ids) if t["guild_id"] == guild]
@@ -173,7 +182,6 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
         "workers": workers,
         "tasks": tasks,
         "conversation_tasks": links,
-        "messages": messages,
         "github_issues": github("github_issues", issue_refs),
         "github_pull_requests": github("github_pull_requests", refs),
     }
@@ -192,13 +200,10 @@ def scrub(data: dict[str, list[dict]]) -> dict[str, list[dict]]:
     for row in data["tasks"]:
         if row.get("worker_id") not in worker_ids:
             row["worker_id"] = None
-    for table in ("messages", "github_issues", "github_pull_requests"):
+    for table in ("github_issues", "github_pull_requests"):
         for row in data[table]:
             if row.get("conversation_id") not in conv_ids:
                 row["conversation_id"] = None
-    for row in data["messages"]:
-        if row.get("task_id") not in task_ids:
-            row["task_id"] = None
     # A link row names exactly one of task/PR/issue (check constraint), so a link
     # to an uncopied task is dropped rather than nulled.
     data["conversation_tasks"] = [
@@ -210,10 +215,35 @@ def scrub(data: dict[str, list[dict]]) -> dict[str, list[dict]]:
     return data
 
 
+def scrub_messages(rows: list[dict], data: dict[str, list[dict]]) -> list[dict]:
+    conv_ids = {c["id"] for c in data["conversations"]}
+    task_ids = {t["id"] for t in data["tasks"]}
+    for row in rows:
+        if row.get("conversation_id") not in conv_ids:
+            row["conversation_id"] = None
+        if row.get("task_id") not in task_ids:
+            row["task_id"] = None
+    return rows
+
+
+def insert_sql(table: str, rows: list[dict]) -> list[str]:
+    payload = json.dumps(rows, ensure_ascii=False)
+    out = [
+        f"INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, "
+        f"{lit(payload)}::json) ON CONFLICT DO NOTHING;"
+    ]
+    if table not in ("tasks", "workers"):
+        out.append(
+            f"SELECT setval(pg_get_serial_sequence('{table}','id'), "
+            f"GREATEST((SELECT max(id) FROM {table}), 1));"
+        )
+    return out
+
+
 def build_sql(data: dict[str, list[dict]], member: str | None) -> str:
     guild = data["guilds"][0]
+    # psql autocommits each statement: one transaction per table.
     out = [
-        "BEGIN;",
         # ON CONFLICT would keep a different local guild under this id and
         # attach the copied rows to it.
         f"DO $$ BEGIN IF EXISTS (SELECT 1 FROM guilds WHERE id={lit(guild['id'])} "
@@ -221,18 +251,8 @@ def build_sql(data: dict[str, list[dict]], member: str | None) -> str:
         f"'local guild {guild['id']} is a different guild'; END IF; END $$;",
     ]
     for table in LOAD_ORDER:
-        if not data[table]:
-            continue
-        payload = json.dumps(data[table], ensure_ascii=False)
-        out.append(
-            f"INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, "
-            f"{lit(payload)}::json) ON CONFLICT DO NOTHING;"
-        )
-        if table not in ("tasks", "workers"):
-            out.append(
-                f"SELECT setval(pg_get_serial_sequence('{table}','id'), "
-                f"GREATEST((SELECT max(id) FROM {table}), 1));"
-            )
+        if data[table]:
+            out += insert_sql(table, data[table])
     if member:
         out.append(
             "DO $$ DECLARE uid text; BEGIN "
@@ -244,7 +264,6 @@ def build_sql(data: dict[str, list[dict]], member: str | None) -> str:
             f"(SELECT 1 FROM guild_members WHERE guild_id={lit(guild['id'])} "
             "AND user_id=uid AND deleted_at IS NULL); END $$;"
         )
-    out.append("COMMIT;")
     return "\n".join(out) + "\n"
 
 
@@ -280,10 +299,13 @@ def main() -> int:
     if args.since < 1:
         parser.error("--since must be at least 1 day")
 
+    def fetch(sql: str) -> list[dict]:
+        return logged_query(args.backend_url, token, sql)
+
     try:
         data = scrub(
             collect(
-                lambda sql: logged_query(args.backend_url, token, sql),
+                fetch,
                 args.guild,
                 args.since,
                 args.conversation,
@@ -305,21 +327,38 @@ def main() -> int:
         return 1
     for table in LOAD_ORDER:
         print(f"{table:22} {len(data[table])}")
-    if args.dry_run:
-        return 0
 
     target = os.environ.get("LOCAL_DATABASE_URL", "postgresql://pioneer@/pioneer")
     target = target.replace("postgresql+asyncpg://", "postgresql://")
     project = os.environ.get("COMPOSE_PROJECT_NAME", "pioneer-square")
     psql = ["docker", "compose", "-p", project, "exec", "-T", "postgres"]
     psql += ["psql", "-q", "-v", "ON_ERROR_STOP=1", "-d", target]
-    result = subprocess.run(
-        psql, input=build_sql(data, args.member), text=True, cwd=ROOT, stdout=subprocess.DEVNULL
-    )
-    if result.returncode:
-        print("Load failed; nothing was committed.", file=sys.stderr)
+
+    def load(sql: str) -> bool:
+        if args.dry_run:
+            return True
+        result = subprocess.run(psql, input=sql, text=True, cwd=ROOT, stdout=subprocess.DEVNULL)
+        if result.returncode:
+            print("Load stopped; tables loaded before the error are kept.", file=sys.stderr)
+        return not result.returncode
+
+    if not load(build_sql(data, args.member)):
         return 1
-    print("Loaded. Private production data: do not commit dumps or screenshots of it.")
+    messages = 0
+    try:
+        pages = fetch_pages(
+            fetch, "messages", message_where(args.guild, args.since, args.conversation)
+        )
+        for page in pages:
+            if not load("\n".join(insert_sql("messages", scrub_messages(page, data))) + "\n"):
+                return 1
+            messages += len(page)
+    except (OSError, ValueError) as exc:
+        print(f"Message copy stopped after {messages}: {exc}", file=sys.stderr)
+        return 1
+    print(f"{'messages':22} {messages}")
+    if not args.dry_run:
+        print("Loaded. Private production data: do not commit dumps or screenshots of it.")
     return 0
 
 
