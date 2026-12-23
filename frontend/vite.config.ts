@@ -1,4 +1,5 @@
 import { defineConfig } from 'vite'
+import { sentryVitePlugin } from '@sentry/bundler-plugins/vite'
 import vue from '@vitejs/plugin-vue'
 import path from 'path'
 
@@ -14,7 +15,26 @@ const hmrClientPort = process.env.HMR_CLIENT_PORT
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [vue()],
+  plugins: [
+    vue(),
+    ...(process.env.SENTRY_AUTH_TOKEN
+      ? [
+          sentryVitePlugin({
+            org: 'jeffrey-melloy',
+            project: 'pioneer-square-frontend',
+            authToken: process.env.SENTRY_AUTH_TOKEN,
+            telemetry: false,
+            sourcemaps: { delete: true },
+            release: {
+              name: process.env.VITE_SENTRY_RELEASE,
+              create: false,
+              finalize: false,
+              setCommits: false,
+            },
+          }),
+        ]
+      : []),
+  ],
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),
