@@ -21,3 +21,9 @@ DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
+*.xcarchive/
+
+# Apple signing and upload credentials
+*.p8
+*.p12
+*.mobileprovision
