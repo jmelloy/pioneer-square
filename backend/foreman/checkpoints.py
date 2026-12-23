@@ -371,7 +371,14 @@ async def publish_checkpoint(
             for row in rows
             if row.id <= source.source_end_id and row.role != "system"
         )
-        if len(summary_message(checkpoint)["content"]) >= original_chars:
+        original_messages = [
+            {"role": row.role, "content": json.loads(row.content_json)}
+            for row in rows
+            if row.id <= source.source_end_id and row.role != "system"
+        ]
+        if len(summary_message(checkpoint)["content"]) >= original_chars or estimate_tokens(
+            [summary_message(checkpoint)]
+        ) >= estimate_tokens(original_messages):
             raise CheckpointError("Summary does not reduce covered source size")
         if estimate_tokens([summary_message(checkpoint)]) > FOREMAN_CONTEXT_TOKEN_BUDGET:
             raise CheckpointError("Summary exceeds context budget")

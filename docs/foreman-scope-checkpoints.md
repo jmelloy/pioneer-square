@@ -52,6 +52,30 @@ assemble a deterministic summary followed by the untouched suffix. Invalid or ov
 checkpoint contexts fail closed rather than silently trimming away covered decisions.
 See `backend/foreman/checkpoints.py` and `backend/tests/test_foreman_checkpoints.py`.
 
+### Explicit summary generation (#1759)
+
+`foreman.compaction.generate_checkpoint(guild_id, conversation_id, cutoff_id=...)`
+prepares a full-source snapshot and makes tools-disabled model calls. No scheduler,
+route or production history caller invokes it. It rolls the prior cited summary through
+all newly covered turns, preserving complete tool batches and results within each chunk.
+The default estimated input budget is 16,000 tokens (including the prompt and rolling
+summary), with 4,096 output tokens. An indivisible oversized exchange fails closed.
+These are explicit builder limits, not calibrated production provider limits.
+
+Only complete text responses with all six sections and in-scope original-turn citations
+are accepted. Each chunk allows at most two attempts. Intermediate summaries are never
+published; the final publication revalidates source, generation, suffix and size reduction
+(including the existing token estimator). Stale builds and lost publication races are not
+retried. Source turns are never changed or deleted by generation.
+
+Calls reuse `RealLLM` audit logging with `trigger="compaction"`, a separate run ID and
+conversation ID, retaining input/output and cache-read/write counts. Provider failures
+use the existing error capture. Rejected generated output or publication marks the last
+associated request as an error without removing its usage counts; earlier successful
+chunks retain their accounting. Checkpoint provenance records the effective final-call
+model and `compaction-v1` prompt. Validation establishes citation membership and structure,
+not factual entailment or completeness; semantic quality review remains an activation gate.
+
 ## Blockers before activation / remaining work
 
 1. **Authority and maintenance:** approve the guild tool allowlist, automated delegation,
@@ -66,11 +90,11 @@ See `backend/foreman/checkpoints.py` and `backend/tests/test_foreman_checkpoints
 4. **Destructive reset:** keep existing clear-context behavior unchanged. It deletes actor
    fragments across conversations; approve a scope-specific reset before checkpoint
    activation. Integrity validation detects changed/deleted sources but is not new reset UX.
-5. **Summary generation/quality:** approve tools-disabled model/prompt, chunk composition,
-   recall validation and separate compaction API/cost attribution. The storage API accepts
-   supplied structured summaries; it does not claim semantic accuracy, infer authority,
-   strip uncertain snapshots, or run an LLM. No provider context limits/headroom thresholds
-   have been calibrated or automatic compaction schedule approved.
+5. **Summary quality and scheduling:** approve the explicit generator's model/prompt,
+   chunk composition and decision-recall quality before activation. The storage API still
+   accepts supplied structured summaries; neither it nor the generator claims semantic
+   accuracy, infers authority or strips uncertain snapshots. No provider context limits/
+   headroom thresholds have been calibrated or automatic compaction schedule approved.
 6. **Round budgets and providers:** before wiring checkpoint reads into the production
    round loop, prevent later tool-result growth from silently trimming a summary; enforce
    full provider limits/reserves and explicit oversized-context behavior. Extend real
@@ -87,6 +111,10 @@ source history. Do not silently pool null-conversation or per-user histories int
 
 ## Verification
 
+- #1759 generation: **400 passed** across `tests/test_foreman*.py`,
+  `tests/test_provider_audit.py`, `tests/test_provider_metadata.py` and
+  `tests/test_conversation_history.py`, including 31 checkpoint tests. Calls are mocked
+  at the provider boundary; request logs and checkpoints use the test PostgreSQL DB.
 - Relevant Foreman/conversation/worker/credential/Discord/A2A suites on an isolated
   PostgreSQL database: **821 passed, 1 deselected**. The deselected test is
   `test_real_dnsid_sdk_signature_is_accepted`; it fails identically on the unchanged
