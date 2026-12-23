@@ -1,378 +1,387 @@
 import SwiftUI
 
 struct BoilerRobot: View {
-    var body: some View {
-        Image(decorative: "Boiler").resizable().interpolation(.none).scaledToFit()
-    }
+  var body: some View {
+    Image(decorative: "Boiler").resizable().interpolation(.none).scaledToFit()
+  }
 }
 
 extension Run {
-    var statusLabel: String {
-        if question != nil { return "Needs input" }
-        if state == "done" { return "Completed" }
-        return state.replacingOccurrences(of: "-", with: " ").capitalized
-    }
+  var statusLabel: String {
+    if question != nil { return "Needs input" }
+    if state == "done" { return "Completed" }
+    return state.replacingOccurrences(of: "-", with: " ").capitalized
+  }
 
-    var symbol: String {
-        if question != nil { return "questionmark.bubble.fill" }
-        return switch state {
-        case "failed", "error", "blocked": "exclamationmark.triangle.fill"
-        case "awaiting-review": "eye.fill"
-        case "done": "checkmark.circle.fill"
-        default: "gearshape.2"
-        }
+  var symbol: String {
+    if question != nil { return "questionmark.bubble.fill" }
+    return switch state {
+    case "failed", "error", "blocked": "exclamationmark.triangle.fill"
+    case "awaiting-review": "eye.fill"
+    case "done": "checkmark.circle.fill"
+    default: "gearshape.2"
     }
+  }
 
-    var tint: Color {
-        if question != nil { return .orange }
-        return switch state {
-        case "failed", "error", "blocked": .red
-        case "awaiting-review": .indigo
-        case "done": .green
-        default: .accentColor
-        }
+  var tint: Color {
+    if question != nil { return .orange }
+    return switch state {
+    case "failed", "error", "blocked": .red
+    case "awaiting-review": .indigo
+    case "done": .green
+    default: .accentColor
     }
+  }
 }
 
 struct RunsView: View {
-    let workspace: GuildWorkspace
-    let inbox: Bool
-    @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var readFailed = false
-    @State private var markingRead: Set<Int> = []
-    @State private var startingTask = false
-    @State private var startedID: String?
-    @State private var destination: String?
+  let workspace: GuildWorkspace
+  let inbox: Bool
+  @Environment(\.dynamicTypeSize) private var typeSize
+  @State private var readFailed = false
+  @State private var markingRead: Set<Int> = []
+  @State private var startingTask = false
+  @State private var startedID: String?
+  @State private var destination: String?
 
-    var body: some View {
-        List {
-            if inbox && !workspace.supportsInbox {
-                ContentUnavailableView {
-                    Label("Inbox needs a server update", systemImage: "tray")
-                } description: {
-                    Text(
-                        "Work and existing conversations are available. Refresh after the server updates."
-                    )
-                } actions: {
-                    Button("Refresh") { Task { await workspace.refresh() } }
-                }
-            } else if inbox {
-                ForEach(Run.Inbox.allCases, id: \.self) { category in
-                    let items = workspace.inboxItems(category)
-                    if !items.isEmpty {
-                        Section(category.rawValue) { rows(items) }
-                    }
-                }
-                if !workspace.runs.contains(where: { $0.section != nil }) {
-                    ContentUnavailableView {
-                        BoilerRobot().frame(height: 96)
-                        Text("All caught up")
-                    } description: {
-                        Text("No pending questions, reviews or unread notifications.")
-                    }
-                }
-            } else {
-                if workspace.roster.canStartInteractive == true {
-                    Button {
-                        startingTask = true
-                    } label: {
-                        Label("Start interactive task", systemImage: "play.circle")
-                    }
-                }
-                let online = workspace.roster.dashboard
-                if online.isEmpty {
-                    Section("Workers") {
-                        Text("No workers online").foregroundStyle(.secondary)
-                    }
-                }
-                ForEach(online) { worker in
-                    WorkerDashboardSection(workspace: workspace, worker: worker)
-                }
-                Section("Active tasks") {
-                    let active = workspace.runs.filter(\.isActive)
-                    if active.isEmpty { Text("No active tasks").foregroundStyle(.secondary) }
-                    rows(active)
-                }
-                let history = workspace.runs.filter { !$0.isActive }.sorted {
-                    ($0.timestamp(inbox: false) ?? .distantPast)
-                        > ($1.timestamp(inbox: false) ?? .distantPast)
-                }
-                if !history.isEmpty {
-                    Section("Recent history") { rows(history) }
-                }
-            }
+  var body: some View {
+    List {
+      if inbox && !workspace.supportsInbox {
+        ContentUnavailableView {
+          Label("Inbox needs a server update", systemImage: "tray")
+        } description: {
+          Text(
+            "Work and existing conversations are available. Refresh after the server updates."
+          )
+        } actions: {
+          Button("Refresh") { Task { await workspace.refresh() } }
         }
-        .refreshable { await workspace.refresh() }
-        .alert("Could not mark notification as read", isPresented: $readFailed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Check your connection and try again.")
+      } else if inbox {
+        ForEach(Run.Inbox.allCases, id: \.self) { category in
+          let items = workspace.inboxItems(category)
+          if !items.isEmpty {
+            Section(category.rawValue) { rows(items) }
+          }
         }
-        .sheet(
-            isPresented: $startingTask,
-            onDismiss: {
-                destination = startedID
-                startedID = nil
-            }
-        ) {
-            StartInteractiveTask(workspace: workspace) { id in
-                startedID = id
-                startingTask = false
-            }
+        if !workspace.runs.contains(where: { $0.section != nil }) {
+          ContentUnavailableView {
+            BoilerRobot().frame(height: 96)
+            Text("All caught up")
+          } description: {
+            Text("No pending questions, reviews or unread notifications.")
+          }
         }
-        .navigationDestination(item: $destination) { taskID in
-            RunDetail(workspace: workspace, taskID: taskID)
+      } else {
+        if workspace.roster.canStartInteractive == true {
+          Button {
+            startingTask = true
+          } label: {
+            Label("Start interactive task", systemImage: "play.circle")
+          }
         }
-        .navigationDestination(for: String.self) { taskID in
-            RunDetail(workspace: workspace, taskID: taskID)
+        let online = workspace.roster.dashboard
+        if online.isEmpty {
+          Section("Workers") {
+            Text("No workers online").foregroundStyle(.secondary)
+          }
         }
+        ForEach(online) { worker in
+          WorkerDashboardSection(workspace: workspace, worker: worker)
+        }
+        Section("Active tasks") {
+          let active = workspace.runs.filter(\.isActive)
+          if active.isEmpty { Text("No active tasks").foregroundStyle(.secondary) }
+          rows(active)
+        }
+        let history = workspace.runs.filter { !$0.isActive }.sorted {
+          ($0.timestamp(inbox: false) ?? .distantPast)
+            > ($1.timestamp(inbox: false) ?? .distantPast)
+        }
+        if !history.isEmpty {
+          Section("Recent history") { rows(history) }
+        }
+      }
     }
+    .refreshable { await workspace.refresh() }
+    .alert("Could not mark notification as read", isPresented: $readFailed) {
+      Button("OK", role: .cancel) {}
+    } message: {
+      Text("Check your connection and try again.")
+    }
+    .sheet(
+      isPresented: $startingTask,
+      onDismiss: {
+        destination = startedID
+        startedID = nil
+      }
+    ) {
+      StartInteractiveTask(workspace: workspace) { id in
+        startedID = id
+        startingTask = false
+      }
+    }
+    .navigationDestination(item: $destination) { taskID in
+      RunDetail(workspace: workspace, taskID: taskID)
+    }
+    .navigationDestination(for: String.self) { taskID in
+      RunDetail(workspace: workspace, taskID: taskID)
+    }
+  }
 
-    private func rows(_ runs: [Run]) -> some View {
-        ForEach(runs) { run in
-            HStack {
-                NavigationLink(value: run.id) {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: run.symbol).font(.system(size: 17)).foregroundStyle(
-                            run.tint
-                        )
-                        .frame(width: 32, height: 32)
-                        .background(
-                            run.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10)
-                        )
-                        .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(run.title).font(.headline).lineLimit(
-                                typeSize.isAccessibilitySize ? nil : 2)
-                            if let question = run.question { Text(question).lineLimit(3) }
-                            if let repo = run.issueRepo {
-                                Text(repo).font(.subheadline).foregroundStyle(.secondary)
-                            }
-                            if let date = run.timestamp(inbox: inbox) {
-                                let age = date.formatted(
-                                    .relative(presentation: .numeric, unitsStyle: .abbreviated))
-                                Text("\(run.statusLabel) · \(age)").font(.caption).foregroundStyle(
-                                    .secondary)
-                            } else {
-                                Text(run.statusLabel).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 5)
-                    .accessibilityElement(children: .combine)
-                }
-                if inbox, let id = run.notificationId {
-                    Button {
-                        markingRead.insert(id)
-                        Task {
-                            defer { markingRead.remove(id) }
-                            do { try await workspace.markRead(run) } catch { readFailed = true }
-                        }
-                    } label: {
-                        Label("Mark as read", systemImage: "envelope.open")
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .labelStyle(.iconOnly)
-                    .buttonStyle(.borderless)
-                    .disabled(markingRead.contains(id))
-                    .help("Mark as read")
-                    .accessibilityHint(run.title)
-                }
+  private func rows(_ runs: [Run]) -> some View {
+    ForEach(runs) { run in
+      HStack {
+        NavigationLink(value: run.id) {
+          HStack(alignment: .top, spacing: 12) {
+            Image(systemName: run.symbol).font(.system(size: 17)).foregroundStyle(
+              run.tint
+            )
+            .frame(width: 32, height: 32)
+            .background(
+              run.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10)
+            )
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 5) {
+              Text(run.title).font(.headline).lineLimit(
+                typeSize.isAccessibilitySize ? nil : 2)
+              if let question = run.question { Text(question).lineLimit(3) }
+              if let repo = run.issueRepo {
+                Text(repo).font(.subheadline).foregroundStyle(.secondary)
+              }
+              if let date = run.timestamp(inbox: inbox) {
+                let age = date.formatted(
+                  .relative(presentation: .numeric, unitsStyle: .abbreviated))
+                Text("\(run.statusLabel) · \(age)").font(.caption).foregroundStyle(
+                  .secondary)
+              } else {
+                Text(run.statusLabel).font(.caption).foregroundStyle(.secondary)
+              }
             }
+          }
+          .padding(.vertical, 5)
+          .accessibilityElement(children: .combine)
         }
+        if inbox, let id = run.notificationId {
+          Button {
+            markingRead.insert(id)
+            Task {
+              defer { markingRead.remove(id) }
+              do { try await workspace.markRead(run) } catch { readFailed = true }
+            }
+          } label: {
+            Label("Mark as read", systemImage: "envelope.open")
+              .frame(minWidth: 44, minHeight: 44)
+              .contentShape(Rectangle())
+          }
+          .labelStyle(.iconOnly)
+          .buttonStyle(.borderless)
+          .disabled(markingRead.contains(id))
+          .help("Mark as read")
+          .accessibilityHint(run.title)
+        }
+      }
     }
+  }
 }
 
 private struct WorkerDashboardSection: View {
-    let workspace: GuildWorkspace
-    let worker: GuildRoster.DashboardWorker
+  let workspace: GuildWorkspace
+  let worker: GuildRoster.DashboardWorker
 
-    var body: some View {
-        Section(worker.name) {
-            HStack(alignment: .top) {
-                BoilerRobot().frame(width: 36, height: 36).accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(worker.id).font(.caption).foregroundStyle(.secondary)
-                    Text("\(worker.state) · \(worker.capacity)")
-                        .font(.subheadline)
-                }
-            }
-            ForEach(worker.agents, id: \.id) { agent in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("\(agent.name ?? agent.id ?? "Slot") · \(agent.state.capitalized)")
-                        .font(.subheadline)
-                    if let id = agent.id {
-                        Text(id).font(.caption).foregroundStyle(.secondary)
-                    }
-                    if let taskID = agent.currentTaskId {
-                        assignment(taskID)
-                    } else if agent.state != "idle" {
-                        Text("Assignment unknown").font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-            }
-            let liveTasks = Set(worker.agents.compactMap(\.currentTaskId))
-            ForEach(
-                workspace.runs.filter {
-                    $0.isActive && $0.workerId == worker.id && !liveTasks.contains($0.id)
-                }
-            ) { run in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Assigned task · live slot unknown").font(.caption)
-                        .foregroundStyle(.secondary)
-                    assignment(run.id)
-                }
-            }
+  var body: some View {
+    Section(worker.name) {
+      HStack(alignment: .top) {
+        BoilerRobot().frame(width: 36, height: 36).accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 4) {
+          Text(worker.id).font(.caption).foregroundStyle(.secondary)
+          Text("\(worker.state) · \(worker.capacity)")
+            .font(.subheadline)
         }
+      }
+      ForEach(worker.agents, id: \.id) { agent in
+        VStack(alignment: .leading, spacing: 4) {
+          Text("\(agent.name ?? agent.id ?? "Slot") · \(agent.state.capitalized)")
+            .font(.subheadline)
+          if let id = agent.id {
+            Text(id).font(.caption).foregroundStyle(.secondary)
+          }
+          if let taskID = agent.currentTaskId {
+            assignment(taskID)
+          } else if agent.state != "idle" {
+            Text("Assignment unknown").font(.caption).foregroundStyle(.secondary)
+          }
+        }
+      }
+      let liveTasks = Set(worker.agents.compactMap(\.currentTaskId))
+      ForEach(
+        workspace.runs.filter {
+          $0.isActive && $0.workerId == worker.id && !liveTasks.contains($0.id)
+        }
+      ) { run in
+        VStack(alignment: .leading, spacing: 4) {
+          Text("Assigned task · live slot unknown").font(.caption)
+            .foregroundStyle(.secondary)
+          assignment(run.id)
+        }
+      }
     }
+  }
 
-    private func assignment(_ taskID: String) -> some View {
-        let run = workspace.runs.first { $0.id == taskID }
-        return VStack(alignment: .leading, spacing: 4) {
-            NavigationLink(value: taskID) {
-                Text(run?.title ?? taskID)
-            }
-            Text("Tool: \(reported(run?.tool)) · Model: \(reported(run?.model))")
-                .font(.caption).foregroundStyle(.secondary)
-        }
+  private func assignment(_ taskID: String) -> some View {
+    let run = workspace.runs.first { $0.id == taskID }
+    return VStack(alignment: .leading, spacing: 4) {
+      NavigationLink(value: taskID) {
+        Text(run?.title ?? taskID)
+      }
+      Text("Tool: \(reported(run?.tool)) · Model: \(reported(run?.model))")
+        .font(.caption).foregroundStyle(.secondary)
     }
+  }
 
-    private func reported(_ value: String?) -> String {
-        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return "Unknown"
-        }
-        return value
+  private func reported(_ value: String?) -> String {
+    guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      return "Unknown"
     }
+    return value
+  }
 }
 
 struct RunDetail: View {
-    let workspace: GuildWorkspace
-    let taskID: String
-    var fromAlert = false
-    @State private var expanded = false
-    @State private var controls = RunControls()
+  let workspace: GuildWorkspace
+  let taskID: String
+  var fromAlert = false
+  @State private var expanded = false
+  @State private var controls = RunControls()
 
-    private var currentRun: Run? {
-        workspace.currentRun(taskID, fromAlert: fromAlert)
-    }
+  private var currentRun: Run? {
+    workspace.currentRun(taskID, fromAlert: fromAlert)
+  }
 
-    var body: some View {
-        if let run = currentRun {
-            List {
-                Section {
-                    Label(run.statusLabel, systemImage: run.symbol).foregroundStyle(run.tint)
-                    Text(run.title).font(.title3.bold())
-                    NavigationLink {
-                        TaskStream(
-                            workspace: workspace, taskID: taskID, fromAlert: fromAlert,
-                            controls: controls)
-                    } label: {
-                        Label(
-                            run.taskType == "interactive" ? "Interactive session" : "Stream output",
-                            systemImage: "terminal")
-                    }
-                    if run.title != run.description {
-                        Text(run.description).textSelection(.enabled)
-                    }
-                    if let repo = run.issueRepo { LabeledContent("Repository", value: repo) }
-                    if let id = run.workerId {
-                        LabeledContent("Worker", value: workspace.roster.workerName(id))
-                    }
-                }
-                Section {
-                    if let question = run.question { Text(question).textSelection(.enabled) }
-                    if run.conversationId != nil || run.canStartConversation == true {
-                        NavigationLink(
-                            run.conversationId == nil
-                                ? "Start conversation about this task" : "Open conversation"
-                        ) {
-                            ThreadView(
-                                workspace: workspace, conversationID: run.conversationId, task: run)
-                        }
-                    }
-                    if let url = run.pullRequest {
-                        Link(destination: url) {
-                            Label("View pull request", systemImage: "arrow.up.right.square")
-                        }
-                    }
-                } header: {
-                    if run.question != nil { Text("Needs input") }
-                }
-                TaskButtons(workspace: workspace, run: run, controls: controls)
-                Section("Latest output") {
-                    let live = workspace.liveOutput[taskID] ?? []
-                    if let latest = live.last?.line ?? run.latestOutput {
-                        Text(latest).font(.callout.monospaced()).textSelection(.enabled)
-                    } else {
-                        Text("No output yet").foregroundStyle(.secondary)
-                    }
-                    DisclosureGroup("Task logs", isExpanded: $expanded) {
-                        if expanded {
-                            LogHistory(workspace: workspace, taskID: taskID)
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Task")
-            .task(id: workspace.controlKey(for: run)) {
-                await controls.load(workspace, run: run)
-            }
-            .refreshable {
-                await workspace.refresh()
-                if let currentRun { await controls.load(workspace, run: currentRun) }
-            }
-        } else if controls.cancelled {
-            ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
-        } else {
-            ContentUnavailableView("Task unavailable", systemImage: "lock")
+  var body: some View {
+    if let run = currentRun {
+      List {
+        Section {
+          Label(run.statusLabel, systemImage: run.symbol).foregroundStyle(run.tint)
+          Text(run.title).font(.title3.bold())
+          NavigationLink {
+            TaskStream(
+              workspace: workspace, taskID: taskID, fromAlert: fromAlert,
+              controls: controls)
+          } label: {
+            Label(
+              run.taskType == "interactive" ? "Interactive session" : "Stream output",
+              systemImage: "terminal")
+          }
+          if run.title != run.description {
+            MarkdownText(content: run.description)
+          }
+          if let repo = run.issueRepo { LabeledContent("Repository", value: repo) }
+          if let id = run.workerId {
+            LabeledContent("Worker", value: workspace.roster.workerName(id))
+          }
         }
+        Section {
+          if let question = run.question { Text(question).textSelection(.enabled) }
+          if run.conversationId != nil || run.canStartConversation == true {
+            NavigationLink(
+              run.conversationId == nil
+                ? "Start conversation about this task" : "Open conversation"
+            ) {
+              ThreadView(
+                workspace: workspace, conversationID: run.conversationId, task: run)
+            }
+          }
+          if let url = run.pullRequest {
+            Link(destination: url) {
+              Label("View pull request", systemImage: "arrow.up.right.square")
+            }
+          }
+        } header: {
+          if run.question != nil { Text("Needs input") }
+        }
+        TaskButtons(workspace: workspace, run: run, controls: controls)
+        Section("Latest output") {
+          let live = workspace.liveOutput[taskID] ?? []
+          if let latest = live.last
+            ?? run.latestOutput.map({
+              LogPage.Entry(line: $0, timestamp: nil)
+            })
+          {
+            MarkdownText(content: latest.line, markdown: latest.usesMarkdown)
+              .font(.callout.monospaced())
+          } else {
+            Text("No output yet").foregroundStyle(.secondary)
+          }
+          DisclosureGroup("Task logs", isExpanded: $expanded) {
+            if expanded {
+              LogHistory(workspace: workspace, taskID: taskID)
+            }
+          }
+        }
+      }
+      .navigationTitle("Task")
+      .task(id: workspace.controlKey(for: run)) {
+        await controls.load(workspace, run: run)
+      }
+      .refreshable {
+        await workspace.refresh()
+        if let currentRun { await controls.load(workspace, run: currentRun) }
+      }
+    } else if controls.cancelled {
+      ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
+    } else {
+      ContentUnavailableView("Task unavailable", systemImage: "lock")
     }
+  }
 }
 
 private struct LogHistory: View {
-    let workspace: GuildWorkspace
-    let taskID: String
-    @State private var page: LogPage?
-    @State private var cursors = [0]
-    @State private var failed = false
+  let workspace: GuildWorkspace
+  let taskID: String
+  @State private var page: LogPage?
+  @State private var cursors = [0]
+  @State private var failed = false
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            let live = workspace.liveOutput[taskID] ?? []
-            let tail = page?.unsaved(live) ?? live
-            if !tail.isEmpty {
-                Text("Live · most recent first").font(.caption).foregroundStyle(.secondary)
-                Text(tail.reversed().map(\.line).joined(separator: "\n"))
-                    .font(.caption.monospaced()).textSelection(.enabled)
-            }
-            Text("Saved logs · page \(cursors.count)").font(.caption).foregroundStyle(.secondary)
-            if let page {
-                Text(
-                    page.logs.isEmpty
-                        ? "No saved logs" : page.logs.map(\.line).joined(separator: "\n")
-                )
-                .font(.caption.monospaced()).textSelection(.enabled)
-            } else if failed {
-                Button("Retry loading logs") { Task { await load() } }
-            } else {
-                ProgressView()
-            }
-            HStack {
-                if cursors.count > 1 { Button("Previous") { cursors.removeLast() } }
-                Spacer()
-                if let cursor = page?.nextCursor { Button("Next") { cursors.append(cursor) } }
-            }.buttonStyle(.borderless)
+  var body: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      let live = workspace.liveOutput[taskID] ?? []
+      let tail = page?.unsaved(live) ?? live
+      if !tail.isEmpty {
+        Text("Live · most recent first").font(.caption).foregroundStyle(.secondary)
+        ForEach(Array(tail.reversed().enumerated()), id: \.offset) { _, entry in
+          MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
+            .font(.caption.monospaced())
         }
-        .task(id: [cursors.last ?? 0, workspace.syncRevision]) { await load() }
+      }
+      Text("Saved logs · page \(cursors.count)").font(.caption).foregroundStyle(.secondary)
+      if let page {
+        if page.logs.isEmpty {
+          Text("No saved logs").font(.caption.monospaced())
+        }
+        ForEach(Array(page.logs.enumerated()), id: \.offset) { _, entry in
+          MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
+            .font(.caption.monospaced())
+        }
+      } else if failed {
+        Button("Retry loading logs") { Task { await load() } }
+      } else {
+        ProgressView()
+      }
+      HStack {
+        if cursors.count > 1 { Button("Previous") { cursors.removeLast() } }
+        Spacer()
+        if let cursor = page?.nextCursor { Button("Next") { cursors.append(cursor) } }
+      }.buttonStyle(.borderless)
     }
+    .task(id: [cursors.last ?? 0, workspace.syncRevision]) { await load() }
+  }
 
-    private func load() async {
-        page = nil
-        failed = false
-        do {
-            let result = try await workspace.api.logs(taskID: taskID, cursor: cursors.last ?? 0)
-            if !Task.isCancelled { page = result }
-        } catch { if !Task.isCancelled { failed = true } }
-    }
+  private func load() async {
+    page = nil
+    failed = false
+    do {
+      let result = try await workspace.api.logs(taskID: taskID, cursor: cursors.last ?? 0)
+      if !Task.isCancelled { page = result }
+    } catch { if !Task.isCancelled { failed = true } }
+  }
 }
