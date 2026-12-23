@@ -4,7 +4,7 @@ import SwiftUI
 @main
 struct PioneerSquareApp: App {
     @Environment(\.scenePhase) private var scenePhase
-    #if os(iOS)
+    #if os(iOS) && (!DEBUG || targetEnvironment(simulator))
         @UIApplicationDelegateAdaptor(AlertDelegate.self) private var delegate
     #endif
     @State private var session = AppConfig.backendURL.map {
@@ -16,7 +16,7 @@ struct PioneerSquareApp: App {
             if let session {
                 WorkspaceView(session: session)
                     .task {
-                        #if os(iOS)
+                        #if os(iOS) && (!DEBUG || targetEnvironment(simulator))
                             session.alerts = delegate.alerts
                         #endif
                         await session.restore()

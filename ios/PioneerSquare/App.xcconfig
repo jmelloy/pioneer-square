@@ -13,7 +13,10 @@ IPHONEOS_DEPLOYMENT_TARGET = 18.0
 MACOSX_DEPLOYMENT_TARGET = 15.0
 GENERATE_INFOPLIST_FILE = YES
 INFOPLIST_FILE = Info.plist
-CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = Push.entitlements
+// Free Personal Teams cannot provision APNs for local device builds.
+CODE_SIGN_STYLE[sdk=iphoneos*][config=Debug] = Automatic
+CODE_SIGN_ENTITLEMENTS[sdk=iphoneos*][config=Release] = Push.entitlements
+CODE_SIGN_ENTITLEMENTS[sdk=iphonesimulator*] = Push.entitlements
 // Split the slashes so xcconfig doesn't interpret the URL as a comment.
 PIONEER_BACKEND_URL = https:/$()/pioneer-square.melloy.life
 INFOPLIST_KEY_CFBundleDisplayName = Pioneer Square

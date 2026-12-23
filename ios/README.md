@@ -163,9 +163,22 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 4. Switch from Wi-Fi to cellular, then enable and disable airplane mode. Check that the offline notice clears and live updates resume.
 5. Switch guilds during a refresh. Confirm the previous guild's messages and logs do not appear.
 
+## Run on your own iPhone or iPad with a free Apple Account
+
+1. In **Xcode → Settings → Apple Accounts**, sign in with your Apple Account.
+2. Select the **PioneerSquare** target → **Signing & Capabilities** → **Debug**.
+   Use **Automatically manage signing** and select your **Personal Team**. Keep your
+   team ID local. If the bundle ID is taken, choose a unique one for Debug only.
+3. Connect and unlock the device, trust the Mac, and enable **Settings → Privacy & Security
+   → Developer Mode** on the device if prompted. Choose the device in Xcode and press ⌘R.
+
+The shared scheme runs Debug. On physical devices this configuration omits the push
+entitlement and hides Task alerts. Inbox and live updates still work while the app is open.
+Free provisioning expires after seven days; run from Xcode again to renew it.
+
 ## Task alerts on iPhone and iPad
 
-Enable Push Notifications on the app identifier and use a matching provisioning profile.
+For Release builds, enable Push Notifications on the app identifier and use a matching provisioning profile.
 `Push.entitlements` requests the development environment; distribution signing uses the
 profile’s APNs environment. Keep signing keys local. A simulator build does not prove delivery.
 
