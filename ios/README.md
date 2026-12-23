@@ -142,6 +142,22 @@ The notification routing check uses a stub server and in-memory credentials. It 
 initial, repeated, different-task and cross-guild completion alerts through the real
 SwiftUI stacks. It does not verify APNs delivery or the system notification callback.
 
+### Notification callback crash regression (iPhone/iPad)
+
+1. Install the Release/TestFlight build, sign in and enable task alerts.
+2. Background the app, finish a task from another client, then tap its notification.
+3. Confirm the task opens and the app remains running. Background and reopen it again
+   to exercise UIKit's snapshot/state restoration.
+4. Repeat with the app terminated, then with the app already open. Repeat a tap for
+   the same task and one for a different task.
+5. Sign out before opening a remaining notification. Confirm there is no crash and
+   no task details are shown without authentication.
+
+The notification response uses an explicit completion handler on the main queue.
+The async delegate bridge can call UIKit's snapshot completion on a background
+executor, causing the `UIApplication` assertion seen in TestFlight build 0.1 (3.1).
+The offline Mac checks cannot exercise that iOS system callback.
+
 ## Backend integration map
 
 | Work | Existing backend routes | Remaining work |

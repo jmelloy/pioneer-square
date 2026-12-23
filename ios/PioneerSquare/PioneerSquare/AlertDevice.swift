@@ -42,12 +42,16 @@
         }
 
         nonisolated func userNotificationCenter(
-            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-        ) async {
-            guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-                let tap = TaskAlert(response.notification.request.content.userInfo)
-            else { return }
-            await MainActor.run { alerts?.pending = tap }
+            _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+            withCompletionHandler completionHandler: @escaping @Sendable () -> Void
+        ) {
+            let tap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+                ? TaskAlert(response.notification.request.content.userInfo) : nil
+            // UIKit's snapshot completion must run on main, not the async bridge's executor.
+            DispatchQueue.main.async {
+                if let tap { self.alerts?.pending = tap }
+                completionHandler()
+            }
         }
 
         func application(
