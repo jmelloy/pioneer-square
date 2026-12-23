@@ -57,6 +57,33 @@ async def test_history_paginates_with_tied_timestamps_and_rejects_foreign_cursor
     )
 
 
+@pytest.mark.parametrize(
+    ("action", "state", "merged", "heading"),
+    [
+        ("closed", "closed", True, "PR merged"),
+        ("edited", "closed", True, "PR edited"),
+        ("closed", "closed", False, "PR closed"),
+        ("opened", "open", False, "PR opened"),
+        ("reopened", "open", False, "PR reopened"),
+    ],
+)
+def test_pr_activity_heading_describes_the_event(action, state, merged, heading):
+    url = "https://github.com/org/repo/pull/1766"
+    content = github_activity(
+        "pull_request",
+        action,
+        {
+            "pull_request": {
+                "state": state,
+                "merged": merged,
+                "title": "Render Markdown",
+                "html_url": url,
+            }
+        },
+    )
+    assert content == f"**{heading}**\nRender Markdown\n\n[View on GitHub](<{url}>)"
+
+
 @pytest.mark.parametrize("conclusion", ["success", "failure", "cancelled"])
 def test_check_output_includes_report_and_link(conclusion):
     content = github_activity(

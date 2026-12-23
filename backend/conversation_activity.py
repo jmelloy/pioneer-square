@@ -60,8 +60,12 @@ def github_activity(event_type: str, action: str | None, payload: dict) -> str |
     elif event_type in {"pull_request", "pull_request_review", "pull_request_review_comment"}:
         if event_type == "pull_request_review_comment":
             node = payload.get("comment") or {}
-        label = "PR merged" if node.get("merged") else event_type.replace("_", " ")
-        text = f"**{label}: {node.get('state') or action or 'updated'}**"
+        if event_type == "pull_request":
+            verb = "merged" if action == "closed" and node.get("merged") else action or "updated"
+            text = f"**PR {verb}**"
+        else:
+            label = event_type.replace("_", " ")
+            text = f"**{label}: {node.get('state') or action or 'updated'}**"
         if node.get("title"):
             text += f"\n{node['title']}"
         if node.get("body") and event_type != "pull_request":
