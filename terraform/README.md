@@ -325,6 +325,25 @@ aws ssm put-parameter --name /pioneer-square/staging/anthropic_api_key \
   --type SecureString --value "sk-ant-..." --overwrite
 ```
 
+### Apple push notifications
+
+Before enabling `apns_enabled`, create these `SecureString` parameters under
+`/<project_name>/<environment>/` in the deployment region. The checked-in `terraform.tfvars`
+enables them for the hosted backend. Set `apns_enabled = false` for deployments without keys.
+
+| Parameter | Value |
+| --- | --- |
+| `apns_key_p8` | Full Apple signing key PEM, preserving newlines |
+| `apns_key_id` | Apple key ID |
+| `apns_team_id` | Signing team ID |
+| `apns_bundle_id` | Installed app's bundle identifier (APNs topic) |
+| `apns_use_sandbox` | `1` for development builds, `0` for distribution |
+
+These parameters are managed outside Terraform. ECS resolves the ARNs at backend startup;
+missing parameters prevent the new task from starting. After rotation, redeploy the backend.
+The backend supports one APNs environment and topic at a time. Keep the original `.p8` secure
+and never paste it into Terraform variables, command arguments, or Git.
+
 ## Bedrock
 
 `iam.tf` grants the ECS task role `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`,

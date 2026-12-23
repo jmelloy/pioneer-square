@@ -493,6 +493,12 @@ variable "aws_bearer_token_bedrock" {
 # Non-secret application configuration
 # -----------------------------------------------------------------------------
 
+variable "apns_enabled" {
+  description = "Inject the five externally managed APNs parameters into the backend. Populate SSM before enabling."
+  type        = bool
+  default     = false
+}
+
 variable "frontend_url" {
   description = "Externally-reachable base URL of the app (GitHub OAuth redirect + webhook base). E.g. https://pioneer-square.example.com."
   type        = string

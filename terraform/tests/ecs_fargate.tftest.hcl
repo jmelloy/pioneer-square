@@ -53,8 +53,30 @@ variables {
   github_oidc_provider_arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
 }
 
+run "without_apns" {
+  command = plan
+  variables {
+    apns_enabled = false
+  }
+  assert {
+    condition     = length(local.apns_secrets) == 0
+    error_message = "Deployments without APNs must not require Apple credentials."
+  }
+}
+
 run "fargate_and_midnight_shutdown" {
   command = apply
+  variables {
+    apns_enabled = true
+  }
+
+  assert {
+    condition = alltrue([
+      for key in ["APNS_KEY_P8", "APNS_KEY_ID", "APNS_TEAM_ID", "APNS_BUNDLE_ID", "APNS_USE_SANDBOX"] :
+      { for s in jsondecode(aws_ecs_task_definition.backend.container_definitions)[0].secrets : s.name => s.valueFrom }[key] == "arn:aws:ssm:us-east-1:123456789012:parameter/pioneer-square/staging/${lower(key)}"
+    ]) && !strcontains(aws_ecs_task_definition.worker.container_definitions, "APNS_") && !strcontains(aws_ecs_task_definition.migrate.container_definitions, "APNS_")
+    error_message = "Only the backend should receive APNs parameters from SSM."
+  }
 
   assert {
     condition = (

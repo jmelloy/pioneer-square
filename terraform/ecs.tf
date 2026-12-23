@@ -118,7 +118,7 @@ resource "aws_ecs_task_definition" "backend" {
         { name = "WEBHOOK_DEBOUNCE_SECONDS", value = var.webhook_debounce_seconds },
       ]
 
-      secrets = [
+      secrets = concat([
         for key, param in {
           DATABASE_URL              = aws_ssm_parameter.database_url
           GITHUB_CLIENT_ID          = aws_ssm_parameter.secret["github_client_id"]
@@ -130,7 +130,7 @@ resource "aws_ecs_task_definition" "backend" {
           DISCORD_BOT_TOKEN         = aws_ssm_parameter.secret["discord_bot_token"]
           DEBUG_TOKEN               = aws_ssm_parameter.secret["debug_token"]
         } : { name = key, valueFrom = param.arn }
-      ]
+      ], local.apns_secrets)
 
       logConfiguration = {
         logDriver = "awslogs"
