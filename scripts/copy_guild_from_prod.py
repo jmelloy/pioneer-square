@@ -43,8 +43,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from export_task_log_fixtures import query  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGE_SIZE = 500  # /debug/query caps every result at 500 rows.
-CHUNK = 200
+PAGE_SIZE = 50
+CHUNK = 50
 # Foreign-key order: each table only points at tables earlier in this list.
 LOAD_ORDER = (
     "guilds",

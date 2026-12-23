@@ -108,6 +108,27 @@ def test_main_reports_timed_out_query_safely(monkeypatch, capsys, body, detail):
     assert not output.out
 
 
+def test_fetch_by_ids_uses_small_batches_without_losing_rows():
+    calls = []
+    ids = set(range(125))
+
+    def fetch(sql):
+        calls.append(sql)
+        batch = {int(value) for value in re.search(r"IN \(([\d,]+)\)", sql).group(1).split(",")}
+        assert len(batch) <= 50
+        assert sql.endswith("LIMIT 50")
+        after = re.search(r"AND id>(\d+)", sql)
+        return [
+            {"id": value} for value in sorted(batch) if after is None or value > int(after.group(1))
+        ][:50]
+
+    rows = copier.fetch_by_ids(fetch, "conversations", ids)
+
+    assert {row["id"] for row in rows} == ids
+    assert len(rows) == len(ids)
+    assert len(calls) == 5  # Two full batches need an empty page; the last is partial.
+
+
 def test_collect_pages_scrubs_and_orders(monkeypatch):
     monkeypatch.setattr(copier, "PAGE_SIZE", 2)
     calls = []
