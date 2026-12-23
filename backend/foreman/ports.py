@@ -71,6 +71,7 @@ class LLMResult:
     content: list[Any]
     stop_reason: str | None
     api_log_id: int | None
+    model: str | None = None
 
 
 class LLM(Protocol):

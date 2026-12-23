@@ -409,6 +409,7 @@ def compaction_model(monkeypatch):
             response_dict=raw,
             request_id=f"offline-{uuid4().hex}",
             provider="offline",
+            model="proxy-effective-model",
         )
 
     provider = AsyncMock(side_effect=complete)
@@ -425,6 +426,7 @@ async def test_generation_incremental_full_coverage_and_separate_usage(client, c
     _, calls, _ = compaction_model
     checkpoint = await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
     assert checkpoint.predecessor_id == first.id
+    assert checkpoint.model == "proxy-effective-model"
     assert checkpoint.source_count == 299
     assert calls[0]["prior_summary"] == json.loads(first.summary_json)
     assert [turn["id"] for call in calls for turn in call["new_source"]] == [
@@ -501,7 +503,7 @@ async def test_generation_chunk_failure_is_bounded_and_keeps_previous(client, co
 
 
 @pytest.mark.parametrize(
-    "invalid", ["json", "sections", "citation", "future", "tool", "truncated", "large"]
+    "invalid", ["json", "sections", "citation", "future", "tool", "truncated", "large", "unicode"]
 )
 async def test_generated_invalid_output_preserves_previous(client, compaction_model, invalid):
     _, db_url = client
@@ -526,6 +528,8 @@ async def test_generated_invalid_output_preserves_previous(client, compaction_mo
             candidate["goals"][0]["source_ids"] = [rows[-2].id]
         if invalid == "large":
             candidate["goals"][0]["text"] = "x" * 20000
+        if invalid == "unicode":
+            candidate["goals"][0]["text"] = "界" * 1500
         if invalid == "tool":
             result.response.content[0].type = "tool_use"
         if invalid == "truncated":
@@ -541,7 +545,7 @@ async def test_generated_invalid_output_preserves_previous(client, compaction_mo
             cutoff_id=rows[-2].id,
             input_token_budget=700 if invalid == "future" else 16000,
         )
-    assert provider.await_count == (1 if invalid == "large" else 2)
+    assert provider.await_count == (1 if invalid in ("large", "unicode") else 2)
     assert (await read_checkpoint(guild, conversation)).checkpoint.id == first.id
     with _sync_session(db_url) as db:
         logs = db.scalars(

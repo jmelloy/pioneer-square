@@ -14,6 +14,7 @@ from foreman.checkpoints import (
     publish_checkpoint,
 )
 from foreman.message_utils import estimate_tokens
+from models import ForemanCheckpoint
 
 logger = logging.getLogger(__name__)
 PROMPT_VERSION = "compaction-v1"
@@ -64,7 +65,7 @@ async def generate_checkpoint(
     cutoff_id: int,
     input_token_budget: int = 16000,
     max_tokens: int = 4096,
-):
+) -> ForemanCheckpoint:
     """Build locally, then atomically publish once. Failures never publish partial memory.
 
     Budgets include prompt and rolling summary. An indivisible oversized exchange fails
@@ -133,6 +134,7 @@ async def generate_checkpoint(
                     raw = "".join(block.text for block in result.content)
                     _validate_summary(raw, allowed)
                     previous = json.loads(raw)
+                    model = result.model or model
                     break
                 except Exception as exc:
                     if last_log_id is not None:

@@ -457,7 +457,12 @@ class RealLLM:
             cache_write_tokens=cache_write,
             stop_reason=resp.stop_reason,
         )
-        return LLMResult(content=resp.content, stop_reason=resp.stop_reason, api_log_id=api_log_id)
+        return LLMResult(
+            content=resp.content,
+            stop_reason=resp.stop_reason,
+            api_log_id=api_log_id,
+            model=llm_result.model,
+        )
 
 
 async def _load_foreman_config(guild_id: str) -> dict:
