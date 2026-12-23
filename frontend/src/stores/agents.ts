@@ -38,6 +38,7 @@ interface RegisterAgentData {
 }
 
 interface RunAgentOpts {
+  requestId: string
   tool: string
   prompt: string
   model?: string
@@ -185,11 +186,20 @@ export const useAgentsStore = defineStore('agents', () => {
     return guildId
   }
 
-  async function runAgent(agentId: string, { tool, prompt, model, provider }: RunAgentOpts) {
+  async function runAgent(
+    agentId: string,
+    { tool, prompt, model, provider, requestId }: RunAgentOpts,
+  ) {
     const guildId = _currentGuildId()
     return api(`/guilds/${guildId}/agents/${agentId}/run`, {
       method: 'POST',
-      json: { tool, prompt, model: model || undefined, provider: provider || undefined },
+      json: {
+        tool,
+        prompt,
+        model: model || undefined,
+        provider: provider || undefined,
+        request_id: requestId,
+      },
     })
   }
 

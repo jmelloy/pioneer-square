@@ -878,7 +878,7 @@ describeIfBrowser('browser smoke', () => {
     await installTypographyFixture(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${baseUrl}/${task.guild_id}`)
-    await page.getByRole('button', { name: 'All', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Include archived' }).check()
     await page.locator('.task-row').first().waitFor()
     for (const width of [1440, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
@@ -955,7 +955,7 @@ describeIfBrowser('browser smoke', () => {
     expect(
       await page.locator('.log-pane .pane-body').evaluate((el) => el.clientHeight),
     ).toBeGreaterThan(0)
-    const actionBounds = await page.locator('.actions-panel').boundingBox()
+    const actionBounds = await page.locator('.actions-panel:has(.cancel-btn)').boundingBox()
     const cancelBounds = await page.locator('.cancel-btn').boundingBox()
     expect(cancelBounds!.y + cancelBounds!.height).toBeLessThanOrEqual(
       actionBounds!.y + actionBounds!.height + 1,
