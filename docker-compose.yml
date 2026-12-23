@@ -45,8 +45,11 @@ services:
         # everything. Set PIONEER_VERSION before building, e.g.:
         #   PIONEER_VERSION=$(git rev-parse --short HEAD) docker compose build backend
         PIONEER_VERSION: ${PIONEER_VERSION:-}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN:-}
+        VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT:-production}
       secrets:
         - build_github_token
+        - sentry_auth_token
     ports:
       - "8056:8000"
     environment:
@@ -56,6 +59,9 @@ services:
       GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-https://pioneer-square.melloy.life/auth/github/callback}
       FRONTEND_URL: ${FRONTEND_URL:-https://pioneer-square.melloy.life}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      SENTRY_DSN: ${SENTRY_DSN:-}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT:-production}
+      SENTRY_RELEASE: ${SENTRY_RELEASE:-${PIONEER_VERSION:-}}
       # GitHub App identity — mints installation tokens so comments/commits
       # attribute to the bot. Per-guild installation ids live in the DB.
       GITHUB_APP_ID: ${GITHUB_APP_ID:-}
@@ -242,3 +248,5 @@ volumes:
 secrets:
   build_github_token:
     environment: BUILD_GITHUB_TOKEN
+  sentry_auth_token:
+    environment: SENTRY_AUTH_TOKEN

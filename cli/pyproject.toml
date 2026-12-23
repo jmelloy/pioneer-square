@@ -11,6 +11,7 @@ dependencies = [
     # Backend (HTTP server) — from backend/requirements.txt
     "cryptography",
     "fastapi",
+    "sentry-sdk==3.1.0",
     "uvicorn[standard]",
     "asyncpg",
     "psycopg2-binary",

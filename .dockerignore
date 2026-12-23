@@ -10,6 +10,8 @@ node_modules/
 **/*.pyo
 **/*.egg-info/
 **/.env
+**/.env.local
+**/.env.*.local
 **/*.db
 **/*.sqlite
 backend/tests/

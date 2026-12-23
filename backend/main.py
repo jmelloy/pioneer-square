@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from lock_service import LockService
 from models import Agent, Guild, Lock, Task, Worker
+from sentry_config import init_sentry
 from sqlalchemy import literal, update
 from sqlmodel import col, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -54,6 +55,8 @@ except ImportError:
 # behaviour) to ensure consistent formatting after uvicorn starts.
 from logging_config import default_log_format as _default_log_format
 from logging_config import get_logging_config as _get_logging_config
+
+init_sentry()
 
 _early_log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
 _early_log_format = os.environ.get("LOG_FORMAT", _default_log_format())

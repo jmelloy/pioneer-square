@@ -58,7 +58,11 @@ jobs:
           context: .
           platforms: linux/arm64
           target: ${{ matrix.service }}
-          build-args: PIONEER_VERSION=${{ github.sha }}
+          build-args: |
+            PIONEER_VERSION=${{ github.sha }}
+            VITE_SENTRY_DSN=${{ vars.VITE_SENTRY_DSN }}
+            VITE_SENTRY_ENVIRONMENT=${{ env.ENVIRONMENT }}
+          secrets: ${{ matrix.service == 'backend' && secrets.SENTRY_AUTH_TOKEN != '' && format('sentry_auth_token={0}', secrets.SENTRY_AUTH_TOKEN) || '' }}
           tags: ${{ steps.ecr.outputs.registry }}/pioneer-square-${{ env.ENVIRONMENT }}/${{ matrix.service }}:${{ github.sha }}
           push: true
           cache-from: type=gha,scope=${{ matrix.service }}-arm64
@@ -172,6 +176,8 @@ jobs:
   apply:
     needs: migrate
     runs-on: ubuntu-latest
+    env:
+      TF_VAR_sentry_dsn: ${{ vars.SENTRY_DSN }}
     # No `environment:` gate — that would change the OIDC subject to
     # environment:<name>, which var.github_oidc_allowed_refs (ref:refs/heads/*)
     # doesn't permit. To add an approval gate, also add
