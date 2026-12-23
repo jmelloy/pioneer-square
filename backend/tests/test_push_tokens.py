@@ -11,6 +11,7 @@ import asyncio
 import json
 import os
 import sys
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock
@@ -32,7 +33,7 @@ from helpers import (
     insert_worker,
     make_auth_token,
 )
-from models import GuildMember, PushToken, User
+from models import Guild, GuildMember, PushToken, Task, User
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from util.tasks import spawn
@@ -396,9 +397,12 @@ async def test_task_alerts_check_guild_owner_and_live_membership(client, task_al
     send.assert_not_awaited()
 
 
-async def test_task_alert_failures_do_not_block_foreman_or_finalization(task_alerts, monkeypatch):
+@pytest.mark.parametrize("failure", [RuntimeError("APNs down"), ValueError("Invalid APNs key")])
+async def test_task_alert_failures_do_not_block_foreman_or_finalization(
+    task_alerts, monkeypatch, failure
+):
     ctx, msg, pending = task_alerts
-    monkeypatch.setattr(push, "send_to_user", AsyncMock(side_effect=RuntimeError("APNs down")))
+    monkeypatch.setattr(push, "send_to_user", AsyncMock(side_effect=failure))
     await ws_handlers.handle_needs_input(ctx, msg)
     ws_handlers.triggers.trigger_foreman.assert_awaited_once()
     ws_handlers.broadcast_msg.assert_awaited_once()
@@ -408,4 +412,141 @@ async def test_task_alert_failures_do_not_block_foreman_or_finalization(task_ale
     assert result.finalized
     assert task_lifecycle.broadcast_msg.await_count == 2
     errors = await asyncio.gather(*pending, return_exceptions=True)
-    assert [str(error) for error in errors] == ["APNs down", "APNs down"]
+    assert errors == [failure, failure]
+
+
+async def test_question_alert_rejects_cross_guild_and_wrong_worker_events(
+    client, task_alerts, monkeypatch
+):
+    ctx, msg, pending = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    other_guild = f"{ctx.guild_id}-other"
+    insert_guild(client[1], other_guild, owner_user_id="push-initiator")
+    async with await get_db() as db:
+        wrong_guild = replace(
+            ctx, db=db, guild_pk=await get_guild_pk(db, other_guild), guild_id=other_guild
+        )
+        await ws_handlers.handle_needs_input(wrong_guild, msg)
+        result = await task_lifecycle.finalize_task(
+            db, guild_pk=wrong_guild.guild_pk, guild_id=other_guild, task_id=msg.taskId
+        )
+        assert result.status == "not_found"
+    wrong_worker = msg.model_copy(update={"workerId": "w-unregistered"})
+    await ws_handlers.handle_needs_input(ctx, wrong_worker)
+    ctx.registered_worker_ids.add("w-unregistered")
+    await ws_handlers.handle_needs_input(ctx, wrong_worker)
+    assert not pending
+    send.assert_not_awaited()
+    ws_handlers.triggers.trigger_foreman.assert_not_awaited()
+    ws_handlers.broadcast_msg.assert_not_awaited()
+
+
+async def test_ownerless_question_and_result_do_not_schedule_alerts(task_alerts, monkeypatch):
+    ctx, msg, pending = task_alerts
+    await ctx.db.exec(update(Task).where(Task.id == msg.taskId).values(user_id=None))
+    await ctx.db.commit()
+    await ws_handlers.handle_needs_input(ctx, msg)
+    result = await task_lifecycle.finalize_task(
+        ctx.db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=msg.taskId
+    )
+    assert result.finalized
+    assert not pending
+    ws_handlers.triggers.trigger_foreman.assert_awaited_once()
+
+
+@pytest.mark.parametrize("revocation", ["membership", "guild", "owner"])
+async def test_alert_rechecks_access_after_event_commits(task_alerts, monkeypatch, revocation):
+    ctx, msg, pending = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    # Hold delivery until both events commit, as if the background task was delayed.
+    queued = []
+    monkeypatch.setattr(ws_handlers, "spawn", lambda coro, **kwargs: queued.append(coro))
+    monkeypatch.setattr(task_lifecycle, "spawn", lambda coro, **kwargs: queued.append(coro))
+    await ws_handlers.handle_needs_input(ctx, msg)
+    await task_lifecycle.finalize_task(
+        ctx.db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=msg.taskId
+    )
+    assert len(queued) == 2
+    if revocation == "membership":
+        await ctx.db.exec(
+            update(GuildMember)
+            .where(GuildMember.guild_id == ctx.guild_pk, GuildMember.user_id == "push-initiator")
+            .values(deleted_at=datetime.now(UTC))
+        )
+    elif revocation == "guild":
+        await ctx.db.exec(
+            update(Guild).where(Guild.id == ctx.guild_pk).values(deleted_at=datetime.now(UTC))
+        )
+    else:
+        await ctx.db.exec(update(Task).where(Task.id == msg.taskId).values(user_id=None))
+    await ctx.db.commit()
+    await asyncio.gather(*queued)
+    send.assert_not_awaited()
+
+
+async def test_concurrent_question_and_terminal_retries_dispatch_once(task_alerts, monkeypatch):
+    ctx, msg, pending = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    async with await get_db() as other_db:
+        other = replace(ctx, db=other_db)
+        await asyncio.gather(
+            ws_handlers.handle_needs_input(ctx, msg),
+            ws_handlers.handle_needs_input(other, msg),
+        )
+        assert len(pending) == 1
+        results = await asyncio.gather(
+            *(
+                task_lifecycle.finalize_task(
+                    db, guild_pk=ctx.guild_pk, guild_id=ctx.guild_id, task_id=msg.taskId
+                )
+                for db in (ctx.db, other_db)
+            )
+        )
+    assert sorted(result.status for result in results) == ["already_terminal", "finalized"]
+    await asyncio.gather(*pending)
+    assert send.await_count == 2
+    assert [call.kwargs["data"]["kind"] for call in send.await_args_list] == [
+        "needs-input",
+        "task-result",
+    ]
+
+
+@pytest.mark.parametrize("outcome", sorted(task_lifecycle.TERMINAL_STATES))
+async def test_each_terminal_transition_dispatches_one_generic_result(
+    task_alerts, monkeypatch, outcome
+):
+    ctx, msg, pending = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    for status in ("finalized", "already_terminal"):
+        result = await task_lifecycle.finalize_task(
+            ctx.db,
+            guild_pk=ctx.guild_pk,
+            guild_id=ctx.guild_id,
+            task_id=msg.taskId,
+            outcome=outcome,
+        )
+        assert result.status == status
+    await asyncio.gather(*pending)
+    send.assert_awaited_once_with(
+        "push-initiator",
+        title="Pioneer Square",
+        body="A task has finished.",
+        data={"version": 1, "kind": "task-result", "guild_id": ctx.guild_id, "task_id": msg.taskId},
+    )
+
+
+def test_deployment_dependencies_support_apns_http2():
+    import tomllib
+
+    root = Path(__file__).resolve().parents[2]
+    project = tomllib.loads((root / "cli/pyproject.toml").read_text())
+    assert "httpx[http2]>=0.27" in project["project"]["dependencies"]
+    assert "httpx[http2]" in (root / "backend/requirements.txt").read_text().splitlines()
+    # Docker installs these unified CLI dependencies before installing the source with --no-deps.
+    assert 'project["project"]["dependencies"]' in (root / "Dockerfile").read_text()
+    with httpx.Client(http2=True):
+        pass

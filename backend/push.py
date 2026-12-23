@@ -143,6 +143,8 @@ async def send_task_alert(
     finally:
         await db.close()
 
+    # #1708 routes this v1 shape; keep ios/Fixtures/task-alert.apns and its Swift tests in sync.
+    # Only public identifiers and generic text belong on the lock screen, never task content.
     await send_to_user(
         user_id,
         title="Pioneer Square",
