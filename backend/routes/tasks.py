@@ -152,9 +152,9 @@ async def list_guild_tasks(
     if issue_repo is not None:
         stmt = stmt.where(col(Task.issue_repo) == issue_repo)
     if conversation_id is not None:
-        stmt = stmt.add_columns(col(Task.pr_repo), col(Task.pr_number)).where(
-            task_in_conversation(conversation_id)
-        )
+        stmt = stmt.add_columns(
+            col(Task.pr_repo), col(Task.pr_number), col(Task.issue_state)
+        ).where(task_in_conversation(conversation_id))
     else:
         stmt = stmt.where(col(Task.finished_at).is_(None)).limit(100)
     result = await db.exec(stmt)
