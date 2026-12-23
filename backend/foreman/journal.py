@@ -158,6 +158,7 @@ class TurnJournal:
             api_log_id=api_log_id,
             task_id=self._reply.task_id,
             conversation_id=self._reply.conversation_id,
+            guild_pk=self._guild_pk,
         )
 
     async def system(self, content: Any) -> int:

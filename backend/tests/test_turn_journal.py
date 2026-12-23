@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import col, select
@@ -125,6 +126,39 @@ async def _fetch_turns(guild_pk: int) -> list[ForemanTurn]:
         return list(result.all())
     finally:
         await db.close()
+
+
+@pytest.mark.parametrize("through_journal", [False, True])
+async def test_turn_writes_do_not_refresh_or_repeat_resolved_guild_lookup(
+    db_session, through_journal
+):
+    from foreman.runner import _save_turn
+
+    journal, _, guild_pk = await _make_journal(db_session, "g-journal-query-count")
+    statements = []
+    engine = database_module.AsyncSessionLocal.kw["bind"].sync_engine
+
+    def record(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        if through_journal:
+            first_id = await journal.human("hello")
+            second_id = await journal.assistant_turn("reply", api_log_id=None)
+        else:
+            first_id = await _save_turn("g-journal-query-count", "u-1", "user", "hello")
+            second_id = await _save_turn("g-journal-query-count", "u-1", "assistant", "reply")
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    assert first_id > 0 and second_id > first_id
+    selects = [statement for statement in statements if statement.startswith("SELECT")]
+    assert len(selects) == (0 if through_journal else 2)
+    assert all("FROM guilds" in statement for statement in selects)
+    turns = await _fetch_turns(guild_pk)
+    assert [turn.id for turn in turns] == [first_id, second_id]
+    assert [turn.content_json for turn in turns] == ['"hello"', '"reply"']
 
 
 async def test_text_passes_its_exact_conversation_to_discord(monkeypatch):
