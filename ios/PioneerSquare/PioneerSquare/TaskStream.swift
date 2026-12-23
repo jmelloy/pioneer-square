@@ -38,7 +38,8 @@ struct TaskStream: View {
                         Text("No output yet").foregroundStyle(.secondary)
                     }
                     ForEach(Array(entries.reversed().enumerated()), id: \.offset) { _, entry in
-                        Text(entry.line).font(.callout.monospaced()).textSelection(.enabled)
+                        MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
+                            .font(.callout.monospaced())
                     }
                 } header: {
                     Text(frozen == nil ? "Latest 50 lines · newest first" : "Display paused")

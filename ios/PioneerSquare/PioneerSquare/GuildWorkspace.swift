@@ -272,7 +272,8 @@ final class GuildWorkspace: Identifiable {
             guard let id = event.taskId, let line = event.line,
                 runs.contains(where: { $0.id == id })
             else { return }
-            let entry = LogPage.Entry(line: line, timestamp: event.timestamp)
+            let entry = LogPage.Entry(
+                line: line, timestamp: event.timestamp, level: event.level, detail: event.detail)
             var tail = liveOutput[id] ?? []
             if let key = entry.key, tail.contains(where: { $0.key == key }) { return }
             tail.append(entry)

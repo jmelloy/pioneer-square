@@ -50,7 +50,7 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
     thread.draft = "Do not send"
     precondition(channels.count == 1 && thread.messages.count == 1)
     let output =
-        #"{"type":"terminal-output","taskId":"t1","timestamp":"2026-12-22T10:30:00+00:00","line":"Test"}"#
+        #"{"type":"terminal-output","taskId":"t1","timestamp":"2026-12-22T10:30:00+00:00","line":"Test","level":"worker","detail":{"toolType":"assistant_message"}}"#
     channels[0].events.continuation.yield(.string(output))
     channels[0].events.continuation.yield(.string(output))
     channels[0].events.continuation.yield(.string(#"{"type":"chat","conversationId":7}"#))
@@ -59,6 +59,8 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
         logs: [.init(line: "Test", timestamp: "2026-12-22T10:30:00Z")], nextCursor: nil)
     let live = workspace.liveOutput["t1"] ?? []
     precondition(live.count == 1 && saved.unsaved(live).isEmpty)
+    precondition(live[0].level == "worker" && live[0].detail?.toolType == "assistant_message")
+    precondition(live[0].usesMarkdown, "Assistant metadata takes precedence over log level")
 
     workspace.setConnectivity(.background)
     precondition(channels[0].closed.withLock { $0 })

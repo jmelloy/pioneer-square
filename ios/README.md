@@ -84,6 +84,13 @@ clears local credentials but cannot revoke the server session.
   ends review without closing the GitHub issue. Cancellation requires confirmation and
   does not undo changes. Viewers can read output but cannot operate tasks.
 
+Foreman replies, task descriptions and assistant output render native inline Markdown
+(bold, emphasis, code and links), with line breaks preserved and text selectable.
+Human/system messages, tool details and worker/auth status stay plain text, as in Vue.
+The native view does not render Vue's block layouts (tables, headings or lists), inline
+images or artifact previews. The Inbox's `latest_output` snapshot has no log metadata,
+so it uses Vue's legacy prefix rules; saved and live logs use their supplied types.
+
 SwiftUI and Vue use the same action IDs. The server checks the guild role, task state and
 worker connection again on submission. After an unconfirmed send, check the output first.
 Retrying the same submission in the open form reuses its request ID. The server rejects

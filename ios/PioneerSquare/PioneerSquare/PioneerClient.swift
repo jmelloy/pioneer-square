@@ -13,6 +13,8 @@ struct GuildEvent: Decodable {
     let conversationId: Int?
     let line: String?
     let timestamp: String?
+    let level: String?
+    let detail: LogPage.Entry.Detail?
 }
 
 struct Account: Decodable {

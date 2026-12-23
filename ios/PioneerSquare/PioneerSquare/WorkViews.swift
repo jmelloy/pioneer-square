@@ -273,7 +273,7 @@ struct RunDetail: View {
                             systemImage: "terminal")
                     }
                     if run.title != run.description {
-                        Text(run.description).textSelection(.enabled)
+                        MarkdownText(content: run.description)
                     }
                     if let repo = run.issueRepo { LabeledContent("Repository", value: repo) }
                     if let id = run.workerId {
@@ -302,8 +302,13 @@ struct RunDetail: View {
                 TaskButtons(workspace: workspace, run: run, controls: controls)
                 Section("Latest output") {
                     let live = workspace.liveOutput[taskID] ?? []
-                    if let latest = live.last?.line ?? run.latestOutput {
-                        Text(latest).font(.callout.monospaced()).textSelection(.enabled)
+                    if let latest = live.last
+                        ?? run.latestOutput.map({
+                            LogPage.Entry(line: $0, timestamp: nil)
+                        })
+                    {
+                        MarkdownText(content: latest.line, markdown: latest.usesMarkdown)
+                            .font(.callout.monospaced())
                     } else {
                         Text("No output yet").foregroundStyle(.secondary)
                     }
@@ -343,16 +348,20 @@ private struct LogHistory: View {
             let tail = page?.unsaved(live) ?? live
             if !tail.isEmpty {
                 Text("Live · most recent first").font(.caption).foregroundStyle(.secondary)
-                Text(tail.reversed().map(\.line).joined(separator: "\n"))
-                    .font(.caption.monospaced()).textSelection(.enabled)
+                ForEach(Array(tail.reversed().enumerated()), id: \.offset) { _, entry in
+                    MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
+                        .font(.caption.monospaced())
+                }
             }
             Text("Saved logs · page \(cursors.count)").font(.caption).foregroundStyle(.secondary)
             if let page {
-                Text(
-                    page.logs.isEmpty
-                        ? "No saved logs" : page.logs.map(\.line).joined(separator: "\n")
-                )
-                .font(.caption.monospaced()).textSelection(.enabled)
+                if page.logs.isEmpty {
+                    Text("No saved logs").font(.caption.monospaced())
+                }
+                ForEach(Array(page.logs.enumerated()), id: \.offset) { _, entry in
+                    MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
+                        .font(.caption.monospaced())
+                }
             } else if failed {
                 Button("Retry loading logs") { Task { await load() } }
             } else {

@@ -343,7 +343,7 @@ struct ThreadView: View {
                     Text(message.content).font(.callout.monospaced()).textSelection(.enabled)
                 }
             } else {
-                Text(message.content).textSelection(.enabled)
+                MarkdownText(content: message.content, markdown: message.usesMarkdown)
             }
         }
         .padding(12)
