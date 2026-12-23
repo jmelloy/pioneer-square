@@ -8,6 +8,8 @@ struct Run: Identifiable, Decodable {
     let question: String?
     let issueRepo: String?
     let workerId: String?
+    let tool: String?
+    let model: String?
     let taskType: String?
     let conversationId: Int?
     let canStartConversation: Bool?
@@ -116,8 +118,70 @@ struct GuildRoster: Decodable {
         let workerID: String
         let label: String
     }
+    struct Worker: Decodable {
+        let id: String
+        let name: String?
+        let state: String
+    }
+    struct DashboardWorker: Identifiable {
+        let id: String
+        let name: String
+        let state: String
+        let agents: [Agent]
+
+        var occupied: Int {
+            agents.count { $0.currentTaskId != nil || !["idle", "error"].contains($0.state) }
+        }
+        var capacity: String {
+            agents.isEmpty ? "Slots unknown" : "\(occupied)/\(agents.count) live slots occupied"
+        }
+    }
     let agents: [Agent]
     let canStartInteractive: Bool?
+    var registeredWorkers: [Worker]? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case agents, canStartInteractive
+        case registeredWorkers = "workers"
+    }
+
+    var dashboard: [DashboardWorker] {
+        var live: [String: Agent] = [:]
+        for agent in agents {
+            guard let id = agent.id, !id.isEmpty, let workerID = agent.workerId,
+                !workerID.isEmpty, agent.type == nil || agent.type == "worker",
+                agent.state != "offline"
+            else { continue }
+            live[id] = agent
+        }
+        let grouped = Dictionary(grouping: live.values, by: { $0.workerId! })
+        let registered = registeredWorkers ?? []
+        let ids = Set(registered.map(\.id)).union(grouped.keys)
+        return ids.sorted().map { id in
+            let worker = registered.first { $0.id == id }
+            let slots = (grouped[id] ?? []).sorted { $0.id! < $1.id! }
+            let state: String
+            if slots.isEmpty {
+                switch worker?.state {
+                case "offline": state = "Offline"
+                case "error", "spawn_failed": state = "Error"
+                default: state = "Unknown"
+                }
+            } else if slots.contains(where: { $0.state == "error" }) {
+                state = "Error"
+            } else if slots.contains(where: {
+                $0.currentTaskId != nil || ["working", "busy", "thinking"].contains($0.state)
+            }) {
+                state = "Busy"
+            } else {
+                state = slots.allSatisfy { $0.state == "idle" } ? "Idle" : "Unknown"
+            }
+            return DashboardWorker(
+                id: id, name: worker?.name ?? slots.first?.workerName ?? id,
+                state: state, agents: slots)
+        }
+    }
+
     var freeSlots: [Slot] {
         guard canStartInteractive == true else { return [] }
         return agents.compactMap { agent in
@@ -131,7 +195,8 @@ struct GuildRoster: Decodable {
         }.sorted { $0.label < $1.label }
     }
     var workers: [String: String] {
-        var names: [String: String] = [:]
+        var names = Dictionary(uniqueKeysWithValues: dashboard.map { ($0.id, $0.name) })
+        // Older servers can omit live agent IDs but still supply worker names.
         for agent in agents where agent.state != "offline" {
             if let id = agent.workerId { names[id] = agent.workerName ?? names[id] ?? id }
         }

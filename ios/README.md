@@ -133,7 +133,7 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
-| Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. |
+| Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
 | Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |
 | Interactive and streaming | `POST /guilds/{guild}/agents/{agent}/run`, `GET /guilds/{guild}/tasks/{task}/logs?tail=true&limit=50` | Roster `can_start_interactive` gates launch. The client sends a UUID `request_id`. Merge recent logs with task-scoped `terminal-output` events; reload after reconnect. |
 | Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read` | Only the owner can clear the specific result. No Apple push registration is required. |
@@ -141,6 +141,18 @@ swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSqua
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |
 
 Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.
+
+## Worker dashboard
+
+Work groups workers by stable worker ID and slots by live agent ID, not display names.
+Occupied/total counts describe **live slots**, not configured capacity (the server does not
+report a configured maximum). Offline workers show unknown capacity and retain task links
+without assigning those tasks to stale slots. Missing tool/model values show **Unknown**;
+reported values belong to the linked task, not the worker's default configuration.
+
+The connection checks cover concurrent assignments, identical worker/slot names, duplicate
+and offline agent records, idle/error/unknown workers, disconnect during an assignment,
+worker restart with a new agent ID, worker-only spawn failures, and an empty guild after switching.
 
 ## Reconnect smoke test
 

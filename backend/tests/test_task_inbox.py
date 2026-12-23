@@ -57,6 +57,24 @@ def test_task_completion_reason_api_surfaces(client, reason):
     assert log.json()["task"]["completion_reason"] == reason
 
 
+@pytest.mark.parametrize("tool,model", [("pi", "provider/model"), ("claude", None)])
+def test_work_assignment_reports_tool_and_model(client, tool, model):
+    api, db_url = client
+    insert_guild(db_url, "tools")
+    insert_task(db_url, "tools", "t-tool", state="working")
+    with _sync_session(db_url) as db:
+        task = db.get(Task, "t-tool")
+        task.tool = tool
+        task.model = model
+        db.add(task)
+        db.commit()
+    for path in ("/guilds/tools/tasks", "/guilds/tools/tasks/inbox"):
+        response = api.get(path, headers=_auth(db_url))
+        assert response.status_code == 200
+        assert response.json()[0]["tool"] == tool
+        assert response.json()[0]["model"] == model
+
+
 def test_inbox_access_and_recent_results(client):
     api, db_url = client
     insert_guild(db_url, "inbox")
@@ -234,6 +252,8 @@ def test_inbox_owner_question(client, worker, monkeypatch):
             "name": None,
             "description": "Test task",
             "worker_id": f"w-{guild}",
+            "tool": "claude",
+            "model": None,
             "issue_repo": "org/repo",
             "pr_url": "https://github.com/org/repo/pull/1",
             "conversation_id": first,

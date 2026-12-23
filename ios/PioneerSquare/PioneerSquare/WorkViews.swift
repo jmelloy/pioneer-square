@@ -79,17 +79,13 @@ struct RunsView: View {
                         Label("Start interactive task", systemImage: "play.circle")
                     }
                 }
-                Section("Active workers") {
-                    let workers = workspace.workers
-                    if workers.isEmpty {
-                        Text("No workers online").foregroundStyle(.secondary)
+                if workspace.roster.dashboard.isEmpty {
+                    Section("Workers") {
+                        Text("No workers reported").foregroundStyle(.secondary)
                     }
-                    ForEach(workers.keys.sorted(), id: \.self) { id in
-                        HStack {
-                            BoilerRobot().frame(height: 36)
-                            Text(workers[id] ?? id).font(.headline)
-                        }
-                    }
+                }
+                ForEach(workspace.roster.dashboard) { worker in
+                    WorkerDashboardSection(workspace: workspace, worker: worker)
                 }
                 Section("Active tasks") {
                     let active = workspace.runs.filter(\.isActive)
@@ -184,6 +180,68 @@ struct RunsView: View {
                 }
             }
         }
+    }
+}
+
+private struct WorkerDashboardSection: View {
+    let workspace: GuildWorkspace
+    let worker: GuildRoster.DashboardWorker
+
+    var body: some View {
+        Section(worker.name) {
+            HStack(alignment: .top) {
+                BoilerRobot().frame(width: 36, height: 36).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(worker.id).font(.caption).foregroundStyle(.secondary)
+                    Text("\(worker.state) · \(worker.capacity)")
+                        .font(.subheadline)
+                }
+            }
+            ForEach(worker.agents, id: \.id) { agent in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("\(agent.name ?? agent.id ?? "Slot") · \(agent.state.capitalized)")
+                        .font(.subheadline)
+                    if let id = agent.id {
+                        Text(id).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let taskID = agent.currentTaskId {
+                        assignment(taskID)
+                    } else if agent.state != "idle" {
+                        Text("Assignment unknown").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            let liveTasks = Set(worker.agents.compactMap(\.currentTaskId))
+            ForEach(
+                workspace.runs.filter {
+                    $0.isActive && $0.workerId == worker.id && !liveTasks.contains($0.id)
+                }
+            ) { run in
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Assigned task · live slot unknown").font(.caption)
+                        .foregroundStyle(.secondary)
+                    assignment(run.id)
+                }
+            }
+        }
+    }
+
+    private func assignment(_ taskID: String) -> some View {
+        let run = workspace.runs.first { $0.id == taskID }
+        return VStack(alignment: .leading, spacing: 4) {
+            NavigationLink(value: taskID) {
+                Text(run?.title ?? taskID)
+            }
+            Text("Tool: \(reported(run?.tool)) · Model: \(reported(run?.model))")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func reported(_ value: String?) -> String {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return "Unknown"
+        }
+        return value
     }
 }
 

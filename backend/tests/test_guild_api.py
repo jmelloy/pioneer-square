@@ -64,6 +64,46 @@ def test_get_guild_found(client):
     assert "messages" in data
 
 
+def test_guild_roster_includes_offline_workers_but_only_live_slots(client):
+    from helpers import insert_agent, insert_worker
+
+    test_client, db_url = client
+    insert_guild(db_url, "roster")
+    insert_guild(db_url, "other")
+    insert_worker(db_url, "roster", "w-busy")
+    insert_worker(db_url, "roster", "w-idle")
+    insert_worker(db_url, "roster", "w-offline", state="offline")
+    insert_worker(db_url, "other", "w-other")
+    insert_agent(
+        db_url, "roster", "a-1", worker_id="w-busy", state="working", current_task_id="t-1"
+    )
+    insert_agent(
+        db_url, "roster", "a-2", worker_id="w-busy", state="working", current_task_id="t-2"
+    )
+    insert_agent(db_url, "roster", "a-idle", worker_id="w-idle")
+    insert_agent(db_url, "roster", "a-stale", worker_id="w-busy", state="offline")
+    insert_agent(db_url, "other", "a-other", worker_id="w-other")
+    token = make_auth_token(db_url)
+    response = test_client.get("/guilds/roster", headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    data = response.json()
+    assert {worker["id"] for worker in data["workers"]} == {"w-busy", "w-idle", "w-offline"}
+    assert all(set(worker) == {"id", "name", "state"} for worker in data["workers"])
+    assert (
+        next(worker for worker in data["workers"] if worker["id"] == "w-offline")["state"]
+        == "offline"
+    )
+    assert {agent["id"] for agent in data["agents"]} == {"a-1", "a-2", "a-idle"}
+    assert {agent["current_task_id"] for agent in data["agents"]} == {"t-1", "t-2", None}
+    outsider = make_auth_token(db_url, user_id="outsider", username="outsider")
+    assert (
+        test_client.get(
+            "/guilds/roster", headers={"Authorization": f"Bearer {outsider}"}
+        ).status_code
+        == 403
+    )
+
+
 def test_message_dict_exposes_task_id_as_camelcase():
     """History reload must carry the child-context id under `taskId` (the key
     the live WS broadcast and the frontend badge use), not the raw `task_id`
