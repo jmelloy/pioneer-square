@@ -101,7 +101,8 @@ private struct WorkspaceView: View {
                                 }
                         } else {
                             ContentUnavailableView {
-                                Label(tab.rawValue, systemImage: tab.icon)
+                                BoilerRobot().frame(height: 112)
+                                Text(tab.rawValue)
                             } description: {
                                 Text(
                                     session.account == nil
@@ -109,6 +110,7 @@ private struct WorkspaceView: View {
                             } actions: {
                                 if session.account == nil {
                                     Button("Go to sign-in") { selection = .more }
+                                        .buttonStyle(.borderedProminent)
                                 }
                             }
                             .navigationTitle("Pioneer Square")

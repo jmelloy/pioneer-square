@@ -15,11 +15,10 @@ struct ConversationStarter: ViewModifier {
                     Button {
                         composing = true
                     } label: {
-                        Label("Start conversation", systemImage: "square.and.pencil")
-                            .frame(maxWidth: .infinity)
+                        ForemanBanner()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Start conversation with the Foreman")
                     .padding(.horizontal).padding(.vertical, 8)
                     .background(.bar, ignoresSafeAreaEdges: [])
                 }
@@ -51,6 +50,45 @@ struct ConversationStarter: ViewModifier {
     }
 }
 
+private struct ForemanBanner: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    private let brass = Color(red: 1, green: 0.76, blue: 0.38)
+
+    var body: some View {
+        HStack(spacing: 12) {
+            if !typeSize.isAccessibilitySize {
+                Image(decorative: "Foreman").resizable().frame(width: 80, height: 80)
+                    .mask(
+                        LinearGradient(
+                            colors: [.black, .clear], startPoint: UnitPoint(x: 0.75, y: 0.5),
+                            endPoint: .trailing))
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if !typeSize.isAccessibilitySize {
+                    Text("FOREMAN").font(.caption2.monospaced().bold()).tracking(2)
+                        .foregroundStyle(brass)
+                }
+                Text("Start conversation").font(.headline).foregroundStyle(.white)
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.vertical, 12)
+            .padding(.leading, typeSize.isAccessibilitySize ? 16 : 0)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Image(systemName: "square.and.pencil").font(.system(size: 20, weight: .bold))
+                .foregroundStyle(.black).frame(width: 40, height: 40)
+                .background(brass, in: Circle()).padding(.trailing, 16)
+        }
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0.26, green: 0.16, blue: 0.11),
+                    Color(red: 0.12, green: 0.10, blue: 0.11),
+                ], startPoint: .leading, endPoint: .trailing)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: 20))
+    }
+}
+
 private struct StartConversationDialog: View {
     let guildName: String
     let created: (Int) -> Void
@@ -68,7 +106,11 @@ private struct StartConversationDialog: View {
     var body: some View {
         NavigationStack {
             Form {
-                LabeledContent("Guild", value: guildName)
+                LabeledContent {
+                    Text(guildName)
+                } label: {
+                    Label("Guild", systemImage: "building.2.fill")
+                }
                 Section("First message") {
                     TextField("Ask the Foreman…", text: $model.draft, axis: .vertical)
                         .lineLimit(3...10).focused($focused)

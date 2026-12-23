@@ -1,5 +1,11 @@
 import SwiftUI
 
+struct BoilerRobot: View {
+    var body: some View {
+        Image(decorative: "Boiler").resizable().interpolation(.none).scaledToFit()
+    }
+}
+
 extension Run {
     var statusLabel: String {
         if question != nil { return "Needs input" }
@@ -23,7 +29,7 @@ extension Run {
         case "failed", "error", "blocked": .red
         case "awaiting-review": .indigo
         case "done": .green
-        default: .blue
+        default: .accentColor
         }
     }
 }
@@ -31,6 +37,7 @@ extension Run {
 struct RunsView: View {
     let workspace: GuildWorkspace
     let inbox: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
     @State private var readFailed = false
     @State private var markingRead: Set<Int> = []
 
@@ -54,9 +61,12 @@ struct RunsView: View {
                     }
                 }
                 if !workspace.runs.contains(where: { $0.section != nil }) {
-                    ContentUnavailableView(
-                        "All caught up", systemImage: "tray",
-                        description: Text("No pending questions, reviews or unread notifications."))
+                    ContentUnavailableView {
+                        BoilerRobot().frame(height: 96)
+                        Text("All caught up")
+                    } description: {
+                        Text("No pending questions, reviews or unread notifications.")
+                    }
                 }
             } else {
                 Section("Active workers") {
@@ -64,7 +74,10 @@ struct RunsView: View {
                         Text("No workers online").foregroundStyle(.secondary)
                     }
                     ForEach(workspace.workers.keys.sorted(), id: \.self) { id in
-                        Label(workspace.workers[id] ?? id, systemImage: "cpu")
+                        HStack {
+                            BoilerRobot().frame(height: 36)
+                            Text(workspace.workers[id] ?? id).font(.headline)
+                        }
                     }
                 }
                 Section("Active tasks") {
@@ -97,10 +110,17 @@ struct RunsView: View {
             HStack {
                 NavigationLink(value: run.id) {
                     HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: run.symbol).foregroundStyle(run.tint).accessibilityHidden(
-                            true)
+                        Image(systemName: run.symbol).font(.system(size: 17)).foregroundStyle(
+                            run.tint
+                        )
+                        .frame(width: 32, height: 32)
+                        .background(
+                            run.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 10)
+                        )
+                        .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 5) {
-                            Text(run.title).font(.headline).lineLimit(2)
+                            Text(run.title).font(.headline).lineLimit(
+                                typeSize.isAccessibilitySize ? nil : 2)
                             if let question = run.question { Text(question).lineLimit(3) }
                             if let repo = run.issueRepo {
                                 Text(repo).font(.subheadline).foregroundStyle(.secondary)

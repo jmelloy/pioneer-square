@@ -29,7 +29,8 @@ struct ConversationsView: View {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             if workspace.pinned.contains(thread.id) {
-                                Image(systemName: "pin.fill").accessibilityLabel("Pinned")
+                                Image(systemName: "pin.fill").foregroundStyle(.tint)
+                                    .accessibilityLabel("Pinned")
                             }
                             Text(thread.title).font(.headline).lineLimit(2)
                         }
@@ -327,8 +328,16 @@ struct ThreadView: View {
     private func messageView(_ message: ChatLine) -> some View {
         let mine = message.fromAgent == "user" && message.userId == model.workspace.userID
         return VStack(alignment: .leading, spacing: 4) {
-            Text(mine ? "You" : message.authorName ?? message.fromAgent?.capitalized ?? "System")
+            HStack(spacing: 6) {
+                if message.fromAgent == "foreman" {
+                    Image(decorative: "Foreman").resizable().frame(width: 28, height: 28)
+                        .clipShape(Circle())
+                }
+                Text(
+                    mine ? "You" : message.authorName ?? message.fromAgent?.capitalized ?? "System"
+                )
                 .font(.caption.bold()).foregroundStyle(.secondary)
+            }
             if let role = message.role {
                 DisclosureGroup(role.replacingOccurrences(of: "_", with: " ")) {
                     Text(message.content).font(.callout.monospaced()).textSelection(.enabled)
