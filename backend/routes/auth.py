@@ -132,7 +132,7 @@ async def get_github_token(
 ):
     """Return a GitHub token for the guild, for workers to use.
 
-    Review tasks prefer the App installation token, falling back to the
+    Review tasks prefer the repository's guild-bound App installation token, falling back to the
     triggering human's OAuth token (then the guild owner's) if the App is
     unavailable. Other task-scoped requests (push / PR creation) prefer the
     triggering human so branches and PRs remain attributed to them.
@@ -147,16 +147,19 @@ async def get_github_token(
     installation_id = guild.github_app_installation_id if guild else None
 
     is_review = False
+    review_repo = None
     user_token = None
     if task_id and guild is not None:
         task = (
             await db.exec(
-                select(col(Task.user_id), col(Task.phase)).where(
-                    col(Task.id) == task_id, col(Task.guild_id) == guild.id
-                )
+                select(
+                    col(Task.user_id), col(Task.phase), col(Task.pr_repo), col(Task.issue_repo)
+                ).where(col(Task.id) == task_id, col(Task.guild_id) == guild.id)
             )
         ).one_or_none()
         is_review = task is not None and task.phase == "review"
+        if is_review:
+            review_repo = task.pr_repo or task.issue_repo
         logger.info(
             "GitHub credential selection guild=%s task=%s phase=%s review=%s",
             guild_id,
@@ -184,6 +187,10 @@ async def get_github_token(
                     return user_token
 
     try:
+        if review_repo:
+            installation_id = await asyncio.to_thread(
+                get_repo_installation_id, review_repo, guild.app_installation_ids
+            )
         app_token = await asyncio.to_thread(get_app_installation_token, installation_id)
     except Exception as exc:
         if not is_review:

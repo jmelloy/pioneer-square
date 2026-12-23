@@ -23,6 +23,7 @@ def review_task(client, monkeypatch, caplog):
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
         guild.github_app_installation_id = "123"
+        guild.github_app_installation_ids = []
         db.add(guild)
         db.merge(
             Task(
@@ -102,6 +103,57 @@ def test_guild_token_logs_app_source(review_task, caplog):
     )
     assert response.status_code == 200, response.text
     assert "source=app-guild username=pioneer-square[bot]" in caplog.text
+
+
+@pytest.mark.parametrize("repo_field", ["pr_repo", "issue_repo"])
+def test_review_selects_repository_installation(review_task, monkeypatch, repo_field):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+        guild.github_app_installation_ids = ["456"]
+        task = db.get(Task, "t-review-token")
+        setattr(task, repo_field, "known-systems/dnsid")
+        if repo_field == "pr_repo":
+            task.issue_repo = "owner/other"
+        db.add(guild)
+        db.add(task)
+        db.commit()
+    resolver = Mock(return_value="456")
+    monkeypatch.setattr(auth, "get_repo_installation_id", resolver)
+
+    response = token_request(review_task)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"] == "app-token"
+    resolver.assert_called_once_with("known-systems/dnsid", ["123", "456"])
+    app.assert_called_once_with("456")
+
+
+@pytest.mark.parametrize("has_bindings", [True, False])
+def test_review_repository_lookup_failure_uses_human_not_default_installation(
+    review_task, monkeypatch, has_bindings, caplog
+):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        task = db.get(Task, "t-review-token")
+        task.pr_repo = "known-systems/dnsid"
+        db.add(task)
+        if not has_bindings:
+            guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+            guild.github_app_installation_id = None
+            guild.github_app_installation_ids = []
+            db.add(guild)
+        db.commit()
+    resolver = Mock(side_effect=ValueError("secret must not leak"))
+    monkeypatch.setattr(auth, "get_repo_installation_id", resolver)
+
+    response = token_request(review_task)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"access_token": "gh_tok_fake", "username": "triggerer"}
+    resolver.assert_called_once_with("known-systems/dnsid", ["123"] if has_bindings else [])
+    app.assert_not_called()
+    assert "secret must not leak" not in caplog.text
 
 
 def test_review_without_triggering_human_uses_owner_fallback(review_task, caplog):
