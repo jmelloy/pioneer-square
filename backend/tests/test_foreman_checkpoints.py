@@ -3,7 +3,9 @@
 import asyncio
 import json
 from datetime import UTC, datetime
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+from uuid import uuid4
 
 import pytest
 from foreman.checkpoints import (
@@ -14,13 +16,14 @@ from foreman.checkpoints import (
     read_checkpoint,
     summary_message,
 )
+from foreman.compaction import generate_checkpoint
 from foreman.history import ConversationHistory
 from foreman.providers.bedrock import (
     anthropic_messages_to_converse,
     anthropic_messages_to_responses_input,
 )
 from helpers import _sync_session, insert_conversation, insert_guild
-from models import ForemanCheckpoint, ForemanTurn, Guild
+from models import ApiRequestLog, ForemanCheckpoint, ForemanTurn, Guild
 from sqlmodel import select
 
 
@@ -372,3 +375,220 @@ async def test_abandoned_builder_never_activates_and_no_cutoff_policy_is_guessed
         await prepare_checkpoint(guild, conversation, cutoff_id=rows[-1].id)
     with pytest.raises(CheckpointError, match="verbatim suffix"):
         await prepare_checkpoint(guild, conversation, cutoff_id=rows[-1].id + 10000)
+
+
+@pytest.fixture
+def compaction_model(monkeypatch):
+    """Exercise RealLLM request accounting, replacing only the provider boundary."""
+    from foreman import runner
+
+    monkeypatch.setattr(runner, "_load_foreman_config", AsyncMock(return_value={}))
+    monkeypatch.setattr(
+        runner, "resolve_foreman_client", AsyncMock(return_value=(None, "offline", "fixture"))
+    )
+    calls = []
+
+    async def complete(*args, **kwargs):
+        payload = json.loads(kwargs["messages"][0]["content"])
+        calls.append(payload)
+        assert kwargs["tools"] == []
+        assert kwargs["tool_choice"] is None
+        candidate = summary(payload["new_source"][0]["id"])
+        raw = {
+            "content": [{"type": "text", "text": json.dumps(candidate)}],
+            "stop_reason": "end_turn",
+            "usage": {
+                "input_tokens": 100,
+                "output_tokens": 50,
+                "cache_read_input_tokens": 20,
+                "cache_creation_input_tokens": 10,
+            },
+        }
+        return SimpleNamespace(
+            response=runner._ProxyResponse(raw),
+            response_dict=raw,
+            request_id=f"offline-{uuid4().hex}",
+            provider="offline",
+        )
+
+    provider = AsyncMock(side_effect=complete)
+    monkeypatch.setattr(runner, "_call_llm", provider)
+    return provider, calls, complete
+
+
+async def test_generation_incremental_full_coverage_and_separate_usage(client, compaction_model):
+    _, db_url = client
+    guild = "generation-incremental"
+    conversation, rows = seed(db_url, guild, count=300)
+    first_source = await prepare_checkpoint(guild, conversation, cutoff_id=rows[3].id)
+    first = await publish(guild, first_source)
+    _, calls, _ = compaction_model
+    checkpoint = await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+    assert checkpoint.predecessor_id == first.id
+    assert checkpoint.source_count == 299
+    assert calls[0]["prior_summary"] == json.loads(first.summary_json)
+    assert [turn["id"] for call in calls for turn in call["new_source"]] == [
+        row.id for row in rows[4:-1]
+    ]
+    for previous_call, next_call in zip(calls, calls[1:], strict=False):
+        assert next_call["prior_summary"] == summary(previous_call["new_source"][0]["id"])
+    with _sync_session(db_url) as db:
+        logs = db.scalars(
+            select(ApiRequestLog).where(ApiRequestLog.conversation_id == conversation)
+        ).all()
+        assert len(logs) == len(calls)
+        assert all(log.trigger == "compaction" and log.outcome == "success" for log in logs)
+        assert all(
+            (log.input_tokens, log.output_tokens, log.cache_read_tokens, log.cache_write_tokens)
+            == (100, 50, 20, 10)
+            for log in logs
+        )
+        assert (
+            len(
+                db.scalars(
+                    select(ForemanTurn).where(ForemanTurn.conversation_id == conversation)
+                ).all()
+            )
+            == 300
+        )
+
+
+async def test_generation_chunks_keep_tool_exchanges_whole(client, compaction_model):
+    _, db_url = client
+    guild = "generation-pairs"
+    conversation, rows = seed(db_url, guild, count=20)
+    tool_rows(db_url, rows)
+    _, calls, _ = compaction_model
+    await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id, input_token_budget=700)
+    assert len(calls) > 1
+    for call in calls:
+        ids = {turn["id"] for turn in call["new_source"]}
+        assert (rows[2].id in ids) == (rows[3].id in ids)
+
+
+async def test_generation_chunk_failure_is_bounded_and_keeps_previous(client, compaction_model):
+    _, db_url = client
+    guild = "generation-chunk-failure"
+    conversation, rows = seed(db_url, guild, count=30)
+    first = await publish(
+        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[1].id)
+    )
+    provider, calls, complete = compaction_model
+
+    async def fail_later(*args, **kwargs):
+        if calls:
+            raise RuntimeError("offline failure")
+        return await complete(*args, **kwargs)
+
+    provider.side_effect = fail_later
+    with pytest.raises(RuntimeError, match="offline failure"):
+        await generate_checkpoint(
+            guild, conversation, cutoff_id=rows[-2].id, input_token_budget=700
+        )
+    assert provider.await_count == 3
+    assert (await read_checkpoint(guild, conversation)).checkpoint.id == first.id
+    with _sync_session(db_url) as db:
+        logs = db.scalars(
+            select(ApiRequestLog).where(ApiRequestLog.conversation_id == conversation)
+        ).all()
+        assert len(logs) == 3
+        assert [log.outcome for log in sorted(logs, key=lambda log: log.id)] == [
+            "success",
+            "error",
+            "error",
+        ]
+        assert all(log.trigger == "compaction" for log in logs)
+
+
+@pytest.mark.parametrize(
+    "invalid", ["json", "sections", "citation", "future", "tool", "truncated", "large"]
+)
+async def test_generated_invalid_output_preserves_previous(client, compaction_model, invalid):
+    _, db_url = client
+    guild = "generation-invalid-" + invalid
+    conversation, rows = seed(db_url, guild, count=30)
+    first = await publish(
+        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[1].id)
+    )
+    provider, _, complete = compaction_model
+
+    async def invalid_response(*args, **kwargs):
+        result = await complete(*args, **kwargs)
+        candidate = summary(rows[0].id)
+        if invalid == "json":
+            result.response.content[0].text = "not JSON"
+            return result
+        if invalid == "sections":
+            candidate.pop("completed")
+        if invalid == "citation":
+            candidate["goals"][0]["source_ids"] = [rows[-1].id]
+        if invalid == "future":
+            candidate["goals"][0]["source_ids"] = [rows[-2].id]
+        if invalid == "large":
+            candidate["goals"][0]["text"] = "x" * 20000
+        if invalid == "tool":
+            result.response.content[0].type = "tool_use"
+        if invalid == "truncated":
+            result.response.stop_reason = "max_tokens"
+        result.response.content[0].text = json.dumps(candidate)
+        return result
+
+    provider.side_effect = invalid_response
+    with pytest.raises(CheckpointError):
+        await generate_checkpoint(
+            guild,
+            conversation,
+            cutoff_id=rows[-2].id,
+            input_token_budget=700 if invalid == "future" else 16000,
+        )
+    assert provider.await_count == (1 if invalid == "large" else 2)
+    assert (await read_checkpoint(guild, conversation)).checkpoint.id == first.id
+    with _sync_session(db_url) as db:
+        logs = db.scalars(
+            select(ApiRequestLog).where(ApiRequestLog.conversation_id == conversation)
+        ).all()
+        assert all(log.outcome == "error" and log.trigger == "compaction" for log in logs)
+        assert all(log.input_tokens == 100 and log.cache_read_tokens == 20 for log in logs)
+
+
+@pytest.mark.parametrize("race", ["publish", "mutation"])
+async def test_generation_stale_publication_is_not_retried(client, compaction_model, race):
+    _, db_url = client
+    guild = "generation-race-" + race
+    conversation, rows = seed(db_url, guild)
+    first_source = await prepare_checkpoint(guild, conversation, cutoff_id=rows[1].id)
+    first = await publish(guild, first_source)
+    provider, _, complete = compaction_model
+    winner = first
+
+    async def concurrent_change(*args, **kwargs):
+        nonlocal winner
+        result = await complete(*args, **kwargs)
+        if race == "publish":
+            winner = await publish(
+                guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+            )
+        else:
+            with _sync_session(db_url) as db:
+                row = db.get(ForemanTurn, rows[3].id)
+                row.content_json = json.dumps("changed source")
+                db.add(row)
+                db.commit()
+        return result
+
+    provider.side_effect = concurrent_change
+    with pytest.raises(CheckpointError):
+        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+    assert provider.await_count == 1
+    assert (await read_checkpoint(guild, conversation)).checkpoint.id == winner.id
+
+
+async def test_generation_oversized_exchange_never_calls_model(client, compaction_model):
+    _, db_url = client
+    guild = "generation-oversized"
+    conversation, rows = seed(db_url, guild)
+    provider, _, _ = compaction_model
+    with pytest.raises(CheckpointError, match="safe boundary"):
+        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id, input_token_budget=1)
+    provider.assert_not_awaited()
+    assert await read_checkpoint(guild, conversation) is None
