@@ -71,7 +71,11 @@ async def ensure_membership(db, guild_id: str, user_id: str) -> str:
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
+    return await ensure_membership_by_pk(db, guild_pk, user_id)
 
+
+async def ensure_membership_by_pk(db, guild_pk: int, user_id: str) -> str:
+    """Query current membership using an active guild PK resolved in this operation."""
     res = await db.exec(
         select(col(GuildMember.role)).where(
             col(GuildMember.guild_id) == guild_pk,
@@ -145,7 +149,7 @@ async def authorize_worker_or_member(guild_id: str, token: str | None) -> str:  
         )
         github_user_id = user_res.one_or_none()
         if github_user_id:
-            await ensure_membership(db, guild_id, github_user_id)
+            await ensure_membership_by_pk(db, guild_pk, github_user_id)
             return f"user:{github_user_id}"
 
         # OIDC token fallback — only when the A2A receiver is enabled.

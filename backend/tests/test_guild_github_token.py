@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import sys
 import threading
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -133,7 +133,7 @@ async def test_review_dispatch_requests_app_first_even_for_human(db_session, mon
     result = await tools._exec_one_tool("g1", tool, user_id="member-1")
 
     assert "Invalid GitHub PR URL" in result["content"]
-    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True)
+    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True, guild_pk=ANY)
 
 
 @pytest.mark.asyncio
@@ -153,7 +153,7 @@ async def test_issue_reads_prefer_app_for_human(db_session, monkeypatch, name):
     result = await tools._exec_one_tool("g1", tool, user_id="member-1")
 
     assert result["content"] == "issues"
-    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True)
+    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True, guild_pk=ANY)
     assert handler.call_args.args[1].github_token == "app-token"
 
 
@@ -174,7 +174,151 @@ async def test_issue_writes_keep_human_credentials(db_session, monkeypatch):
         "g1", SimpleNamespace(name=name, id="write-call", input={}), user_id="member-1"
     )
 
-    lookup.assert_awaited_once_with("g1", "member-1")
+    lookup.assert_awaited_once_with("g1", "member-1", guild_pk=ANY)
+
+
+@pytest.mark.parametrize("batch_size", [1, 3])
+@pytest.mark.parametrize("context", [tools._CTX_DB, tools._CTX_GITHUB, tools._CTX_NONE])
+async def test_tool_batch_resolves_guild_once_with_separate_sessions(
+    db_session, monkeypatch, batch_size, context
+):
+    from types import SimpleNamespace
+
+    import auth_deps
+
+    make_auth_token(db_session, user_id="member-1", username="member-login")
+    insert_guild(db_session, "g-batch", owner_user_id="member-1")
+    lookup = AsyncMock(wraps=auth_deps.get_guild_pk)
+    monkeypatch.setattr(auth_deps, "get_guild_pk", lookup)
+    sessions = []
+
+    async def handler(inp, ctx):
+        assert isinstance(ctx.guild_pk, int)
+        sessions.append(ctx.db)
+        if context == tools._CTX_GITHUB:
+            assert ctx.github_username == "member-login"
+        return str(inp["index"]), False
+
+    name = "test_batch_lookup"
+    monkeypatch.setitem(tools._TOOL_REGISTRY, name, tools.ForemanTool(name, context, handler))
+    calls = [SimpleNamespace(name=name, id=str(i), input={"index": i}) for i in range(batch_size)]
+    for _ in range(2):
+        results = await tools.exec_tools("g-batch", calls, user_id="member-1")
+        assert [result["content"] for result in results] == [str(i) for i in range(batch_size)]
+        assert not any(result.get("is_error") for result in results)
+    assert lookup.await_count == 2
+    assert len({id(session) for session in sessions}) == batch_size * 2
+
+
+async def test_tool_batch_rechecks_active_guild_after_slug_reuse(db_session, monkeypatch):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    from helpers import _sync_session
+    from models import Guild
+    from sqlmodel import select
+
+    insert_guild(db_session, "g-batch-reused")
+    seen = []
+
+    async def handler(inp, ctx):
+        seen.append(ctx.guild_pk)
+        return "ok", False
+
+    name = "test_batch_lookup"
+    monkeypatch.setitem(tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_DB, handler))
+    calls = [SimpleNamespace(name=name, id=str(i), input={}) for i in range(2)]
+    await tools.exec_tools("g-batch-reused", calls)
+    with _sync_session(db_session) as db:
+        guild = db.scalars(select(Guild).where(Guild.slug == "g-batch-reused")).one()
+        old_pk = guild.id
+        guild.deleted_at = datetime.now(UTC)
+        db.commit()
+    await tools.exec_tools("g-batch-reused", calls)
+    insert_guild(db_session, "g-batch-reused")
+    await tools.exec_tools("g-batch-reused", calls)
+    assert seen[:4] == [old_pk, old_pk, None, None]
+    assert seen[4] == seen[5] and seen[4] is not None and seen[4] != old_pk
+
+
+@pytest.mark.parametrize("soft_deleted", [False, True])
+async def test_missing_guild_batch_does_not_repeat_lookup_for_credentials(
+    db_session, monkeypatch, soft_deleted
+):
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+
+    import auth_deps
+    from helpers import _sync_session
+    from models import Guild
+    from sqlmodel import select
+
+    if soft_deleted:
+        insert_guild(db_session, "g-batch-missing")
+        with _sync_session(db_session) as db:
+            db.scalars(
+                select(Guild).where(Guild.slug == "g-batch-missing")
+            ).one().deleted_at = datetime.now(UTC)
+            db.commit()
+    lookup = AsyncMock(wraps=auth_deps.get_guild_pk)
+    credentials = AsyncMock(side_effect=AssertionError("Guild is not active"))
+    monkeypatch.setattr(auth_deps, "get_guild_pk", lookup)
+    monkeypatch.setattr(tools, "_guild_github_token", credentials)
+    calls = [SimpleNamespace(name="get_github_issue", id=str(i), input={}) for i in range(2)]
+    results = await tools.exec_tools("g-batch-missing", calls)
+    assert all(
+        result.get("is_error") and "No GitHub token" in result["content"] for result in results
+    )
+    assert lookup.await_count == 1
+    credentials.assert_not_awaited()
+
+
+async def test_tool_batch_cancellation_closes_lookup_and_tool_sessions(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    import auth_deps
+
+    entered = asyncio.Event()
+    sessions = []
+
+    async def get_db():
+        session = AsyncMock()
+        sessions.append(session)
+        return session
+
+    async def get_guild_pk(db, guild_id):
+        entered.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(tools, "get_db", get_db)
+    monkeypatch.setattr(auth_deps, "get_guild_pk", get_guild_pk)
+    calls = [SimpleNamespace(name="get_task_status", id=str(i), input={}) for i in range(2)]
+    batch = asyncio.create_task(tools.exec_tools("cancelled-guild", calls))
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    batch.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await batch
+    assert sessions
+    for session in sessions:
+        session.close.assert_awaited_once()
+    assert not any(
+        task.get_name() == "foreman.tool-guild:cancelled-guild" for task in asyncio.all_tasks()
+    )
+
+
+async def test_tool_batch_keeps_lookup_errors_in_individual_results(monkeypatch):
+    from types import SimpleNamespace
+
+    import auth_deps
+
+    session = AsyncMock()
+    monkeypatch.setattr(tools, "get_db", AsyncMock(return_value=session))
+    monkeypatch.setattr(auth_deps, "get_guild_pk", AsyncMock(side_effect=RuntimeError("db down")))
+    calls = [SimpleNamespace(name="get_task_status", id=str(i), input={}) for i in range(2)]
+    results = await tools.exec_tools("guild", calls)
+    assert [result["tool_use_id"] for result in results] == ["0", "1"]
+    assert all(result.get("is_error") and "db down" in result["content"] for result in results)
 
 
 @pytest.mark.asyncio

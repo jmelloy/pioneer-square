@@ -120,8 +120,10 @@ async def test_exec_tools_parallel_spans_share_turn_parent(monitoring, tool_sess
     assert [result["tool_use_id"] for result in results] == ["0", "1"]
     assert all(result["content"] == "PRIVATE_TOOL_RESULT" for result in results)
     assert all(len(result["api_calls"]) == 1 for result in results)
-    assert len(tool_sessions) == 2
-    assert tool_sessions[0] is not tool_sessions[1]
+    assert len(tool_sessions) == 3
+    assert len(entered) == 2
+    assert entered[0] is not entered[1]
+    assert tool_sessions[0] not in entered
     for db in tool_sessions:
         db.close.assert_awaited_once()
     assert tools._api_calls_ctx.get() is original_context

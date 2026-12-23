@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass
 
-from auth_deps import ensure_membership, get_guild_pk
+from auth_deps import ensure_membership_by_pk, get_guild_pk
 from database import get_db
 from models import Conversation, ConversationTask, Task, task_conversation_id
 from sqlmodel import col, select
@@ -77,7 +77,7 @@ async def resolve_execution_scope(
             if is_human:
                 if not user_id:
                     raise ValueError("Foreman human request needs an authenticated actor")
-                await ensure_membership(db, guild_id, user_id)
+                await ensure_membership_by_pk(db, guild_pk, user_id)
                 # Task follow-ups already authorize guild members, not only conversation owners.
                 member_followup = trigger == "user-followup" and task_id is not None
                 if (
