@@ -383,6 +383,11 @@ async def get_guild(
         )
     )
     agent_rows = result.all()
+    worker_rows = (
+        await db.exec(
+            select(Worker.id, Worker.name, Worker.state).where(col(Worker.guild_id) == guild_pk)
+        )
+    ).all()
     result = await db.exec(
         select(Message)
         .where(col(Message.guild_id) == guild_pk)
@@ -395,6 +400,9 @@ async def get_guild(
         **row_to_dict(guild),
         "id": guild.slug,  # keep slug as "id" for API compatibility
         "can_start_interactive": role in {"owner", "member"},
+        "workers": [
+            {"id": worker.id, "name": worker.name, "state": worker.state} for worker in worker_rows
+        ],
         "agents": [
             {**row_to_dict(row.Agent), "worker_name": row.worker_name} for row in agent_rows
         ],

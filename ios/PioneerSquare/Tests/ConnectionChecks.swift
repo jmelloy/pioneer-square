@@ -31,6 +31,7 @@ func until(_ condition: () -> Bool) async throws {
 
 @MainActor
 func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throws {
+    try await checkWorkerDashboard()
     var channels: [TestChannel] = []
     let workspace = GuildWorkspace(
         api: WorkspaceAPI(client: client, guild: "a", token: "session"), userID: "user",
@@ -93,4 +94,109 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
     revoked.setConnectivity(.online(.wifi))
     try await until { expired }
     revoked.stop()
+}
+
+private final class RosterServer: URLProtocol, @unchecked Sendable {
+    static let phase = Mutex(0)
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
+        let json: String
+        switch request.url!.path {
+        case "/guilds/roster":
+            let phase = Self.phase.withLock { $0 }
+            let slots: String
+            switch phase {
+            case 0:
+                slots = #"""
+                    {"id":"a-1","name":"Slot","worker_id":"w1","state":"working","current_task_id":"t1"},
+                    {"id":"a-2","name":"Slot","worker_id":"w1","state":"busy","current_task_id":"t2"},
+                    {"id":"a-2","name":"Slot","worker_id":"w1","state":"busy","current_task_id":"t2"},
+                    {"id":"stale","worker_id":"w1","state":"offline","current_task_id":"t1"}
+                    """#
+            case 1:
+                slots = #"{"id":"a-1","worker_id":"w1","state":"offline","current_task_id":"t1"}"#
+            default:
+                slots = #"{"id":"a-new","name":"Slot","worker_id":"w1","state":"idle"}"#
+            }
+            json = #"""
+                {"can_start_interactive":true,"workers":[
+                  {"id":"w1","name":"Mill","state":"\#(phase == 1 ? "offline" : "online")"},
+                  {"id":"w2","name":"Mill","state":"online"},
+                  {"id":"w3","state":"error"},
+                  {"id":"w4","state":"online"}],
+                 "agents":[\#(slots),
+                  {"id":"a-idle","worker_id":"w2","state":"idle"},
+                  {"id":"foreman","type":"foreman","worker_id":"w1","state":"working"}]}
+                """#
+        case "/guilds/other":
+            json = #"{"workers":[],"agents":[]}"#
+        case "/guilds/roster/tasks/inbox":
+            json = #"""
+                [{"id":"t1","worker_id":"w1","description":"First","state":"working","tool":"pi","model":"provider/model"},
+                 {"id":"t2","worker_id":"w1","description":"Second","state":"working","tool":"codex"}]
+                """#
+        default:
+            json = "[]"
+        }
+        client?.urlProtocol(self, didReceive: HTTPURLResponse(
+            url: request.url!, statusCode: 200, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+private func checkWorkerDashboard() async throws {
+    RosterServer.phase.withLock { $0 = 0 }
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [RosterServer.self]
+    let client = PioneerClient(origin: URL(string: "https://example.org")!, session: URLSession(configuration: config))
+    var channels: [TestChannel] = []
+    let workspace = GuildWorkspace(
+        api: WorkspaceAPI(client: client, guild: "roster", token: "session"), userID: "user",
+        makeChannel: {
+            let channel = TestChannel()
+            channels.append(channel)
+            return channel
+        }, expired: { fatalError("Unexpected expiry") })
+    workspace.setConnectivity(.online(.wifi))
+    try await until { workspace.syncRevision == 1 }
+    let busy = workspace.roster.dashboard[0]
+    precondition(busy.id == "w1" && busy.state == "Busy")
+    precondition(busy.occupied == 2 && busy.agents.compactMap(\.id) == ["a-1", "a-2"])
+    precondition(busy.capacity == "2/2 live slots occupied")
+    precondition(Set(busy.agents.compactMap(\.currentTaskId)) == ["t1", "t2"])
+    let idle = workspace.roster.dashboard[1]
+    precondition(idle.id == "w2" && idle.state == "Idle" && idle.occupied == 0)
+    precondition(idle.capacity == "0/1 live slots occupied" && idle.name == busy.name)
+    precondition(workspace.roster.dashboard[2].state == "Error")
+    precondition(workspace.roster.dashboard[3].state == "Unknown")
+    precondition(workspace.runs[0].tool == "pi" && workspace.runs[0].model == "provider/model")
+    precondition(workspace.runs[1].model == nil)
+
+    RosterServer.phase.withLock { $0 = 1 }
+    channels[0].events.continuation.yield(.string(#"{"type":"agent-state","agentId":"a-1","state":"offline"}"#))
+    try await until { workspace.roster.dashboard[0].state == "Offline" }
+    let offline = workspace.roster.dashboard[0]
+    precondition(offline.agents.isEmpty && offline.capacity == "Slots unknown")
+    precondition(workspace.runs.count == 2 && workspace.runs.allSatisfy(\.isActive))
+    precondition(workspace.roster.freeSlots.map(\.id) == ["a-idle"])
+
+    RosterServer.phase.withLock { $0 = 2 }
+    channels[0].events.continuation.finish(throwing: URLError(.networkConnectionLost))
+    try await until { workspace.syncRevision == 2 }
+    precondition(workspace.roster.dashboard[0].agents.compactMap(\.id) == ["a-new"])
+    precondition(workspace.roster.dashboard[0].occupied == 0)
+    precondition(channels.count == 2 && channels[0].closed.withLock { $0 })
+    workspace.stop()
+    let other = GuildWorkspace(
+        api: WorkspaceAPI(client: client, guild: "other", token: "session"), userID: "user",
+        expired: { fatalError("Unexpected expiry") })
+    await other.refresh()
+    precondition(other.roster.dashboard.isEmpty && other.runs.isEmpty)
 }

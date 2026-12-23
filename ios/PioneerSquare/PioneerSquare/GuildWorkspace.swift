@@ -154,7 +154,7 @@ final class GuildWorkspace: Identifiable {
                     // A concurrent pull-to-refresh can supersede this request. The first
                     // accepted snapshot must still invalidate open history and log pages.
                     resyncPending = true
-                    await refresh(includeRoster: false)
+                    await refresh()
                     try Task.checkCancellation()
                     guard refreshError == nil else { throw URLError(.badServerResponse) }
                     reconnecting = false
