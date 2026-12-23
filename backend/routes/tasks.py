@@ -152,9 +152,9 @@ async def list_guild_tasks(
     if issue_repo is not None:
         stmt = stmt.where(col(Task.issue_repo) == issue_repo)
     if conversation_id is not None:
-        stmt = stmt.add_columns(col(Task.pr_repo), col(Task.pr_number)).where(
-            task_in_conversation(conversation_id)
-        )
+        stmt = stmt.add_columns(
+            col(Task.pr_repo), col(Task.pr_number), col(Task.issue_state)
+        ).where(task_in_conversation(conversation_id))
     else:
         stmt = stmt.where(col(Task.finished_at).is_(None)).limit(100)
     result = await db.exec(stmt)
@@ -641,6 +641,83 @@ def _nest_tasks(tasks: list[dict]) -> list[dict]:
     return roots
 
 
+def _tree_columns():
+    return (
+        col(Task.id),
+        col(Task.worker_id),
+        col(Task.name),
+        col(Task.description),
+        col(Task.phase),
+        col(Task.completion_reason),
+        col(Task.state),
+        col(Task.parent_task_id),
+        col(Task.branch),
+        col(Task.pr_url),
+        col(Task.pr_number),
+        col(Task.pr_repo),
+        col(Task.issue_number),
+        col(Task.issue_repo),
+        col(Task.issue_state),
+        col(Task.issue_title),
+        task_conversation_id().label("conversation_id"),
+        col(Task.created_at),
+        col(Task.finished_at),
+    )
+
+
+async def conversation_task_trees(
+    db: AsyncSession, guild_pk: int, conversation_ids: list[int]
+) -> dict[int, list[dict]]:
+    """Unfinished task trees for each of *conversation_ids*.
+
+    Same membership as ``/tasks/tree``: a task's primary conversation, plus
+    unfinished relatives with no conversation of their own, joined through
+    parent_task_id in both directions. Scoped to the given conversations, so
+    the result has no guild-wide cap.
+    """
+    if not conversation_ids:
+        return {}
+    unfinished = (col(Task.guild_id) == guild_pk, col(Task.finished_at).is_(None))
+    rows = await db.exec(
+        select(*_tree_columns()).where(*unfinished, task_conversation_id().in_(conversation_ids))
+    )
+    tasks = {t["id"]: t for t in (dict(r._mapping) for r in rows.all())}
+
+    frontier = set(tasks)
+    while frontier:
+        parents = {tasks[i]["parent_task_id"] for i in frontier} - set(tasks) - {None}
+        rows = await db.exec(
+            select(*_tree_columns()).where(
+                *unfinished,
+                task_conversation_id().is_(None),
+                col(Task.id).not_in(list(tasks)),
+                (col(Task.parent_task_id).in_(frontier)) | (col(Task.id).in_(parents)),
+            )
+        )
+        found = [dict(r._mapping) for r in rows.all()]
+        tasks.update((t["id"], t) for t in found)
+        frontier = {t["id"] for t in found}
+
+    links = [(t["id"], t["parent_task_id"]) for t in tasks.values() if t["parent_task_id"] in tasks]
+    changed = True
+    while changed:
+        changed = False
+        for tid, pid in links:
+            child, parent = tasks[tid], tasks[pid]
+            if child["conversation_id"] is None and parent["conversation_id"] is not None:
+                child["conversation_id"] = parent["conversation_id"]
+                changed = True
+            elif parent["conversation_id"] is None and child["conversation_id"] is not None:
+                parent["conversation_id"] = child["conversation_id"]
+                changed = True
+
+    groups: dict[int, list[dict]] = defaultdict(list)
+    for t in sorted(tasks.values(), key=lambda t: t["created_at"]):
+        if t["conversation_id"] is not None:
+            groups[t["conversation_id"]].append(t)
+    return {conv_id: _nest_tasks(group) for conv_id, group in groups.items()}
+
+
 @router.get("/guilds/{guild_id}/tasks/tree")
 async def get_guild_tasks_tree(
     guild_id: str,
@@ -660,27 +737,7 @@ async def get_guild_tasks_tree(
         raise HTTPException(status_code=404, detail="Guild not found")
 
     result = await db.exec(
-        select(
-            col(Task.id),
-            col(Task.worker_id),
-            col(Task.name),
-            col(Task.description),
-            col(Task.phase),
-            col(Task.completion_reason),
-            col(Task.state),
-            col(Task.parent_task_id),
-            col(Task.branch),
-            col(Task.pr_url),
-            col(Task.pr_number),
-            col(Task.pr_repo),
-            col(Task.issue_number),
-            col(Task.issue_repo),
-            col(Task.issue_state),
-            col(Task.issue_title),
-            task_conversation_id().label("conversation_id"),
-            col(Task.created_at),
-            col(Task.finished_at),
-        )
+        select(*_tree_columns())
         .where(col(Task.guild_id) == guild_pk, col(Task.finished_at).is_(None))
         .order_by(col(Task.created_at).asc())
         .limit(200)

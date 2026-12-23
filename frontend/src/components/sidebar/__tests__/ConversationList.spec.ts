@@ -27,12 +27,10 @@ const conversations: Conversation[] = ['active', 'archived', 'closed'].map((stat
 const task = (id: string, state: string, children: TaskTreeNode[] = []): TaskTreeNode =>
   ({ id, name: `Task ${id}`, state, children }) as TaskTreeNode
 
-const tree: TaskTreeData = {
-  conversations: [
-    { ...conversations[0], tasks: [task('t-parent', 'running', [task('t-child', 'done')])] },
-  ],
-  ungrouped: [task('t-loose', 'done')],
-}
+conversations[0].tasks = [task('t-parent', 'running', [task('t-child', 'done')])]
+
+// Conversation trees come with the list; /tasks/tree only feeds the ungrouped section.
+const tree: TaskTreeData = { conversations: [], ungrouped: [task('t-loose', 'done')] }
 
 const NOW = new Date('2026-03-01T00:00:00Z')
 const SEARCH_CUTOFF = '2026-02-22T00:00:00.000Z'
@@ -138,6 +136,9 @@ describe('ConversationList', () => {
     expect(wrapper.findAll('.conversation-entry')).toHaveLength(1)
     expect(wrapper.get('.interaction-context').text()).toContain('Deploy pipeline, Fix login')
     expect(wrapper.text()).not.toContain('Task t-parent')
+    // The promoted session's done child folds away until opened.
+    expect(wrapper.text()).not.toContain('Task t-child')
+    await wrapper.get('.finished-fold').trigger('click')
     expect(wrapper.text()).toContain('Task t-child')
     await wrapper.get('.conversation-entry').trigger('click')
     expect(useUiStore().selectedTaskId).toBe('t-parent')
@@ -220,9 +221,9 @@ describe('ConversationList', () => {
       },
     ]
     const orderedConversations = [
-      { ...conversations[0], id: 10, name: 'Ten', updated_at: '2026-02-28T00:00:00Z' },
-      { ...conversations[0], id: 2, name: 'Two', updated_at: '2026-02-28T00:00:00Z' },
-      { ...conversations[0], id: 3, name: 'Three', updated_at: '2026-02-27T00:00:00Z' },
+      { ...conversations[0], tasks: [], id: 10, name: 'Ten', updated_at: '2026-02-28T00:00:00Z' },
+      { ...conversations[0], tasks: [], id: 2, name: 'Two', updated_at: '2026-02-28T00:00:00Z' },
+      { ...conversations[0], tasks: [], id: 3, name: 'Three', updated_at: '2026-02-27T00:00:00Z' },
     ]
     let wrapper = await mountList(orderedConversations)
     const store = useConversationsStore()
@@ -297,9 +298,9 @@ describe('ConversationList', () => {
     expect(wrapper.text()).not.toContain('Fix login')
     expect(wrapper.text()).not.toContain('Old deployment')
     expect(useConversationsStore().conversations).toEqual(conversations)
-    expect(api).toHaveBeenCalledTimes(2)
+    expect(api).toHaveBeenCalledTimes(1)
     expect(listRequests()).toEqual([{ status: 'active', limit: '100', offset: '0' }])
-    expect(api).toHaveBeenCalledWith('/guilds/g1/tasks/tree')
+    expect(api).not.toHaveBeenCalledWith('/guilds/g1/tasks/tree')
     wrapper.unmount()
   })
 

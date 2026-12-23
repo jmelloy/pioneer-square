@@ -64,8 +64,22 @@
               conversationsStore.statusLabel(conversation.status)
             }}</span>
             <template v-if="headerCollapsed">
+              <button
+                v-if="issueSummary"
+                class="chip issue-summary"
+                :title="issueSummary.title"
+                @click="toggleHeader"
+              >
+                <span
+                  v-for="part in issueSummary.parts"
+                  :key="part.state"
+                  :class="'chip-' + part.state"
+                >
+                  {{ part.label }}
+                </span>
+              </button>
               <a
-                v-for="group in issueGroups.filter((g) => g.issue)"
+                v-for="group in issueSummary ? [] : boundIssues"
                 :key="group.key"
                 :href="group.issue!.url"
                 target="_blank"
@@ -379,7 +393,12 @@ const issueGroups = computed<IssueGroup[]>(() => {
   const groups: IssueGroup[] = [...refs].map(([key, { repo, number }]) => {
     const name = repo.split('/').pop()!
     const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
-    const state = cached?.state === 'open' || cached?.state === 'closed' ? cached.state : undefined
+    const tasks = linkedTasks.value.filter(
+      (t) => t.issue_repo === repo && t.issue_number === number,
+    )
+    // The GitHub cache can be empty (fetch failed, not loaded); tasks carry webhook-fed state.
+    const known = cached?.state ?? tasks.find((t) => t.issue_state)?.issue_state
+    const state = known === 'open' || known === 'closed' ? known : undefined
     return {
       key,
       issue: {
@@ -390,12 +409,32 @@ const issueGroups = computed<IssueGroup[]>(() => {
         state,
         glyph: state === 'closed' ? '✓' : '○',
       },
-      tasks: linkedTasks.value.filter((t) => t.issue_repo === repo && t.issue_number === number),
+      tasks,
     }
   })
   const unlinked = linkedTasks.value.filter((t) => !refs.has(`${t.issue_repo}#${t.issue_number}`))
   if (unlinked.length) groups.push({ key: 'none', tasks: unlinked })
   return groups
+})
+
+const boundIssues = computed(() => issueGroups.value.filter((g) => g.issue))
+
+// Collapsed header: past two issues, chips would crowd out the title, so count by state.
+const issueSummary = computed(() => {
+  const issues = boundIssues.value.map((g) => g.issue!)
+  if (issues.length <= 2) return null
+  const parts = (['open', 'closed', 'unknown'] as const)
+    .map((state) => ({
+      state,
+      count: issues.filter((i) => (i.state ?? 'unknown') === state).length,
+    }))
+    .filter((p) => p.count)
+    .map(({ state, count }) => ({
+      state,
+      label: `${{ open: '○', closed: '✓', unknown: '?' }[state]} ${count} ${state}`,
+    }))
+  const title = issues.map((i) => `${i.label} ${i.state ?? 'state unknown'}`).join('\n')
+  return { parts, title }
 })
 
 function prState(task: Task): Task['pr_state'] {
@@ -785,7 +824,7 @@ watch(
 
 .conversation-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(min(10rem, 100%), 1fr) auto auto;
   grid-template-areas: 'title meta toggle';
   align-items: center;
   gap: 4px 8px;
@@ -923,6 +962,7 @@ watch(
 }
 
 .header-collapsed .title-text {
+  min-width: 6rem;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -951,7 +991,16 @@ watch(
   color: var(--color-gem);
   border-color: rgba(185, 124, 231, 0.5);
 }
-a.chip:hover {
+.issue-summary {
+  gap: 8px;
+  background: none;
+  cursor: pointer;
+}
+.issue-summary .chip-open {
+  color: var(--color-green);
+}
+a.chip:hover,
+.issue-summary:hover {
   border-color: currentColor;
 }
 

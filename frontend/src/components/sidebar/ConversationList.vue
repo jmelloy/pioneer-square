@@ -104,7 +104,9 @@ const loadingMore = ref(false)
 const hasMore = ref(false)
 const loadError = ref('')
 const tasksStore = useTasksStore()
-const tree = ref<TaskTreeData | null>(null)
+const ungrouped = ref<TaskTreeNode[]>([])
+// Task trees come with each list page; kept apart from the store, whose merge keeps newer copies.
+const listTasks = ref(new Map<number, TaskTreeNode[]>())
 const ungroupedOpen = ref(true)
 
 const listedConversations = ref<Conversation[]>([])
@@ -195,32 +197,56 @@ function withoutPromotedTasks(tasks: TaskTreeNode[]): TaskTreeNode[] {
 const tasksByConversation = computed(
   () =>
     new Map<number, TaskTreeNode[]>(
-      tree.value?.conversations.map((c) => [c.id, withoutPromotedTasks(c.tasks)]) ?? [],
+      [...listTasks.value].map(([id, tasks]) => [id, withoutPromotedTasks(tasks)]),
     ),
 )
-const ungroupedTasks = computed(() => withoutPromotedTasks(tree.value?.ungrouped ?? []))
-const showUngrouped = computed(
-  () => !!ungroupedTasks.value.length && includeArchived.value && !search.value.trim(),
-)
+const ungroupedTasks = computed(() => withoutPromotedTasks(ungrouped.value))
+const wantUngrouped = computed(() => includeArchived.value && !search.value.trim())
+const showUngrouped = computed(() => !!ungroupedTasks.value.length && wantUngrouped.value)
 
-async function fetchTree() {
+function storeTasks(results: Conversation[]) {
+  const next = new Map(listTasks.value)
+  for (const c of results) next.set(c.id, c.tasks ?? [])
+  listTasks.value = next
+}
+
+// ponytail: /tasks/tree only feeds "Ungrouped tasks"; it still caps at its 200 oldest tasks.
+async function fetchUngrouped() {
   const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
+  if (!guildId || !wantUngrouped.value) return
   try {
     const result = await api<TaskTreeData>(`/guilds/${guildId}/tasks/tree`)
-    if (guildId === guildStore.currentGuild?.id) tree.value = result
+    if (guildId === guildStore.currentGuild?.id) ungrouped.value = result.ungrouped
   } catch (e) {
     console.error('Failed to fetch task tree', e)
   }
 }
 
-// Refetch the task tree (debounced) when any task appears or changes state.
+// Re-read the loaded pages' task trees when any task appears or changes state.
+async function refreshTasks() {
+  const guildId = guildStore.currentGuild?.id
+  const generation = requestGeneration
+  if (guildId && nextOffset) {
+    try {
+      const results = await conversationsStore.fetchConversations(guildId, {
+        ...listOptions,
+        offset: 0,
+        limit: Math.min(nextOffset, 200),
+      })
+      if (generation === requestGeneration) storeTasks(results)
+    } catch (e) {
+      console.error('Failed to refresh conversation tasks', e)
+    }
+  }
+  void fetchUngrouped()
+}
+
 let treeTimer: ReturnType<typeof setTimeout> | undefined
 watch(
   () => tasksStore.tasks.map((t) => t.state).join(','),
   () => {
     clearTimeout(treeTimer)
-    treeTimer = setTimeout(fetchTree, 1500)
+    treeTimer = setTimeout(refreshTasks, 1500)
   },
 )
 onUnmounted(() => clearTimeout(treeTimer))
@@ -238,6 +264,7 @@ async function loadPage(guildId: string, generation: number, append = false) {
       offset: nextOffset,
     })
     if (generation !== requestGeneration) return
+    storeTasks(results)
     listedConversations.value = [
       ...new Map([...listedConversations.value, ...results].map((c) => [c.id, c])).values(),
     ]
@@ -300,10 +327,10 @@ watch(
 )
 
 watch(
-  () => guildStore.currentGuild?.id,
+  [() => guildStore.currentGuild?.id, wantUngrouped],
   () => {
-    tree.value = null
-    void fetchTree()
+    ungrouped.value = []
+    void fetchUngrouped()
   },
   { immediate: true },
 )

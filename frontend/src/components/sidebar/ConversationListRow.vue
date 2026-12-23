@@ -18,8 +18,8 @@
           <span class="conversation-name" :title="String(conversation.name || conversation.id)">{{
             conversation.name || conversation.id
           }}</span>
-          <span v-if="tasks.length" class="task-count" :title="taskCount + ' tasks'">
-            {{ taskCount }}
+          <span v-if="summary" class="task-summary" :class="'summary-' + summary.kind">
+            {{ summary.label }}
           </span>
           <span
             v-if="conversation.status !== 'active'"
@@ -48,7 +48,20 @@
       </div>
     </div>
     <div v-if="expanded && tasks.length" class="conversation-tasks">
-      <TaskTreeRow v-for="task in tasks" :key="task.id" :task="task" :depth="0" />
+      <TaskTreeRow v-for="task in liveTasks" :key="task.id" :task="task" :depth="0" />
+      <button
+        v-if="finishedCount"
+        class="finished-fold"
+        :aria-expanded="showFinished"
+        @click="showFinished = !showFinished"
+      >
+        <span aria-hidden="true">{{ showFinished ? '▾' : '▸' }}</span>
+        <span class="fold-label">{{ finishedCount }} done, waiting on open issues</span>
+        <span v-if="mergedCount" class="fold-merged">{{ mergedCount }} merged</span>
+      </button>
+      <template v-if="showFinished">
+        <TaskTreeRow v-for="task in finishedTasks" :key="task.id" :task="task" :depth="0" />
+      </template>
     </div>
   </div>
 </template>
@@ -81,13 +94,39 @@ function hasWorking(tasks: TaskTreeNode[]): boolean {
 }
 const hasWorkingTask = computed(() => hasWorking(props.tasks))
 
-function count(tasks: TaskTreeNode[]): number {
-  return tasks.reduce((n, t) => n + 1 + count(t.children), 0)
+function flatten(tasks: TaskTreeNode[]): TaskTreeNode[] {
+  return tasks.flatMap((t) => [t, ...flatten(t.children)])
 }
+
+// Live work first; finished trees (kept unfinished only because their issue is open) fold away.
+const liveTasks = computed(() => props.tasks.filter((t) => hasActive([t])))
+const finishedTasks = computed(() => props.tasks.filter((t) => !hasActive([t])))
+const finished = computed(() => flatten(finishedTasks.value).filter((t) => t.phase !== 'issue'))
+const finishedCount = computed(() => finished.value.length)
+const mergedCount = computed(
+  () => finished.value.filter((t) => t.completion_reason === 'pr_merged').length,
+)
+
+const SUMMARY_STATES: Array<[string, string]> = [
+  ['awaiting-review', 'review'],
+  ['followup', 'follow-up'],
+  ['working', 'working'],
+  ['planning', 'planning'],
+  ['pending', 'pending'],
+]
+// The most urgent live state, e.g. "1 review"; otherwise how many are done.
+const summary = computed(() => {
+  const all = flatten(props.tasks).filter((t) => t.phase !== 'issue')
+  for (const [state, label] of SUMMARY_STATES) {
+    const n = all.filter((t) => t.state === state).length
+    if (n) return { kind: state, label: `${n} ${label}` }
+  }
+  return all.length ? { kind: 'done', label: `${all.length} done` } : null
+})
 
 // ponytail: expansion is per-mount, not persisted; conversations with live work start open.
 const expanded = ref(hasActive(props.tasks))
-const taskCount = computed(() => count(props.tasks))
+const showFinished = ref(false)
 const isSelected = computed(() => uiStore.selectedConversationId === props.conversation.id)
 
 function open() {
@@ -187,13 +226,55 @@ function open() {
   font-size: var(--text-caption);
 }
 
-.task-count {
-  font-size: var(--text-caption);
+.task-summary {
+  font: 600 var(--text-caption) / 1.4 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: var(--color-text-dim);
-  background: var(--color-bg);
-  padding: 1px 5px;
-  border-radius: 2px;
+  flex-shrink: 0;
+}
+
+.summary-awaiting-review {
+  color: var(--color-amber);
+}
+.summary-followup {
+  color: var(--color-orange);
+}
+.summary-working,
+.summary-planning {
+  color: var(--color-green);
+}
+
+.finished-fold {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px 0 25px;
+  background: none;
+  border: none;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.03);
+  color: var(--color-text-dim);
+  font: var(--text-small) / 1.4 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.finished-fold:hover {
+  color: var(--color-text);
+}
+
+.fold-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fold-merged {
+  font-weight: 600;
+  color: var(--color-gem, #b97ce7);
   flex-shrink: 0;
 }
 

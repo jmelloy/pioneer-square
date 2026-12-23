@@ -635,6 +635,42 @@ describe('ConversationDetailPanel linked task', () => {
     wrapper.unmount()
   })
 
+  it('summarizes issue states in the collapsed header using task issue_state', async () => {
+    localStorage.setItem('conversationHeaderCollapsed', 'true')
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [
+      {
+        ...CONVERSATION,
+        linked_issues: [1, 2, 3].map((n) => ({ repo: 'o/app', issue_number: n })),
+      },
+    ]
+    const issueTask = (n: number, issue_state: string) => ({
+      id: `t${n}`,
+      state: 'done',
+      issue_repo: 'o/app',
+      issue_number: n,
+      issue_state,
+      conversation_id: 42,
+    })
+    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce([
+      issueTask(1, 'open'),
+      issueTask(2, 'open'),
+      issueTask(3, 'closed'),
+    ])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+
+    expect(wrapper.find('.issue-chip').exists()).toBe(false)
+    const summary = wrapper.get('.issue-summary')
+    expect(summary.findAll('span').map((s) => s.text())).toEqual(['○ 2 open', '✓ 1 closed'])
+    expect(summary.attributes('title')).toContain('app#3 closed')
+    await summary.trigger('click')
+    expect(wrapper.find('.pane-links').exists()).toBe(true)
+    localStorage.removeItem('conversationHeaderCollapsed')
+    wrapper.unmount()
+  })
+
   it('loads finalized tasks even when the active task store is populated', async () => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }

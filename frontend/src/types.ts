@@ -88,6 +88,8 @@ export interface Task {
   pr_state?: 'merged' | 'closed' | 'open'
   worktree_path?: string
   issue_number?: number | null
+  // Conversation-filtered task list only; kept current by issue webhooks.
+  issue_state?: string | null
   issue_repo?: string | null
   created_at?: string
   finished_at?: string | null
@@ -129,6 +131,8 @@ export interface Conversation {
   // List endpoint only: latest plain chat message and distinct senders.
   preview?: string | null
   participants?: string[]
+  // List endpoint only: unfinished task trees, as in /tasks/tree.
+  tasks?: TaskTreeNode[]
 }
 
 export interface Guild {

@@ -29,10 +29,11 @@ from helpers import (
     create_db,
     insert_conversation,
     insert_guild,
+    insert_task,
     make_auth_token,
     truncate_all,
 )
-from models import Conversation, Message, link_conversation_entity
+from models import Conversation, Message, Task, link_conversation_entity
 from routes.conversations import (
     ConversationMessageCreate,
     ConversationRename,
@@ -395,7 +396,7 @@ class TestListConversationsRoute:
             binding_queries = []
 
             def record_queries(conn, cursor, statement, parameters, context, executemany):
-                if "conversation_tasks" in statement:
+                if "conversation_tasks.issue_number IS NOT NULL" in statement:
                     binding_queries.append(statement)
 
             connection = await db.connection()
@@ -411,6 +412,32 @@ class TestListConversationsRoute:
             for conversation in out
         )
         assert len(binding_queries) == 1
+
+    async def test_includes_unfinished_task_trees(self, db_session):
+        insert_guild(db_session, "g-trees")
+        conv = insert_conversation(db_session, "g-trees")
+        empty = insert_conversation(db_session, "g-trees")
+        # Unlinked root and leaf join the conversation through parent links.
+        insert_task(db_session, "g-trees", "t-root", phase="issue")
+        insert_task(db_session, "g-trees", "t-mid", parent_task_id="t-root", conversation_id=conv)
+        insert_task(db_session, "g-trees", "t-leaf", parent_task_id="t-mid")
+        insert_task(db_session, "g-trees", "t-finished", conversation_id=conv)
+        insert_task(db_session, "g-trees", "t-loose")
+        with _sync_session(db_session) as session:
+            session.execute(
+                Task.__table__.update()
+                .where(Task.__table__.c.id == "t-finished")
+                .values(state="done", finished_at=datetime.now(UTC))
+            )
+            session.commit()
+        async with database_module.AsyncSessionLocal() as db:
+            out = await list_conversations("g-trees", None, "user-1", db)
+        by_id = {c.id: c for c in out}
+        assert by_id[empty].tasks == []
+        [root] = by_id[conv].tasks
+        assert root["id"] == "t-root"
+        [mid] = root["children"]
+        assert [t["id"] for t in mid["children"]] == ["t-leaf"]
 
     async def test_filters_by_status(self, db_session):
         insert_guild(db_session, "g-conv-list-status")
