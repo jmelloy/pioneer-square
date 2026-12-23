@@ -8,16 +8,15 @@
       :class="isToolUseGroup(msg) ? 'from-foreman msg-tool' : messageClasses(msg as ChatMessage)"
     >
       <div class="msg-header">
+        <ForemanAvatar v-if="msgSender(msg) === 'foreman'" />
         <MessageAvatar
-          v-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg as ChatMessage))"
+          v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
           :src="(msg as ChatMessage).authorAvatar"
           :name="(msg as ChatMessage).authorName"
         />
-        <span
-          class="msg-from"
-          :class="'msg-from--' + (isToolUseGroup(msg) ? msg.from : msgSender(msg as ChatMessage))"
-          >{{ isToolUseGroup(msg) ? '⚙ FOREMAN' : senderLabel(msg as ChatMessage) }}</span
-        >
+        <span class="msg-from" :class="'msg-from--' + msgSender(msg)">{{
+          isToolUseGroup(msg) ? msg.from.toUpperCase() : senderLabel(msg)
+        }}</span>
         <span
           v-if="taskBadge(msg)"
           class="msg-task-badge"
@@ -112,13 +111,14 @@ import { renderMarkdown } from '../../utils/markdown'
 import { vArtifacts } from '../../utils/artifacts'
 import AttachmentTray from '../AttachmentTray.vue'
 import AttachButton from '../AttachButton.vue'
+import ForemanAvatar from '../ForemanAvatar.vue'
 import MessageAvatar from '../MessageAvatar.vue'
 import { useAttachments } from '../../composables/useAttachments'
 import { useGuildStore } from '../../stores/guild'
 import { useUiStore } from '../../stores/ui'
 import { useConversationsStore } from '../../stores/conversations'
 import { formatClock } from '../../utils/format'
-import { useChatGrouping, isToolUseGroup } from '../../composables/useChatGrouping'
+import { useChatGrouping, isToolUseGroup, msgSender } from '../../composables/useChatGrouping'
 import type { GroupedMessage } from '../../composables/useChatGrouping'
 import type { ChatMessage } from '../../types'
 
@@ -155,10 +155,6 @@ function openConversation(id: number) {
 }
 const groupedMessages = useChatGrouping(messages)
 
-function msgSender(msg: ChatMessage): string {
-  return (msg.from || msg.from_agent || 'unknown') as string
-}
-
 function messageClasses(msg: ChatMessage) {
   const sender = msgSender(msg)
   return {
@@ -174,7 +170,6 @@ function senderLabel(msg: ChatMessage): string {
   if (sender === 'user') return msg.authorName || 'YOU'
   if (sender === 'github') return msg.authorName || 'GITHUB'
   if (sender === 'system') return 'SYS'
-  if (sender === 'foreman') return '⚙ FOREMAN'
   return sender.toUpperCase()
 }
 
