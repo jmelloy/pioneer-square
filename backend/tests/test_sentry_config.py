@@ -166,26 +166,21 @@ def test_only_explicit_sdk_logs_are_exported(monitoring):
     assert not monitoring.payloads("event")
 
 
-def test_anthropic_spans_keep_usage_without_prompts_or_responses(monitoring):
-    def respond(request):
-        return httpx.Response(
-            200,
-            json={
-                "id": "msg_test",
-                "type": "message",
-                "role": "assistant",
-                "model": "claude-sonnet-4-6",
-                "content": [{"type": "text", "text": "PRIVATE_RESPONSE"}],
-                "stop_reason": "end_turn",
-                "stop_sequence": None,
-                "usage": {"input_tokens": 12, "output_tokens": 7},
-            },
-        )
+def test_anthropic_spans_keep_usage_without_prompts_or_responses(monitoring, monkeypatch):
+    response = anthropic.types.Message(
+        id="msg_test",
+        type="message",
+        role="assistant",
+        model="claude-sonnet-4-6",
+        content=[{"type": "text", "text": "PRIVATE_RESPONSE"}],
+        stop_reason="end_turn",
+        stop_sequence=None,
+        usage={"input_tokens": 12, "output_tokens": 7},
+    )
 
-    with anthropic.Anthropic(
-        api_key="not-a-real-key",
-        http_client=httpx.Client(transport=httpx.MockTransport(respond)),
-    ) as client:
+    with anthropic.Anthropic(api_key="not-a-real-key") as client:
+        # Mock the request boundary, not the SDK's version-dependent HTTP transport.
+        monkeypatch.setattr(client, "post", Mock(return_value=response))
         with sentry_sdk.start_span(name="AI privacy check"):
             client.messages.create(
                 model="claude-sonnet-4-6",
