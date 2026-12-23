@@ -108,7 +108,9 @@ def test_main_reports_timed_out_query_safely(monkeypatch, capsys, body, detail):
     assert not output.out
 
 
-def test_fetch_by_ids_uses_small_batches_without_losing_rows():
+def test_fetch_by_ids_batches_without_losing_rows(monkeypatch):
+    monkeypatch.setattr(copier, "PAGE_SIZE", 50)
+    monkeypatch.setattr(copier, "CHUNK", 50)
     calls = []
     ids = set(range(125))
 
@@ -139,12 +141,13 @@ def test_collect_conversations_without_history_filter(conversations, where):
 
     conversation_queries = [sql for sql in calls if sql.startswith("SELECT * FROM conversations ")]
     assert conversation_queries == [
-        f"SELECT * FROM conversations WHERE ({where}) ORDER BY id LIMIT 50"
+        f"SELECT * FROM conversations WHERE ({where}) ORDER BY id LIMIT 1000"
     ]
-    message_query = next(sql for sql in calls if sql.startswith("SELECT * FROM messages "))
-    assert "created_at>=now() - interval '14 days'" in message_query
+    assert not any(sql.startswith("SELECT * FROM messages ") for sql in calls)
+    message_where = copier.message_where(7, 14, conversations)
+    assert "created_at>=now() - interval '14 days'" in message_where
     if conversations:
-        assert "conversation_id IN (1,2)" in message_query
+        assert "conversation_id IN (1,2)" in message_where
 
 
 def test_collect_pages_scrubs_and_orders(monkeypatch):
@@ -161,7 +164,17 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert worker["auth_token"] is None and worker["container_id"] is None
     assert worker["state"] == "offline" and worker["disabled"] is True
     assert [r["id"] for r in data["conversation_tasks"]] == [1, 3]
-    assert data["messages"][1] == {"id": 11, "conversation_id": None, "task_id": None}
+    messages = copier.scrub_messages(
+        [
+            {"id": 10, "conversation_id": 1, "task_id": "t-a"},
+            {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
+        ],
+        data,
+    )
+    assert messages == [
+        {"id": 10, "conversation_id": 1, "task_id": "t-a"},
+        {"id": 11, "conversation_id": None, "task_id": None},
+    ]
     assert data["github_pull_requests"][0]["conversation_id"] is None
 
     sql = copier.build_sql(data, "o'brien")
@@ -172,8 +185,31 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
         "conversations",
         "tasks",
         "conversation_tasks",
-        "messages",
-    ] + ["github_pull_requests"]
+        "github_pull_requests",
+    ]
     assert "s3cret" not in sql and "w-tok" not in sql
     assert "github_login='o''brien'" in sql
-    assert sql.startswith("BEGIN;") and sql.endswith("COMMIT;\n")
+    # Autocommit: each table commits on its own, after the guild identity check.
+    assert "BEGIN;" not in sql and "COMMIT;" not in sql
+    assert sql.startswith("DO $$ BEGIN IF EXISTS")
+
+
+def test_main_loads_messages_last_one_page_per_call(monkeypatch, capsys):
+    monkeypatch.setenv("DEBUG_TOKEN", "token")
+    monkeypatch.setattr("sys.argv", [str(SCRIPT), "--guild", "7"])
+    monkeypatch.setattr(copier, "PAGE_SIZE", 1)
+    calls = []
+    monkeypatch.setattr(copier, "logged_query", lambda url, token, sql: fake_fetch(calls)(sql))
+    loads = []
+    monkeypatch.setattr(
+        copier.subprocess,
+        "run",
+        lambda cmd, input, **kw: loads.append(input) or type("R", (), {"returncode": 0}),
+    )
+
+    assert copier.main() == 0
+
+    assert "INSERT INTO conversations" in loads[0] and "INSERT INTO messages" not in loads[0]
+    assert [re.findall(r"INSERT INTO (\w+)", sql) for sql in loads[1:]] == [["messages"]] * 2
+    assert '"conversation_id": null' in loads[2]  # message 11's conversation is not copied
+    assert "messages               2" in capsys.readouterr().out
