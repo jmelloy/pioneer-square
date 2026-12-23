@@ -80,6 +80,14 @@ returns or the network changes. If live updates stop, the app retries with backo
 (up to 30 seconds). **Retry** starts another attempt immediately when online.
 Drafts stay in memory during reconnects; the app never resends a directive for you.
 
+## Workshop artwork
+
+The Apple asset catalog uses the same Boilerplate Robot as the web favicon. The app icon
+and Foreman portrait are crops of `*1779516448.jpg` and `*1779516013.jpg` in
+`mage-output/Steampunk_Factory_Workers_—_16-bit_Pixel_Art_Reference/1 - Mango/`.
+The small worker is the first idle frame in `frontend/src/components/factory-floor/assets/robots-atlas.png`.
+Keep the iOS icon opaque and square; the Mac sizes include the rounded corners and margin.
+
 ## Build and check
 
 From `ios/PioneerSquare/`:
