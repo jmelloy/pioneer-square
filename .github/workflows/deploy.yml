@@ -3,6 +3,18 @@ name: Deploy
 on:
   push:
     branches: [main]
+    # Include every image and infrastructure input, but skip iOS-only and docs-only pushes.
+    paths:
+      - 'backend/**'
+      - 'frontend/**'
+      - 'worker/**'
+      - 'foreman-proxy/**'
+      - 'cli/**'
+      - 'scripts/**'
+      - 'terraform/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 permissions:
