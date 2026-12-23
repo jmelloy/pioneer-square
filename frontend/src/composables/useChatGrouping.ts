@@ -47,7 +47,13 @@ export function useChatGrouping(
         const tools: string[] = []
         const toolIds: string[] = []
         const first = msg
-        while (i < raw.length && raw[i].role === 'tool_use') {
+        while (
+          i < raw.length &&
+          raw[i].role === 'tool_use' &&
+          msgSender(raw[i]) === msgSender(first) &&
+          (raw[i].taskId ?? null) === (first.taskId ?? null) &&
+          (raw[i].conversationId ?? null) === (first.conversationId ?? null)
+        ) {
           tools.push((raw[i].toolName as string | undefined) || 'unknown')
           toolIds.push((raw[i].toolId as string | undefined) || '')
           i++

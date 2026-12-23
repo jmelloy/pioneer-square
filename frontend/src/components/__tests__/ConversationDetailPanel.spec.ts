@@ -395,13 +395,29 @@ describe('ConversationDetailPanel reply', () => {
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     const messages = [
-      { from: 'user', source: 'web', content: 'Web reply', authorName: 'Alice', authorAvatar: 'https://example.com/alice.png' },
-      { from: 'user', source: 'discord', content: 'Discord reply', authorName: 'Bob', authorAvatar: 'https://example.com/bob.png' },
+      {
+        from: 'user',
+        source: 'web',
+        content: 'Web reply',
+        authorName: 'Alice',
+        authorAvatar: 'https://example.com/alice.png',
+      },
+      {
+        from: 'user',
+        source: 'discord',
+        content: 'Discord reply',
+        authorName: 'Bob',
+        authorAvatar: 'https://example.com/bob.png',
+      },
       { from: 'user', source: 'api', content: 'API reply', authorName: 'Carol' },
       { from: 'user', content: 'Unknown author' },
       { from: 'system', content: 'System event' },
-    ].map((message) => ({ type: 'chat', conversationId: 42, ...message }))
-    apiMock.mockResolvedValueOnce(delivery === 'history' ? messages : [])
+    ].map((message) => ({ type: 'chat' as const, conversationId: 42, ...message }))
+    apiMock.mockResolvedValueOnce(
+      delivery === 'history'
+        ? messages.map(({ from, ...message }) => ({ ...message, from_agent: from }))
+        : [],
+    )
     apiMock.mockResolvedValueOnce([])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
@@ -411,7 +427,11 @@ describe('ConversationDetailPanel reply', () => {
     }
     const cells = wrapper.findAll('.chat-message')
     expect(cells.map((cell) => cell.get('.msg-from').text())).toEqual([
-      'Alice', 'Bob', 'Carol', 'USER', 'SYS',
+      'Alice',
+      'Bob',
+      'Carol',
+      'USER',
+      'SYS',
     ])
     expect(cells[0]!.get('img.msg-avatar').attributes('src')).toBe(messages[0]!.authorAvatar)
     expect(cells[1]!.get('img.msg-avatar').attributes('src')).toBe(messages[1]!.authorAvatar)
@@ -426,8 +446,26 @@ describe('ConversationDetailPanel reply', () => {
     const { wrapper, guildStore } = mountPanel()
     await flushPromises()
     guildStore.messages.push(
-      { type: 'chat', from: 'foreman', role: 'tool_use', toolName: 'first', toolId: 'tu-1', content: '', conversationId: 42, taskId: 't-1' },
-      { type: 'chat', from: 'a-2', role: 'tool_use', toolName: 'second', toolId: 'tu-2', content: '', conversationId: 42, taskId: 't-2' },
+      {
+        type: 'chat',
+        from: 'foreman',
+        role: 'tool_use',
+        toolName: 'first',
+        toolId: 'tu-1',
+        content: '',
+        conversationId: 42,
+        taskId: 't-1',
+      },
+      {
+        type: 'chat',
+        from: 'a-2',
+        role: 'tool_use',
+        toolName: 'second',
+        toolId: 'tu-2',
+        content: '',
+        conversationId: 42,
+        taskId: 't-2',
+      },
     )
     await flushPromises()
     const cells = wrapper.findAll('.chat-message')
@@ -850,6 +888,8 @@ describe('ConversationDetailPanel linked task', () => {
     }
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(1)
+    expect(wrapper.get('.from-worker .msg-from').text()).toBe('WORKER · a-1')
+    expect(wrapper.find('.from-worker .msg-avatar').exists()).toBe(false)
     expect(wrapper.findAll('.worker-continuation')).toHaveLength(1)
     await wrapper.find('.log-line--expandable').trigger('click')
     expect(wrapper.find('.log-detail-body').text()).toBe('npm test')
@@ -868,6 +908,20 @@ describe('ConversationDetailPanel linked task', () => {
     })
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(2)
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'a-2',
+      source: 'worker',
+      taskId: 't2',
+      conversationId: 42,
+      content: 'Other worker',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.from-worker .msg-from').map((label) => label.text())).toEqual([
+      'WORKER · a-1',
+      'WORKER · a-1',
+      'WORKER · a-2',
+    ])
   })
 
   it('loads earlier activity before the current page', async () => {

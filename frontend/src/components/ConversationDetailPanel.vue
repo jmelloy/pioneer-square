@@ -199,7 +199,8 @@
           :key="i"
           class="chat-message"
           :class="[
-            isToolUseGroup(msg) ? 'from-foreman msg-tool' : messageClasses(msg as ChatMessage),
+            messageClasses(msg),
+            { 'msg-tool': isToolUseGroup(msg) },
             { 'worker-continuation': isWorkerContinuation(msg, i) },
           ]"
         >
@@ -647,12 +648,12 @@ function isWorkerContinuation(msg: GroupedMessage, index: number): boolean {
   )
 }
 
-function messageClasses(msg: ChatMessage) {
+function messageClasses(msg: GroupedMessage) {
   const sender = msgSender(msg)
   return {
     'from-user': sender === 'user',
     'from-system': sender === 'system',
-    'from-worker': msg.source === 'worker',
+    'from-worker': !isToolUseGroup(msg) && msg.source === 'worker',
     'from-github': sender === 'github',
     'from-foreman': sender === 'foreman',
     'from-agent': sender !== 'user' && sender !== 'system',
@@ -661,7 +662,7 @@ function messageClasses(msg: ChatMessage) {
 
 function senderLabel(msg: ChatMessage): string {
   const sender = msgSender(msg)
-  if (sender === 'user') return msg.authorName || 'YOU'
+  if (sender === 'user') return msg.authorName || 'USER'
   if (sender === 'github') return msg.authorName || 'GITHUB'
   if (sender === 'system') return 'SYS'
   if (sender === 'foreman') return 'FOREMAN'

@@ -32,29 +32,34 @@ describe('useChatGrouping', () => {
     }
   })
 
-  it.each([
-    { from: 'a-2' },
-    { taskId: 't-other' },
-    { conversationId: 43 },
-  ])('does not merge tool calls from different contexts: %o', (different) => {
-    const messages = ref<ChatMessage[]>([
-      msg({ role: 'tool_use', toolName: 'first', toolId: 'tu-1', taskId: 't-1', conversationId: 42 }),
-      msg({
-        role: 'tool_use',
-        toolName: 'second',
-        toolId: 'tu-2',
-        taskId: 't-1',
-        conversationId: 42,
-        ...different,
-      }),
-    ])
-    const grouped = useChatGrouping(messages)
-    expect(grouped.value).toHaveLength(2)
-    expect(grouped.value.map((group) => isToolUseGroup(group) && group.tools)).toEqual([
-      ['first'],
-      ['second'],
-    ])
-  })
+  it.each([{ from: 'a-2' }, { taskId: 't-other' }, { conversationId: 43 }])(
+    'does not merge tool calls from different contexts: %o',
+    (different) => {
+      const messages = ref<ChatMessage[]>([
+        msg({
+          role: 'tool_use',
+          toolName: 'first',
+          toolId: 'tu-1',
+          taskId: 't-1',
+          conversationId: 42,
+        }),
+        msg({
+          role: 'tool_use',
+          toolName: 'second',
+          toolId: 'tu-2',
+          taskId: 't-1',
+          conversationId: 42,
+          ...different,
+        }),
+      ])
+      const grouped = useChatGrouping(messages)
+      expect(grouped.value).toHaveLength(2)
+      expect(grouped.value.map((group) => isToolUseGroup(group) && group.tools)).toEqual([
+        ['first'],
+        ['second'],
+      ])
+    },
+  )
 
   it('leaves the group taskId null for a parent-context tool call', () => {
     const messages = ref<ChatMessage[]>([
