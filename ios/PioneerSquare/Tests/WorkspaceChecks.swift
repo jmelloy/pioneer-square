@@ -4,6 +4,8 @@ import Synchronization
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
     static let read = Mutex(false)
+    static let bulkOffline = Mutex(true)
+    static let bulkRead = Mutex<[[Int]]>([])
     static let starts = Mutex(0)
     static let actions = Mutex<[[String: String]]>([])
     static let changes = Mutex<[[String: String]]>([])
@@ -62,6 +64,39 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
                   {"id":"t6","description":"Another user's PR","state":"awaiting-review","pr_url":"https://github.com/a/b/pull/2"}
                 ]
                 """#
+        case ("GET", "/guilds/bulk"):
+            json = #"{"agents":[]}"#
+        case ("GET", "/api/guilds/bulk/conversations"):
+            json = "[]"
+        case ("GET", "/guilds/bulk/tasks/inbox"):
+            // A result (23) arrives after the first batch is read.
+            let done = Set(Self.bulkRead.withLock { $0.flatMap { $0 } })
+            let rows =
+                [
+                    ("t1", "needs-input", nil), ("t2", "needs-review", nil),
+                    ("t3", "needs-review", 21), ("t4", "notification", 22),
+                ] + (done.isEmpty ? [] : [("t5", "notification", 23)])
+            json =
+                "["
+                + rows.map { id, kind, notification in
+                    let unread =
+                        notification.flatMap {
+                            done.contains($0) ? nil : #","notification_id":\#($0)"#
+                        } ?? ""
+                    let section =
+                        notification != nil && unread.isEmpty ? "" : #","inbox_kind":"\#(kind)""#
+                    return
+                        #"{"id":"\#(id)","description":"Task","state":"done"\#(section)\#(unread)}"#
+                }.joined(separator: ",") + "]"
+        case ("POST", "/guilds/bulk/tasks/notifications/read"):
+            if Self.bulkOffline.withLock({ $0 }) {
+                status = 503
+                json = "{}"
+            } else {
+                let body = request.testBody(as: [String: [Int]].self)
+                Self.bulkRead.withLock { $0.append(body["notification_ids"]!) }
+                json = #"{"status":"ok"}"#
+            }
         case ("POST", "/guilds/a/tasks/t4/notifications/14/read"):
             Self.read.withLock { $0 = true }
             json = #"{"status":"ok"}"#
@@ -172,6 +207,24 @@ func checkWorkspace() async throws {
             fatalError("Unexpected session expiry")
         }
     }
+    let bulk = workspace("bulk")
+    await bulk.refresh()
+    precondition(bulk.unreadResults(in: nil).map(\.id) == ["t3", "t4"])
+    precondition(bulk.unreadResults(in: .question).isEmpty)
+    precondition(bulk.unreadResults(in: .review).map(\.id) == ["t3"])
+    precondition(bulk.unreadResults(in: .notification).map(\.id) == ["t4"])
+    do {
+        try await bulk.markAllRead(bulk.unreadResults(in: nil))
+        fatalError("Expected bulk read failure")
+    } catch {
+        precondition(bulk.unreadCount == 2)
+    }
+    WorkspaceServer.bulkOffline.withLock { $0 = false }
+    try await bulk.markAllRead(bulk.unreadResults(in: nil))
+    precondition(WorkspaceServer.bulkRead.withLock { $0 } == [[21, 22]])
+    precondition(bulk.unreadResults(in: nil).map(\.id) == ["t5"])
+    precondition(bulk.inboxItems(.question).map(\.id) == ["t1"])
+    precondition(bulk.inboxItems(.review).map(\.id) == ["t2"])
     let first = workspace("a")
     await first.refresh()
     precondition(first.supportsInbox && first.unreadCount == 2)

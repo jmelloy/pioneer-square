@@ -241,6 +241,17 @@ struct WorkspaceAPI {
         guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
     }
 
+    func markRead(notificationIDs: [Int]) async throws {
+        let url = base.appending(path: "tasks/notifications/read")
+        // The server accepts at most 500 IDs per request.
+        for start in stride(from: 0, to: notificationIDs.count, by: 500) {
+            let batch = Array(notificationIDs.dropFirst(start).prefix(500))
+            let result: [String: String] = try await client.request(
+                url, method: "POST", token: token, body: ["notification_ids": batch])
+            guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+        }
+    }
+
     func logs(taskID: String, cursor: Int? = nil) async throws -> LogPage {
         let query =
             cursor.map { URLQueryItem(name: "cursor", value: String($0)) }

@@ -81,6 +81,20 @@
                 Toggle(
                     "Allow task alerts",
                     isOn: Binding(get: { alerts.optedIn }, set: alerts.setEnabled))
+                if alerts.optedIn {
+                    Toggle(
+                        "Worker questions",
+                        isOn: Binding(
+                            get: { alerts.questions },
+                            set: { alerts.setChoices(questions: $0, results: alerts.results) }))
+                    Toggle(
+                        "Task results",
+                        isOn: Binding(
+                            get: { alerts.results },
+                            set: { alerts.setChoices(questions: alerts.questions, results: $0) }))
+                    Text("These choices apply to this device. Inbox still shows everything.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
                 switch alerts.status {
                 case .off: EmptyView()
                 case .pending: ProgressView("Updating alerts…")

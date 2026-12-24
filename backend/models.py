@@ -14,6 +14,7 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -1409,6 +1410,9 @@ class PushToken(SQLModel, table=True):
     platform: str = Field(
         default="ios", sa_column_kwargs={"server_default": "'ios'"}
     )  # ios | (future: android)
+    # Per-device alert choices, applied at delivery. Inbox items are unaffected.
+    notify_questions: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
+    notify_results: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     last_seen_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
