@@ -64,9 +64,9 @@ async def test_register_falls_back_to_worker_id_for_name():
     assert worker._worker_name == "w-pre003"
 
 
-async def test_register_calls_http_when_no_preassigned_credentials():
+async def test_register_calls_http_when_no_preassigned_credentials(tmp_path):
     """Without pre-assigned credentials, _register() performs the normal HTTP call."""
-    cfg = _make_cfg()  # worker_id=None, auth_token=None
+    cfg = _make_cfg(config_path=tmp_path / "pioneer-worker.toml")
     worker = Worker(cfg)
 
     http_called = False

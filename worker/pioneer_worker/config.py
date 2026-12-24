@@ -16,6 +16,7 @@ from urllib.parse import urlparse, urlunparse
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_NAME = "pioneer-worker.toml"
+DEFAULT_DNSID_SERVER = "https://app.dnsid.ai"
 
 
 @dataclass
@@ -27,19 +28,24 @@ class Config:
     # set, the worker is eligible for any task targeting <org>/* and will clone
     # repos lazily on first use. Can be used alongside repos or instead of it.
     org: str | None = None
-    # Pre-assigned by the foreman's spawn_worker tool.  When both are set the
-    # worker skips self-registration and uses these credentials directly.
+    # Persistent backend identity. With auth_token, skip registration; with
+    # saved DNSid keys, reclaim only the enrollment bound to this worker ID.
     worker_id: str | None = None
+    # DNSid domain whose signed proof must map to this worker, not a local state filename.
+    dnsid_domain: str | None = None
+    dnsid_server: str | None = None
+    dnsid_api_key: str | None = field(default=None, repr=False)
     worker_name: str | None = None
     # Bearer token issued by the backend at registration; required for fetching
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
-    # after _register and held in memory only.  Also supplied via
-    # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker.
+    # after _register and saved privately for restart. Also supplied via
+    # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker. Without a
+    # worker_id, this is an optional bootstrap credential; legacy registration
+    # does not validate or require it until the separate authentication change.
     auth_token: str | None = None
     github_token: str | None = None
-    # Identity of the human this worker runs on behalf of.
-    # Either a numeric GitHub user id (text) or a github_login.
-    # The backend resolves it to a users.id row and stores workers.user_id.
+    # Legacy registration attribution hint (GitHub id/login). DNSid enrollment
+    # attributes the worker to its approving owner, never this hint.
     user: str | None = None
     repos_dir: str = "src"
     work_dir: str = "worktrees"
@@ -331,6 +337,23 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
     else:
         _install_tools_val = None
 
+    _dnsid_api_key = overrides.get("dnsid_api_key")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = raw.get("dnsid_api_key")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = _shared_env.get("DNSID_API_KEY")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = os.environ.get("DNSID_API_KEY") or None
+    _dnsid_server = _env_value(
+        overrides.get("dnsid_server")
+        or raw.get("dnsid_server")
+        or _shared_env.get("DNSID_SERVER")
+        or os.environ.get("DNSID_SERVER")
+        or DEFAULT_DNSID_SERVER
+    ).rstrip("/")
+    if not _dnsid_server:
+        raise ValueError("dnsid_server must not be empty")
+
     return Config(
         backend_url=backend_url.rstrip("/"),
         guild_id=guild_id,
@@ -349,8 +372,29 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or github_block.get("org")
         or os.environ.get("PIONEER_ORG")
         or None,
-        worker_id=overrides.get("worker_id") or os.environ.get("PIONEER_WORKER_ID") or None,
-        auth_token=overrides.get("auth_token") or os.environ.get("PIONEER_AUTH_TOKEN") or None,
+        worker_id=overrides.get("worker_id")
+        or raw.get("worker_id")
+        or os.environ.get("PIONEER_WORKER_ID")
+        or None,
+        dnsid_domain=_env_value(
+            overrides.get("dnsid_domain")
+            or raw.get("dnsid_domain")
+            or os.environ.get("PIONEER_DNSID_DOMAIN")
+            or ""
+        )
+        .strip()
+        .rstrip(".")
+        .lower()
+        or None,
+        dnsid_server=_dnsid_server,
+        dnsid_api_key=_env_value(_dnsid_api_key) if _dnsid_api_key is not None else None,
+        auth_token=_env_value(
+            overrides.get("auth_token")
+            or raw.get("auth_token")
+            or os.environ.get("PIONEER_AUTH_TOKEN")
+            or ""
+        )
+        or None,
         worker_name=overrides.get("worker_name")
         or raw.get("worker_name")
         or os.environ.get("PIONEER_WORKER_NAME"),

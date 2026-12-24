@@ -410,6 +410,25 @@ class ExternalA2ARequest(SQLModel, table=True):
     task_id: str | None = Field(default=None, foreign_key="tasks.id", index=True)
 
 
+class WorkerEnrollment(SQLModel, table=True):
+    __tablename__ = "worker_enrollments"  # type: ignore[assignment]
+    __table_args__ = (
+        Index("ix_worker_enrollment_identity", "guild_id", "issuer", "subject", unique=True),
+    )
+
+    id: str = Field(primary_key=True)
+    guild_id: int = Field(foreign_key="guilds.id")
+    issuer: str
+    subject: str
+    status: str = "pending"
+    repos: str = "[]"
+    org: str | None = None
+    hostname: str | None = None
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+    approved_by: str | None = Field(default=None, foreign_key="users.id")
+    worker_id: str | None = Field(default=None, foreign_key="workers.id")
+
+
 class Worker(SQLModel, table=True):
     __tablename__ = "workers"  # type: ignore[assignment]
     __table_args__ = (

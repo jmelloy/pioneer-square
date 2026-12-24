@@ -116,10 +116,11 @@ def test_signed_authorized_request_is_accepted_and_replay_rejected(client):
 def test_real_dnsid_sdk_signature_is_accepted(client):
     pytest.importorskip(
         "dnsid",
-        reason="dnsid-py is not published yet; install editable from ../dnsid-py to run this test",
+        reason="Install cli[dnsid] to run the DNSid SDK integration tests",
     )
     from dnsid import JWKS, HttpRequest, LocalKeyProvider
     from dnsid.http_signatures import HttpSignatureProfile
+    from dnsid.interfaces import IdentityResolver
     from dnsid.models import HttpSigningOptions
     from foreman.dnsid_identity import (
         DNSID_A2A_EXTENSION_URI,
@@ -139,7 +140,7 @@ def test_real_dnsid_sdk_signature_is_accepted(client):
         verified_at=datetime.now(UTC),
         cached_state=lambda: "ACTIVE",
     )
-    verifier_resolver = MagicMock()
+    verifier_resolver = MagicMock(spec=IdentityResolver)
     verifier_resolver.verify_domain.return_value = verified
     verifier = HttpSignatureProfile(
         resolver=verifier_resolver,

@@ -18,17 +18,19 @@ import string
 from datetime import UTC, datetime
 
 import worker_runtime
-from auth_deps import get_guild_pk, require_member
+from auth_deps import get_guild_pk, http_bearer, require_member
 from database import get_db_dep
 from db.github_events import link_task_context
 from events import broadcast_msg, emit_terminal_line
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.security import HTTPAuthorizationCredentials
 from foreman.conversation_service import resolve_conversation_id
 from guild_settings import get_guild_pre_agents_prompt
-from models import ConversationTask, Task, Worker
+from models import ConversationTask, Task, Worker, WorkerEnrollment
 from pydantic import BaseModel, field_validator
 from spawn_config import SpawnLayer, get_spawn_row, resolve_spawn, row_to_layer, upsert_spawn_row
 from sqlalchemy import update
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from util.tasks import spawn
@@ -58,10 +60,13 @@ class WorkerCreate(BaseModel):
     org: str | None = None
     github_token: str | None = None
     hostname: str | None = None
-    # Either a users.id (numeric GitHub id as text) or a github_login. The
-    # backend resolves it to a User row; mismatches are dropped silently
-    # (workers without a known user run as unattributed).
+    # Legacy registration attribution hint; DNSid enrollment uses the approving owner.
     user: str | None = None
+
+
+class WorkerEnrollmentRequest(WorkerCreate):
+    worker_id: str | None = None
+    dnsid_domain: str | None = None
 
 
 _MAX_ENV_VARS = 20
@@ -163,39 +168,180 @@ async def create_worker(
     credential when fetching guild secrets (Claude/GitHub creds). The token is
     only returned here — there is no read-after-create endpoint by design, so
     losing it means re-registering."""
-    worker_id = await generate_worker_id(db)
-    created_at = datetime.now(UTC)
-    worker_name = worker_display_name(worker_id, data.hostname)
-    auth_token = secrets.token_urlsafe(32)
-
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
-    resolved_user_id = await _resolve_user_identifier(db, data.user) if data.user else None
-    db.add(
-        Worker(
-            id=worker_id,
-            guild_id=guild_pk,
-            repos=json.dumps(data.repos),
-            org=data.org,
-            state="offline",
-            created_at=created_at,
-            user_id=resolved_user_id,
-            auth_token=auth_token,
-            name=worker_name,
-            hostname=data.hostname,
-        )
-    )
+    user_id = await _resolve_user_identifier(db, data.user) if data.user else None
+    worker = await _new_worker(db, guild_pk, data, user_id)
     await db.commit()
+    return _registration_response(worker)
 
+
+async def _new_worker(
+    db: AsyncSession, guild_pk: int, data: WorkerCreate, user_id: str | None
+) -> Worker:
+    worker_id = await generate_worker_id(db)
+    worker = Worker(
+        id=worker_id,
+        guild_id=guild_pk,
+        repos=json.dumps(data.repos),
+        org=data.org,
+        state="offline",
+        created_at=datetime.now(UTC),
+        user_id=user_id,
+        auth_token=secrets.token_urlsafe(32),
+        name=worker_display_name(worker_id, data.hostname),
+        hostname=data.hostname,
+    )
+    db.add(worker)
+    return worker
+
+
+def _registration_response(worker: Worker) -> dict:
     return {
-        "id": worker_id,
-        "name": worker_name,
-        "repos": data.repos,
-        "org": data.org,
-        "created_at": created_at,
-        "auth_token": auth_token,
+        "id": worker.id,
+        "name": worker.name,
+        "repos": json.loads(worker.repos),
+        "org": worker.org,
+        "created_at": worker.created_at,
+        "auth_token": worker.auth_token,
     }
+
+
+@router.get("/guilds/{guild_id}/worker-enrollment-config")
+async def worker_enrollment_config(guild_id: str, db: AsyncSession = Depends(get_db_dep)):
+    from worker_enrollment import enrollment_config
+
+    config = enrollment_config(guild_id)
+    if await get_guild_pk(db, guild_id) is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    return config
+
+
+@router.post("/guilds/{guild_id}/worker-enrollments")
+async def enroll_worker(
+    guild_id: str,
+    data: WorkerEnrollmentRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(http_bearer),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    from worker_enrollment import verify_enrollment_token
+
+    issuer, subject = await verify_enrollment_token(
+        guild_id, credentials.credentials if credentials else None
+    )
+    if data.dnsid_domain is not None and (
+        data.dnsid_domain.lower().rstrip(".") != subject.lower().rstrip(".")
+    ):
+        raise HTTPException(status_code=403, detail="Worker enrollment identity mismatch")
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    if data.worker_id is None:
+        # A pending identity has no Worker row, token, or live agent identity.
+        await db.exec(
+            pg_insert(WorkerEnrollment)
+            .values(
+                id="en-" + secrets.token_hex(12),
+                guild_id=guild_pk,
+                issuer=issuer,
+                subject=subject,
+                status="pending",
+                repos=json.dumps(data.repos),
+                org=data.org,
+                hostname=data.hostname,
+                created_at=datetime.now(UTC),
+            )
+            .on_conflict_do_nothing(index_elements=["guild_id", "issuer", "subject"])
+        )
+    result = await db.exec(
+        select(WorkerEnrollment)
+        .where(
+            col(WorkerEnrollment.guild_id) == guild_pk,
+            col(WorkerEnrollment.issuer) == issuer,
+            col(WorkerEnrollment.subject) == subject,
+        )
+        .with_for_update()
+    )
+    enrollment = result.one_or_none()
+    # A configured ID asserts an existing claim; it never authorizes a new one.
+    if data.worker_id is not None and (
+        enrollment is None
+        or enrollment.status != "approved"
+        or enrollment.worker_id != data.worker_id
+    ):
+        raise HTTPException(status_code=403, detail="Worker enrollment does not match worker ID")
+    if enrollment.status == "rejected":
+        raise HTTPException(status_code=403, detail="Worker enrollment rejected")
+    if enrollment.status == "approved":
+        if enrollment.worker_id:
+            worker = await db.get(Worker, enrollment.worker_id)
+            if worker is None or worker.disabled or not worker.auth_token:
+                raise HTTPException(status_code=403, detail="Enrolled worker is unavailable")
+        else:
+            worker = await _new_worker(
+                db,
+                guild_pk,
+                WorkerCreate(
+                    repos=json.loads(enrollment.repos),
+                    org=enrollment.org,
+                    hostname=enrollment.hostname,
+                ),
+                enrollment.approved_by,
+            )
+            await db.flush()
+            enrollment.worker_id = worker.id
+            db.add(enrollment)
+        await db.commit()
+        return {"status": "approved", **_registration_response(worker)}
+    await db.commit()
+    return {"id": enrollment.id, "status": "pending"}
+
+
+@router.get("/guilds/{guild_id}/worker-enrollments")
+async def list_worker_enrollments(
+    guild_id: str,
+    _owner: str = Depends(require_member("owner")),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild_pk = await get_guild_pk(db, guild_id)
+    result = await db.exec(
+        select(WorkerEnrollment).where(col(WorkerEnrollment.guild_id) == guild_pk)
+    )
+    return result.all()
+
+
+class EnrollmentDecision(BaseModel):
+    approve: bool
+
+
+@router.post("/guilds/{guild_id}/worker-enrollments/{enrollment_id}/decision")
+async def decide_worker_enrollment(
+    guild_id: str,
+    enrollment_id: str,
+    decision: EnrollmentDecision,
+    owner: str = Depends(require_member("owner")),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild_pk = await get_guild_pk(db, guild_id)
+    result = await db.exec(
+        select(WorkerEnrollment)
+        .where(
+            col(WorkerEnrollment.id) == enrollment_id,
+            col(WorkerEnrollment.guild_id) == guild_pk,
+        )
+        .with_for_update()
+    )
+    enrollment = result.one_or_none()
+    if enrollment is None:
+        raise HTTPException(status_code=404, detail="Enrollment not found")
+    if enrollment.status != "pending":
+        raise HTTPException(status_code=409, detail="Enrollment already decided")
+    enrollment.status = "approved" if decision.approve else "rejected"
+    enrollment.approved_by = owner if decision.approve else None
+    db.add(enrollment)
+    await db.commit()
+    return {"id": enrollment.id, "status": enrollment.status}
 
 
 @router.post("/guilds/{guild_id}/spawn-worker")
