@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -131,12 +132,16 @@ _PR_OUTCOME_STATUS = {"pr_merged": "PR merged", "pr_closed_unmerged": "PR closed
 
 def _task_summary(task: Task) -> str:
     """One short line naming the task: its name, issue title or first description line."""
-    for text in (task.name, task.issue_title, task.description):
+    name = (task.name or "").strip()
+    # Unnamed tasks are stored with a copy of the description's start (description[:60]).
+    if (task.description or "").lstrip().startswith(name):
+        name = ""
+    for text in (name, task.issue_title, task.description):
         for line in (text or "").splitlines():
-            # Skip bare markdown headings such as "## Goal".
-            if line.lstrip().startswith("#") and text == task.description:
-                continue
             line = " ".join(line.split())
+            # Skip markdown headings such as "## Goal"; "#12 crashes" is not one.
+            if re.match(r"#{1,6}( |$)", line):
+                continue
             if len(line) > _SUMMARY_MAX_CHARS:
                 return line[: _SUMMARY_MAX_CHARS - 1].rstrip() + "…"
             if line:

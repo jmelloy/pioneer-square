@@ -555,6 +555,8 @@ async def test_each_terminal_transition_dispatches_one_result(task_alerts, monke
         ({"issue_title": "Login loops"}, "Login loops", None),
         ({"description": "## Goal\n\nStop the loop.\nSecret detail"}, "Stop the loop.", None),
         ({"description": "x" * 200}, "x" * 119 + "…", None),
+        ({"name": "## Goal", "issue_title": "Login loops"}, "Login loops", None),
+        ({"issue_title": "#12 crashes on login"}, "#12 crashes on login", None),
         ({"description": " \n"}, "Open the task for details.", None),
         (
             {"issue_repo": "o/repo", "issue_number": 1, "pr_repo": "o/repo", "pr_number": 2},
@@ -567,6 +569,22 @@ def test_task_alert_summary_and_context(fields, summary, context):
     task = Task(**{"id": "t-1", "guild_id": 1, "description": "Do it"} | fields)
     assert push._task_summary(task) == summary
     assert push._task_context(task) == context
+
+
+@pytest.mark.parametrize(
+    ("issue_title", "summary"),
+    [("Show task summaries", "Show task summaries"), (None, "Improve the notifications")],
+)
+def test_task_alert_summary_ignores_name_copied_from_description(issue_title, summary):
+    description = "## Goal\nImprove the notifications\n\n## Acceptance criteria\n- Show status"
+    task = Task(
+        id="t-1",
+        guild_id=1,
+        description=description,
+        name=description[:60],
+        issue_title=issue_title,
+    )
+    assert push._task_summary(task) == summary
 
 
 @pytest.mark.parametrize(
