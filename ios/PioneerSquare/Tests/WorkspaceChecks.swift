@@ -286,16 +286,18 @@ func checkWorkspace() async throws {
     let page = try await first.api.logs(taskID: "t1", cursor: 12)
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
-    first.receive(
-        try decoder.decode(
-            GuildEvent.self,
-            from: Data(#"{"type":"terminal-output","taskId":"t1","line":"output"}"#.utf8)))
-    precondition(first.liveOutput["t1"]?.map(\.line) == ["output"])
+    let fixture = URL(fileURLWithPath: "../Fixtures/terminal-output.json")
+    for event in try decoder.decode([GuildEvent].self, from: Data(contentsOf: fixture)) {
+        first.receive(event)
+    }
+    // A replay with another UTC spelling is a duplicate, but a different line is not.
+    precondition(first.liveOutput["t1"]?.map(\.line) == ["output", "next"])
+    precondition(first.liveOutput["t1"]?.first?.detail?.toolType == "tool_result")
 
     let snapshot = try await first.api.logs(taskID: "t1")
     let overlap = LogPage.Entry(line: "saved", timestamp: "2026-12-22T10:00:00+00:00")
     let merged = snapshot.latest(with: [overlap] + (first.liveOutput["t1"] ?? []))
-    precondition(merged.map(\.line) == ["saved", "output"])
+    precondition(merged.map(\.line) == ["saved", "output", "next"])
     let burst = (1...60).map { LogPage.Entry(line: String($0), timestamp: nil) }
     let recent = snapshot.latest(with: burst)
     precondition(recent.count == 50 && recent.first?.line == "11" && recent.last?.line == "60")

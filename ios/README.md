@@ -125,6 +125,13 @@ Keep the iOS icon opaque and square; the Mac sizes include the rounded corners a
 
 ## Build and check
 
+Run `bash ios/test.sh` from the repository root on a Mac with Xcode 27 and an
+installed iPhone simulator. It runs the Swift unit and fixture checks with and
+without `DEBUG`, then runs XCUITest on an available iPhone. The UI tests use a
+separate backend origin to check signed-out navigation and invalid configuration
+without a GitHub account or a running server. To run just the UI tests in Xcode,
+select an iPhone simulator and press ⌘U.
+
 From `ios/PioneerSquare/`:
 
 ```sh
@@ -210,11 +217,15 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 
 ## Internal TestFlight builds
 
-`.github/workflows/testflight.yml` checks an unsigned Release archive on the `xcode-27`
-runner for PRs that change `ios/**` or the workflow. Pushes to `main` touching those paths
-trigger distribution, as does **Actions → iOS TestFlight → Run workflow** on `main`.
-The distribution job runs the Swift
-checks, archives the Release app for iPhone and iPad, and uploads an internal-only build.
+`.github/workflows/testflight.yml` runs the tests on the `xcode-27` runner for
+PRs and pushes to `main` that change `ios/**` or the workflow, and for manual runs.
+CI starts an iPhone 17 simulator, restores the simulator build cache and runs
+`ios/test.sh --checks-only` while the phone boots. It waits for the phone before
+building and running UI tests. Only successful test jobs on `main` save cache
+entries. PRs can reuse the latest `main` build for the same Xcode build and CPU
+architecture. Keep the Xcode and simulator versions aligned when updating the image.
+Only `main` runs the distribution job. After the tests pass, it archives the
+Release app for iPhone and iPad and uploads an internal-only build.
 The archive starts with the workflow run number and attempt; Xcode can increase the
 build number during upload. This does not publish to the App Store or build for Mac.
 
