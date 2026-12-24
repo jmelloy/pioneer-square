@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Worker avatar review</title>
+    <style>
+      :root { color-scheme: dark; font-family: system-ui, sans-serif; background: #171b1e; color: #f1e6d2; }
+      body { max-width: 1200px; margin: 32px auto; padding: 0 20px; }
+      h1 { margin-bottom: 8px; }
+      header p { color: #c5bda9; max-width: 75ch; line-height: 1.5; }
+      main { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; }
+      article { background: #22292b; border: 1px solid #4e5147; border-radius: 12px; padding: 16px; }
+      h2 { font-size: 16px; margin: 0 0 16px; text-transform: capitalize; }
+      .portrait { border-radius: 12px; display: block; margin: 0 auto 12px; }
+      .dimensions { display: block; text-align: center; margin-bottom: 12px; color: #c5bda9; font-size: 12px; }
+      .sizes { display: flex; align-items: center; justify-content: space-around; gap: 12px; min-height: 64px; border-radius: 8px; margin: 6px 0; padding: 0 8px; }
+      .sizes img { border-radius: 50%; flex-shrink: 0; }
+      .dark { background: #10191c; }
+      .light { background: #f5f0df; }
+      footer { margin: 24px 0; color: #c5bda9; font-size: 13px; }
+      a { color: #e6c870; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Worker avatar review</h1>
+      <p>21 portraits selected from 79 character images. Crops retain their native dimensions and use high-quality WebP encoding. Each card displays the crop at 128px, then at actual 16, 24, 32, and 48px sizes on dark and light backgrounds. Archive originals are unchanged.</p>
+    </header>
+    <main></main>
+    <footer>Sources, descriptions, and crop coordinates: <a href="manifest.json">manifest.json</a>. These are portraits, not animation sprites.</footer>
+    <script>
+      const ids = [
+        'aether-witch', 'airship-pilot', 'alchemist', 'apprentice', 'armored-worker',
+        'aquatic-machinist', 'cat-mascot', 'clockwork-surgeon', 'courier', 'dwarf-riveter',
+        'elf-tinkerer', 'ember-imp', 'frog-diver', 'goblin-scavenger', 'ogre-stoker',
+        'orc-welder', 'plague-doctor-inspector', 'punch-card-wizard',
+        'skeleton-bookkeeper', 'time-traveler', 'vampire-calculator',
+      ]
+      for (const id of ids) {
+        const card = document.createElement('article')
+        const title = document.createElement('h2')
+        title.textContent = id.replaceAll('-', ' ')
+        const portrait = new Image(128, 128)
+        portrait.className = 'portrait'
+        portrait.alt = ''
+        const dimensions = document.createElement('span')
+        dimensions.className = 'dimensions'
+        portrait.onload = () => {
+          dimensions.textContent = `${portrait.naturalWidth} × ${portrait.naturalHeight} source pixels`
+        }
+        portrait.src = `${id}.webp`
+        card.append(title, portrait, dimensions)
+        for (const background of ['dark', 'light']) {
+          const row = document.createElement('div')
+          row.className = `sizes ${background}`
+          for (const size of [16, 24, 32, 48]) {
+            const image = new Image(size, size)
+            image.alt = ''
+            image.title = `${size}px`
+            image.src = `${id}.webp`
+            row.append(image)
+          }
+          card.append(row)
+        }
+        document.querySelector('main').append(card)
+      }
+    </script>
+  </body>
+</html>

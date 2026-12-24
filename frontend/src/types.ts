@@ -39,6 +39,7 @@ export interface Agent {
   type: AgentType
   workerId: string | null
   workerName?: string
+  workerAvatarId?: string | null
   state: AgentState
   activity?: AgentActivity | null
   // ID of the task this agent is currently executing (set when state is
@@ -52,6 +53,7 @@ export interface Agent {
 export interface Worker {
   id: string
   name: string
+  avatarId?: string | null
   state: AgentState
 }
 
@@ -152,6 +154,7 @@ export interface Guild {
     type: string
     worker_id?: string | null
     worker_name?: string | null
+    worker_avatar_id?: string | null
     state: AgentState
     current_task_id?: string | null
     joined_at?: string
@@ -271,8 +274,17 @@ export interface AgentJoinedWS {
   agentType?: string
   workerId?: string | null
   workerName?: string
+  workerAvatarId?: string | null
   state?: AgentState
   joinedAt?: string
+}
+
+export interface WorkerStateWS {
+  type: 'worker-state'
+  workerId: string
+  state: string
+  name?: string | null
+  avatarId?: string | null
 }
 
 export interface AgentStateWS {
@@ -411,6 +423,7 @@ export type WSInbound =
   | GuildUpdatedWS
   | AgentJoinedWS
   | AgentStateWS
+  | WorkerStateWS
   | TerminalOutputWS
   | TaskCreatedWS
   | TaskAssignedWS
@@ -483,10 +496,12 @@ export const WS_INBOUND_FIELDS: { [K in WSInbound['type']]: readonly string[] } 
     'agentType',
     'workerId',
     'workerName',
+    'workerAvatarId',
     'state',
     'joinedAt',
   ],
   'agent-state': ['agentId', 'workerId', 'taskId', 'state', 'activity'],
+  'worker-state': ['workerId', 'state', 'name', 'avatarId'],
   'terminal-output': ['agentId', 'workerId', 'taskId', 'line', 'timestamp', 'detail', 'level'],
   'task-created': ['taskId', 'name', 'description', 'phase', 'taskType', 'state', 'createdAt'],
   'task-assigned': [

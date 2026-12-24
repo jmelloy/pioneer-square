@@ -10,7 +10,7 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(__file__))
 from helpers import _sync_session, insert_guild, make_auth_token
-from models import Guild
+from models import Guild, Worker
 from sqlalchemy import func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col  # noqa: E402
@@ -83,12 +83,22 @@ def test_guild_roster_includes_offline_workers_but_only_live_slots(client):
     insert_agent(db_url, "roster", "a-idle", worker_id="w-idle")
     insert_agent(db_url, "roster", "a-stale", worker_id="w-busy", state="offline")
     insert_agent(db_url, "other", "a-other", worker_id="w-other")
+    with _sync_session(db_url) as db:
+        worker = db.get(Worker, "w-busy")
+        worker.name = "Rivet"
+        worker.avatar_id = "airship-pilot"
+        db.commit()
     token = make_auth_token(db_url)
     response = test_client.get("/guilds/roster", headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
     data = response.json()
     assert {worker["id"] for worker in data["workers"]} == {"w-busy", "w-idle", "w-offline"}
-    assert all(set(worker) == {"id", "name", "state"} for worker in data["workers"])
+    assert all(set(worker) == {"id", "name", "state", "avatar_id"} for worker in data["workers"])
+    assert next(w for w in data["workers"] if w["id"] == "w-busy")["avatar_id"] == "airship-pilot"
+    busy_agents = [a for a in data["agents"] if a["worker_id"] == "w-busy"]
+    assert all(a["worker_avatar_id"] == "airship-pilot" for a in busy_agents)
+    assert all(a["worker_name"] == "Rivet" for a in busy_agents)
+    assert next(a for a in data["agents"] if a["id"] == "a-idle")["worker_avatar_id"] is None
     assert (
         next(worker for worker in data["workers"] if worker["id"] == "w-offline")["state"]
         == "offline"

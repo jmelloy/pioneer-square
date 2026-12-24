@@ -130,6 +130,45 @@ describe('AppView guild lifecycle', () => {
     expect(guild.currentGuild).toBeNull()
   })
 
+  it('hydrates worker portraits from REST and routes later worker-state frames', async () => {
+    apiMock.mockImplementation(async (path) =>
+      path === '/guilds/old'
+        ? {
+            id: 'old',
+            messages: [],
+            agents: [
+              {
+                id: 'a-1',
+                name: 'slot',
+                type: 'worker',
+                worker_id: 'w-x',
+                worker_name: 'Rivet',
+                worker_avatar_id: 'alchemist',
+                state: 'working',
+              },
+            ],
+          }
+        : [],
+    )
+    const wrapper = mountView()
+    await flushPromises()
+    const agents = useAgentsStore()
+    expect(agents.workers[0]).toMatchObject({ name: 'Rivet', avatarId: 'alchemist' })
+    sockets[0].onmessage!(
+      new MessageEvent('message', {
+        data: JSON.stringify({
+          type: 'worker-state',
+          workerId: 'w-x',
+          state: 'online',
+          name: 'Copper',
+          avatarId: null,
+        }),
+      }),
+    )
+    expect(agents.workers[0]).toMatchObject({ name: 'Copper', avatarId: null, state: 'working' })
+    wrapper.unmount()
+  })
+
   it('leaves conversation list loading to the sidebar', async () => {
     const fetch = vi.spyOn(useConversationsStore(), 'fetchConversations')
     const wrapper = mountView()

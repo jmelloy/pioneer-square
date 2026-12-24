@@ -45,6 +45,7 @@
         >
           <span class="collapse-icon">{{ collapsedWorkers.has(worker.id) ? '▸' : '▾' }}</span>
         </button>
+        <WorkerAvatar :avatar-id="worker.avatarId" :name="worker.name" />
         <span class="worker-dot" :class="'wdot-' + worker.state"></span>
         <span class="worker-row-name">{{ worker.name }}</span>
         <span v-if="collapsedWorkers.has(worker.id)" class="status-dots">
@@ -103,6 +104,7 @@ import { useAgentsStore } from '../../stores/agents'
 import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
 import SpawnWorkerForm from './SpawnWorkerForm.vue'
+import WorkerAvatar from '../WorkerAvatar.vue'
 
 const agentsStore = useAgentsStore()
 const tasksStore = useTasksStore()

@@ -1,0 +1,212 @@
+[
+  {
+    "id": "aether-witch",
+    "description": "A witch in a wide pointed black hat with gold clocks, a high-collared black coat, and a violet aether glow.",
+    "source": "mage-archive/characters/aether-witch/9ee21309b63eda9a4ae417484312277f.jpg",
+    "crop": [
+      320,
+      5,
+      380
+    ]
+  },
+  {
+    "id": "airship-pilot",
+    "description": "An airship pilot in a brown leather flying helmet with green goggles, a white scarf, and a sheepskin-lined jacket.",
+    "source": "mage-archive/characters/airship-pilot/5435169f02b8ded389862a38d4ffc361.jpg",
+    "crop": [
+      280,
+      50,
+      440
+    ]
+  },
+  {
+    "id": "alchemist",
+    "description": "An alchemist in a dark brass respirator with one glowing amber lens, a patched laboratory coat, and a glowing purple-and-green flask.",
+    "source": "mage-archive/characters/alchemist/b95a35924c92065ea8fab2a9ae4fdbc6.jpg",
+    "crop": [
+      560,
+      40,
+      880
+    ]
+  },
+  {
+    "id": "apprentice",
+    "description": "A round-faced apprentice with a green work cap, dark curls, green overalls, and a white rolled-sleeve shirt.",
+    "source": "mage-archive/characters/apprentice/af2498b302fa4b108aebbeff3894a1fa.jpg",
+    "crop": [
+      280,
+      120,
+      450
+    ]
+  },
+  {
+    "id": "armored-worker",
+    "description": "A riveted bronze armored worker with a bright red barred visor, broad shoulder plates, and an orange tabard.",
+    "source": "mage-archive/characters/armored-worker/94cbcabaf49fcc4906356b2de7a006c4.jpg",
+    "crop": [
+      580,
+      150,
+      960
+    ]
+  },
+  {
+    "id": "aquatic-machinist",
+    "description": "An aquatic machinist with copper-red hair inside a brass-and-glass water-filled helmet, a turquoise waterline, and a broad riveted copper rim.",
+    "source": "mage-archive/characters/aquatic-machinist/6f0b17571c7df85102da8d48935a084d.jpg",
+    "crop": [
+      680,
+      280,
+      600
+    ]
+  },
+  {
+    "id": "cat-mascot",
+    "description": "An orange tabby cat with large triangular ears, brass goggles on a black cap, a red neckerchief, and a wrench.",
+    "source": "mage-archive/characters/cat-mascot/efad5309a258f924de567f0a15225c70.jpg",
+    "crop": [
+      460,
+      100,
+      1120
+    ]
+  },
+  {
+    "id": "clockwork-surgeon",
+    "description": "A copper-haired clockwork surgeon with bright turquoise magnifying lenses, a green dress, a cream apron, and mechanical arms.",
+    "source": "mage-archive/characters/clockwork-surgeon/a8bcd57fae612a35f2ff0336ea38d192.jpg",
+    "crop": [
+      290,
+      60,
+      450
+    ]
+  },
+  {
+    "id": "courier",
+    "description": "A courier in a navy uniform and peaked cap with a gold winged-envelope badge, brass buttons, and a pneumatic-tube pack.",
+    "source": "mage-archive/characters/courier/a6342ae92760ae6b9607daa757cea67a.jpg",
+    "crop": [
+      620,
+      70,
+      920
+    ]
+  },
+  {
+    "id": "dwarf-riveter",
+    "description": "A red-bearded dwarf with a horned welding helmet flipped up, a green shirt, a leather harness, and brass riveter fittings.",
+    "source": "mage-archive/characters/dwarf-riveter/4a39e5f8d3ab88eafe59d8ba52d21cae.jpg",
+    "crop": [
+      520,
+      50,
+      1060
+    ]
+  },
+  {
+    "id": "elf-tinkerer",
+    "description": "A pointed-eared elf with tousled green hair, green-lensed goggles, a green shirt, and a leather apron full of small tools.",
+    "source": "mage-archive/characters/elf-tinkerer/0812e2f533ee3565db0d02f6c2292212.jpg",
+    "crop": [
+      290,
+      50,
+      440
+    ]
+  },
+  {
+    "id": "ember-imp",
+    "description": "A soot-black imp with curling orange flame horns, glowing orange eyes, ember cracks, and a toothy grin.",
+    "source": "mage-archive/characters/ember-imp/8f2508edd0f0b3bc5f3cc83b4ac44b27.jpg",
+    "crop": [
+      580,
+      220,
+      1000
+    ]
+  },
+  {
+    "id": "frog-diver",
+    "description": "An olive-green frog with a broad mouth and heavy eyelids inside a round riveted brass diving helmet with a blue lens.",
+    "source": "mage-archive/characters/frog-diver/a2619634322fef5efe7fbbe044ef35ae.jpg",
+    "crop": [
+      500,
+      160,
+      1120
+    ]
+  },
+  {
+    "id": "goblin-scavenger",
+    "description": "A green goblin with wide pointed ears, a crooked grin, and an oversized leather pilot cap with one glowing amber goggle lens.",
+    "source": "mage-archive/characters/goblin-scavenger/1e7037d0fef99117d608ebbb1c81304b.jpg",
+    "crop": [
+      360,
+      60,
+      1240
+    ]
+  },
+  {
+    "id": "ogre-stoker",
+    "description": "A broad gray-green ogre with small tusks, round brass goggles, a bald head, and a soot-marked leather apron.",
+    "source": "mage-archive/characters/ogre-stoker/476558c0fdbfd842e369a8f86a3def57.jpg",
+    "crop": [
+      540,
+      100,
+      1000
+    ]
+  },
+  {
+    "id": "orc-welder",
+    "description": "A green-skinned orc wearing a square bronze welding hood with a narrow dark visor, a riveted shoulder guard, and a heavy black apron.",
+    "source": "mage-archive/characters/orc-welder/a8b8fc9ba1c14d4ee56b9c4702fbc081.jpg",
+    "crop": [
+      580,
+      80,
+      960
+    ]
+  },
+  {
+    "id": "plague-doctor-inspector",
+    "description": "An inspector in a long burgundy coat, a long brass bird-beak mask, and round green glass eye lenses.",
+    "source": "mage-archive/characters/plague-doctor-inspector/3b8a9e68e880950dad41735f801997b8.jpg",
+    "crop": [
+      600,
+      40,
+      760
+    ]
+  },
+  {
+    "id": "punch-card-wizard",
+    "description": "A gray-bearded wizard in a crooked black pointed hat and black robes with gold stars, holding a perforated paper scroll.",
+    "source": "mage-archive/characters/punch-card-wizard/6aa638cbc75923beaa12795a01da6378.jpg",
+    "crop": [
+      700,
+      140,
+      940
+    ]
+  },
+  {
+    "id": "skeleton-bookkeeper",
+    "description": "A pale skull with round green goggles above a brown bookkeeper jacket, exposed ribs, and a quill-and-ledger desk.",
+    "source": "mage-archive/characters/skeleton-bookkeeper/86cfad0d765c3983bef3ad8bcb805afb.jpg",
+    "crop": [
+      560,
+      260,
+      900
+    ]
+  },
+  {
+    "id": "time-traveler",
+    "description": "A wild silver-haired traveler in a brown frock coat with a large gold pocket watch and a blue-sparking mechanical device.",
+    "source": "mage-archive/characters/time-traveler/prompt-096/53241fbbc4f97c2367d87b76d4b91b6b.jpg",
+    "crop": [
+      290,
+      70,
+      480
+    ]
+  },
+  {
+    "id": "vampire-calculator",
+    "description": "A pale silver-haired calculator operator in rose-tinted round glasses, a black pinstripe waistcoat, a white shirt, and sleeve garters.",
+    "source": "mage-archive/characters/vampire-calculator/262848f0bf58feea61468c3d9b0af5d3.jpg",
+    "crop": [
+      980,
+      30,
+      860
+    ]
+  }
+]
