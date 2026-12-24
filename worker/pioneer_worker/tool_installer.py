@@ -2,9 +2,9 @@
 
 Worker images no longer bake these in (see the `worker` stage in the root
 Dockerfile) so tool versions can be bumped without an image rebuild. Each tool
-is installed here the first time it's missing from PATH in a given container;
-later calls in the same container are no-ops since npm's global install
-directory persists for the container's lifetime.
+is installed here the first time it's missing from PATH in a given container.
+Existing CLIs are left in place; optional browser integrations are reconciled
+at startup so existing containers get them too.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ import asyncio
 import logging
 import os
 import shutil
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
@@ -65,7 +66,7 @@ async def _run_logged(*args: str, timeout: float = INSTALL_TIMEOUT_SECONDS) -> b
 
 
 async def ensure_tools_installed(tools: list[str], *, tool_paths: dict[str, str]) -> None:
-    """Install any of *tools* not already present on PATH.
+    """Install missing CLIs and set up their optional browser integrations.
 
     *tool_paths* maps tool name -> configured binary path/name (cfg.claude_path
     etc.) so a custom path is honoured the same way detection honours it.
@@ -78,12 +79,29 @@ async def ensure_tools_installed(tools: list[str], *, tool_paths: dict[str, str]
             logger.warning("Unknown tool %r in install list; skipping", name)
             continue
         binary = tool_paths.get(name, name)
-        if _is_executable(binary):
-            logger.debug("Tool %r already present at %r — skipping install", name, binary)
-            continue
-        logger.info("Installing %s (%s) via npm...", name, package)
-        installed = await _run_logged("npm", "install", "-g", package)
-        if installed and name == "pi":
-            # Subagent-delegation extension for pi (#938); best-effort, pi
-            # itself still works without it.
-            await _run_logged("pi", "install", "npm:pi-subagents")
+        if not _is_executable(binary):
+            logger.info("Installing %s (%s) via npm...", name, package)
+            if not await _run_logged("npm", "install", "-g", package):
+                continue
+
+        # Integrations are best-effort; a failed setup must not disable the CLI.
+        if name == "pi":
+            await _run_logged(binary, "install", "npm:pi-subagents")
+            if await _run_logged(binary, "install", "npm:pi-playwright"):
+                agent_dir = Path(os.environ.get("PI_CODING_AGENT_DIR", "~/.pi/agent")).expanduser()
+                await _run_logged(
+                    "npm",
+                    "--prefix",
+                    str(agent_dir / "npm/node_modules/pi-playwright"),
+                    "run",
+                    "setup",
+                )
+        elif name == "claude":
+            if not await _run_logged(binary, "mcp", "get", "playwright"):
+                args = ["npx", "-y", "@playwright/mcp@latest", "--headless"]
+                chromium = shutil.which("chromium")
+                if chromium:
+                    args.extend(["--executable-path", chromium])
+                await _run_logged(
+                    binary, "mcp", "add", "--scope", "user", "playwright", "--", *args
+                )
