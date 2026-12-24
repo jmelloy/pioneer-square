@@ -337,6 +337,30 @@ def test_load_worker_id_none_by_default(tmp_path, monkeypatch):
     assert cfg.auth_token is None
 
 
+@pytest.mark.parametrize(
+    "field,variable", [("worker_id", "PIONEER_WORKER_ID"), ("auth_token", "PIONEER_AUTH_TOKEN")]
+)
+def test_load_worker_credentials_from_toml_with_override_precedence(
+    tmp_path, monkeypatch, field, variable
+):
+    monkeypatch.setenv(variable, "from-env")
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        f'backend_url = "https://backend.example"\nguild_id = "guild"\n{field} = "from-toml"\n'
+    )
+    assert getattr(load(str(path)), field) == "from-toml"
+    assert getattr(load(str(path), overrides={field: "from-override"}), field) == "from-override"
+
+
+def test_load_auth_token_from_toml_env_reference(tmp_path, monkeypatch):
+    monkeypatch.setenv("WORKER_SECRET", "private-token")
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\nauth_token = "env:WORKER_SECRET"\n'
+    )
+    assert load(str(path)).auth_token == "private-token"
+
+
 def test_load_max_agents_from_env(tmp_path, monkeypatch):
     """PIONEER_MAX_AGENTS overrides the default of 4."""
     monkeypatch.setenv("PIONEER_BACKEND_URL", "ws://x:1")

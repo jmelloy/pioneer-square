@@ -88,6 +88,12 @@ def test_provisions_and_reuses_identity_with_real_sdk_countersigning(registry):
     client.prepare_issuance.assert_called_once()
     client.submit_prepared_event.assert_called_once()
     assert (directory / "keys.json").stat().st_mode & 0o777 == 0o600
+    calls = list(client.mock_calls)
+    assert (
+        dnsid_enrollment.load_issued_identity(directory, "https://registry.example")
+        == "agent.example.com"
+    )
+    assert client.mock_calls == calls
 
 
 def test_mints_oauth_token_with_identity_assertion_not_registry_key(
@@ -238,9 +244,14 @@ async def test_worker_waits_for_approval_before_using_worker_token(tmp_path, mon
     mint.assert_called_once()
 
 
-async def test_configured_member_token_is_sent_without_dnsid(monkeypatch):
+async def test_configured_member_token_is_sent_without_dnsid(tmp_path, monkeypatch):
     monkeypatch.setenv("DNSID_API_KEY", "not-used")
-    cfg = Config(backend_url="https://backend.example", guild_id="guild", auth_token="member-login")
+    cfg = Config(
+        backend_url="https://backend.example",
+        guild_id="guild",
+        auth_token="member-login",
+        work_dir=str(tmp_path),
+    )
     worker = Worker(cfg)
 
     def respond(request):
@@ -261,3 +272,75 @@ async def test_configured_member_token_is_sent_without_dnsid(monkeypatch):
     monkeypatch.setattr(worker, "_http", http)
     await worker._register()
     assert cfg.auth_token == "worker-token"
+
+
+async def test_configured_worker_is_reclaimed_with_saved_dnsid_keys_without_api_key(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv("DNSID_API_KEY", raising=False)
+    monkeypatch.delenv("DNSID_SERVER", raising=False)
+    directory = tmp_path / ".dnsid"
+    directory.mkdir()
+    (directory / "identity.json").write_text(
+        json.dumps({"server": "https://app.dnsid.ai", "phase": "issued", "domain": "agent.example"})
+    )
+    cfg = Config(
+        backend_url="https://backend.example",
+        guild_id="guild",
+        work_dir=str(tmp_path),
+        worker_id="w-approved",
+    )
+    worker = Worker(cfg)
+    provision = Mock(side_effect=AssertionError("Saved identity must not be registered again"))
+    mint = Mock(return_value=SimpleNamespace(access_token="oauth-proof", expires_in=300))
+    monkeypatch.setattr(dnsid_enrollment, "provision_identity", provision)
+    monkeypatch.setattr(dnsid_enrollment, "mint_enrollment_token", mint)
+
+    def respond(request):
+        if request.method == "GET":
+            return httpx.Response(
+                200, json={"issuer": "https://issuer.example", "audience": "guild-enrollment"}
+            )
+        assert request.url.path == "/guilds/guild/worker-enrollments"
+        assert request.headers["Authorization"] == "Bearer oauth-proof"
+        assert json.loads(request.content)["worker_id"] == "w-approved"
+        return httpx.Response(
+            200, json={"status": "approved", "id": "w-approved", "auth_token": "worker-secret"}
+        )
+
+    monkeypatch.setattr(
+        worker,
+        "_http",
+        AsyncMock(
+            side_effect=lambda **kw: httpx.AsyncClient(
+                base_url=cfg.http_url, transport=httpx.MockTransport(respond)
+            )
+        ),
+    )
+    await worker._register()
+    assert cfg.worker_id == "w-approved"
+    assert cfg.auth_token == "worker-secret"
+    assert (tmp_path / "pioneer-worker.state.json").exists()
+    provision.assert_not_called()
+    mint.assert_called_once()
+
+
+@pytest.mark.parametrize("phase", ["registering", "registered", "submitting"])
+def test_saved_identity_recovery_cannot_skip_incomplete_issuance(tmp_path, phase):
+    (tmp_path / "identity.json").write_text(
+        json.dumps(
+            {"server": "https://registry.example", "phase": phase, "domain": "agent.example"}
+        )
+    )
+    with pytest.raises(RuntimeError, match="incomplete"):
+        dnsid_enrollment.load_issued_identity(tmp_path, "https://registry.example")
+
+
+def test_saved_identity_recovery_rejects_changed_registry(tmp_path):
+    (tmp_path / "identity.json").write_text(
+        json.dumps(
+            {"server": "https://registry.example", "phase": "issued", "domain": "agent.example"}
+        )
+    )
+    with pytest.raises(ValueError, match="DNSID_SERVER changed"):
+        dnsid_enrollment.load_issued_identity(tmp_path, "https://different.example")

@@ -65,9 +65,18 @@ Required keys:
 
 Optional:
 
-- `worker_id` — pre-existing worker id from the backend. If omitted, the worker
-  registers itself on first launch and writes the assigned id to
-  `pioneer-worker.state.json` next to the config.
+- `worker_id` — persistent `w-…` identity from the backend. Also reads
+  `PIONEER_WORKER_ID`. Startup reuses saved credentials or proves the original
+  DNSid identity to reclaim this exact worker; an ID alone is not authorization.
+- `auth_token` — the worker's bearer token when paired with `worker_id`; also
+  reads `PIONEER_AUTH_TOKEN` and supports `"env:VAR"` in TOML. An explicit pair
+  skips registration. Without an ID, this is a member login token for initial
+  registration only. Explicit overrides take precedence over TOML, then env.
+- Successful enrollment saves the worker ID/token privately (mode `0600`) in
+  `pioneer-worker.state.json` next to the config. Preserve it across restarts and
+  unset the initial member login token afterward. Saved state must match the
+  backend, guild and any configured ID; mismatches fail instead of registering
+  another worker. Never commit the state file or put a bearer token in logs.
 - `pre_agents_prompt` — text prepended to every task description (all runners,
   follow-ups, reviews) so the agent sees it before reading `AGENTS.md`.
   Precedence: `pre_agents_prompt` in the task payload > this TOML key >

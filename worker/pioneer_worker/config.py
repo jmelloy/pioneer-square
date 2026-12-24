@@ -27,13 +27,13 @@ class Config:
     # set, the worker is eligible for any task targeting <org>/* and will clone
     # repos lazily on first use. Can be used alongside repos or instead of it.
     org: str | None = None
-    # Pre-assigned by the foreman's spawn_worker tool.  When both are set the
-    # worker skips self-registration and uses these credentials directly.
+    # Persistent backend identity. With auth_token, skip registration; with
+    # saved DNSid keys, reclaim only the enrollment bound to this worker ID.
     worker_id: str | None = None
     worker_name: str | None = None
     # Bearer token issued by the backend at registration; required for fetching
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
-    # after _register and held in memory only.  Also supplied via
+    # after _register and saved privately for restart. Also supplied via
     # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker. Without a
     # worker_id, this must instead be a member login token authorizing enrollment.
     auth_token: str | None = None
@@ -349,8 +349,17 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or github_block.get("org")
         or os.environ.get("PIONEER_ORG")
         or None,
-        worker_id=overrides.get("worker_id") or os.environ.get("PIONEER_WORKER_ID") or None,
-        auth_token=overrides.get("auth_token") or os.environ.get("PIONEER_AUTH_TOKEN") or None,
+        worker_id=overrides.get("worker_id")
+        or raw.get("worker_id")
+        or os.environ.get("PIONEER_WORKER_ID")
+        or None,
+        auth_token=_env_value(
+            overrides.get("auth_token")
+            or raw.get("auth_token")
+            or os.environ.get("PIONEER_AUTH_TOKEN")
+            or ""
+        )
+        or None,
         worker_name=overrides.get("worker_name")
         or raw.get("worker_name")
         or os.environ.get("PIONEER_WORKER_NAME"),

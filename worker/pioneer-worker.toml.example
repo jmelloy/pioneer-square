@@ -8,6 +8,15 @@ backend_url = "http://localhost:8000"
 # and paste the 6-char id here.
 guild_id = "abc123"
 
+# Pin the persistent worker ID after first enrollment (also PIONEER_WORKER_ID).
+# Saved pioneer-worker.state.json credentials or the original DNSid identity
+# recover this exact worker. A bare ID is not authorization.
+# worker_id = "w-yourworker"
+# Optional explicit worker token (also PIONEER_AUTH_TOKEN); never commit secrets.
+# With worker_id, skips enrollment. Without an ID, use a member login token only
+# for initial registration, then unset it to reuse saved worker credentials.
+# auth_token = "env:PIONEER_AUTH_TOKEN"
+
 # Optional human-readable name shown in the UI. Auto-generated if absent.
 # worker_name = "Builder"
 

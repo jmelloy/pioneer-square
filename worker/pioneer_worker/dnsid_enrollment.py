@@ -28,6 +28,17 @@ def _save(path: Path, state: dict) -> None:
             os.unlink(temporary)
 
 
+def load_issued_identity(directory: Path, server: str) -> str:
+    state = json.loads((directory / "identity.json").read_text())
+    if state["server"] != server:
+        raise ValueError("DNSID_SERVER changed; retain the old identity and use a new work_dir")
+    if state["phase"] != "issued":
+        raise RuntimeError(
+            "DNSid issuance is incomplete; retain identity state and reconcile with the registry"
+        )
+    return state["domain"]
+
+
 def provision_identity(directory: Path, server: str, api_key: str) -> str:
     from dnsid import AgentRegistrationInput, LocalKeyProvider, RegistryClient
 

@@ -103,6 +103,16 @@ def test_only_owner_can_approve_then_identity_claims_once(enrollment):
         workers = _guild_rows(db, Worker, slug)
         assert len(workers) == 1
         assert workers[0].user_id == "gh-user-test"
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        reclaimed = list(pool.map(lambda _: _request(http, slug, worker_id=first["id"]), range(2)))
+    assert all(response.status_code == 200 for response in reclaimed)
+    assert all(response.json() == first for response in reclaimed)
+    with _sync_session(db_url) as db:
+        assert len(_guild_rows(db, Worker, slug)) == 1
+        enrollments = _guild_rows(db, WorkerEnrollment, slug)
+        assert len(enrollments) == 1
+        assert enrollments[0].id == pending["id"]
+        assert enrollments[0].worker_id == first["id"]
     assert (
         http.get(
             "/auth/github/token",
@@ -111,6 +121,107 @@ def test_only_owner_can_approve_then_identity_claims_once(enrollment):
         ).status_code
         == 200
     )
+
+
+@pytest.mark.parametrize("status", [None, "pending", "approved", "rejected"])
+def test_configured_id_cannot_create_or_claim_enrollment(enrollment, status):
+    http, db_url, slug, owner, _ = enrollment
+    pending = None
+    if status is not None:
+        pending = _request(http, slug).json()
+        if status != "pending":
+            response = http.post(
+                f"/guilds/{slug}/worker-enrollments/{pending['id']}/decision",
+                headers=owner,
+                json={"approve": status == "approved"},
+            )
+            assert response.status_code == 200
+    response = _request(http, slug, worker_id="w-configured")
+    assert response.status_code == 403, response.text
+    assert "auth_token" not in response.json()
+    with _sync_session(db_url) as db:
+        assert _guild_rows(db, Worker, slug) == []
+        enrollments = _guild_rows(db, WorkerEnrollment, slug)
+        if pending is None:
+            assert enrollments == []
+        else:
+            assert len(enrollments) == 1
+            assert enrollments[0].id == pending["id"]
+            assert enrollments[0].status == status
+            assert enrollments[0].worker_id is None
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["unknown_id", "registered_worker", "subject", "issuer", "guild"]
+)
+def test_configured_id_requires_matching_enrollment_identity(enrollment, mismatch):
+    http, db_url, slug, owner, verify = enrollment
+    pending = _request(http, slug).json()
+    response = http.post(
+        f"/guilds/{slug}/worker-enrollments/{pending['id']}/decision",
+        headers=owner,
+        json={"approve": True},
+    )
+    assert response.status_code == 200
+    claimed = _request(http, slug).json()
+    worker_id = claimed["id"]
+    target_slug = slug
+    expected_workers = 1
+    if mismatch == "unknown_id":
+        worker_id = "w-unknown"
+    elif mismatch == "registered_worker":
+        registered = http.post(f"/guilds/{slug}/workers", headers=owner, json={})
+        assert registered.status_code == 200
+        worker_id = registered.json()["id"]
+        expected_workers = 2
+    elif mismatch == "subject":
+        verify.return_value = ("https://oidc-sandbox.dnsid.ai", "different.example")
+    elif mismatch == "issuer":
+        verify.return_value = ("https://different.example", "agent.example")
+    else:
+        target_slug = "dnsid-" + secrets.token_hex(4)
+        insert_guild(db_url, target_slug)
+    response = _request(http, target_slug, worker_id=worker_id)
+    assert response.status_code == 403, response.text
+    assert "auth_token" not in response.json()
+    with _sync_session(db_url) as db:
+        assert len(_guild_rows(db, Worker, slug)) == expected_workers
+        enrollments = _guild_rows(db, WorkerEnrollment, slug)
+        assert len(enrollments) == 1
+        assert enrollments[0].id == pending["id"]
+        assert enrollments[0].worker_id == claimed["id"]
+        assert enrollments[0].status == "approved"
+        assert db.get(Worker, claimed["id"]).auth_token == claimed["auth_token"]
+        if target_slug != slug:
+            assert _guild_rows(db, Worker, target_slug) == []
+            assert _guild_rows(db, WorkerEnrollment, target_slug) == []
+
+
+@pytest.mark.parametrize("configured_id", [False, True])
+def test_disabled_enrolled_worker_cannot_reclaim(enrollment, configured_id):
+    http, db_url, slug, owner, _ = enrollment
+    pending = _request(http, slug).json()
+    response = http.post(
+        f"/guilds/{slug}/worker-enrollments/{pending['id']}/decision",
+        headers=owner,
+        json={"approve": True},
+    )
+    assert response.status_code == 200
+    claimed = _request(http, slug).json()
+    with _sync_session(db_url) as db:
+        worker = db.get(Worker, claimed["id"])
+        worker.disabled = True
+        db.add(worker)
+        db.commit()
+    data = {"worker_id": claimed["id"]} if configured_id else {}
+    response = _request(http, slug, **data)
+    assert response.status_code == 403, response.text
+    assert "auth_token" not in response.json()
+    with _sync_session(db_url) as db:
+        assert len(_guild_rows(db, Worker, slug)) == 1
+        assert len(_guild_rows(db, WorkerEnrollment, slug)) == 1
+        assert db.get(Worker, claimed["id"]).disabled
+        assert db.get(Worker, claimed["id"]).auth_token == claimed["auth_token"]
 
 
 def test_rejected_identity_cannot_claim(enrollment):

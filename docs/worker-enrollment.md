@@ -14,6 +14,55 @@ This is the Pioneer login token, not a GitHub personal access token. Registratio
 attributes the worker to the authenticated member; the request's `user` field
 cannot impersonate another user. Existing worker tokens cannot enroll more workers.
 
+## Persistent worker identity
+
+The backend's `w-…` worker ID is persistent; the runtime `a-…` agent-slot IDs are not.
+Configure an existing worker at the top level of `pioneer-worker.toml`:
+
+```toml
+worker_id = "w-yourworker"
+# Optional when saved state or the original DNSid identity can recover the token.
+auth_token = "env:PIONEER_AUTH_TOKEN"
+```
+
+Both fields also read `PIONEER_WORKER_ID` / `PIONEER_AUTH_TOKEN`. Precedence is
+explicit overrides, then TOML, then environment. A configured ID/token pair skips
+registration, including the existing backend-spawned path. The ID is not a secret
+and is never authorization by itself.
+
+After successful registration or DNSid approval, the worker atomically saves its
+worker ID, bearer token and display name in `pioneer-worker.state.json` next to the
+config file, with mode `0600`. Preserve this private file across restarts. Without
+an explicit token, startup reuses the saved pair without re-registering or asking
+for approval again. It must match the backend URL, guild and any configured worker
+ID. Corrupt or mismatched state stops startup rather than silently creating a new
+identity. Separate workers need separate config directories. The TOML file is not
+rewritten; neither a member login token nor the DNSid API key is saved here.
+Docker Compose persists `/config` in `worker-config` while mounting the TOML
+read-only. Preserve that volume on container recreation (`down -v` removes it).
+
+Use a member login token only for the initial registration, for example as a
+process-scoped `PIONEER_AUTH_TOKEN=… pioneer worker …`. Unset that bootstrap token
+on later starts so the saved worker credentials can be used. If a token without
+an ID is still explicitly configured alongside existing state, startup refuses to
+overwrite the saved identity; supply the worker's full ID/token pair for an
+intentional override instead.
+
+If the local worker state is lost but the original `.dnsid/` keys and issued
+identity remain, the worker can prove that identity again and recover the same
+approved worker. `DNSID_API_KEY` is not required for this recovery. A configured
+`worker_id` is sent as an assertion and must match the already approved and
+claimed enrollment; a different identity cannot claim it, and an unknown or
+unclaimed ID does not create another pending request. If neither saved worker
+credentials nor the original DNSid identity is available, supply the worker token;
+a bare worker ID cannot recover credentials.
+
+This change does not add token rotation or automatic fallback after token
+revocation. Do not delete state to work around an authentication failure. Saved
+bearers have the same access as manually configured worker tokens. Cached-token
+startup does not recheck DNSid identity status; revoking a DNSid identity does not
+invalidate an already issued worker bearer. Invalidate that credential separately.
+
 ## Optional DNSid self-service path
 
 Install the published Python SDK on **both** the backend and worker:
@@ -53,7 +102,9 @@ export DNSID_SERVER=https://app.dnsid.ai  # default; optional
 pioneer worker --config worker/pioneer-worker.toml
 ```
 
-Do not also set `PIONEER_AUTH_TOKEN` or a preassigned worker ID for this path.
+For first enrollment, do not set `PIONEER_AUTH_TOKEN` or a preassigned worker ID.
+After approval, you may pin the returned `worker_id` in TOML or
+`PIONEER_WORKER_ID`; saved credentials or verified recovery will reuse it.
 Only the worker receives the DNSid API key. It registers a managed sandbox DNSid identity,
 countersigns issuance with its local key, waits for publication, and exchanges a
 signed assertion for an OAuth access token using the pinned issuer's discovery
@@ -88,8 +139,8 @@ included. Approval trusts the worker with the same guild credentials and tasks a
 other workers. A verified identity does not mean its code is safe.
 
 After approval, the same verified issuer/subject can claim one worker and its
-credentials. Concurrent polls and restarts return that same worker rather than
-creating duplicates. Claims retain the originally reviewed repos/org/hostname,
+credentials. Concurrent polls and verified recovery return that same worker rather than
+creating duplicates; normal restarts use the locally saved worker credentials. Claims retain the originally reviewed repos/org/hostname,
 not replacement values sent after approval. A different identity or guild needs
 its own approval. Worker attribution records the approving owner.
 

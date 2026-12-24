@@ -32,8 +32,10 @@ def test_worker_name_default_is_empty():
 
 
 @pytest.mark.anyio
-async def test_register_stores_name_from_response():
-    cfg = Config(backend_url="ws://localhost:8000", guild_id="g1", max_agents=1)
+async def test_register_stores_name_from_response(tmp_path):
+    cfg = Config(
+        backend_url="ws://localhost:8000", guild_id="g1", max_agents=1, work_dir=str(tmp_path)
+    )
     w = _make_worker(cfg)
 
     mock_response = MagicMock()
@@ -57,9 +59,11 @@ async def test_register_stores_name_from_response():
 
 
 @pytest.mark.anyio
-async def test_register_name_falls_back_to_worker_id_when_absent():
+async def test_register_name_falls_back_to_worker_id_when_absent(tmp_path):
     """When backend omits the ``name`` field the worker_id is used as fallback."""
-    cfg = Config(backend_url="ws://localhost:8000", guild_id="g1", max_agents=1)
+    cfg = Config(
+        backend_url="ws://localhost:8000", guild_id="g1", max_agents=1, work_dir=str(tmp_path)
+    )
     w = _make_worker(cfg)
 
     mock_response = MagicMock()

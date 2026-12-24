@@ -35,6 +35,7 @@ from . import config as config_mod
 from .bedrock_role import apply_bedrock_role
 from .control_api import ControlServer
 from .pre_agents import apply_pre_agents
+from .registration_state import load_registration, save_registration
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
 from .runner_types import (  # pyright: ignore[reportMissingImports]
     ProcessHandle,
@@ -263,11 +264,24 @@ class Worker:
         return httpx.AsyncClient(base_url=self.cfg.http_url, timeout=30.0, headers=headers)
 
     async def _register(self) -> None:
+        # Bootstrap credentials must not reach task subprocesses, including on cached startup.
+        api_key = os.environ.pop("DNSID_API_KEY", None)
+        saved_name = None
+        if not (self.cfg.worker_id and self.cfg.auth_token):
+            saved = load_registration(self.cfg)
+            if saved:
+                if self.cfg.auth_token:
+                    raise ValueError(
+                        "Worker state already exists; unset the bootstrap auth_token to reuse it, "
+                        "or configure both worker_id and its worker token explicitly"
+                    )
+                self.cfg.worker_id = saved["worker_id"]
+                self.cfg.auth_token = saved["auth_token"]
+                saved_name = saved.get("name")
         if self.cfg.worker_id and self.cfg.auth_token:
-            # Pre-assigned by the foreman's spawn_worker tool — skip self-registration.
-            self._worker_name = self.cfg.worker_name or self.cfg.worker_id
+            self._worker_name = self.cfg.worker_name or saved_name or self.cfg.worker_id
             logger.info(
-                "Using pre-assigned worker_id=%s name=%s (skipping self-registration)",
+                "Using worker_id=%s name=%s (skipping self-registration)",
                 self.cfg.worker_id,
                 self._worker_name,
             )
@@ -280,23 +294,31 @@ class Worker:
             "hostname": self._hostname(),
             "user": self.cfg.user,
         }
-        if os.environ.get("DNSID_API_KEY") and not self.cfg.auth_token:
-            payload = await self._enroll_dnsid(data)
+        has_dnsid = api_key or (Path(self.cfg.work_dir) / ".dnsid" / "identity.json").exists()
+        if self.cfg.worker_id:
+            if not has_dnsid:
+                raise ValueError(
+                    "Configured worker_id requires its worker token, saved worker state, "
+                    "or the DNSid identity that originally enrolled it"
+                )
+            data["worker_id"] = self.cfg.worker_id
+        if has_dnsid and not self.cfg.auth_token:
+            payload = await self._enroll_dnsid(data, api_key=api_key)
         else:
             async with await self._http(authed=True) as client:
                 resp = await client.post(f"/guilds/{self.cfg.guild_id}/workers", json=data)
                 resp.raise_for_status()
                 payload = resp.json()
-        wid = payload["id"]
-        self.cfg.auth_token = payload.get("auth_token")
+        wid = payload.get("id")
+        token = payload.get("auth_token")
+        if not isinstance(wid, str) or not wid or not isinstance(token, str) or not token:
+            raise ValueError("Registration response must include worker id and auth_token")
+        if self.cfg.worker_id and wid != self.cfg.worker_id:
+            raise ValueError("Enrollment returned a different worker ID than configured worker_id")
+        self.cfg.auth_token = token
         self._worker_name = payload.get("name") or wid
         self.cfg.worker_id = wid
-        if not self.cfg.auth_token:
-            logger.warning(
-                "Registration response did not include auth_token — "
-                "secret-fetching endpoints will reject this worker. "
-                "Backend may need an upgrade."
-            )
+        save_registration(self.cfg, self._worker_name)
         logger.info(
             "Registered as worker %s (name=%s, %d agents) user=%s",
             wid,
@@ -342,18 +364,23 @@ class Worker:
         except Exception as exc:
             logger.warning("Usage report for task %s failed: %s", task_id, exc)
 
-    async def _enroll_dnsid(self, data: dict) -> dict:
-        from .dnsid_enrollment import mint_enrollment_token, provision_identity
+    async def _enroll_dnsid(self, data: dict, *, api_key: str | None) -> dict:
+        from .dnsid_enrollment import (
+            load_issued_identity,
+            mint_enrollment_token,
+            provision_identity,
+        )
 
         server = os.environ.get("DNSID_SERVER", "https://app.dnsid.ai").rstrip("/")
-        # Enrollment credentials must not be inherited by task subprocesses.
-        api_key = os.environ.pop("DNSID_API_KEY")
         directory = Path(self.cfg.work_dir) / ".dnsid"
         async with await self._http() as client:
             response = await client.get(f"/guilds/{self.cfg.guild_id}/worker-enrollment-config")
             response.raise_for_status()
             config = response.json()
-            domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
+            if api_key:
+                domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
+            else:
+                domain = await asyncio.to_thread(load_issued_identity, directory, server)
             logger.info("DNSid identity %s requesting enrollment in %s", domain, self.cfg.guild_id)
             token = None
             refresh_at = 0.0

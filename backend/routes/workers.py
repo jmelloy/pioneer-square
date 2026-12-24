@@ -64,6 +64,10 @@ class WorkerCreate(BaseModel):
     user: str | None = None
 
 
+class WorkerEnrollmentRequest(WorkerCreate):
+    worker_id: str | None = None
+
+
 _MAX_ENV_VARS = 20
 _MAX_ENV_VALUE_LEN = 4096
 
@@ -214,7 +218,7 @@ async def worker_enrollment_config(guild_id: str, db: AsyncSession = Depends(get
 @router.post("/guilds/{guild_id}/worker-enrollments")
 async def enroll_worker(
     guild_id: str,
-    data: WorkerCreate,
+    data: WorkerEnrollmentRequest,
     credentials: HTTPAuthorizationCredentials | None = Depends(http_bearer),
     db: AsyncSession = Depends(get_db_dep),
 ):
@@ -226,22 +230,23 @@ async def enroll_worker(
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
-    # A pending identity has no Worker row, token, or live agent identity.
-    await db.exec(
-        pg_insert(WorkerEnrollment)
-        .values(
-            id="en-" + secrets.token_hex(12),
-            guild_id=guild_pk,
-            issuer=issuer,
-            subject=subject,
-            status="pending",
-            repos=json.dumps(data.repos),
-            org=data.org,
-            hostname=data.hostname,
-            created_at=datetime.now(UTC),
+    if data.worker_id is None:
+        # A pending identity has no Worker row, token, or live agent identity.
+        await db.exec(
+            pg_insert(WorkerEnrollment)
+            .values(
+                id="en-" + secrets.token_hex(12),
+                guild_id=guild_pk,
+                issuer=issuer,
+                subject=subject,
+                status="pending",
+                repos=json.dumps(data.repos),
+                org=data.org,
+                hostname=data.hostname,
+                created_at=datetime.now(UTC),
+            )
+            .on_conflict_do_nothing(index_elements=["guild_id", "issuer", "subject"])
         )
-        .on_conflict_do_nothing(index_elements=["guild_id", "issuer", "subject"])
-    )
     result = await db.exec(
         select(WorkerEnrollment)
         .where(
@@ -251,7 +256,14 @@ async def enroll_worker(
         )
         .with_for_update()
     )
-    enrollment = result.one()
+    enrollment = result.one_or_none()
+    # A configured ID asserts an existing claim; it never authorizes a new one.
+    if data.worker_id is not None and (
+        enrollment is None
+        or enrollment.status != "approved"
+        or enrollment.worker_id != data.worker_id
+    ):
+        raise HTTPException(status_code=403, detail="Worker enrollment does not match worker ID")
     if enrollment.status == "rejected":
         raise HTTPException(status_code=403, detail="Worker enrollment rejected")
     if enrollment.status == "approved":
