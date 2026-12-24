@@ -3,12 +3,13 @@
 into the local docker Postgres, to check UI changes against real data.
 
 Smaller than scripts/dump_prod_db: no EC2 tunnel, and no credential tables.
-Copies guilds, workers, conversations, conversation_tasks, tasks, messages,
-github_issues and github_pull_requests. Includes all guild conversations unless
+Copies guilds, workers, conversations, conversation_tasks, tasks, task_logs,
+messages, github_issues and github_pull_requests. Includes all guild conversations unless
 --conversation is supplied; --since limits recent history, not conversations.
+Includes the full logs of each copied task, regardless of --since.
 Never reads github_tokens,
-user_sessions, claude_credentials, guild_keys, push_tokens, task_logs,
-llm_usage or api_request_log. Nulls guilds.webhook_secret,
+user_sessions, claude_credentials, guild_keys, push_tokens, llm_usage or
+api_request_log. Nulls guilds.webhook_secret,
 workers.auth_token, workers.container_id, workers.user_id and
 tasks.thread_id, and marks copied workers offline and disabled so the
 local backend never probes, reaps or respawns them.
@@ -55,6 +56,7 @@ LOAD_ORDER = (
     "workers",
     "conversations",
     "tasks",
+    "task_logs",
     "conversation_tasks",
     "github_issues",
     "github_pull_requests",
@@ -181,6 +183,7 @@ def collect(fetch, guild: int, since_days: int, conversations: list[int]) -> dic
         "conversations": convs,
         "workers": workers,
         "tasks": tasks,
+        "task_logs": fetch_by_ids(fetch, "task_logs", {t["id"] for t in tasks}, "task_id"),
         "conversation_tasks": links,
         "github_issues": github("github_issues", issue_refs),
         "github_pull_requests": github("github_pull_requests", refs),
