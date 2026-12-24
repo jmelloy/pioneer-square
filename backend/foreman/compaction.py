@@ -1,4 +1,4 @@
-"""Explicit checkpoint generation; not scheduled or used by production history selection."""
+"""Source-backed checkpoint generation, used by automatic conversation history selection."""
 
 from __future__ import annotations
 

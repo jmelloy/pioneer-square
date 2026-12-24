@@ -50,6 +50,24 @@ describe('ChatTab conversation isolation', () => {
     expect(wrapper.get('.from-user .msg-avatar--placeholder').text()).toBe('F')
   })
 
+  it('uses backend author fields for Foreman messages', () => {
+    useGuildStore().messages = [
+      {
+        type: 'chat',
+        from: 'foreman',
+        content: 'Checking now',
+        authorName: 'Backend Foreman',
+        authorAvatar: 'https://pioneer.example/assets/foreman.jpg',
+      },
+    ]
+    const wrapper = mount(ChatTab)
+    expect(wrapper.get('.msg-from').text()).toBe('Backend Foreman')
+    expect(wrapper.get('img.foreman-avatar').attributes('src')).toBe(
+      'https://pioneer.example/assets/foreman.jpg',
+    )
+    wrapper.unmount()
+  })
+
   it('shows the GitHub activity producer and avatar instead of the generic sender', () => {
     useGuildStore().messages = [
       {

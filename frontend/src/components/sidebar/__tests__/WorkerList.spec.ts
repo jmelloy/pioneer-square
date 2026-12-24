@@ -16,6 +16,37 @@ describe('WorkerList', () => {
     ] as never
   })
 
+  it('shows one shared worker portrait, retains status dots and updates from worker-state', async () => {
+    const agents = useAgentsStore()
+    agents.handleWebSocketMessage({
+      type: 'worker-state',
+      workerId: 'w1',
+      state: 'online',
+      avatarId: 'alchemist',
+    })
+    const wrapper = mount(WorkerList)
+    expect(wrapper.find('.worker-avatar').exists()).toBe(false)
+    await wrapper.find('.section-header .collapse-btn').trigger('click')
+    expect(wrapper.findAll('.worker-avatar')).toHaveLength(1)
+    expect(wrapper.get('.worker-row img').attributes('src')).toBe('/avatars/workers/alchemist.webp')
+    expect(wrapper.get('.worker-dot').classes()).toContain('wdot-working')
+    expect(wrapper.findAll('.agent-row .agent-dot')).toHaveLength(2)
+
+    agents.handleWebSocketMessage({
+      type: 'worker-state',
+      workerId: 'w1',
+      state: 'online',
+      name: 'Rivet',
+      avatarId: null,
+    })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.get('.worker-row-name').text()).toBe('Rivet')
+    expect(wrapper.get('.worker-avatar').text()).toBe('R')
+    expect(wrapper.find('.worker-row img').exists()).toBe(false)
+    await wrapper.get('.worker-row').trigger('click')
+    expect(useUiStore().selectedWorkerId).toBe('w1')
+  })
+
   it('opens each agent’s own task rather than the first task on its worker', async () => {
     const agents = useAgentsStore()
     agents.agents[0]!.taskId = 't-first'

@@ -1,10 +1,11 @@
 <template>
-  <MessageAvatar class="foreman-avatar" :src="portrait" name="Foreman" />
+  <MessageAvatar class="foreman-avatar" :src="src || '/assets/foreman.jpg'" name="Foreman" />
 </template>
 
 <script setup lang="ts">
-import portrait from '../assets/foreman.jpg'
 import MessageAvatar from './MessageAvatar.vue'
+
+defineProps<{ src?: string | null }>()
 </script>
 
 <style scoped>

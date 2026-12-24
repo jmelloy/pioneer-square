@@ -1,13 +1,14 @@
 """Author display fields (``authorName``/``authorAvatar``) for chat messages (#1492).
 
-Discord messages carry their author's Discord identity in ``Message.meta``
-(see ``discord/router.py``); everything else is resolved from the ``users``
-row behind ``Message.user_id`` — a GitHub identity for humans.
+Discord/GitHub activity messages carry their author's identity in ``Message.meta``.
+Human authors resolve from ``users``; other senders use the same labels as chat.
+A missing avatar stays null rather than borrowing another identity's image.
 """
 
 from __future__ import annotations
 
 from models import User
+from oauth import FRONTEND_URL
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -43,8 +44,26 @@ async def user_authors(db: AsyncSession, user_ids) -> dict[str, dict]:
 
 
 async def fill_authors(db: AsyncSession, payloads: list[dict]) -> None:
-    """Add author fields to user message payloads that don't already carry them."""
-    pending = [p for p in payloads if p.get("user_id") and not p.get("authorName")]
+    """Complete author fields without replacing persisted, source-specific identities."""
+    pending = [
+        p
+        for p in payloads
+        if p.get("user_id")
+        and p.get("source") not in {"discord", "github"}
+        and (not p.get("authorName") or not p.get("authorAvatar"))
+    ]
     authors = await user_authors(db, (p["user_id"] for p in pending))
     for p in pending:
-        p.update(authors.get(p["user_id"], {}))
+        for field, value in authors.get(p["user_id"], {}).items():
+            if not p.get(field):
+                p[field] = value
+    for p in payloads:
+        sender = p.get("from") or p.get("from_agent") or "unknown"
+        name = {"user": "USER", "github": "GITHUB", "system": "SYS", "foreman": "FOREMAN"}.get(
+            sender
+        )
+        if not name:
+            name = f"WORKER · {sender}" if p.get("source") == "worker" else sender.upper()
+        p["authorName"] = p.get("authorName") or name
+        avatar = f"{FRONTEND_URL.rstrip('/')}/assets/foreman.jpg" if sender == "foreman" else None
+        p["authorAvatar"] = p.get("authorAvatar") or avatar

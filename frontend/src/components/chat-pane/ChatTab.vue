@@ -8,7 +8,10 @@
       :class="isToolUseGroup(msg) ? 'from-foreman msg-tool' : messageClasses(msg as ChatMessage)"
     >
       <div class="msg-header">
-        <ForemanAvatar v-if="msgSender(msg) === 'foreman'" />
+        <ForemanAvatar
+          v-if="msgSender(msg) === 'foreman'"
+          :src="(msg as ChatMessage).authorAvatar"
+        />
         <MessageAvatar
           v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
           :src="(msg as ChatMessage).authorAvatar"
@@ -166,9 +169,10 @@ function messageClasses(msg: ChatMessage) {
 }
 
 function senderLabel(msg: ChatMessage): string {
+  if (msg.authorName) return msg.authorName
   const sender = msgSender(msg)
-  if (sender === 'user') return msg.authorName || 'YOU'
-  if (sender === 'github') return msg.authorName || 'GITHUB'
+  if (sender === 'user') return 'YOU'
+  if (sender === 'github') return 'GITHUB'
   if (sender === 'system') return 'SYS'
   return sender.toUpperCase()
 }

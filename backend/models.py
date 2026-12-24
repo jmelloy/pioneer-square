@@ -463,8 +463,8 @@ class Worker(SQLModel, table=True):
     auth_token: str | None = None
     # Chosen display name, custom label, or ID-derived fallback for legacy workers.
     name: str | None = None
-    # A non-NULL description also records that one-time identity initialization
-    # was attempted, including when generation failed or was interrupted.
+    # A selected avatar records one-time initialization, even if naming fails.
+    avatar_id: str | None = None
     avatar_description: str | None = None
     # Docker container id for this worker process (full 64-char hex or short 12-char).
     # NULL for workers started outside of Docker (compose, manual CLI).

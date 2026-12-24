@@ -422,12 +422,15 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
     )
     if worker_id:
         r = await ctx.db.exec(
-            select(col(Worker.name)).where(
+            select(Worker.name, Worker.avatar_id).where(
                 col(Worker.id) == worker_id, col(Worker.guild_id) == ctx.guild_pk
             )
         )
-        stored_name = r.one_or_none()
-        joined_msg.workerName = stored_name or worker_display_name(worker_id)
+        stored_identity = r.one_or_none()
+        joined_msg.workerName = (
+            stored_identity.name if stored_identity else None
+        ) or worker_display_name(worker_id)
+        joined_msg.workerAvatarId = stored_identity.avatar_id if stored_identity else None
     await broadcast_msg(ctx.guild_id, joined_msg)
 
 

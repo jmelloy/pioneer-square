@@ -13,11 +13,12 @@ _HUMAN_TURN_WINDOW = 3  # how many non-tool-response user turns to load from DB
 _24H_SECS = 86_400
 
 # --- Conversation-scoped context (#1294) ---------------------------------
-# A run that knows its Conversation sends the *whole* conversation, capped
-# only by this explicit token budget (see message_utils.fit_token_budget)
-# instead of silently falling back to the tiny _HUMAN_TURN_WINDOW /
-# MAX_HISTORY_MESSAGES windows above.
+# Whole-request estimate: system + allowed tools + messages + output reserve.
+# Conversation history compacts older evidence rather than dropping memory.
+# Legacy unscoped histories retain the small windows above.
 FOREMAN_CONTEXT_TOKEN_BUDGET = 120_000
+COMPACTION_TRIGGER_FRACTION = 0.65
+COMPACTION_SUFFIX_FRACTION = 0.30
 # Rough chars-per-token used to estimate a message's size without calling the
 # provider's tokenizer. Deliberately pessimistic (real ratio is ~3.7 for
 # English prose, higher for the JSON tool traffic that dominates history).

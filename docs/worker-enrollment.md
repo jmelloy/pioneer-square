@@ -110,8 +110,8 @@ configuration APIs. Do not combine that loader with this SDK extra until it is
 migrated; this change does not update that separate integration.
 
 Apply migrations (`alembic upgrade head` from `backend/`) before starting the
-backend. The enrollment migration is `20261224_000002`, following main's task-log
-search migration. It replaces the old PR-only revision that collided with main's
+backend. The enrollment migration is `20261224_000003`, following main's worker-avatar
+migration. It replaces the old PR-only revision that collided with main's
 log-pagination migration; any preview database that applied the old revision
 needs reconciliation before upgrade. Enable pending enrollment on the backend:
 

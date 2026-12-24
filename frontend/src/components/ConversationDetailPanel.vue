@@ -205,7 +205,10 @@
           ]"
         >
           <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
-            <ForemanAvatar v-if="msgSender(msg) === 'foreman'" />
+            <ForemanAvatar
+              v-if="msgSender(msg) === 'foreman'"
+              :src="(msg as ChatMessage).authorAvatar"
+            />
             <MessageAvatar
               v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
               :src="(msg as ChatMessage).authorAvatar"
@@ -661,9 +664,10 @@ function messageClasses(msg: GroupedMessage) {
 }
 
 function senderLabel(msg: ChatMessage): string {
+  if (msg.authorName) return msg.authorName
   const sender = msgSender(msg)
-  if (sender === 'user') return msg.authorName || 'USER'
-  if (sender === 'github') return msg.authorName || 'GITHUB'
+  if (sender === 'user') return 'USER'
+  if (sender === 'github') return 'GITHUB'
   if (sender === 'system') return 'SYS'
   if (sender === 'foreman') return 'FOREMAN'
   if (msg.source === 'worker') return `WORKER · ${sender}`

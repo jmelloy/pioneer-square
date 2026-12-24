@@ -24,7 +24,7 @@ def test_enrollment_migration_has_one_head_and_no_duplicate_revision_ids():
         warnings.filterwarnings("error", message="Revision .* is present more than once")
         script = ScriptDirectory.from_config(_config())
         assert len(script.get_heads()) == 1
-        assert script.get_revision("20261224_000002").down_revision == "20261224_000001"
+        assert script.get_revision("20261224_000003").down_revision == "20261224_000002"
 
 
 def test_enrollment_migration_round_trip_preserves_existing_guilds(client):
@@ -38,7 +38,7 @@ def test_enrollment_migration_round_trip_preserves_existing_guilds(client):
 
     assert "worker_enrollments" in tables()
     try:
-        command.downgrade(config, "20261224_000001")
+        command.downgrade(config, "20261224_000002")
         assert "worker_enrollments" not in tables()
         assert "guilds" in tables()
     finally:

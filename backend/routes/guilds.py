@@ -375,7 +375,11 @@ async def get_guild(
     guild, role = row
     guild_pk = guild.id
     result = await db.exec(
-        select(Agent, col(Worker.name).label("worker_name"))
+        select(
+            Agent,
+            col(Worker.name).label("worker_name"),
+            col(Worker.avatar_id).label("worker_avatar_id"),
+        )
         .outerjoin(Worker, col(Worker.id) == col(Agent.worker_id))
         .where(
             col(Agent.guild_id) == guild_pk,
@@ -386,7 +390,9 @@ async def get_guild(
     agent_rows = result.all()
     worker_rows = (
         await db.exec(
-            select(Worker.id, Worker.name, Worker.state).where(col(Worker.guild_id) == guild_pk)
+            select(Worker.id, Worker.name, Worker.state, Worker.avatar_id).where(
+                col(Worker.guild_id) == guild_pk
+            )
         )
     ).all()
     result = await db.exec(
@@ -405,10 +411,21 @@ async def get_guild(
         "id": guild.slug,  # keep slug as "id" for API compatibility
         "can_start_interactive": role in {"owner", "member"},
         "workers": [
-            {"id": worker.id, "name": worker.name, "state": worker.state} for worker in worker_rows
+            {
+                "id": worker.id,
+                "name": worker.name,
+                "state": worker.state,
+                "avatar_id": worker.avatar_id,
+            }
+            for worker in worker_rows
         ],
         "agents": [
-            {**row_to_dict(row.Agent), "worker_name": row.worker_name} for row in agent_rows
+            {
+                **row_to_dict(row.Agent),
+                "worker_name": row.worker_name,
+                "worker_avatar_id": row.worker_avatar_id,
+            }
+            for row in agent_rows
         ],
         "messages": await message_payloads(reversed(messages), db, guild_id, guild_pk),
     }

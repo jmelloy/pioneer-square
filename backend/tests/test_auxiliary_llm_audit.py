@@ -31,7 +31,7 @@ async def test_auxiliary_calls_persist_request_and_outcome(client, monkeypatch, 
         runner, "resolve_foreman_client", AsyncMock(return_value=(None, "openai", "audit-model"))
     )
     text = json.dumps(
-        {"name": "Rivet", "avatar_description": "Brass hat."}
+        {"name": "Rivet"}
         if operation == "worker-identity"
         else {"verdict": "APPROVE", "summary": "- Fits the design.", "comments": []}
     )
@@ -59,7 +59,7 @@ async def test_auxiliary_calls_persist_request_and_outcome(client, monkeypatch, 
 
     async def invoke():
         if operation == "worker-identity":
-            return await _generate_identity(guild_slug, "w-abc123")
+            return await _generate_identity(guild_slug, "Brass hat.", ["Copper"])
         monkeypatch.setattr(tools, "_gh_api_diff", lambda *args: "+a useful change")
         monkeypatch.setattr(tools, "_gh_api_post", lambda *args: {"id": 42})
         monkeypatch.setattr(tools, "_supersede_prior_bot_reviews", AsyncMock(return_value=0))
@@ -93,7 +93,8 @@ async def test_auxiliary_calls_persist_request_and_outcome(client, monkeypatch, 
         assert row.outcome == outcome
         assert row.completed_at is not None
         if operation == "worker-identity":
-            assert "w-abc123" in row.messages[0]["content"]
+            assert "Brass hat." in row.messages[0]["content"]
+            assert "Copper" in row.messages[0]["content"]
         else:
             assert "Useful change" in row.messages[0]["content"]
         if outcome == "success":

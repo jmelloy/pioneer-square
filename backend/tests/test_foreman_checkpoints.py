@@ -105,10 +105,15 @@ async def test_off_and_shadow_do_not_change_history_and_no_legacy_pooling(client
     _, db_url = client
     guild = "checkpoint-off"
     conversation, rows = seed(db_url, guild)
-    baseline = await ConversationHistory().load_for_llm(guild, "owner", conversation)
+    baseline = await ConversationHistory(checkpoint_mode="off").load_for_llm(
+        guild, "owner", conversation
+    )
     source = await prepare_checkpoint(guild, conversation, cutoff_id=rows[-3].id)
     await publish(guild, source)
-    assert await ConversationHistory().load_for_llm(guild, "owner", conversation) == baseline
+    assert (
+        await ConversationHistory(checkpoint_mode="off").load_for_llm(guild, "owner", conversation)
+        == baseline
+    )
     logger = Mock()
     monkeypatch.setattr("foreman.history.logger", logger)
     assert (
@@ -317,7 +322,11 @@ async def test_source_mutation_invalidates_build_and_restart_read(client, mutati
     shadow = await ConversationHistory(checkpoint_mode="shadow").load_for_llm(
         guild, "owner", conversation
     )
-    assert shadow == await ConversationHistory().load_for_llm(guild, "owner", conversation)
+    assert shadow == await ConversationHistory(checkpoint_mode="off").load_for_llm(
+        guild, "owner", conversation
+    )
+    with pytest.raises(CheckpointError, match="source changed"):
+        await ConversationHistory().load_for_llm(guild, "owner", conversation)
     logger.warning.assert_called_once_with(
         "conversation=%s shadow checkpoint rejected", conversation
     )
