@@ -23,16 +23,15 @@ guild_id = "abc123"
 # dnsid_api_key = "env:DNSID_API_KEY"
 # Optional explicit worker token (also PIONEER_AUTH_TOKEN); never commit secrets.
 # With worker_id, skips enrollment unless a DNSid pin needs verification.
-# Without an ID, an optional bootstrap token is forwarded for registration.
-# Legacy registration is unchanged here; authentication is a separate change.
-# Unset a bootstrap token afterward to reuse saved worker credentials.
+# Without an ID, use a member login token only
+# for initial registration, then unset it to reuse saved worker credentials.
 # auth_token = "env:PIONEER_AUTH_TOKEN"
 
 # Optional human-readable name shown in the UI. Auto-generated if absent.
 # worker_name = "Builder"
 
-# Identity of the human this worker runs on behalf of. Either a numeric
-# GitHub user id (as a string) or a github_login. Also reads WORKER_USER.
+# Legacy attribution hint, retained for compatibility (also WORKER_USER).
+# Registration uses the authenticated member or approving owner, not this hint.
 # user = "octocat"
 
 # Pull repos in the background every N seconds while idle.

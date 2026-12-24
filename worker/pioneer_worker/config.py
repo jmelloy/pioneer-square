@@ -40,12 +40,11 @@ class Config:
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
     # after _register and saved privately for restart. Also supplied via
     # PIONEER_AUTH_TOKEN when the foreman pre-registers the worker. Without a
-    # worker_id, this is an optional bootstrap credential; legacy registration
-    # does not validate or require it until the separate authentication change.
+    # worker_id, this must instead be a member login token authorizing enrollment.
     auth_token: str | None = None
     github_token: str | None = None
-    # Legacy registration attribution hint (GitHub id/login). DNSid enrollment
-    # attributes the worker to its approving owner, never this hint.
+    # Legacy attribution hint (GitHub id/login). Enrollment now attributes the
+    # worker to the authenticated member or approving owner on the backend.
     user: str | None = None
     repos_dir: str = "src"
     work_dir: str = "worktrees"

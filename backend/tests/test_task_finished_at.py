@@ -31,8 +31,10 @@ def _auth(db_url: str) -> dict:
     return {"Authorization": f"Bearer {make_auth_token(db_url)}"}
 
 
-def _create_worker(test_client, guild_id: str) -> str:
-    return test_client.post(f"/guilds/{guild_id}/workers", json={"repos": []}).json()["id"]
+def _create_worker(test_client, db_url: str, guild_id: str) -> str:
+    return test_client.post(
+        f"/guilds/{guild_id}/workers", headers=_auth(db_url), json={"repos": []}
+    ).json()["id"]
 
 
 def _create_task(test_client, guild_id: str, worker_id: str, desc: str, db_url: str) -> str:
@@ -91,7 +93,7 @@ def test_migration_replaces_deleted_at_with_finished_at(client):
 def test_list_hides_finished_tasks(client):
     test_client, db_url = client
     insert_guild(db_url, "gsd01")
-    worker_id = _create_worker(test_client, "gsd01")
+    worker_id = _create_worker(test_client, db_url, "gsd01")
     t_live = _create_task(test_client, "gsd01", worker_id, "live task", db_url)
     t_done = _create_task(test_client, "gsd01", worker_id, "finished", db_url)
     _set_finished_at(db_url, t_done, datetime.now(UTC))
@@ -170,7 +172,7 @@ def test_conversation_task_pr_status_comes_from_cache(client):
 def test_get_task_logs_accessible_after_finish(client):
     test_client, db_url = client
     insert_guild(db_url, "gsd03")
-    worker_id = _create_worker(test_client, "gsd03")
+    worker_id = _create_worker(test_client, db_url, "gsd03")
     task_id = _create_task(test_client, "gsd03", worker_id, "task", db_url)
     _set_finished_at(db_url, task_id, datetime.now(UTC))
     resp = test_client.get(f"/guilds/gsd03/tasks/{task_id}/logs", headers=_auth(db_url))
@@ -201,7 +203,7 @@ def test_get_task_logs_accessible_after_finish(client):
 def test_finalize_endpoint_stamps_now(client):
     test_client, db_url = client
     insert_guild(db_url, "gsd04")
-    worker_id = _create_worker(test_client, "gsd04")
+    worker_id = _create_worker(test_client, db_url, "gsd04")
     task_id = _create_task(test_client, "gsd04", worker_id, "task", db_url)
 
     before = datetime.now(UTC)
@@ -217,7 +219,7 @@ def test_finalize_endpoint_finishes_task_without_closing_its_issue(client, monke
     monkeypatch.setattr("task_lifecycle.sync_task_links", AsyncMock())
     test_client, db_url = client
     insert_guild(db_url, "gsd05")
-    worker_id = _create_worker(test_client, "gsd05")
+    worker_id = _create_worker(test_client, db_url, "gsd05")
     task_id = _create_task(test_client, "gsd05", worker_id, "task", db_url)
     _set_issue(db_url, task_id, 7, "open")
 
@@ -262,7 +264,7 @@ def test_mcp_list_tasks_hides_finished(client):
 
     test_client, db_url = client
     insert_guild(db_url, "gsd09")
-    worker_id = _create_worker(test_client, "gsd09")
+    worker_id = _create_worker(test_client, db_url, "gsd09")
     t_live = _create_task(test_client, "gsd09", worker_id, "live", db_url)
     t_done = _create_task(test_client, "gsd09", worker_id, "done", db_url)
     _set_finished_at(db_url, t_done, datetime.now(UTC))

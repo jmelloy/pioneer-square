@@ -82,13 +82,11 @@ Optional:
   silently use another ambient key. The legacy `[env]` settings still work.
 - `auth_token` — the worker's bearer token when paired with `worker_id`; also
   reads `PIONEER_AUTH_TOKEN` and supports `"env:VAR"` in TOML. An explicit pair
-  skips registration unless a configured DNSid mapping needs verification. Without
-  an ID, it is an optional bootstrap credential forwarded for initial registration;
-  legacy registration does not require or validate it in this change.
-  Explicit overrides take precedence over TOML, then env.
+  skips registration unless a configured DNSid mapping needs verification. Without an ID, this is a member login token for initial
+  registration only. Explicit overrides take precedence over TOML, then env.
 - Successful enrollment saves the worker ID/token privately (mode `0600`) in
   `pioneer-worker.state.json` next to the config. Preserve it across restarts and
-  unset any initial bootstrap token afterward. Saved state must match the
+  unset the initial member login token afterward. Saved state must match the
   backend, guild and any configured ID; mismatches fail instead of registering
   another worker. Never commit the state file or put a bearer token in logs.
 - `pre_agents_prompt` — text prepended to every task description (all runners,
@@ -101,10 +99,9 @@ Optional:
 
 ### Enrollment authorization
 
-Legacy manual registration remains unchanged, including anonymous access.
-Requiring authentication on that route is a separate dependent change; optional
-DNSid signup alone does not close the legacy credential-access exposure.
-Backend-spawned workers already receive their worker ID and token and need no changes.
+Manual registration requires a guild member's Pioneer login token in
+`PIONEER_AUTH_TOKEN`. Backend-spawned workers already receive their worker ID and
+token and need no changes. Anonymous registration no longer issues credentials.
 
 For optional self-service signup, configure `dnsid_api_key` and optionally
 `dnsid_server` in TOML, or use `DNSID_API_KEY` / `DNSID_SERVER`

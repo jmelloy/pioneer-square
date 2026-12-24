@@ -1,22 +1,18 @@
-# Optional DNSid agent creation and worker enrollment
+# Worker enrollment
 
-This change adds opt-in DNSid identity creation, owner-reviewed DNSid enrollment,
-and persistent worker credentials. Legacy `POST /guilds/{guild}/workers`
-registration is unchanged, including its existing anonymous access and user-hint
-attribution. Requiring authentication on that legacy route is a separate,
-dependent change. This additive change does not close the legacy credential-access
-exposure in #1610; do not treat optional DNSid enrollment as enforcement.
+Worker enrollment issues credentials that can read guild secrets. Knowing a guild
+slug is not authorization. Anonymous `POST /guilds/{guild}/workers` now returns 401.
 
 ## Existing workers
 
 Backend-spawned workers still receive `PIONEER_WORKER_ID` and
 `PIONEER_AUTH_TOKEN` and skip enrollment. No DNSid identity is created for them.
 
-Manually started workers can still use legacy registration without a login
-token, as on main. Configured bootstrap tokens are forwarded when present for
-compatibility with the dependent authentication change, but are not required or
-validated by this legacy route yet. DNSid enrollment uses a separate verified,
-owner-approved path and never takes attribution from an untrusted user hint.
+For a manually configured worker, supply a guild member's Pioneer Square login
+token as `PIONEER_AUTH_TOKEN`, without a worker ID, to authorize registration.
+This is the Pioneer login token, not a GitHub personal access token. Registration
+attributes the worker to the authenticated member; the request's `user` field
+cannot impersonate another user. Existing worker tokens cannot enroll more workers.
 
 ## Persistent worker identity
 
@@ -70,9 +66,9 @@ rewritten; neither a member login token nor the DNSid API key is saved here.
 Docker Compose persists `/config` in `worker-config` while mounting the TOML
 read-only. Preserve that volume on container recreation (`down -v` removes it).
 
-If an optional bootstrap token is configured for registration, use it only for
-the initial request and unset it on later starts so the saved worker credentials
-can be used. This change does not require a token for legacy registration. If a token without
+Use a member login token only for the initial registration, for example as a
+process-scoped `PIONEER_AUTH_TOKEN=… pioneer worker …`. Unset that bootstrap token
+on later starts so the saved worker credentials can be used. If a token without
 an ID is still explicitly configured alongside existing state, startup refuses to
 overwrite the saved identity; supply the worker's full ID/token pair for an
 intentional override instead. Bootstrap `DNSID_API_KEY` and ambient

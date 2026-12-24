@@ -46,7 +46,6 @@ from worker_lifecycle import (
     generate_worker_id,
     record_worker_spawn,
 )
-from ws_handlers import _resolve_user_identifier
 from ws_types import TaskAssignedMsg, WorkerMessageMsg, WorkerShutdownMsg
 
 logger = logging.getLogger(__name__)
@@ -60,7 +59,8 @@ class WorkerCreate(BaseModel):
     org: str | None = None
     github_token: str | None = None
     hostname: str | None = None
-    # Legacy registration attribution hint; DNSid enrollment uses the approving owner.
+    # Legacy client hint. Attribution now comes from the authenticated member
+    # or the owner who approves DNSid enrollment, never this field.
     user: str | None = None
 
 
@@ -159,6 +159,7 @@ class WorkerMessage(BaseModel):
 async def create_worker(
     guild_id: str,
     data: WorkerCreate,
+    github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Register a worker agent. The actual worker process must connect via WebSocket
@@ -171,15 +172,12 @@ async def create_worker(
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")
-    user_id = await _resolve_user_identifier(db, data.user) if data.user else None
-    worker = await _new_worker(db, guild_pk, data, user_id)
+    worker = await _new_worker(db, guild_pk, data, github_user_id)
     await db.commit()
     return _registration_response(worker)
 
 
-async def _new_worker(
-    db: AsyncSession, guild_pk: int, data: WorkerCreate, user_id: str | None
-) -> Worker:
+async def _new_worker(db: AsyncSession, guild_pk: int, data: WorkerCreate, user_id: str) -> Worker:
     worker_id = await generate_worker_id(db)
     worker = Worker(
         id=worker_id,

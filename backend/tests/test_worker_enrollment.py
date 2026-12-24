@@ -67,6 +67,12 @@ def test_pending_identity_gets_no_worker_or_credentials(enrollment):
         ).status_code
         == 401
     )
+    assert (
+        http.post(
+            f"/guilds/{slug}/workers", json={}, headers={"Authorization": "Bearer dnsid-token"}
+        ).status_code
+        == 401
+    )
     listed = http.get(f"/guilds/{slug}/worker-enrollments", headers=owner)
     assert listed.status_code == 200
     assert listed.json()[0]["subject"] == "agent.example"
