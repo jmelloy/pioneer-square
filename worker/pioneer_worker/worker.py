@@ -51,6 +51,7 @@ logger = logging.getLogger(__name__)
 # Harnesses whose Bedrock calls follow BEDROCK_ROLE_ARN (both read AWS_PROFILE
 # through the AWS SDK's standard credential chain).
 _BEDROCK_ROLE_TOOLS = ("claude", "pi")
+_ENROLLMENT_ENV_KEYS = ("DNSID_API_KEY", "PIONEER_AUTH_TOKEN")
 
 
 def _gen_id(prefix: str) -> str:
@@ -266,7 +267,9 @@ class Worker:
 
     async def _register(self) -> None:
         # Bootstrap credentials must not reach task subprocesses, including on cached startup.
-        api_key = os.environ.pop("DNSID_API_KEY", None)
+        api_key = os.environ.get("DNSID_API_KEY")
+        for key in _ENROLLMENT_ENV_KEYS:
+            os.environ.pop(key, None)
         if self.cfg.dnsid_domain:
             self.cfg.dnsid_domain = self.cfg.dnsid_domain.strip().rstrip(".").lower()
         saved_name = None
@@ -580,7 +583,7 @@ class Worker:
             for item in env_vars:
                 key = item.get("key", "")
                 value = item.get("value")
-                if not key or value is None:
+                if not key or value is None or key in _ENROLLMENT_ENV_KEYS:
                     continue
                 if key not in os.environ:
                     os.environ[key] = value
@@ -619,6 +622,10 @@ class Worker:
         env = dict(os.environ)
         env.update(self.cfg.env)
         env.update(self._tool_env.get(tool, {}))
+        for key in _ENROLLMENT_ENV_KEYS:
+            env.pop(key, None)
+        if self.cfg.worker_id and self.cfg.auth_token:
+            env["PIONEER_AUTH_TOKEN"] = self.cfg.auth_token
         # BEDROCK_ROLE_ARN: point the Bedrock-capable CLIs at their role's private
         # profile (bedrock_role.py). Scoped to their subprocess env, so the worker's
         # own AWS calls (the S3 session-log sync) keep the task role.

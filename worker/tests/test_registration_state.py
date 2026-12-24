@@ -46,6 +46,7 @@ async def test_registration_is_private_and_reused_after_restart(
 ):
     worker = Worker(config)
     config.auth_token = "member-login"
+    monkeypatch.setenv("PIONEER_AUTH_TOKEN", "member-login")
     registration_client(
         worker,
         monkeypatch,
@@ -59,6 +60,8 @@ async def test_registration_is_private_and_reused_after_restart(
     assert saved["auth_token"] == "worker-secret"
     assert "member-login" not in path.read_text()
     assert "worker-secret" not in caplog.text
+    assert os.environ.get("PIONEER_AUTH_TOKEN") is None
+    assert worker._env_for_tool("codex")["PIONEER_AUTH_TOKEN"] == "worker-secret"
 
     config.worker_id = configured_id
     config.auth_token = None
@@ -141,6 +144,64 @@ async def test_explicit_credentials_win_without_loading_state(config, monkeypatc
     assert config.worker_id == "w-explicit"
     assert config.auth_token == "explicit-token"
     assert os.environ.get("DNSID_API_KEY") is None
+
+
+@pytest.mark.parametrize("tool", ["claude", "pi", "codex"])
+def test_environment_overlays_cannot_forward_enrollment_credentials(config, monkeypatch, tool):
+    monkeypatch.setenv("PIONEER_AUTH_TOKEN", "ambient-member-login")
+    monkeypatch.setenv("DNSID_API_KEY", "ambient-registry-key")
+    config.worker_id = "w-approved"
+    config.auth_token = "worker-secret"
+    config.env = {
+        "PIONEER_AUTH_TOKEN": "shared-member-login",
+        "DNSID_API_KEY": "shared-registry-key",
+    }
+    worker = Worker(config)
+    worker._tool_env = {
+        tool: {"PIONEER_AUTH_TOKEN": "scoped-member-login", "DNSID_API_KEY": "scoped-registry-key"}
+    }
+    env = worker._env_for_tool(tool)
+    assert "DNSID_API_KEY" not in env
+    assert env["PIONEER_AUTH_TOKEN"] == "worker-secret"
+
+
+def test_environment_without_registered_worker_never_forwards_member_token(config, monkeypatch):
+    monkeypatch.setenv("PIONEER_AUTH_TOKEN", "member-login")
+    config.auth_token = "member-login"
+    env = Worker(config)._env_for_tool("codex")
+    assert "PIONEER_AUTH_TOKEN" not in env
+
+
+async def test_guild_environment_cannot_reintroduce_bootstrap_credentials(config, monkeypatch):
+    monkeypatch.delenv("PIONEER_AUTH_TOKEN", raising=False)
+    monkeypatch.delenv("DNSID_API_KEY", raising=False)
+    config.worker_id = "w-approved"
+    config.auth_token = "worker-secret"
+    worker = Worker(config)
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(
+            200,
+            json={
+                "env_vars": [
+                    {"key": "PIONEER_AUTH_TOKEN", "value": "member-login"},
+                    {"key": "DNSID_API_KEY", "value": "registry-key"},
+                ]
+            },
+        )
+    )
+    monkeypatch.setattr(
+        worker,
+        "_http",
+        AsyncMock(
+            side_effect=lambda **kw: httpx.AsyncClient(
+                base_url=config.http_url, transport=transport
+            )
+        ),
+    )
+    await worker._fetch_guild_env_vars()
+    assert os.environ.get("PIONEER_AUTH_TOKEN") is None
+    assert os.environ.get("DNSID_API_KEY") is None
+    assert worker._env_for_tool("codex")["PIONEER_AUTH_TOKEN"] == "worker-secret"
 
 
 async def test_worker_id_alone_never_creates_a_new_worker(config, monkeypatch):

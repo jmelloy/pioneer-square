@@ -71,7 +71,10 @@ process-scoped `PIONEER_AUTH_TOKEN=… pioneer worker …`. Unset that bootstrap
 on later starts so the saved worker credentials can be used. If a token without
 an ID is still explicitly configured alongside existing state, startup refuses to
 overwrite the saved identity; supply the worker's full ID/token pair for an
-intentional override instead.
+intentional override instead. Bootstrap `DNSID_API_KEY` and ambient
+`PIONEER_AUTH_TOKEN` are consumed before tasks start. Shared/per-tool environment
+overrides cannot forward them; subprocesses receive only the registered worker's
+Pioneer token for worker operations and publication.
 
 If the local worker state is lost, the configured `dnsid_domain` and its original
 `.dnsid/keys.json` can prove that identity again and recover the same approved
