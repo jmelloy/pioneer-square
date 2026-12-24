@@ -35,6 +35,7 @@ class ReloadingHistory(FakeHistory):
         results = next(c[1] for c in self.journal.calls if c[0] == "tool_response_turn")
         return [
             {"role": "user", "content": "Derived conversation memory: keep access private"},
+            copy.deepcopy(self._messages[-1]),
             {"role": "assistant", "content": [b.model_dump() for b in assistant]},
             {"role": "user", "content": copy.deepcopy(results)},
         ]
@@ -63,7 +64,13 @@ async def test_later_growth_reloads_memory_before_normal_and_forced_round(monkey
     monkeypatch.setattr("foreman.run.FOREMAN_CONTEXT_TOKEN_BUDGET", 14000)
     monkeypatch.setattr("foreman.run.FOREMAN_TOOLS", [])
     journal = RecordingJournal()
-    history = ReloadingHistory([{"role": "user", "content": "older decision " * 1000}], journal)
+    history = ReloadingHistory(
+        [
+            {"role": "user", "content": "older decision " * 1000},
+            {"role": "user", "content": "latest state: worker offline; inspect only"},
+        ],
+        journal,
+    )
     llm = FakeLLM(
         [
             [_tool_use_block("get_task_status", "tu-1", {})],
@@ -81,6 +88,7 @@ async def test_later_growth_reloads_memory_before_normal_and_forced_round(monkey
     assert len(llm.calls) == 2
     sent = llm.calls[-1]
     assert "keep access private" in json.dumps(sent["messages"][0])
+    assert sent["messages"][1]["content"] == "latest state: worker offline; inspect only"
     assert sent["messages"][-2]["content"][0]["id"] == "tu-1"
     assert sent["messages"][-1]["content"][0]["tool_use_id"] == "tu-1"
     assert estimate_tokens(sent["messages"]) <= history.loads[-1]

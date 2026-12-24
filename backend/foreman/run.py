@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import sentry_sdk
 from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.checkpoints import CheckpointError
-from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
+from foreman.constants import COMPACTION_TRIGGER_FRACTION, FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
 from foreman.journal import Journal
@@ -85,8 +85,8 @@ class RunConfig:
     max_rounds: int
     # Owning Conversation (#1271/#1279) this run's history is scoped to.
     # Also selects the context-trimming policy (see ForemanRun._fit_context):
-    # set -> the whole conversation, trimmed only by the explicit token budget
-    # (#1294); None -> the legacy window, except periodic-check starts fresh.
+    # set -> checkpoint plus intact recent turns; None -> the legacy window,
+    # except periodic-check starts fresh. Every request still has a hard budget.
     conversation_id: int | None = None
     # Guild routing stays tool-free until its maintenance authority/allowlist is approved.
     guild_scope: bool = False
@@ -236,7 +236,7 @@ class ForemanRun:
             or self._cfg.trigger == "periodic-check"
         ):
             messages = fit_token_budget(prune_history(messages), budget=budget)
-        elif reload and estimate_tokens(messages) > budget * 0.65:
+        elif reload and estimate_tokens(messages) > budget * COMPACTION_TRIGGER_FRACTION:
             # Journaled tool batches are now complete; reload through the same compaction policy.
             messages = await self._history.load_for_llm(
                 self._cfg.guild_id,

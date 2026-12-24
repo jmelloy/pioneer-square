@@ -1,13 +1,13 @@
-"""Opt-in, source-preserving checkpoint primitives; no model calls or cutoff policy.
+"""Source-preserving checkpoint primitives; no model calls or cutoff policy.
 
 Callers explicitly select a cutoff and supply a reviewed, cited summary. Preparation
 returns *every* newly covered row, not the bounded history prefetch. Publication
 compares the previous generation and full source fingerprint in one transaction.
 Reads recheck the source, never silently trimming an invalid/oversized checkpoint.
 
-Provisional tradeoff: short PostgreSQL SHARE locks prevent source edits/deletions
-while snapshotting. They block all turn writers, so this is default-off infrastructure,
-not a production rollout. No transaction/lease spans external summary generation;
+Tradeoff: short PostgreSQL SHARE locks prevent source edits/deletions while
+snapshotting. They block turn writers; monitor contention during automatic use.
+No transaction/lease spans external summary generation;
 duplicate builders are harmless and only one generation can win publication.
 """
 

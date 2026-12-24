@@ -62,7 +62,10 @@ recent suffix toward **30%**. The summary is additional (the builder allows 4,09
 tokens), not part of that 30% suffix target. At a typical roughly 110k available message
 budget this triggers around 72k, retains roughly 33k of recent exchanges plus memory,
 and leaves substantial room for tool results and subsequent calls. The target is not a
-promise that one oversized indivisible exchange will fit.
+promise that one oversized indivisible exchange will fit. The latest initiating user
+message (including its live-state snapshot) and every subsequent tool exchange stay
+verbatim even when this exceeds the 30% target. If that mandatory tail cannot fit, stop
+rather than summarizing the current instruction or treating old state as authoritative.
 
 The same accounting runs before every model call, including after persisted tool results
 and the forced tool-free wrap-up. Later growth reloads through automatic history selection.
@@ -155,7 +158,11 @@ source history. Do not silently pool null-conversation or per-user histories int
 - Independent checkpoint review found no issues. Independent routing review found
   pre-dispatch rejection and human-priority gaps; both were fixed and re-reviewed
   with no remaining findings for default-off preparation (routing code `0982c1bf`).
-- #1760 adds automatic selection/reuse/failure tests, per-round full-request bounds,
-  oversized results, and clear/stale-publication coverage. See the PR for current test counts.
+- #1760: **422 passed** across `tests/test_foreman*.py`, `tests/test_provider_audit.py`,
+  `tests/test_provider_metadata.py`, and `tests/test_conversation_history.py` on an isolated
+  PostgreSQL database. Coverage includes automatic selection/reuse/failure, full-request
+  bounds, normal/forced-round growth, oversized results, pinned live state, and clear/stale
+  publication. Independent review found a missing active-state pin; it was fixed, tested,
+  and re-reviewed with no remaining findings. Provider calls are mocked.
 - No live model calls, provider-limit calibration, performance measurements or semantic
   summary-quality acceptance were performed. The routing rollout remains independently gated.

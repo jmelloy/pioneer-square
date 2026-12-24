@@ -11,12 +11,10 @@ the same slice for their own contract.
 
 Since #1294 there are two scopes, not one:
 
-  - **Conversation-scoped** (``conversation_id`` given) — the *complete*
-    conversation, oldest to newest. No human-turn window, no
-    ``(guild_id, user_id)`` fallback; the only thing that ever removes a turn
-    is the explicit token budget in ``message_utils.fit_token_budget``. Every
-    production Foreman run takes this path (``foreman.runner`` resolves a
-    conversation before it builds ``ForemanRun``).
+  - **Conversation-scoped** (``conversation_id`` given) — automatic cited
+    memory plus intact recent turns, or complete raw history before the first
+    checkpoint. No human-turn window or ``(guild_id, user_id)`` fallback.
+    Oversized intact context fails closed instead of discarding summary memory.
   - **Legacy (guild, user)-scoped** (no ``conversation_id``) — the original
     ``_HUMAN_TURN_WINDOW`` backward scan, unchanged, for callers that still
     have no conversation resolved.
@@ -44,6 +42,8 @@ from foreman.compaction import generate_checkpoint
 from foreman.constants import (
     _HUMAN_TURN_WINDOW,
     CHARS_PER_TOKEN,
+    COMPACTION_SUFFIX_FRACTION,
+    COMPACTION_TRIGGER_FRACTION,
     FOREMAN_CONTEXT_TOKEN_BUDGET,
     MAX_CONVERSATION_TURNS,
 )
@@ -130,8 +130,19 @@ class ConversationHistory:
             if turn.role != "system"
         ]
         memory = [summary_message(context.checkpoint)] if context else []
-        if compact and estimate_tokens(memory + messages) > token_budget * 0.65:
-            # Start the suffix at a whole exchange, never at a tool response.
+        if (
+            compact
+            and estimate_tokens(memory + messages) > token_budget * COMPACTION_TRIGGER_FRACTION
+        ):
+            # Pin the initiating instruction/live state and its entire active tool tail.
+            latest_user = max(
+                (
+                    i
+                    for i, turn in enumerate(turns)
+                    if turn.role == "user" and not turn.is_tool_response
+                ),
+                default=0,
+            )
             recent_tokens = 0
             cutoff_id = None
             for index in range(len(turns) - 1, 0, -1):
@@ -140,10 +151,19 @@ class ConversationHistory:
                     recent_tokens += estimate_tokens(
                         [{"role": turn.role, "content": json.loads(turn.content_json)}]
                     )
-                if recent_tokens > token_budget * 0.30:
+                if index > latest_user:
+                    continue
+                if recent_tokens > token_budget:
+                    break
+                if (
+                    recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION
+                    and cutoff_id is not None
+                ):
                     break
                 if turn.role != "system" and not turn.is_tool_response:
                     cutoff_id = turns[index - 1].id
+                if recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION:
+                    break
             if cutoff_id is not None:
                 try:
                     await generate_checkpoint(guild_id, conversation_id, cutoff_id=cutoff_id)
@@ -335,9 +355,9 @@ class ConversationHistory:
         API param, not a message). Leading non-user turns are trimmed since
         the API requires the first message to have role "user".
 
-        Conversation-scoped loads then get ``fit_token_budget`` applied: the
-        whole history goes out unless it genuinely doesn't fit, at which point
-        the oldest whole messages are dropped and the drop is logged (#1294).
+        Automatic conversation loads compact older evidence before selection and
+        never trim the resulting memory. Explicit legacy modes retain their
+        original token-budget behavior.
         """
         window = await self._load_turns(
             guild_id, user_id, conversation_id, token_budget=token_budget
