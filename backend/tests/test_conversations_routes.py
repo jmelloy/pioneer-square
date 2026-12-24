@@ -382,7 +382,8 @@ class TestListConversationsRoute:
         assert out.preview == "message 299"
         assert out.participants == ["user-1", "foreman"]
         assert returned_rows and all(0 <= count <= 3 for count in returned_rows)
-        assert len(returned_rows) <= 2
+        # Preview, message senders, and task-log senders each return bounded summaries.
+        assert len(returned_rows) <= 3
 
     async def test_loads_linked_issues_in_one_batch(self, db_session):
         insert_guild(db_session, "g-links-batch")

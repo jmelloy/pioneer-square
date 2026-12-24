@@ -149,6 +149,13 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
         case ("GET", "/api/guilds/a/conversations/7"):
             json = #"{"id":7,"name":"Testing","user_id":"user"}"#
+        case ("GET", "/api/guilds/a/conversations/10/messages"):
+            if url.query != nil {
+                precondition(url.query == "before_id=-8")
+                json = #"[{"id":-9,"created_at":"earlier","content":"Older worker output"}]"#
+            } else {
+                json = #"[{"id":-8,"created_at":"today","content":"Worker output","source":"worker"},{"id":8,"created_at":"today","content":"Human reply"}]"#
+            }
         case ("GET", "/api/guilds/a/conversations/7/messages"):
             json =
                 #"[{"id":8,"created_at":"today","content":"Which branch?","from_agent":"foreman"}]"#
@@ -207,6 +214,11 @@ func checkWorkspace() async throws {
             fatalError("Unexpected session expiry")
         }
     }
+    let timeline = try await workspace("a").api.history(10)
+    precondition(timeline.map(\.id) == [-8, 8], "Mixed-source IDs must not collide")
+    let earlier = try await workspace("a").api.history(10, before: timeline.first?.id)
+    precondition(earlier.map(\.id) == [-9], "Negative log cursors must pass through unchanged")
+
     let bulk = workspace("bulk")
     await bulk.refresh()
     precondition(bulk.unreadResults(in: nil).map(\.id) == ["t3", "t4"])

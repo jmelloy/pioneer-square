@@ -759,6 +759,12 @@ class TaskLog(SQLModel, table=True):
         Index("ix_task_logs_task_id_id", "task_id", "id"),
         Index("ix_task_logs_worker_id_id", "worker_id", "id"),
         Index("ix_task_logs_agent_id_id", "agent_id", "id"),
+        Index(
+            "ix_task_logs_task_line_fts",
+            text("to_tsvector('english'::regconfig, line)"),
+            postgresql_using="gin",
+            postgresql_where=text("task_id IS NOT NULL"),
+        ),
     )
 
     id: int | None = Field(default=None, primary_key=True)

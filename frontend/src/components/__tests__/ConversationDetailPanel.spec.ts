@@ -924,13 +924,13 @@ describe('ConversationDetailPanel linked task', () => {
     ])
   })
 
-  it('loads earlier activity before the current page', async () => {
+  it.each([2, -2])('loads earlier activity with numeric cursor %i', async (beforeId) => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce(
       Array.from({ length: 100 }, (_, i) => ({
-        id: i + 2,
+        id: i === 0 ? beforeId : i + 2,
         from_agent: 'worker',
         content: `Output ${i}`,
         conversationId: 42,
@@ -953,7 +953,9 @@ describe('ConversationDetailPanel linked task', () => {
     expect(button.text()).toBe('Load earlier activity')
     await button.trigger('click')
     await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages?before_id=2')
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?before_id=${beforeId}`,
+    )
     expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
     expect(wrapper.find('.body button').exists()).toBe(false)
   })

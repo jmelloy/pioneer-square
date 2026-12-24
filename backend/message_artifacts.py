@@ -7,11 +7,12 @@ import binascii
 import json
 import logging
 import re
+from collections.abc import Iterable
 from datetime import UTC, datetime
 
 import artifact_service
 from message_authors import fill_authors
-from models import Artifact
+from models import Artifact, Message, TaskLog
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 logger = logging.getLogger(__name__)
@@ -109,21 +110,61 @@ async def externalize_images(
     return await convert(payload), complete
 
 
-async def message_payloads(messages, db: AsyncSession, guild_id: str, guild_pk: int) -> list[dict]:
-    """Lazily migrate legacy messages, leaving originals intact on storage failure."""
+async def message_payloads(
+    messages: Iterable[Message | TaskLog],
+    db: AsyncSession,
+    guild_id: str,
+    guild_pk: int,
+    *,
+    conversation_id: int | None = None,
+) -> list[dict]:
+    """Serialize messages/logs, preserving original image bytes on storage failure."""
     from routes.guilds import _message_dict  # noqa: PLC0415
 
     payloads = []
     changed = False
     for message in messages:
-        original = _message_dict(message)
+        if isinstance(message, TaskLog):
+            try:
+                detail = json.loads(message.data) if message.data else None
+            except json.JSONDecodeError:
+                detail = None
+            original = _message_dict(
+                Message(
+                    id=-message.id,
+                    guild_id=guild_pk,
+                    conversation_id=conversation_id,
+                    task_id=message.task_id,
+                    from_agent=message.agent_id or message.worker_id or "worker",
+                    to_agent="user",
+                    content=message.line,
+                    message_type="activity",
+                    source="worker",
+                    created_at=message.timestamp,
+                    meta=json.dumps(
+                        {
+                            "detail": detail,
+                            "level": message.level,
+                            "authorName": None,
+                            "authorAvatar": None,
+                        }
+                    ),
+                )
+            )
+        else:
+            original = _message_dict(message)
         payload, complete = await externalize_images(
             original, db, guild_id, guild_pk, message.task_id
         )
         if complete and payload != original:
-            message.content = payload["content"]
-            if message.meta:
-                message.meta = payload["meta"]
+            if isinstance(message, TaskLog):
+                message.line = payload["content"]
+                if message.data:
+                    message.data = json.dumps(payload["detail"])
+            else:
+                message.content = payload["content"]
+                if message.meta:
+                    message.meta = payload["meta"]
             changed = True
         payloads.append(payload)
     # Also commit artifact rows from partially successful conversions.
