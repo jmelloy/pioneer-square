@@ -8,8 +8,10 @@ followups" pattern from Epic #1271.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -23,9 +25,10 @@ from helpers import (  # noqa: E402
     insert_conversation,
     insert_guild,
     insert_member,
+    insert_task,
     make_auth_token,
 )
-from models import Conversation, Message, User  # noqa: E402
+from models import Conversation, Message, TaskLog, User  # noqa: E402
 from routes import conversations as conversations_route  # noqa: E402
 from sqlalchemy import select  # noqa: E402
 from sqlmodel import col  # noqa: E402
@@ -314,6 +317,95 @@ def test_broadcasts_to_websocket(client, avatar_url):
     for message in (data, resp.json(), history.json()[0]):
         assert message["authorName"] == "Octocat"
         assert message["authorAvatar"] == "https://avatars.githubusercontent.com/u/42?v=4"
+
+
+def test_history_resolves_incomplete_authors(client):
+    api, db_url = client
+    guild_id = "g-cm-authors"
+    insert_guild(db_url, guild_id)
+    conv_id = insert_conversation(db_url, guild_id, user_id="gh-user-test")
+    insert_task(db_url, guild_id, "t-cm-authors", conversation_id=conv_id)
+    token = make_auth_token(db_url)
+    github_avatar = "https://avatars.githubusercontent.com/u/42?v=4"
+    cases = [
+        ("user", "web", "gh-user-test", {}, "Octocat", github_avatar),
+        ("user", "api", "gh-user-test", {"authorName": "Saved name"}, "Saved name", github_avatar),
+        ("user", "web", "gh-user-test", {"authorAvatar": "saved.png"}, "Octocat", "saved.png"),
+        ("user", "web", None, {}, "USER", None),
+        ("user", "web", "missing-user", {}, "USER", None),
+        ("foreman", "web", None, {}, "FOREMAN", None),
+        ("system", "web", None, {}, "SYS", None),
+        ("a-legacy", "worker", None, {}, "WORKER · a-legacy", None),
+        ("other", "web", None, {}, "OTHER", None),
+        (None, "web", None, {}, "UNKNOWN", None),
+        (
+            "github",
+            "github",
+            None,
+            {"authorName": "Reviewer", "authorAvatar": "bot.png"},
+            "Reviewer",
+            "bot.png",
+        ),
+        ("user", "discord", "gh-user-test", {"authorName": "Discord name"}, "Discord name", None),
+        (
+            "user",
+            "discord",
+            None,
+            {"authorName": "Discord name", "authorAvatar": "discord.png"},
+            "Discord name",
+            "discord.png",
+        ),
+    ]
+    now = datetime.now(UTC)
+    with _sync_session(db_url) as db:
+        user = db.get(User, "gh-user-test")
+        user.github_id = "42"
+        user.display_name = "Octocat"
+        user.avatar_url = None
+        guild_pk = db.get(Conversation, conv_id).guild_id
+        for index, (sender, source, user_id, meta, _, _) in enumerate(cases):
+            db.add(
+                Message(
+                    guild_id=guild_pk,
+                    conversation_id=conv_id,
+                    from_agent=sender,
+                    source=source,
+                    user_id=user_id,
+                    meta=json.dumps(meta),
+                    content=str(index),
+                    message_type="chat",
+                    created_at=now,
+                )
+            )
+        for agent_id, worker_id, line in [
+            ("a-log", "w-log", "agent log"),
+            (None, "w-log", "worker log"),
+            (None, None, "anonymous log"),
+        ]:
+            db.add(
+                TaskLog(
+                    task_id="t-cm-authors",
+                    timestamp=now,
+                    line=line,
+                    agent_id=agent_id,
+                    worker_id=worker_id,
+                )
+            )
+        db.commit()
+
+    response = api.get(_url(guild_id, conv_id), headers={"Authorization": f"Bearer {token}"})
+    assert response.status_code == 200
+    messages = {message["content"]: message for message in response.json()}
+    for index, (*_, name, avatar) in enumerate(cases):
+        assert messages[str(index)]["authorName"] == name
+        assert messages[str(index)]["authorAvatar"] == avatar
+    for line, sender in [
+        ("agent log", "a-log"),
+        ("worker log", "w-log"),
+        ("anonymous log", "worker"),
+    ]:
+        assert messages[line]["authorName"] == f"WORKER · {sender}"
+        assert messages[line]["authorAvatar"] is None
 
 
 # ---------------------------------------------------------------------------
