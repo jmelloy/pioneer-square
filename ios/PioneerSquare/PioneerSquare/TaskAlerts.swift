@@ -13,6 +13,8 @@ final class TaskAlerts {
     enum Status { case off, pending, enabled, denied, failed }
     private(set) var status = Status.off
     private(set) var optedIn = false
+    private(set) var questions = true
+    private(set) var results = true
     var pending: TaskAlert?
     private let client: PioneerClient
     private let device: any AlertDevice
@@ -20,7 +22,7 @@ final class TaskAlerts {
     private var credential: String?
     private var key = ""
     private var deviceToken: String?
-    private var registered: String?
+    private var registered: PushRegistration?
     private var authorized = false
     private var update: Task<Void, Never>?
     private var generation = 0
@@ -35,6 +37,8 @@ final class TaskAlerts {
         self.credential = credential
         key = "alerts.\(client.origin.absoluteString).\(user)"
         optedIn = defaults.bool(forKey: key)
+        questions = defaults.object(forKey: key + ".questions") as? Bool ?? true
+        results = defaults.object(forKey: key + ".results") as? Bool ?? true
         refresh()
     }
 
@@ -47,6 +51,15 @@ final class TaskAlerts {
             stopDevice()
         }
         refresh(prompt: enabled)
+    }
+
+    func setChoices(questions: Bool, results: Bool) {
+        guard credential != nil else { return }
+        self.questions = questions
+        self.results = results
+        defaults.set(questions, forKey: key + ".questions")
+        defaults.set(results, forKey: key + ".results")
+        if optedIn && authorized { sync() }
     }
 
     func refresh(prompt: Bool = false) {
@@ -77,7 +90,7 @@ final class TaskAlerts {
 
     func received(_ data: Data) {
         deviceToken = data.map { String(format: "%02x", $0) }.joined()
-        if optedIn && authorized && registered != deviceToken { sync() }
+        if optedIn && authorized && registered?.token != deviceToken { sync() }
     }
 
     func registrationFailed() {
@@ -121,16 +134,21 @@ final class TaskAlerts {
         let desired = optedIn && authorized ? deviceToken : nil
         if optedIn && authorized && desired == nil { return }
         if let old = previousToken, old != desired {
-            try await client.updatePush(device: old, token: credential, enabled: false)
+            try await client.unregisterPush(device: old, token: credential)
             guard generation == self.generation else { return }
             previousToken = nil
             registered = nil
         }
-        if let desired, registered != desired, optedIn && authorized {
-            previousToken = desired
-            try await client.updatePush(device: desired, token: credential, enabled: true)
-            guard generation == self.generation else { return }
-            registered = desired
+        if let desired, optedIn && authorized {
+            let wanted = PushRegistration(token: desired, questions: questions, results: results)
+            if registered != wanted {
+                previousToken = desired
+                // A lost response leaves the server's choices unknown, so send again next time.
+                registered = nil
+                try await client.registerPush(wanted, token: credential)
+                guard generation == self.generation else { return }
+                registered = wanted
+            }
         }
         if !optedIn {
             status = .off

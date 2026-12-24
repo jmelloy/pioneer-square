@@ -30,7 +30,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from database import get_db
 from models import Guild, GuildMember, PushToken, Task
-from sqlalchemy import delete, select
+from sqlalchemy import ColumnElement, delete, select
 from sqlmodel import col
 
 logger = logging.getLogger(__name__)
@@ -203,6 +203,7 @@ async def send_task_alert(
         subtitle=context,
         body=summary,
         data={"version": 1, "kind": kind, "guild_id": guild_id, "task_id": task_id},
+        only=col(PushToken.notify_questions if kind == "needs-input" else PushToken.notify_results),
     )
 
 
@@ -213,8 +214,11 @@ async def send_to_user(
     body: str,
     subtitle: str | None = None,
     data: dict[str, Any] | None = None,
+    only: ColumnElement[bool] | None = None,
 ) -> int:
     """Send a push to every device registered by ``user_id``.
+
+    ``only`` is a ``PushToken`` flag that skips devices which turned that alert off.
 
     Returns the count of pushes Apple accepted (``200 OK``). When APNs creds
     aren't configured, logs the intended push and returns ``0``. ``410 Gone``
@@ -224,7 +228,10 @@ async def send_to_user(
 
     db = await get_db()
     try:
-        result = await db.exec(select(PushToken.token).where(PushToken.user_id == user_id))
+        stmt = select(PushToken.token).where(PushToken.user_id == user_id)
+        if only is not None:
+            stmt = stmt.where(only)
+        result = await db.exec(stmt)
         tokens = [row[0] for row in result.all()]
     finally:
         await db.close()

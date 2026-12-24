@@ -22,6 +22,13 @@ struct Account: Decodable {
     let githubUsername: String?
 }
 
+/// This device's registration, including which alerts the signed-in account wants.
+struct PushRegistration: Encodable, Equatable {
+    let token: String
+    let questions: Bool
+    let results: Bool
+}
+
 struct Guild: Identifiable, Decodable {
     let id: String
     let name: String?
@@ -52,7 +59,7 @@ struct PioneerClient {
     }
 
     func request<T: Decodable>(
-        _ url: URL, method: String = "GET", token: String? = nil, body: [String: String]? = nil
+        _ url: URL, method: String = "GET", token: String? = nil, body: (any Encodable)? = nil
     ) async throws -> T {
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method
@@ -116,10 +123,17 @@ struct PioneerClient {
         try await request(origin.appending(path: "guilds"), token: token)
     }
 
-    func updatePush(device: String, token: String, enabled: Bool) async throws {
+    func registerPush(_ registration: PushRegistration, token: String) async throws {
+        try await updatePush(method: "POST", token: token, body: registration)
+    }
+
+    func unregisterPush(device: String, token: String) async throws {
+        try await updatePush(method: "DELETE", token: token, body: ["token": device])
+    }
+
+    private func updatePush(method: String, token: String, body: any Encodable) async throws {
         let result: [String: String] = try await request(
-            origin.appending(path: "api/push/register"), method: enabled ? "POST" : "DELETE",
-            token: token, body: ["token": device])
+            origin.appending(path: "api/push/register"), method: method, token: token, body: body)
         guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
     }
 

@@ -31,6 +31,14 @@ final class GuildWorkspace: Identifiable {
         }
     }
 
+    /// Unread results listed under an Inbox filter. `nil` means every section.
+    func unreadResults(in filter: Run.Inbox?) -> [Run] {
+        runs.filter {
+            $0.notificationId != nil && $0.section != nil
+                && (filter == nil || $0.section == filter)
+        }
+    }
+
     private(set) var alertRun: Run?
     var alertUnavailable = false
 
@@ -218,6 +226,24 @@ final class GuildWorkspace: Identifiable {
             if error is PioneerClient.Unauthorized { expired() }
             // Another device may already have reopened the task and replaced this result.
             if error is PioneerClient.Unavailable { await refresh() }
+            throw error
+        }
+    }
+
+    /// Reads exactly the results passed in, so anything arriving meanwhile stays unread.
+    func markAllRead(_ runs: [Run]) async throws {
+        let ids = runs.compactMap(\.notificationId)
+        guard !ids.isEmpty else { return }
+        do {
+            try await api.markRead(notificationIDs: ids)
+            await refresh(includeRoster: false)
+        } catch {
+            if error is PioneerClient.Unauthorized {
+                expired()
+            } else {
+                // Some batches may have been saved before the failure.
+                await refresh(includeRoster: error is PioneerClient.Unavailable)
+            }
             throw error
         }
     }

@@ -34,7 +34,7 @@ from models import (
     task_conversation_id,
     task_in_conversation,
 )
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import JSON, and_, cast, func, true, tuple_, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -73,6 +73,14 @@ class RedirectCreate(BaseModel):
 
 class TaskMessageCreate(BaseModel):
     message: str
+
+
+class NotificationsRead(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    notification_ids: list[Annotated[int, Field(ge=1, le=2147483647)]] = Field(
+        min_length=1, max_length=500
+    )
 
 
 async def _fetch_log_rows(
@@ -290,6 +298,40 @@ async def read_task_notification(
     if notification.read_at is None:
         notification.read_at = datetime.now(UTC)
         await db.commit()
+        await broadcast(guild_id, TaskUpdateMsg(taskId=task_id).model_dump(exclude_none=True))
+    return {"status": "ok"}
+
+
+@router.post("/guilds/{guild_id}/tasks/notifications/read")
+async def read_task_notifications(
+    guild_id: str,
+    body: NotificationsRead,
+    member: tuple[int, str] = Depends(_inbox_member),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Mark exactly the listed results read, so later arrivals stay unread.
+
+    IDs that are already read, replaced by a newer result or not the caller's
+    in this guild are skipped rather than failing the whole batch.
+    """
+    guild_pk, github_user_id = member
+    owned = select(col(Task.id)).where(
+        col(Task.guild_id) == guild_pk, col(Task.user_id) == github_user_id
+    )
+    result = await db.exec(
+        update(TaskNotification)
+        .where(
+            col(TaskNotification.id).in_(body.notification_ids),
+            col(TaskNotification.user_id) == github_user_id,
+            col(TaskNotification.task_id).in_(owned),
+            col(TaskNotification.read_at).is_(None),
+        )
+        .values(read_at=datetime.now(UTC))
+        .returning(col(TaskNotification.task_id))
+    )
+    task_ids = [row[0] for row in result.all()]
+    await db.commit()
+    for task_id in task_ids:
         await broadcast(guild_id, TaskUpdateMsg(taskId=task_id).model_dump(exclude_none=True))
     return {"status": "ok"}
 
