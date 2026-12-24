@@ -1,15 +1,22 @@
 """Multiple installation bindings preserve tenant and repository boundaries."""
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock
 
-import httpx
 import pytest
-from github_app_auth import get_repo_installation_id
 from helpers import _sync_session, insert_member, insert_task, make_auth_token
-from models import Guild, Task
+from installation_helpers import set_bindings
+from models import Guild, GuildGithubAppInstallation, Task
 from sqlalchemy import select, update
 from test_github_app_webhooks import bind, post
+
+
+def stored_bindings(db, guild):
+    return db.scalars(
+        select(GuildGithubAppInstallation.installation_id)
+        .where(GuildGithubAppInstallation.guild_id == guild.id)
+        .order_by(GuildGithubAppInstallation.position)
+    ).all()
 
 
 def test_owner_replaces_deduplicates_and_clears_bindings(client):
@@ -21,6 +28,9 @@ def test_owner_replaces_deduplicates_and_clears_bindings(client):
     assert response.status_code == 200
     assert response.json()["github_app_installation_ids"] == ["42", "99"]
     assert response.json()["github_app_installation_id"] == "42"
+    settings = http.get("/guilds/multi-settings", headers=headers).json()
+    assert settings["github_app_installation_ids"] == ["42", "99"]
+    assert settings["github_app_installation_id"] == "42"
     for invalid in (["abc"], [""], ["42", " 99"], ["1"] * 101):
         assert (
             http.put(endpoint, headers=headers, json={"installation_ids": invalid}).status_code
@@ -28,23 +38,23 @@ def test_owner_replaces_deduplicates_and_clears_bindings(client):
         )
     with _sync_session(url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "multi-settings"))
-        assert guild.app_installation_ids == ["42", "99"]
+        assert stored_bindings(db, guild) == ["42", "99"]
     assert http.put(endpoint, headers=headers, json={"installation_ids": []}).status_code == 200
     with _sync_session(url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "multi-settings"))
-        assert guild.app_installation_ids == []
-        assert guild.github_app_installation_id is None
+        assert stored_bindings(db, guild) == []
 
 
-def test_only_owner_can_replace_installations(client):
+@pytest.mark.parametrize("plural", [True, False])
+def test_only_owner_can_replace_installations(client, plural):
     http, url = client
     bind(url, "multi-permissions", repo="org/permissions")
     token = make_auth_token(url, user_id="multi-member")
     insert_member(url, "multi-permissions", "multi-member")
     response = http.put(
-        "/guilds/multi-permissions/github-app-installations",
+        f"/guilds/multi-permissions/github-app-installation{'s' if plural else ''}",
         headers={"Authorization": f"Bearer {token}"},
-        json={"installation_ids": ["99"]},
+        json={"installation_ids": ["99"]} if plural else {"installation_id": "99"},
     )
     assert response.status_code == 403
 
@@ -68,7 +78,17 @@ def test_legacy_installation_endpoint_replaces_all_bindings(client):
     )
     with _sync_session(url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "multi-legacy"))
-        assert guild.app_installation_ids == ["7"]
+        assert stored_bindings(db, guild) == ["7"]
+    response = http.put(
+        "/guilds/multi-legacy/github-app-installation",
+        headers=headers,
+        json={"installation_id": ""},
+    )
+    assert response.status_code == 200
+    assert response.json() == {"slug": "multi-legacy", "github_app_installation_id": None}
+    settings = http.get("/guilds/multi-legacy", headers=headers).json()
+    assert settings["github_app_installation_ids"] == []
+    assert settings["github_app_installation_id"] is None
 
 
 @pytest.mark.parametrize("installation,expected", [(42, 1), (99, 1), (123, 0)])
@@ -78,9 +98,8 @@ def test_events_accept_each_bound_installation_only(client, monkeypatch, install
     repo = f"org/repo-{installation}"
     bind(url, slug, repo=repo)
     with _sync_session(url) as db:
-        db.execute(
-            update(Guild).where(Guild.slug == slug).values(github_app_installation_ids=["42", "99"])
-        )
+        guild = db.scalar(select(Guild).where(Guild.slug == slug))
+        set_bindings(db, guild, ["42", "99"])
         db.commit()
     monkeypatch.setenv("GITHUB_APP_WEBHOOK_SECRET", "app-secret")
     process = AsyncMock()
@@ -124,20 +143,3 @@ def test_task_repo_routing_expires_only_finished_implicit_watches(
         == 202
     )
     assert process.await_count == expected
-
-
-def test_repository_resolution_never_uses_an_unbound_installation(monkeypatch):
-    monkeypatch.setattr("github_app_auth._app_key_credentials", lambda: ("app", "key"))
-    monkeypatch.setattr("github_app_auth.generate_jwt", lambda *_: "jwt")
-    response = httpx.Response(
-        200, json={"id": 99}, request=httpx.Request("GET", "https://api.github.com")
-    )
-    lookup = Mock(return_value=response)
-    monkeypatch.setattr("github_app_auth.httpx.get", lookup)
-    with pytest.raises(ValueError, match="No GitHub App installation"):
-        get_repo_installation_id("org/repo", [])
-    assert get_repo_installation_id("org/repo", ["42"]) == "42"
-    lookup.assert_not_called()
-    assert get_repo_installation_id("org/repo", ["42", "99"]) == "99"
-    with pytest.raises(ValueError, match="not bound"):
-        get_repo_installation_id("org/repo", ["42", "123"])

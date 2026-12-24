@@ -1,23 +1,24 @@
 """Issue reads prefer guild-authorized App access without changing write identity."""
 
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import httpx
 import pytest
 from fastapi import HTTPException
 from helpers import _sync_session, make_auth_token
+from installation_helpers import set_bindings
 from models import Guild
-from sqlalchemy import update
+from sqlalchemy import select
 from test_github_catalog import mock_github, setup
 
 
 @pytest.fixture
 def issue_access(client, monkeypatch):
     http, headers = setup(client, "issue-app", ["42", "99"])
-    resolver = Mock(return_value="99")
+    resolver = AsyncMock(return_value="99")
     mint = Mock(return_value="app-token")
-    monkeypatch.setattr("routes.issues.get_repo_installation_id", resolver)
+    monkeypatch.setattr("routes.issues.resolve_repo_installation", resolver)
     monkeypatch.setattr("routes.issues.get_app_installation_token", mint)
 
     def github(request):
@@ -41,7 +42,7 @@ def test_issue_read_prefers_bound_app_without_user_oauth(issue_access, monkeypat
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
     assert response.status_code == 200
     assert response.json() == {"issue": {"number": 1}, "comments": []}
-    resolver.assert_called_once_with("team/primary", ["42", "99"])
+    resolver.assert_awaited_once_with(ANY, "team/primary", ["42", "99"])
     mint.assert_called_once_with("99")
     user_token.assert_not_awaited()
     assert credentials(handler) == ["Bearer app-token", "Bearer app-token"]
@@ -88,7 +89,7 @@ def test_issue_read_never_uses_app_without_guild_repo_access(issue_access, query
     http, headers, resolver, mint, handler = issue_access
     response = http.get(f"/api/issues/{repo}/1{query}", headers=headers)
     assert response.status_code == 200
-    resolver.assert_not_called()
+    resolver.assert_not_awaited()
     mint.assert_not_called()
     assert credentials(handler) == ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
 
@@ -97,19 +98,19 @@ def test_issue_read_uses_active_guild_when_slug_was_reused(client, issue_access)
     http, headers, resolver, mint, handler = issue_access
     now = datetime.now(UTC)
     with _sync_session(client[1]) as db:
-        db.add(
-            Guild(
-                slug="issue-app",
-                created_at=now,
-                deleted_at=now,
-                primary_repo="team/primary",
-                github_app_installation_id="deleted-installation",
-            )
+        deleted_guild = Guild(
+            slug="issue-app",
+            created_at=now,
+            deleted_at=now,
+            primary_repo="team/primary",
         )
+        db.add(deleted_guild)
+        db.flush()
+        set_bindings(db, deleted_guild, ["123"])
         db.commit()
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
     assert response.status_code == 200
-    resolver.assert_called_once_with("team/primary", ["42", "99"])
+    resolver.assert_awaited_once_with(ANY, "team/primary", ["42", "99"])
     mint.assert_called_once_with("99")
     assert credentials(handler) == ["Bearer app-token", "Bearer app-token"]
 
@@ -117,15 +118,14 @@ def test_issue_read_uses_active_guild_when_slug_was_reused(client, issue_access)
 def test_issue_read_without_bound_installation_uses_user(client, issue_access):
     http, headers, resolver, mint, handler = issue_access
     with _sync_session(client[1]) as db:
-        db.execute(
-            update(Guild)
-            .where(Guild.slug == "issue-app")
-            .values(github_app_installation_id=None, github_app_installation_ids=[])
+        guild = db.scalar(
+            select(Guild).where(Guild.slug == "issue-app", Guild.deleted_at.is_(None))
         )
+        set_bindings(db, guild, [])
         db.commit()
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
     assert response.status_code == 200
-    resolver.assert_not_called()
+    resolver.assert_not_awaited()
     mint.assert_not_called()
     assert credentials(handler) == ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
 
@@ -159,7 +159,7 @@ def test_issue_read_requires_guild_membership_before_using_app(client, issue_acc
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 403
-    resolver.assert_not_called()
+    resolver.assert_not_awaited()
     mint.assert_not_called()
     handler.assert_not_called()
 
@@ -185,6 +185,6 @@ def test_issue_writes_keep_user_identity(issue_access, method, suffix, payload):
         json=payload,
     )
     assert response.status_code == 200
-    resolver.assert_not_called()
+    resolver.assert_not_awaited()
     mint.assert_not_called()
     assert credentials(handler) == ["Bearer gh_tok_fake"]

@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import asyncio
 from urllib.parse import parse_qsl
 
 import httpx
 from auth_deps import require_member, require_worker_or_member_path
 from database import get_db_dep
+from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException
-from github_app_auth import get_app_installation_token
 from github_errors import github_http_error
+from github_installations import list_installation_repositories
 from models import Guild, GuildMember
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
@@ -53,17 +53,13 @@ async def list_repositories(
     db: AsyncSession = Depends(get_db_dep),
 ):
     guild = await _guild(db, guild_id)
+    installation_ids = await list_installation_ids(db, guild.id)
     repositories = {}
     try:
         async with httpx.AsyncClient(timeout=20) as client:
-            if guild.app_installation_ids:
-                for installation_id in guild.app_installation_ids:
-                    token = await asyncio.to_thread(get_app_installation_token, installation_id)
-                    if not token:
-                        raise HTTPException(503, "GitHub App credentials are not configured")
-                    for repo in await _pages(
-                        client, "/installation/repositories", token, "repositories"
-                    ):
+            if installation_ids:
+                for installation_id in sorted(installation_ids):
+                    for repo in await list_installation_repositories(db, installation_id):
                         repositories[repo["full_name"].casefold()] = {
                             **repo,
                             "installation_id": installation_id,
@@ -91,8 +87,11 @@ async def list_repositories(
                     token,
                 ):
                     repositories[repo["full_name"].casefold()] = {**repo, "installation_id": None}
+        await db.commit()
+    except ValueError as exc:
+        raise HTTPException(503, "GitHub App installation is unavailable") from exc
     except httpx.HTTPError as exc:
-        if isinstance(exc, httpx.HTTPStatusError) and not guild.app_installation_ids:
+        if isinstance(exc, httpx.HTTPStatusError) and not installation_ids:
             error = github_http_error(exc.response)
             if isinstance(error.detail, dict):
                 raise error from exc

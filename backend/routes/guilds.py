@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 import httpx
 from auth_deps import get_guild_pk, require_member, require_user, require_worker_or_member_path
 from database import get_db_dep
+from db.github_installations import list_installation_ids, replace_installation_bindings
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException
 from message_artifacts import message_payloads
@@ -396,8 +397,11 @@ async def get_guild(
         .limit(100)
     )
     messages = result.all()
+    installation_ids = await list_installation_ids(db, guild_pk)
     return {
         **row_to_dict(guild),
+        "github_app_installation_id": next(iter(installation_ids), None),
+        "github_app_installation_ids": installation_ids,
         "id": guild.slug,  # keep slug as "id" for API compatibility
         "can_start_interactive": role in {"owner", "member"},
         "workers": [
@@ -578,17 +582,18 @@ async def set_github_app_installation(
     """Set (or clear) the GitHub App installation id for this guild (owner only).
 
     Find it in the install URL after installing the App on your account/org:
-    ``github.com/settings/installations/<id>``. Clearing (empty string) falls
-    the guild back to the process-wide ``GITHUB_APP_INSTALLATION_ID`` env var.
+    ``github.com/settings/installations/<id>``. Clearing removes explicit App
+    access: repository reads fall back to human OAuth and publication is unavailable.
+    Legacy repo-less token requests may still use ``GITHUB_APP_INSTALLATION_ID``.
     """
     res = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
     guild = res.one_or_none()
     if not guild:
         raise HTTPException(status_code=404, detail="Guild not found")
-    guild.github_app_installation_id = body.installation_id or None
-    guild.github_app_installation_ids = [body.installation_id] if body.installation_id else []
+    installation_ids = [body.installation_id] if body.installation_id else []
+    await replace_installation_bindings(db, guild.id, installation_ids)
     await db.commit()
-    return {"slug": guild_id, "github_app_installation_id": guild.github_app_installation_id}
+    return {"slug": guild_id, "github_app_installation_id": body.installation_id or None}
 
 
 class GithubAppInstallations(BaseModel):
@@ -613,13 +618,12 @@ async def set_github_app_installations(
     guild = (await db.exec(select(Guild).where(col(Guild.slug) == guild_id))).one_or_none()
     if not guild:
         raise HTTPException(status_code=404, detail="Guild not found")
-    guild.github_app_installation_ids = body.installation_ids
-    guild.github_app_installation_id = next(iter(body.installation_ids), None)
+    await replace_installation_bindings(db, guild.id, body.installation_ids)
     await db.commit()
     return {
         "slug": guild_id,
-        "github_app_installation_id": guild.github_app_installation_id,
-        "github_app_installation_ids": guild.app_installation_ids,
+        "github_app_installation_id": next(iter(body.installation_ids), None),
+        "github_app_installation_ids": body.installation_ids,
     }
 
 

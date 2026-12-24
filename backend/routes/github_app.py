@@ -9,10 +9,16 @@ from datetime import UTC, datetime, timedelta
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from github_app_auth import invalidate_installation_tokens
-from models import GithubAppInstallation, GithubAppLifecycleDelivery, Guild, Task
+from models import (
+    GithubAppInstallation,
+    GithubAppLifecycleDelivery,
+    GithubInstallationRepository,
+    Guild,
+    GuildGithubAppInstallation,
+    Task,
+)
 from routes.webhooks import _MAX_PAYLOAD_BYTES, _verify_signature, process_github_delivery
-from sqlalchemy import cast
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -52,13 +58,23 @@ async def installation_inventory(
     db.add(GithubAppLifecycleDelivery(delivery_id=delivery))
     row = await db.get(GithubAppInstallation, installation_id)
     action = payload.get("action")
-    repositories = set(row.repositories if row else [])
+    repositories = {
+        repo.full_name: repo.payload
+        for repo in (
+            await db.exec(
+                select(GithubInstallationRepository).where(
+                    GithubInstallationRepository.installation_id == installation_id
+                )
+            )
+        ).all()
+    }
     if event == "installation" and "repositories" in payload:
-        repositories = {repo["full_name"] for repo in payload["repositories"]}
-    repositories.update(repo["full_name"] for repo in payload.get("repositories_added", []))
-    repositories.difference_update(
-        repo["full_name"] for repo in payload.get("repositories_removed", [])
+        repositories = {repo["full_name"].casefold(): repo for repo in payload["repositories"]}
+    repositories.update(
+        (repo["full_name"].casefold(), repo) for repo in payload.get("repositories_added", [])
     )
+    for repo in payload.get("repositories_removed", []):
+        repositories.pop(repo["full_name"].casefold(), None)
     active = row.active if row else True
     if action in {"deleted", "suspend"}:
         active = False
@@ -68,7 +84,8 @@ async def installation_inventory(
         installation_id=installation_id,
         account=installation.get("account", {}).get("login", ""),
         repository_selection=installation.get("repository_selection", "selected"),
-        repositories=sorted(repositories),
+        permissions=installation.get("permissions", row.permissions if row else {}),
+        repositories_synced_at=None,
         active=active,
     )
     await db.exec(
@@ -76,10 +93,27 @@ async def installation_inventory(
             index_elements=["installation_id"],
             set_={
                 key: getattr(stmt.excluded, key)
-                for key in ("account", "repository_selection", "repositories", "active")
+                for key in (
+                    "account",
+                    "repository_selection",
+                    "permissions",
+                    "repositories_synced_at",
+                    "active",
+                )
             },
         )
     )
+    await db.exec(
+        delete(GithubInstallationRepository).where(
+            GithubInstallationRepository.installation_id == installation_id
+        )
+    )
+    for full_name, repo in repositories.items():
+        db.add(
+            GithubInstallationRepository(
+                installation_id=installation_id, full_name=full_name, payload=repo
+            )
+        )
     await db.commit()
     invalidate_installation_tokens(installation_id)
 
@@ -122,17 +156,15 @@ async def github_app_webhook(request: Request, db: AsyncSession = Depends(get_db
     repo = repository.get("full_name") if isinstance(repository, dict) else None
     if not isinstance(repo, str):
         raise HTTPException(400, "Missing repository")
-    if (
-        inventory
-        and inventory.repository_selection == "selected"
-        and repo not in inventory.repositories
-    ):
-        return Response(status_code=202)
+    if inventory and inventory.repository_selection == "selected":
+        if not await db.get(GithubInstallationRepository, (installation_id, repo.casefold())):
+            return Response(status_code=202)
     guilds = (
         await db.exec(
-            select(Guild).where(
-                (Guild.github_app_installation_id == installation_id)
-                | cast(Guild.github_app_installation_ids, JSONB).contains([installation_id]),
+            select(Guild)
+            .join(GuildGithubAppInstallation, GuildGithubAppInstallation.guild_id == Guild.id)
+            .where(
+                GuildGithubAppInstallation.installation_id == installation_id,
                 col(Guild.deleted_at).is_(None),
             )
         )

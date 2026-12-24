@@ -340,7 +340,10 @@ def test_guild_partial_unique_index(client):
         session.add(Guild(slug=shared_id, created_at=now, name="Third"))
         session.commit()
         count = session.scalar(
-            select(func.count()).select_from(Guild).where(col(Guild.slug) == shared_id)
+            select(func.count())
+            .select_from(Guild)
+            .where(col(Guild.slug) == shared_id)
+            .execution_options(include_deleted=True)
         )
     assert count == 2, "should have one deleted and one active row for the same slug"
 

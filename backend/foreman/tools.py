@@ -27,6 +27,7 @@ import worker_runtime
 from database import get_db
 from db import github_cache
 from db.github_events import link_task_context
+from db.github_installations import list_installation_ids
 from events import (
     broadcast,  # noqa: F401 — looked up as foreman.tools.broadcast by ports.RealEvents
     broadcast_msg,
@@ -428,10 +429,8 @@ async def _guild_github_token(
             return None
 
         if prefer_app or user_id is None:
-            inst_res = await db.exec(
-                select(col(Guild.github_app_installation_id)).where(col(Guild.slug) == guild_id)
-            )
-            installation_id = inst_res.first()
+            installation_ids = await list_installation_ids(db, guild_pk)
+            installation_id = next(iter(installation_ids), None)
             await db.commit()
             try:
                 app_token = await _to_thread(get_app_installation_token, installation_id)

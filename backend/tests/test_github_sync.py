@@ -9,6 +9,7 @@ import github_sync
 import httpx
 import pytest
 from db import github_cache
+from db.github_installations import replace_installation_bindings
 from models import GithubRepositorySync, Guild, Task
 from sqlmodel import select, update
 
@@ -198,22 +199,22 @@ async def test_sweeper_repeats_and_cancels(monkeypatch):
 
 async def test_sync_resolves_each_repositories_bound_installation(client, monkeypatch):
     async with database.AsyncSessionLocal() as db:
-        db.add(
-            Guild(
-                slug="sync-multi-installation",
-                name="Multiple installations",
-                created_at=datetime.now(UTC),
-                primary_repo="sync-multi/one",
-                browse_repos=["sync-multi/two"],
-                github_app_installation_ids=["42", "99"],
-            )
+        guild = Guild(
+            slug="sync-multi-installation",
+            name="Multiple installations",
+            created_at=datetime.now(UTC),
+            primary_repo="sync-multi/one",
+            browse_repos=["sync-multi/two"],
         )
+        db.add(guild)
+        await db.flush()
+        await replace_installation_bindings(db, guild.id, ["42", "99"])
         await db.commit()
 
-    def installation(repo, ids):
+    async def installation(db, repo, ids):
         return "42" if repo == "sync-multi/one" else "99"
 
-    monkeypatch.setattr(github_sync, "get_repo_installation_id", installation)
+    monkeypatch.setattr(github_sync, "resolve_repo_installation", installation)
     monkeypatch.setattr(github_sync, "get_app_installation_token", lambda i: f"app-{i}")
     monkeypatch.setattr(github_sync, "_guild_github_token", AsyncMock(return_value=None))
     seen = {}
