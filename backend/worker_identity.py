@@ -23,15 +23,20 @@ class WorkerIdentity(BaseModel):
 
 
 async def _generate_identity(guild_id: str, worker_id: str) -> WorkerIdentity:
-    from foreman.runner import _call_llm, _load_foreman_config, resolve_foreman_client
+    from foreman.runner import RealLLM, _load_foreman_config, resolve_foreman_client
 
     config = await _load_foreman_config(guild_id)
     client, provider, model = await resolve_foreman_client(guild_id, config)
-    result = await _call_llm(
-        guild_id,
+    llm = RealLLM(
+        guild_id=guild_id,
+        task_id=None,
+        user_id=None,
+        trigger="worker-identity",
         client=client,
         provider=provider,
         model=model,
+    )
+    result = await llm.call(
         max_tokens=256,
         system_blocks=[],
         messages=[
@@ -47,7 +52,7 @@ async def _generate_identity(guild_id: str, worker_id: str) -> WorkerIdentity:
         ],
         tools=[],
     )
-    return WorkerIdentity.model_validate_json(result.response.content[0].text)
+    return WorkerIdentity.model_validate_json(result.content[0].text)
 
 
 async def initialize_worker_identity(guild_id: str, guild_pk: int, worker_id: str) -> None:

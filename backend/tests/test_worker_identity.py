@@ -1,7 +1,6 @@
 """Persistent one-time worker profiles, including concurrent reconnects and failures."""
 
 import asyncio
-from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
@@ -137,13 +136,23 @@ async def test_generation_does_not_hold_database_session_or_block_reconnect(
 async def test_generation_uses_guild_foreman_and_worker_id(monkeypatch):
     load_config = AsyncMock(return_value={"provider": "openai"})
     resolve = AsyncMock(return_value=(None, "openai", "guild-model"))
+    from foreman.runner import _LLMCallResult, _ProxyResponse
+
+    response = {
+        "content": [{"type": "text", "text": '{"name":"Rivet","avatar_description":"Brass hat."}'}],
+        "usage": {"input_tokens": 20, "output_tokens": 10},
+        "stop_reason": "end_turn",
+    }
     call = AsyncMock(
-        return_value=SimpleNamespace(
-            response=SimpleNamespace(
-                content=[SimpleNamespace(text='{"name":"Rivet","avatar_description":"Brass hat."}')]
-            )
+        return_value=_LLMCallResult(
+            _ProxyResponse(response), response, "identity-request", "openai", "guild-model"
         )
     )
+    create_log = AsyncMock(return_value=7)
+    complete_log = AsyncMock()
+    monkeypatch.setattr("foreman.runner._create_api_request_log", create_log)
+    monkeypatch.setattr("foreman.runner._save_provider_payloads", AsyncMock())
+    monkeypatch.setattr("foreman.runner._complete_api_request_log", complete_log)
     monkeypatch.setattr("foreman.runner._load_foreman_config", load_config)
     monkeypatch.setattr("foreman.runner.resolve_foreman_client", resolve)
     monkeypatch.setattr("foreman.runner._call_llm", call)
@@ -157,6 +166,11 @@ async def test_generation_uses_guild_foreman_and_worker_id(monkeypatch):
     assert call.call_args.kwargs["model"] == "guild-model"
     assert "w-abc123" in call.call_args.kwargs["messages"][0]["content"]
     assert call.call_args.kwargs["tools"] == []
+    create_log.assert_awaited_once()
+    assert create_log.call_args.kwargs["trigger"] == "worker-identity"
+    assert "w-abc123" in create_log.call_args.kwargs["messages"][0]["content"]
+    complete_log.assert_awaited_once()
+    assert complete_log.call_args.kwargs["response_dict"] == response
 
 
 async def test_interrupted_generation_keeps_persistent_fallback(registered_worker, monkeypatch):

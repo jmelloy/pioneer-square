@@ -2938,7 +2938,7 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
         # to the direct Anthropic API — same resolution the main
         # foreman loop uses for every other inference call.
         from foreman.runner import (  # noqa: PLC0415
-            _call_llm,
+            RealLLM,
             _load_foreman_config,
             resolve_foreman_client,
         )
@@ -2983,17 +2983,24 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
             "compile/test failures unless they expose a design problem.\n"
             "- Keep each comment concise (1-3 sentences)"
         )
-        llm_result = await _call_llm(
-            guild_id,
+        llm = RealLLM(
+            guild_id=guild_id,
+            task_id=None,
+            user_id=ctx.user_id,
+            trigger="review-pr-internal",
             client=client,
             provider=effective_provider,
             model=review_model,
+            conversation_id=ctx.conversation_id,
+            guild_pk=ctx.guild_pk,
+        )
+        llm_result = await llm.call(
             max_tokens=2048,
             system_blocks=[],
             messages=[{"role": "user", "content": review_prompt}],
             tools=[],
         )
-        review_json = _parse_review_from_claude(llm_result.response.content[0].text)
+        review_json = _parse_review_from_claude(llm_result.content[0].text)
     except Exception as exc:
         logger.error(
             "guild=%s review_pr_internal: ai generation failed: %s",
