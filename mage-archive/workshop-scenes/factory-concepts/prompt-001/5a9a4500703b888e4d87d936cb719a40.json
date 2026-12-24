@@ -1,0 +1,46 @@
+{
+  "id": "8147b8ab-7913-47d6-9bc7-78198bf88a70",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/5a9a4500703b888e4d87d936cb719a40.jpg",
+  "hash": "5a9a4500703b888e4d87d936cb719a40",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "6e6cdb722f14c302969df5f7a6ed3809",
+  "concept_id": "21c4e568ca104ab7a7c9240add487295",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "Top-down view of a pixel art factory workshop interior, wide establishing shot, SNES 16-bit style,\nwarm amber and gold lighting, deep dark brown stone walls and floor,\ncopper and brass pipes running along the ceiling with riveted joints,\nglowing teal computer terminals and control panels in the background,\na large furnace with orange fire glow on the right side,\nriveted metal catwalks and scaffolding, warm lantern light casting long shadows,\ncozy industrial atmosphere, Chrono Trigger Lucca's workshop aesthetic,\nno characters, game background art, rich warm color palette,\ndark browns and oranges with teal accent lighting",
+    "model_id": "46F50B0021A9589B7C8ED0FFDE0BF3547E8F194C97D46F1F08FE81D7DE4B5C7F",
+    "scheduler": "eulera",
+    "architecture": "stable_diffusion_xl",
+    "aspect_ratio": "computer",
+    "prompt_filter": {
+      "id": "30b59f365f0bbc981879e61448937ee8",
+      "name": "Custom",
+      "pack": "Custom",
+      "prompt": "masterpiece, best quality, {prompt}",
+      "negative_prompt": "(low quality, worst quality), displeasing, ugly, poorly drawn, displeasing, very displeasing, worst quality, bad quality, oldest, deformed limbs, bad anatomy, comic, frame, ((nsfw)), ((nudity)), ((nude)), ((naked)), ((porn)), ((nipples)), ((vagina)), ((child)), ((fuck))"
+    },
+    "guidance_scale": 5,
+    "negative_prompt": "",
+    "additional_images": null,
+    "num_inference_steps": 35
+  },
+  "metadata": {
+    "seed": 424686591381220,
+    "width": 1152,
+    "height": 896,
+    "duration": 10.914381265640259,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:16:29.432Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

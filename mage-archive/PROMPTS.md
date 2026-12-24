@@ -1,10 +1,10 @@
 # Mage image archive
 
-Grouped by prompt text, not visual inspection. Videos are excluded. Original metadata is preserved in sidecars except for the top-level `embedding` field.
+Grouped by prompt text, not visual inspection. Videos are excluded. Sidecars preserve original metadata except for `embedding`.
 
-Short edit prompts may depend on source images that are not identified by their prompt text.
+Short edit prompts may depend on source images not identified by their prompt text.
 
-## workshop-scenes/factory-concepts/prompt-001 (2 images)
+## workshop-scenes/factory-concepts/prompt-001 (5 images)
 
 Top-down view of a pixel art factory workshop interior, wide establishing shot, SNES 16-bit style,
 warm amber and gold lighting, deep dark brown stone walls and floor,
@@ -28,19 +28,19 @@ cozy industrial atmosphere, Chrono Trigger Lucca's workshop aesthetic,
 no characters, game background art, rich warm color palette,
 dark browns and oranges with teal accent lighting
 
-## workshop-scenes/factory-concepts/prompt-003 (1 images)
+## workshop-scenes/factory-concepts/prompt-003 (2 images)
 
 Pixel art image  of a fantasy tavern factory.  6  tables, unknown widgets in various stages of completion. Boss desk in the lower right. 4 different characters working at different tables. Should evoke a Super Nintendo game. 
 
-## workshop-scenes/factory-concepts/prompt-004 (5 images)
+## workshop-scenes/factory-concepts/prompt-004 (7 images)
 
 Pixel art image  of a steampunk factory.  6  tables, unknown widgets in various stages of completion. Boss desk in the lower right. 4 different characters working at different tables. Should evoke a Super Nintendo game. 
 
-## workshop-scenes/factory-concepts/prompt-005 (1 images)
+## workshop-scenes/factory-concepts/prompt-005 (2 images)
 
 Pixel art image "the idea factory". Overhead view of a fantasy themed office. Multiple  tables, different characters working at different tables. Should evole a Super Nintendo game. 
 
-## workshop-scenes/factory-concepts/prompt-006 (1 images)
+## workshop-scenes/factory-concepts/prompt-006 (3 images)
 
 Pixel art image "the idea factory". Overhead view of an office building with tables, different characters working at different tables. Should evole a Super Nintendo game. 
 
@@ -124,7 +124,7 @@ Make one desk have a model airship instead of ship and only one have the typewri
 
 16-bit isometric pixel art of a steampunk workshop floor, 3-4 brass-trimmed workbenches stretching into the distance - one with a model airship, one with a typewriter, one with a steampunk oscilloscope, and one with some unspecified machinery. arched windows letting in warm amber daylight, copper pipes running along exposed brick walls, small steam vents puffing wisps of white, warm amber and teal color palette, detailed pixel art scene.  Around the sides, a coffee machine and a bulletin board. 
 
-## workshop-scenes/layout-and-empty-tables/prompt-027 (1 images)
+## workshop-scenes/layout-and-empty-tables/prompt-027 (2 images)
 
 16-bit isometric pixel art of a steampunk workshop floor, 3-4 brass-trimmed workbenches stretching into the distance,  arched windows letting in warm amber daylight, copper pipes running along exposed brick walls, small steam vents puffing wisps of white, warm amber and teal color palette, detailed pixel art scene.  Around the sides, a coffee machine and a bulletin board 
 
@@ -260,7 +260,7 @@ make the windows on the back wall shorter
 
 16-bit pixel art of a steampunk workbench in active use, a mechanical keyboard with brass keycaps on the surface, scattered handwritten notes, a ceramic mug steaming beside the keyboard, a small amber-glowing desk lamp, pencil and calipers to one side, cozy warm amber tones, productive energy
 
-## workbenches/empty/prompt-061 (1 images)
+## workbenches/empty/prompt-061 (2 images)
 
 16-bit pixel art of an empty steampunk workbench, clean pine surface with brass corner fittings, a wooden stool tucked neatly underneath, a single unlit brass lantern overhead, copper pipe running along the brick wall behind, no tools out, calm and tidy, warm neutral tones
 
@@ -348,7 +348,7 @@ Rotate so the robot is facing up and to the right, back largely to the camera
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A wiry, sharp-eared green imp the size of a toddler, wearing a leather pilot's cap three sizes too big. Pockets overflow with stolen gears and bolts. Cackles silently — mouth animates open without sound. Best left unsupervised near the supply crates.
 
-## characters/courier/prompt-083 (2 images)
+## characters/courier/prompt-083 (3 images)
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Wiry courier in a slate-blue uniform with brass buttons, a satchel bulging with pneumatic-tube canisters. Cap with a winged-envelope badge. One arm is a sleek brass prosthetic ending in a tube-launcher. Sprite has a running animation that's faster than everyone else's.
 
@@ -396,11 +396,11 @@ Rotate so the robot is facing up and to the right, back largely to the camera
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A barrel-chested human in a soot-streaked waistcoat, brass-buckled belt, and a stovepipe hat dented from years of falling rivets. Holds a clipboard in one hand and a brass speaking-trumpet in the other. Bushy mustache; one eye covered by a monocle wired to a tiny ticker-tape readout. Palette: deep maroon coat, brass fittings, charcoal trousers.
 
-## characters/plague-doctor-inspector/prompt-095 (2 images)
+## characters/plague-doctor-inspector/prompt-095 (3 images)
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A tall, narrow figure in a long oxblood coat and a plague-doctor-style brass crow mask with green glass eye-lenses. Carries a brass-bound inspection ledger and a stamp that hisses steam when pressed. Walks slowly; every footstep echoes longer than it should.
 
-## characters/time-traveler/prompt-096 (2 images)
+## characters/time-traveler/prompt-096 (3 images)
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Disheveled gentleman in a dust-coated frock coat, wild silver hair, and a pocket watch the size of a saucer chained to his vest. Carries a brass-and-mahogany lever-device that crackles with blue arcs. Sprite occasionally "stutters" — a one-frame ghost-image trailing his movement.
 
@@ -408,7 +408,7 @@ Rotate so the robot is facing up and to the right, back largely to the camera
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Lighting: side-lit from the top-left (workshop windows); rim-light in ember on furnace-adjacent sprites.  Plain light green background.  Full body.. Hulking green-grey brute in a scorched leather smock, hauling a coal shovel twice the size of any human's. Tusks chipped; one ear pierced with a brass bolt. A pair of safety goggles sits absurdly small on a forehead the size of a manhole cover. Sweat-shine animates on his bald crown.
 
-## characters/elf-tinkerer/prompt-098 (1 images)
+## characters/elf-tinkerer/prompt-098 (2 images)
 
 16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Lighting: side-lit from the top-left (workshop windows); rim-light in ember on furnace-adjacent sprites.  Plain light green background.  Full body.. A slender, pointy-eared figure in a leather apron stuffed with screwdrivers, calipers, and tiny gears. Wears half-moon goggles pushed up onto a mop of moss-green hair. Soft boots, fingerless gloves. Sprite animates with a quick, twitchy hand-fidget — perpetually adjusting something invisible.
 
@@ -422,3 +422,81 @@ riveted metal catwalks and scaffolding, warm lantern light casting long shadows,
 cozy industrial atmosphere, Chrono Trigger Lucca's workshop aesthetic,
 no characters, game background art, rich warm color palette,
 dark browns and oranges with teal accent lighting
+
+## workshop-scenes/layout-and-empty-tables/prompt-100 (1 images)
+
+16-bit pixel art of an expansive steampunk workshop floor, copper pipes running along exposed brick walls, small steam vents puffing wisps of white, overhead gears slowly turning, teal sky visible through the small window glass, warm amber and teal color palette, detailed pixel art scene. straight-on view with camera tilted down. on the back wall, a bulletin board with postits on one side and a coffee machine on the other.
+
+## workshop-scenes/layout-and-empty-tables/prompt-101 (1 images)
+
+16-bit isometric pixel art of a steampunk workshop floor, 3-4 brass-trimmed workbenches stretching into the distance,  arched windows letting in warm amber daylight, copper pipes running along exposed brick walls, small steam vents puffing wisps of white, overhead gears slowly turning, teal sky visible through the glass, warm amber and teal color palette, detailed pixel art scene.
+
+## lighting/edison-bulbs/prompt-102 (1 images)
+
+16-bit pixel art close-up of a glowing Edison filament bulb in a brass cage fitting, warm amber filament glow, soft circular bokeh of other bulbs behind forming warm orbs, exposed brick wall softly blurred, filmic warm palette, cozy steampunk workshop atmosphere
+
+## cluedo/study/daylight/prompt-103 (2 images)
+
+Prompts for generating illustrations for the Clue board game.  ---. Colored pencil art. Top view from the bottom of a Victorian Cluedo mansion — the Study. North-west corner room: tall multi-pane windows along the top (north) wall and left (west) wall. Single panelled door in the bottom-right (south-east) corner. Heavy oak desk strewn with papers and an inkwell at center, floor-to-ceiling bookshelves lining the right (east) wall and the bottom (south) wall up to the corner door, a globe near the desk, a green banker's lamp on the desk. Persian rug over dark hardwood. Secret passage trapdoor barely visible beneath the rug. Warm mahogany and golden amber tones. Morning sunlight pours through the north and west windows, catching dust motes above the desk; long shadows stretch south-east across the Persian rug.
+
+## cluedo/study/moonlight/prompt-104 (1 images)
+
+Prompts for generating illustrations for the Clue board game.  ---. Colored pencil art. Top view from the bottom of a Victorian Cluedo mansion — the Study. North-west corner room: tall multi-pane windows along the top (north) wall and left (west) wall. Single panelled door in the bottom-right (south-east) corner. Heavy oak desk strewn with papers and an inkwell at center, floor-to-ceiling bookshelves lining the right (east) wall and the bottom (south) wall up to the corner door, a globe near the desk, a green banker's lamp on the desk. Persian rug over dark hardwood. Secret passage trapdoor barely visible beneath the rug. Deep midnight blue and mahogany tones. Cold moonlight rakes through the north and west windows casting long blue shadows between the shelves; the banker's lamp glows as a lone warm ember against the dark.
+
+## workshop-scenes/exterior-dusk/prompt-105 (2 images)
+
+pixel art steampunk factory exterior at dusk, SNES 16-bit style,
+"Pioneer Square Workshop" building with warm glowing windows,
+copper pipes and smokestacks with soft smoke puffs, cobblestone street
+in the foreground, warm amber street lamps, teal neon sign above the door,
+Chrono Trigger overworld map aesthetic, inviting and cozy atmosphere,
+deep warm color palette, no characters
+
+## workshop-scenes/factory-concepts/prompt-106 (2 images)
+
+view of a pixel art factory workshop interior, wide establishing shot, SNES 16-bit style,
+warm amber and gold lighting, deep dark brown stone walls and floor,
+copper and brass pipes running along the ceiling with riveted joints,
+glowing teal computer terminals and control panels in the background,
+a large furnace with orange fire glow on the right side,
+riveted metal catwalks and scaffolding, warm lantern light casting long shadows,
+cozy industrial atmosphere, Chrono Trigger Lucca's workshop aesthetic,
+no characters, game background art, rich warm color palette,
+dark browns and oranges with teal accent lighting
+
+## workshop-scenes/exterior-dusk/prompt-107 (1 images)
+
+pixel art steampunk factory exterior at dusk, SNES 16-bit style,
+"Pioneer Square Workshop" building with warm glowing windows,
+copper pipes and smokestacks with soft smoke puffs, cobblestone street
+in the foreground, warm amber street lamps,
+RPG overworld map aesthetic, inviting and cozy atmosphere,
+deep warm color palette, no characters
+
+## textures/wood-and-iron-panels/prompt-108 (1 images)
+
+pixel art dark wood and iron panel texture, SNES 16-bit style, tileable,
+vertical orientation, deep walnut brown wood grain with copper metal
+trim and rivets, subtle warm amber glow from edge lighting,
+clean and simple, no characters, no text, RPG steampunk workshop aesthetic
+
+## textures/workshop-wall/prompt-109 (1 images)
+
+pixel art workshop wall texture, SNES 16-bit style, seamlessly tileable,
+dark warm brown brick and riveted iron panels, faint teal glow from
+embedded screens at the edges, copper pipe fittings and valve wheels,
+subtle brass bolt details, moody amber lamplight from above,
+no characters, no text, Chrono Trigger palette,
+very dark overall with minimal bright elements
+
+## cluedo/study/moonlight/prompt-110 (1 images)
+
+ Colored pencil art. Dark victorian noir of a Cluedo mansion — the Study. Top view from the bottom, nighttime, cold pale light filtering through tall windows on the top wall and left wall. Deep midnight blue and mahogany tones. A heavy oak desk strewn with papers and an inkwell, floor-to-ceiling bookshelves, a globe in the corner, a green banker's lamp casting a small circle of light. Persian rug over dark hardwood. Secret passage door barely visible
+
+## workshop-scenes/factory-concepts/prompt-111 (1 images)
+
+Pixel art image "the idea factory". Overhead view of a fantasy themed office. 6  tables, different characters working at different tables. Should evole a Super Nintendo game. 
+
+## workshop-scenes/factory-concepts/prompt-112 (1 images)
+
+Pixel art image  of a fantasy themed office. 6  tables, different characters working at different tables. Should evole a Super Nintendo game. 

@@ -1,0 +1,38 @@
+{
+  "id": "c65330cb-73e6-4a98-9407-a36619ed9328",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/1a1cd6e044ca62358b17c9c06129e04b.jpg",
+  "hash": "1a1cd6e044ca62358b17c9c06129e04b",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "7a74850b9e9b38ceddacccf0441a7a04",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "pixel art workshop wall texture, SNES 16-bit style, seamlessly tileable,\ndark warm brown brick and riveted iron panels, faint teal glow from\nembedded screens at the edges, copper pipe fittings and valve wheels,\nsubtle brass bolt details, moody amber lamplight from above,\nno characters, no text, Chrono Trigger palette,\nvery dark overall with minimal bright elements",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 404017661310296,
+    "width": 832,
+    "height": 1216,
+    "duration": 42.0377197265625,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:12:43.258Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

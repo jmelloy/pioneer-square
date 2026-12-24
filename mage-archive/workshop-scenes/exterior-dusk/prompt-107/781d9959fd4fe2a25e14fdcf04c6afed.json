@@ -1,0 +1,38 @@
+{
+  "id": "6364ef48-14e0-415d-872b-3ecfa1bfdaea",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/781d9959fd4fe2a25e14fdcf04c6afed.jpg",
+  "hash": "781d9959fd4fe2a25e14fdcf04c6afed",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "017308eeb490dc776d250dc53c56e74e",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "pixel art steampunk factory exterior at dusk, SNES 16-bit style,\n\"Pioneer Square Workshop\" building with warm glowing windows,\ncopper pipes and smokestacks with soft smoke puffs, cobblestone street\nin the foreground, warm amber street lamps,\nRPG overworld map aesthetic, inviting and cozy atmosphere,\ndeep warm color palette, no characters",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 875403494445931,
+    "width": 832,
+    "height": 1216,
+    "duration": 41.54512929916382,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:12:46.249Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

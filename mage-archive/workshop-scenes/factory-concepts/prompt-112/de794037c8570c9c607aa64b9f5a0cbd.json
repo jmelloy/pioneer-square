@@ -1,0 +1,38 @@
+{
+  "id": "c83a0cde-e6f3-4dd6-b544-fe7423f57d06",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/de794037c8570c9c607aa64b9f5a0cbd.jpg",
+  "hash": "de794037c8570c9c607aa64b9f5a0cbd",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "fd7d6a2f834550ccae0377e02bdfac0c",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "Pixel art image  of a fantasy themed office. 6  tables, different characters working at different tables. Should evole a Super Nintendo game. ",
+    "model_id": "guava",
+    "fast_mode": true,
+    "resolution": "1K",
+    "architecture": "guava",
+    "aspect_ratio": "tablet",
+    "prompt_extend": false,
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 832,
+    "height": 1216,
+    "duration": 2.293222665786743,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-25T13:30:43.832Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}
