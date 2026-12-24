@@ -142,6 +142,8 @@ async def _delete_replacement(db, message: Message, log: TaskLog) -> bool:
     result = await db.exec(
         delete(Message)
         .where(
+            # Null-safe equality alone prevents PostgreSQL's primary-key lookup.
+            col(Message.id) == message.id,
             *(
                 column.is_not_distinct_from(getattr(message, column.key))
                 for column in Message.__table__.columns

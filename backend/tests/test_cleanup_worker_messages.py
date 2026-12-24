@@ -504,6 +504,48 @@ async def test_guarded_delete_rechecks_validated_message(seeded, changes):
     assert len(await _snapshot(factory, Message)) == 1
 
 
+async def test_guarded_delete_uses_primary_key_lookup(seeded, monkeypatch):
+    _, _, factory, _, _ = seeded
+    message_id, _ = await _pair(seeded)
+    async with factory() as db:
+        message = await db.get(Message, message_id)
+        log = await cleanup._replacement(db, message)
+        assert log is not None
+        # Make index eligibility deterministic even for this one-row fixture.
+        await db.exec(text("SET LOCAL enable_seqscan = off"))
+        await db.exec(text("SET LOCAL jit = off"))
+        original_exec = db.exec
+
+        async def check_plan(statement):
+            sql = str(statement.compile(db.get_bind(), compile_kwargs={"literal_binds": True}))
+            connection = await db.connection()
+            plan = (await connection.exec_driver_sql("EXPLAIN (FORMAT JSON) " + sql)).scalar_one()[
+                0
+            ]
+
+            def nodes(node):
+                yield node
+                for child in node.get("Plans", []):
+                    yield from nodes(child)
+
+            target_scans = [
+                node
+                for node in nodes(plan["Plan"])
+                if node.get("Relation Name") == "messages"
+                and node.get("Alias") == "messages"
+                and node["Node Type"].endswith("Scan")
+            ]
+            assert target_scans
+            assert all(
+                f"id = {message_id}" in node.get("Index Cond", "") for node in target_scans
+            ), target_scans
+            return await original_exec(statement)
+
+        monkeypatch.setattr(db, "exec", check_plan)
+        assert await cleanup._delete_replacement(db, message, log)
+        await db.commit()
+
+
 async def test_batches_cap_candidates_and_commit_before_progress(seeded, monkeypatch, capsys):
     _, _, factory, guild, _ = seeded
     for offset in range(205):
