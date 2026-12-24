@@ -132,8 +132,8 @@ FOREMAN_TOOLS = [
                 },
                 "tool": {
                     "type": "string",
-                    "enum": ["claude", "codex", "pi"],
-                    "description": "Coding agent to use. Default: claude.",
+                    "enum": ["pi", "claude", "codex"],
+                    "description": "Coding agent to use. Default: pi.",
                 },
                 "tier": {
                     "type": "string",
