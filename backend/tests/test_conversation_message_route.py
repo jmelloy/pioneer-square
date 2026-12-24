@@ -319,7 +319,8 @@ def test_broadcasts_to_websocket(client, avatar_url):
         assert message["authorAvatar"] == "https://avatars.githubusercontent.com/u/42?v=4"
 
 
-def test_history_resolves_incomplete_authors(client):
+def test_history_resolves_incomplete_authors(client, monkeypatch):
+    monkeypatch.setattr("message_authors.FRONTEND_URL", "https://pioneer.example/")
     api, db_url = client
     guild_id = "g-cm-authors"
     insert_guild(db_url, guild_id)
@@ -333,7 +334,7 @@ def test_history_resolves_incomplete_authors(client):
         ("user", "web", "gh-user-test", {"authorAvatar": "saved.png"}, "Octocat", "saved.png"),
         ("user", "web", None, {}, "USER", None),
         ("user", "web", "missing-user", {}, "USER", None),
-        ("foreman", "web", None, {}, "FOREMAN", None),
+        ("foreman", "web", None, {}, "FOREMAN", "https://pioneer.example/assets/foreman.jpg"),
         ("system", "web", None, {}, "SYS", None),
         ("a-legacy", "worker", None, {}, "WORKER · a-legacy", None),
         ("other", "web", None, {}, "OTHER", None),
