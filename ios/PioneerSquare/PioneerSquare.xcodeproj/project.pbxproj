@@ -6,13 +6,25 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXContainerItemProxy section */
+		B90000000000000000000001 = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A60000000000000000000001;
+			proxyType = 1;
+			remoteGlobalIDString = A40000000000000000000001;
+			remoteInfo = PioneerSquare;
+		};
+/* End PBXContainerItemProxy section */
+
 /* Begin PBXFileReference section */
+		B10000000000000000000001 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; path = PioneerSquareUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000001 /* PioneerSquare.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; path = PioneerSquare.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000002 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000003 /* App.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = App.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
+		B20000000000000000000001 = {isa = PBXFileSystemSynchronizedRootGroup; path = PioneerSquareUITests; sourceTree = "<group>"; };
 		A20000000000000000000001 /* PioneerSquare */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = PioneerSquare;
@@ -35,6 +47,7 @@
 			isa = PBXGroup;
 			children = (
 				A20000000000000000000001 /* PioneerSquare */,
+				B20000000000000000000001 /* PioneerSquareUITests */,
 				A10000000000000000000002 /* Info.plist */,
 				A10000000000000000000003 /* App.xcconfig */,
 				A30000000000000000000002 /* Products */,
@@ -45,6 +58,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000001 /* PioneerSquare.app */,
+				B10000000000000000000001 /* PioneerSquareUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -72,6 +86,18 @@
 			productReference = A10000000000000000000001 /* PioneerSquare.app */;
 			productType = "com.apple.product-type.application";
 		};
+		B40000000000000000000001 /* PioneerSquareUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B80000000000000000000001;
+			buildPhases = (B50000000000000000000001,);
+			buildRules = ();
+			dependencies = (B90000000000000000000002,);
+			fileSystemSynchronizedGroups = (B20000000000000000000001,);
+			name = PioneerSquareUITests;
+			productName = PioneerSquareUITests;
+			productReference = B10000000000000000000001;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -95,6 +121,7 @@
 			projectRoot = "";
 			targets = (
 				A40000000000000000000001 /* PioneerSquare */,
+				B40000000000000000000001 /* PioneerSquareUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -117,7 +144,12 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B50000000000000000000001 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		B90000000000000000000002 = {isa = PBXTargetDependency; target = A40000000000000000000001; targetProxy = B90000000000000000000001; };
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		A70000000000000000000001 /* Debug */ = {
@@ -214,9 +246,43 @@
 			};
 			name = Release;
 		};
+		B70000000000000000000001 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jmelloy.PioneerSquareUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TEST_TARGET_NAME = PioneerSquare;
+			};
+			name = Debug;
+		};
+		B70000000000000000000002 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 18.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.jmelloy.PioneerSquareUITests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TEST_TARGET_NAME = PioneerSquare;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		B80000000000000000000001 = {
+			isa = XCConfigurationList;
+			buildConfigurations = (B70000000000000000000001, B70000000000000000000002,);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		A80000000000000000000001 /* Build configuration list for PBXProject "PioneerSquare" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

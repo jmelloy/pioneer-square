@@ -25,6 +25,9 @@ for invalid in [
 ] {
     precondition(AppConfig.origin(invalid) == nil)
 }
+for port in [1, 65535] {
+    precondition(AppConfig.origin("https://example.org:\(port)")?.port == port)
+}
 for local in ["http://localhost:8000", "http://127.0.0.1:8056", "http://[::1]:8000"] {
     #if DEBUG
         guard let url = AppConfig.origin(local) else { fatalError("Expected a loopback origin") }
