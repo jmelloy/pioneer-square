@@ -1,0 +1,38 @@
+{
+  "id": "9132eaac-5aaa-4a4f-9239-800cd553166d",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/114755c69f172106ee9106e22e825d7b.jpg",
+  "hash": "114755c69f172106ee9106e22e825d7b",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "936de8a7346e47e289c8f400fdd65ecf",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "image": "https://cdn3.mage.space/temp/30d/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/b89760a2eb64809548257bda2cf8c198.jpg",
+    "prompt": "Rotate so the robot is facing up and to the right, back largely to the camera ",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 6293353173809528,
+    "width": 1024,
+    "height": 1024,
+    "duration": 84.97653293609619,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T22:14:06.528Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

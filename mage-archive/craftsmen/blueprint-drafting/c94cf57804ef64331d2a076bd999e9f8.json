@@ -1,0 +1,38 @@
+{
+  "id": "4abee627-7bef-497a-9e2d-79ba533abd3d",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c94cf57804ef64331d2a076bd999e9f8.jpg",
+  "hash": "c94cf57804ef64331d2a076bd999e9f8",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "63c1bc639614d8e1d710406d6d254c9a",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art character portrait of a steampunk craftsman looking up from blueprints, canvas apron with riveted pockets, pencil tucked behind ear, thoughtful expression, one hand resting on kraft paper plans, warm amber lamp light, exposed brick wall behind, skilled artisan energy, teal and amber color palette",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 5639631924850994,
+    "width": 832,
+    "height": 1216,
+    "duration": 42.28160047531128,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:34:03.547Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

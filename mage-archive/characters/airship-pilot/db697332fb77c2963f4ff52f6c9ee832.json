@@ -1,0 +1,37 @@
+{
+  "id": "764a502e-d53e-4992-9396-39f876acc1b9",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/db697332fb77c2963f4ff52f6c9ee832.jpg",
+  "hash": "db697332fb77c2963f4ff52f6c9ee832",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "eb0948e68127a9bdd6631b4da8acba89",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Goggled pilot in a sheepskin-lined leather jacket, long white scarf trailing behind even when standing still (small wind-loop animation). Jodhpurs, knee-high boots, and a leather helmet. Holds a folded map and a sextant. A tiny brass airship pin glints on the collar.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 123.5164864063263,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T07:54:22.034Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

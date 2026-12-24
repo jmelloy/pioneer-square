@@ -1,0 +1,38 @@
+{
+  "id": "c0408f95-22cd-423c-95c3-d1b8f8a3da4c",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/a5bc8510690d22cb20479f044788cab5.jpg",
+  "hash": "a5bc8510690d22cb20479f044788cab5",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "8b76f9239fe52ec2f23cc40a6993c87f",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit isometric pixel art of an expansive steampunk workshop floor, copper pipes running along exposed brick walls, teal sky visible through the small window glass, long empty wooden tables with brass corners and fittings, warm amber and teal color palette, detailed pixel art scene. camera straight and tilted down. on the back wall, a bulletin board with postits on one side and a coffee machine on the other.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "computer",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 6332634384422669,
+    "width": 1152,
+    "height": 896,
+    "duration": 43.4751763343811,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-20T23:43:57.197Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

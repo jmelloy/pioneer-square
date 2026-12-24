@@ -1,0 +1,38 @@
+{
+  "id": "59190a38-5b41-491e-a998-59d872339f5d",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/98db59bd4d872146ba51e241d53bbf82.jpg",
+  "hash": "98db59bd4d872146ba51e241d53bbf82",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "651a71f7ecca5cb7ed1b97aeb6f57b5a",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workshop break corner, a large brass and glass water dispenser on a pine stand, two or three pixel-art workers in leather aprons chatting, Edison bulb string lights strung overhead in warm amber, exposed brick wall with a small chalkboard, mismatched wooden stools, cozy communal atmosphere",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "cinema",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 5038488201639466,
+    "width": 1344,
+    "height": 768,
+    "duration": 42.43520665168762,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:27:55.109Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

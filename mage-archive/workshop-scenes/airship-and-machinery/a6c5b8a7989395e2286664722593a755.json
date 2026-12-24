@@ -1,0 +1,38 @@
+{
+  "id": "cfdc024c-d521-49d8-89c3-b11473623e2a",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/a6c5b8a7989395e2286664722593a755.jpg",
+  "hash": "a6c5b8a7989395e2286664722593a755",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "ef032cf68afdf88c3d1ae22f18cea323",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit isometric pixel art of a steampunk workshop floor, 3-4 brass-trimmed workbenches stretching into the distance - one with a model airship, one with a typewriter, one with a steampunk oscilloscope, and one with some unspecified machinery. arched windows letting in warm amber daylight, copper pipes running along exposed brick walls, small steam vents puffing wisps of white, warm amber and teal color palette, detailed pixel art scene.  Around the sides, a coffee machine and a bulletin board. ",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 7900503113388000,
+    "width": 832,
+    "height": 1216,
+    "duration": 42.059247732162476,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-19T02:19:42.568Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

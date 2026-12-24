@@ -1,0 +1,38 @@
+{
+  "id": "cbe0f6e5-a637-459a-9094-25b7579a5649",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/3e8378da4a20ed19ad9583f9ed18f90e.jpg",
+  "hash": "3e8378da4a20ed19ad9583f9ed18f90e",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "602a4e8cf78e7d43c7ea49bcabf6e774",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench in disarray, papers and printouts on the floor below, a red-stained ceramic mug tipped on its side, a cracked gear lying on the surface, dim flickering amber light, broken pencil, dark shadows in the corners, gloomy and desaturated warm tones",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 6860555684564079,
+    "width": 1024,
+    "height": 1024,
+    "duration": 43.15627861022949,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:25:43.982Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

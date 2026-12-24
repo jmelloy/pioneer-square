@@ -1,0 +1,38 @@
+{
+  "id": "0c61ab41-0072-4d37-a75e-ff6bc11d6fa4",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/ee1b0423f76a7fdf19406c7b049ce0df.jpg",
+  "hash": "ee1b0423f76a7fdf19406c7b049ce0df",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "ec80bcbc575a423b91ab50a7e7c09b17",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench covered in unrolled kraft paper blueprints, technical line drawings in blue and sepia ink, a brass ruler and compass resting on the plans, cool blue drafting lamp overhead, faint teal ambient light, detailed mechanical diagrams visible on the paper",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 5548465979715453,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.712973833084106,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:14:56.471Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "id": "49fead73-19a6-4e34-a33b-7f2584c24062",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c60848c81a8f69d6d3729b18c20a0e31.jpg",
+  "hash": "c60848c81a8f69d6d3729b18c20a0e31",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "6af8ce4b983885654a26aa9415cfdda1",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A tall woman in a high-collared black coat embroidered with brass thread constellations. Pointed hat slightly askew, brim hung with tiny clock-gears. Floats two inches above the floor; in one hand a glass orb crackles with violet aether. Cat familiar — a brass clockwork tabby — circles her ankles.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 118.46078872680664,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T07:43:53.324Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

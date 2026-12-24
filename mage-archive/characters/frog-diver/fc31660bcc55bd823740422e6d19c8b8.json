@@ -1,0 +1,37 @@
+{
+  "id": "f2d4d1c7-70b9-42af-87ec-9cdc7a14a1fb",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/fc31660bcc55bd823740422e6d19c8b8.jpg",
+  "hash": "fc31660bcc55bd823740422e6d19c8b8",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "fd191d716b9dee8446af40325e3a7de1",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A bipedal bullfrog in a riveted copper diving helmet with a single round porthole. Webbed hands grip a wrench; webbed feet flap audibly. Belly pouch holds spare hoses. Skin is mottled olive and ochre; eyes blink sideways. Bubble emoticons rise from the helmet vent when idle.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 122.99239540100098,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T07:29:53.163Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

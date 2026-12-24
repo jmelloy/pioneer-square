@@ -1,0 +1,38 @@
+{
+  "id": "21924596-c6e3-4c80-8472-e6575b3f3c4c",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/0db1ea57fd1821add50dac3636708d82.jpg",
+  "hash": "0db1ea57fd1821add50dac3636708d82",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "3833d4c29bc15f60509baba8765e4588",
+  "concept_id": "1671da7abd264bf79b4689d1e793b5b7",
+  "concept_override": null,
+  "architecture_config": {
+    "image": "https://cdn3.mage.space/temp/30d/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/b89760a2eb64809548257bda2cf8c198.jpg",
+    "prompt": "Character reference sheet, front/back/sides",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 2727508851496072,
+    "width": 1024,
+    "height": 1024,
+    "duration": 85.70716261863708,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T22:37:54.465Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

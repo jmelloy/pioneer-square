@@ -1,0 +1,38 @@
+{
+  "id": "3884b75b-e7be-4ba0-b11c-cc137aff304a",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/4449140312503818ecff1d74739a3931.jpg",
+  "hash": "4449140312503818ecff1d74739a3931",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "608dd0e49b0c0d1c79a3cdbf53322739",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench in active use, a mechanical keyboard with brass keycaps on the surface, scattered handwritten notes, a ceramic mug steaming beside the keyboard, a small amber-glowing desk lamp, pencil and calipers to one side, cozy warm amber tones, productive energy",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 7159028830213660,
+    "width": 1024,
+    "height": 1024,
+    "duration": 44.0900559425354,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:12:39.343Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

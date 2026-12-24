@@ -1,0 +1,38 @@
+{
+  "id": "fc8cb22e-d831-41d3-ac34-d653690b881e",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/b097daa5061617fc57b3ac41ee9b17c7.jpg",
+  "hash": "b097daa5061617fc57b3ac41ee9b17c7",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "0e903fc4322826fd8b0f7bc42a0a90d8",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art close-up texture of kraft paper with hand-drawn blueprint lines, aged brown paper, faint grid, smudged pencil annotations, one corner slightly curled, a brass compass resting in the corner, warm sepia tones, seamless tile-friendly pixel art material",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 8038582757776437,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.92138671875,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:40:21.000Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "05bee0d3-c3d7-47c2-8239-11916a0c5064",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/1d80d8ff352736d3e1fb55d92ae5f9c0.jpg",
+  "hash": "1d80d8ff352736d3e1fb55d92ae5f9c0",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "e096a1888de0e6d6195a41da3ecd16b3",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench with a neat stack of printed code listings, a red-inked quill pen resting on top, a small brass magnifying glass on a document, cool purple ambient light from a gas lamp with a violet filter, pine surface, purple-cool tones",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 1635100173480796,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.963613510131836,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:17:31.938Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

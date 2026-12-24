@@ -1,0 +1,37 @@
+{
+  "id": "85ff5163-fa48-4195-92f3-079c366a5b57",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c4eee32e6bba3c3e6b28fa766a22c4ac.jpg",
+  "hash": "c4eee32e6bba3c3e6b28fa766a22c4ac",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "6c4b343400a5a083c8f9c4ec03e3b10b",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Disheveled gentleman in a dust-coated frock coat, wild silver hair, and a pocket watch the size of a saucer chained to his vest. Carries a brass-and-mahogany lever-device that crackles with blue arcs. Sprite occasionally \"stutters\" — a one-frame ghost-image trailing his movement.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 118.59262585639954,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T07:22:48.084Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}
