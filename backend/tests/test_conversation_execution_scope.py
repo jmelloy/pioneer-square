@@ -3,7 +3,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import database
 import pytest
@@ -11,6 +11,7 @@ from auth_deps import get_guild_pk
 from db import github_cache
 from db.github_events import list_events_by_conversation
 from foreman import runner, tools
+from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.conversation_service import create_conversation
 from foreman.run import ForemanRun, RunConfig
 from helpers import insert_guild, insert_worker, truncate_all
@@ -362,7 +363,9 @@ async def test_webhook_observer_runs_in_its_own_history_without_tools():
         history=history,
     )
     await run.execute("Review feedback", system_blocks=[], state_preamble="", audit_system="")
-    history.load_for_llm.assert_awaited_once_with("guild", "other", 20)
+    history.load_for_llm.assert_awaited_once_with("guild", "other", 20, token_budget=ANY)
+    assert 0 < history.load_for_llm.await_args.kwargs["token_budget"] < FOREMAN_CONTEXT_TOKEN_BUDGET
+    assert llm.calls[0]["messages"][0]["content"][0]["text"] == "This conversation's work"
     assert llm.calls[0]["tools"] == []
     assert ("text", "The attached PR received feedback") in journal.calls
 
