@@ -30,6 +30,8 @@ _SUPPORTED_PLATFORMS = {"ios"}
 class RegisterRequest(BaseModel):
     token: str = Field(min_length=1, max_length=400)
     platform: str = "ios"
+    questions: bool = True
+    results: bool = True
 
 
 @router.post("/api/push/register")
@@ -42,7 +44,9 @@ async def register_push_token(
 
     Returns ``{"status": "ok"}`` on success. Re-registering the same token
     is idempotent and bumps ``last_seen_at``; the row may also move between
-    users if a device is signed into a new account.
+    users if a device is signed into a new account. ``questions`` and
+    ``results`` replace this device's alert choices and default to on, so one
+    account never inherits another's.
     """
     if body.platform not in _SUPPORTED_PLATFORMS:
         raise HTTPException(
@@ -57,6 +61,8 @@ async def register_push_token(
             token=body.token,
             user_id=github_user_id,
             platform=body.platform,
+            notify_questions=body.questions,
+            notify_results=body.results,
             created_at=now,
             last_seen_at=now,
         )
@@ -65,6 +71,8 @@ async def register_push_token(
             set_={
                 "user_id": github_user_id,
                 "platform": body.platform,
+                "notify_questions": body.questions,
+                "notify_results": body.results,
                 "last_seen_at": now,
             },
         )

@@ -34,7 +34,7 @@ from helpers import (
     make_auth_token,
 )
 from models import Guild, GuildMember, PushToken, Task, User
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from util.tasks import spawn
 from ws_types import NeedsInputMsg, TaskCompleteMsg
@@ -545,6 +545,7 @@ async def test_each_terminal_transition_dispatches_one_result(task_alerts, monke
         subtitle=None,
         body=ANY,
         data={"version": 1, "kind": "task-result", "guild_id": ctx.guild_id, "task_id": msg.taskId},
+        only=ANY,
     )
 
 
@@ -620,3 +621,66 @@ def test_deployment_dependencies_support_apns_http2():
     assert 'project["project"]["dependencies"]' in (root / "Dockerfile").read_text()
     with httpx.Client(http2=True):
         pass
+
+
+def _choices(db_url: str, token: str) -> tuple[bool, bool]:
+    with _sync_session(db_url) as session:
+        row = session.scalar(select(PushToken).where(PushToken.token == token))
+        return row.notify_questions, row.notify_results
+
+
+def test_register_saves_alert_choices_without_carrying_them_between_accounts(client):
+    test_client, db_url = client
+    headers = {
+        user: {"Authorization": f"Bearer {_login(db_url, user_id=user, username=user)}"}
+        for user in ("gina", "hank")
+    }
+
+    def register(user: str, **choices: bool) -> None:
+        response = test_client.post(
+            "/api/push/register", json={"token": "shared", **choices}, headers=headers[user]
+        )
+        assert response.status_code == 200, response.text
+
+    register("gina", questions=False, results=True)
+    assert _choices(db_url, "shared") == (False, True)
+    register("gina", questions=True, results=False)
+    assert _choices(db_url, "shared") == (True, False)
+    # A new account on the device starts from the defaults.
+    register("hank")
+    assert _choices(db_url, "shared") == (True, True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"),
+    [("needs-input", {"both", "questions"}), ("task-result", {"both", "results"})],
+)
+async def test_alert_choices_apply_per_device_at_delivery(
+    client, task_alerts, monkeypatch, kind, expected
+):
+    test_client, db_url = client
+    ctx, msg, _ = task_alerts
+    session = _login(db_url, user_id="push-initiator", username="push-initiator")
+    # Earlier tests share this account and may have left devices behind.
+    await ctx.db.exec(delete(PushToken).where(PushToken.user_id == "push-initiator"))
+    await ctx.db.commit()
+    for device, questions, results in (
+        ("both", True, True),
+        ("questions", True, False),
+        ("results", False, True),
+        ("neither", False, False),
+    ):
+        response = test_client.post(
+            "/api/push/register",
+            json={"token": device, "questions": questions, "results": results},
+            headers={"Authorization": f"Bearer {session}"},
+        )
+        assert response.status_code == 200
+    monkeypatch.setattr(push, "_load_config", lambda: push._APNsConfig("", "", "", "test", True))
+    monkeypatch.setattr(push, "_make_jwt", lambda config: "test")
+    post = AsyncMock(return_value=httpx.Response(200))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+
+    await push.send_task_alert(ctx.guild_id, msg.taskId, "push-initiator", kind)
+
+    assert {call.args[0].rsplit("/", 1)[-1] for call in post.await_args_list} == expected

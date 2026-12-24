@@ -59,6 +59,11 @@ clears local credentials but cannot revoke the server session.
   section. The badge counts unread results, including failures. Use **Mark as read** to
   clear a result across devices. It does not change the task. Unanswered questions and
   pending reviews stay until resolved. Old results are not backfilled as unread.
+  Use **Show** to list one section only; this filters the view and changes no tasks.
+  On iPhone and iPad you can also swipe a result to mark it read. Its row button and
+  context menu (touch and hold, or right-click) do the same on iPad and Mac.
+  **Mark all as read** clears only the unread results currently listed. Questions,
+  pending reviews and results that arrive afterwards stay.
   Open a task and choose **Open conversation** to reply in context. When there is no
   linked thread, the task owner can start one. Replies from the task include its ID:
   an unrelated chat in the same thread must not dismiss a pending question.
@@ -168,7 +173,7 @@ The offline Mac checks cannot exercise that iOS system callback.
 | Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
 | Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |
 | Interactive and streaming | `POST /guilds/{guild}/agents/{agent}/run`, `GET /guilds/{guild}/tasks/{task}/logs?tail=true&limit=50` | Roster `can_start_interactive` gates launch. The client sends a UUID `request_id`. Merge recent logs with task-scoped `terminal-output` events; reload after reconnect. |
-| Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read` | Only the owner can clear the specific result. No Apple push registration is required. |
+| Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read`, `POST /guilds/{guild}/tasks/notifications/read` | Only the owner can clear a result. The bulk route takes up to 500 `notification_ids` and skips stale ones. No Apple push registration is required. |
 | Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
 | Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |
 
@@ -249,6 +254,12 @@ profile’s APNs environment. Keep signing keys local. A simulator build does no
 3. Relaunch. Check `GET /api/push/tokens` as the same account for one matching token suffix.
 4. Disable alerts and check removal. Enable again, sign out offline and verify delivered alerts disappear.
 5. Sign in as a different user. Alerts should be off. A failed removal is retried when the original account signs back in; the backend only deletes tokens still owned by that account.
+
+**Worker questions** and **Task results** can be turned off separately once alerts are
+allowed. Each device registration keeps its own choices, and the server applies them at
+delivery. They do not hide Inbox items. A new account on the device starts with both on.
+Deploy migration `20261224_000000` and the API before this client: an older server
+ignores the choices and keeps sending both kinds.
 
 Alerts show the status, a one-line task summary (up to 120 characters) and the linked
 PR or issue. This text is visible on the lock screen unless notification previews are

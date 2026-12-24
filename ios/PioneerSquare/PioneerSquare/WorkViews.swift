@@ -40,6 +40,7 @@ struct RunsView: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var readFailed = false
     @State private var markingRead: Set<Int> = []
+    @State private var filter: Run.Inbox?
     @State private var startingTask = false
     @State private var startedID: String?
     @State private var destination: String?
@@ -57,18 +58,36 @@ struct RunsView: View {
                     Button("Refresh") { Task { await workspace.refresh() } }
                 }
             } else if inbox {
-                ForEach(Run.Inbox.allCases, id: \.self) { category in
-                    let items = workspace.inboxItems(category)
-                    if !items.isEmpty {
-                        Section(category.rawValue) { rows(items) }
+                Section {
+                    Picker("Show", selection: $filter) {
+                        Text("All").tag(Run.Inbox?.none)
+                        ForEach(Run.Inbox.allCases, id: \.self) { category in
+                            Text(category.rawValue).tag(Run.Inbox?.some(category))
+                        }
+                    }
+                    let unread = workspace.unreadResults(in: filter)
+                    if !unread.isEmpty {
+                        Button {
+                            read(unread) { try await workspace.markAllRead(unread) }
+                        } label: {
+                            Label("Mark all as read", systemImage: "envelope.open")
+                        }
+                        .disabled(unread.allSatisfy { isMarking($0) })
+                        .help("Mark the unread results shown here as read")
                     }
                 }
-                if !workspace.runs.contains(where: { $0.section != nil }) {
+                let sections = Run.Inbox.allCases.filter {
+                    (filter == nil || filter == $0) && !workspace.inboxItems($0).isEmpty
+                }
+                ForEach(sections, id: \.self) { category in
+                    Section(category.rawValue) { rows(workspace.inboxItems(category)) }
+                }
+                if sections.isEmpty {
                     ContentUnavailableView {
                         BoilerRobot().frame(height: 96)
                         Text("All caught up")
                     } description: {
-                        Text("No pending questions, reviews or unread notifications.")
+                        Text(emptyInbox)
                     }
                 }
             } else {
@@ -103,7 +122,7 @@ struct RunsView: View {
             }
         }
         .refreshable { await workspace.refresh() }
-        .alert("Could not mark notification as read", isPresented: $readFailed) {
+        .alert("Could not mark as read", isPresented: $readFailed) {
             Button("OK", role: .cancel) {}
         } message: {
             Text("Check your connection and try again.")
@@ -126,6 +145,35 @@ struct RunsView: View {
         .navigationDestination(for: String.self) { taskID in
             RunDetail(workspace: workspace, taskID: taskID)
         }
+    }
+
+    private var emptyInbox: String {
+        switch filter {
+        case nil: "No pending questions, reviews or unread notifications."
+        case .question?: "No questions need your input."
+        case .review?: "Nothing needs your review."
+        case .notification?: "No unread notifications."
+        }
+    }
+
+    private func isMarking(_ run: Run) -> Bool {
+        run.notificationId.map(markingRead.contains) == true
+    }
+
+    private func read(
+        _ runs: [Run],
+        using action: @escaping @MainActor () async throws -> Void
+    ) {
+        let ids = Set(runs.compactMap(\.notificationId))
+        markingRead.formUnion(ids)
+        Task {
+            defer { markingRead.subtract(ids) }
+            do { try await action() } catch { readFailed = true }
+        }
+    }
+
+    private func markRead(_ run: Run) {
+        read([run]) { try await workspace.markRead(run) }
     }
 
     private func rows(_ runs: [Run]) -> some View {
@@ -161,13 +209,9 @@ struct RunsView: View {
                     .padding(.vertical, 5)
                     .accessibilityElement(children: .combine)
                 }
-                if inbox, let id = run.notificationId {
+                if inbox && run.notificationId != nil {
                     Button {
-                        markingRead.insert(id)
-                        Task {
-                            defer { markingRead.remove(id) }
-                            do { try await workspace.markRead(run) } catch { readFailed = true }
-                        }
+                        markRead(run)
                     } label: {
                         Label("Mark as read", systemImage: "envelope.open")
                             .frame(minWidth: 44, minHeight: 44)
@@ -175,11 +219,27 @@ struct RunsView: View {
                     }
                     .labelStyle(.iconOnly)
                     .buttonStyle(.borderless)
-                    .disabled(markingRead.contains(id))
+                    .disabled(isMarking(run))
                     .help("Mark as read")
                     .accessibilityHint(run.title)
                 }
             }
+            // Swipe on touch devices; the row button and context menu cover iPad and Mac.
+            .swipeActions(edge: .trailing) { readAction(run) }
+            .contextMenu { readAction(run) }
+        }
+    }
+
+    @ViewBuilder
+    private func readAction(_ run: Run) -> some View {
+        if inbox && run.notificationId != nil {
+            Button {
+                markRead(run)
+            } label: {
+                Label("Mark as read", systemImage: "envelope.open")
+            }
+            .tint(.accentColor)
+            .disabled(isMarking(run))
         }
     }
 }

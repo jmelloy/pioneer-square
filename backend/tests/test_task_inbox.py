@@ -472,3 +472,60 @@ def test_cancelled_and_unowned_results_do_not_create_notifications(client, worke
             )
             is None
         )
+
+
+def test_bulk_read_clears_only_listed_results_of_the_owner_in_this_guild(client, monkeypatch):
+    api, db_url = client
+    guild = "inbox-bulk"
+    insert_guild(db_url, guild)
+    insert_guild(db_url, "inbox-bulk-other")
+    insert_member(db_url, guild, "peer")
+    insert_member(db_url, "inbox-bulk-other", "gh-user-test")
+    headers = _auth(db_url)
+    peer = _auth(db_url, "peer")
+    url = f"/guilds/{guild}/tasks"
+
+    def finish(task_id, user="gh-user-test", slug=guild, auth=headers):
+        insert_task(db_url, slug, task_id, user_id=user)
+        response = api.post(f"/guilds/{slug}/tasks/{task_id}/finalize", headers=auth)
+        assert response.status_code == 200
+
+    def unread(slug=guild, auth=headers):
+        rows = api.get(f"/guilds/{slug}/tasks/inbox", headers=auth).json()
+        return {row["id"]: row["notification_id"] for row in rows if "notification_id" in row}
+
+    finish("t-bulk-1")
+    finish("t-bulk-2")
+    finish("t-bulk-peer", user="peer", auth=peer)
+    finish("t-bulk-foreign", slug="inbox-bulk-other")
+    insert_task(db_url, guild, "t-bulk-review", user_id="gh-user-test", state="blocked")
+    seen = unread()
+    assert set(seen) == {"t-bulk-1", "t-bulk-2"}
+    others = [*unread(auth=peer).values(), *unread("inbox-bulk-other").values()]
+    assert len(others) == 2
+    # Arrives after the client chose what to mark.
+    finish("t-bulk-late")
+
+    broadcast = AsyncMock()
+    monkeypatch.setattr("routes.tasks.broadcast", broadcast)
+    read = f"{url}/notifications/read"
+    body = {"notification_ids": [*seen.values(), *others, 2147483647]}
+    assert api.post(read, json=body).status_code == 401
+    assert api.post(read, json=body, headers=_auth(db_url, "outsider")).status_code == 403
+    for invalid in ([], [0], list(range(1, 502))):
+        response = api.post(read, json={"notification_ids": invalid}, headers=headers)
+        assert response.status_code == 422
+    broadcast.assert_not_awaited()
+
+    assert api.post(read, json=body, headers=headers).json() == {"status": "ok"}
+    # A second device sees the same read state, and a retry changes nothing.
+    other_device = _auth(db_url)
+    assert set(unread(auth=other_device)) == {"t-bulk-late"}
+    assert api.post(read, json=body, headers=other_device).status_code == 200
+    assert broadcast.await_count == 2
+    assert {call.args[1]["taskId"] for call in broadcast.await_args_list} == set(seen)
+    assert set(unread(auth=peer)) == {"t-bulk-peer"}
+    assert set(unread("inbox-bulk-other")) == {"t-bulk-foreign"}
+    rows = api.get(f"{url}/inbox", headers=headers).json()
+    review = next(row for row in rows if row["id"] == "t-bulk-review")
+    assert review["inbox_kind"] == "needs-review"
