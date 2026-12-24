@@ -2,7 +2,9 @@
 
 ## Conclusion
 
-The initial investigation reproduced connections held across external I/O and nested-session pool starvation. These paths eventually release connections; no permanent connection leak was established. Follow-up implementation removes the reproduced holds and several equivalent setup-transaction holds; see Remediation below. Confirming the deployed incident is resolved still requires deploying and observing the changes.
+The initial investigation reproduced connections held across external I/O and nested-session pool starvation. These paths eventually release connections; no permanent connection leak was established. Follow-up implementation removes the reproduced holds and several equivalent setup-transaction holds; see Remediation below.
+
+After implementation, the user reported that a script held a table lock during the incident. That provides an immediate explanation for blocked database work and resulting pool pressure; it was not independently inspected here. These fixes reduce unrelated connection retention but do not release a script's lock or establish that retention caused the reported incident. Incident recovery requires the blocking transaction to end.
 
 The local running backend was healthy in two snapshots: 7 `idle` connections, no `idle in transaction` connections, no open transactions. Local PostgreSQL allows 100 connections. `backend/database.py:9` configures each backend process for 10 pooled connections plus 20 overflow. Retaining up to 10 idle connections after use is normal, not evidence of leakage. Creating a session does not itself check out a connection; executing SQL does.
 
