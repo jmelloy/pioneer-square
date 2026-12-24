@@ -343,6 +343,8 @@ def test_load_worker_id_none_by_default(tmp_path, monkeypatch):
         ("worker_id", "PIONEER_WORKER_ID"),
         ("auth_token", "PIONEER_AUTH_TOKEN"),
         ("dnsid_domain", "PIONEER_DNSID_DOMAIN"),
+        ("dnsid_server", "DNSID_SERVER"),
+        ("dnsid_api_key", "DNSID_API_KEY"),
     ],
 )
 def test_load_worker_credentials_from_toml_with_override_precedence(
@@ -371,6 +373,84 @@ def test_load_auth_token_from_toml_env_reference(tmp_path, monkeypatch):
         'backend_url = "https://backend.example"\nguild_id = "guild"\nauth_token = "env:WORKER_SECRET"\n'
     )
     assert load(str(path)).auth_token == "private-token"
+
+
+def test_dnsid_registry_defaults(tmp_path, monkeypatch):
+    monkeypatch.delenv("DNSID_API_KEY", raising=False)
+    monkeypatch.delenv("DNSID_SERVER", raising=False)
+    cfg = load(
+        str(tmp_path / "missing.toml"),
+        overrides={"backend_url": "https://backend.example", "guild_id": "guild"},
+    )
+    assert cfg.dnsid_server == "https://app.dnsid.ai"
+    assert cfg.dnsid_api_key is None
+
+
+@pytest.mark.parametrize(
+    "field,variable,value",
+    [
+        ("dnsid_server", "DNSID_SERVER", "https://registry.example/"),
+        ("dnsid_api_key", "DNSID_API_KEY", "registry-secret"),
+    ],
+)
+def test_dnsid_registry_environment_fallback(tmp_path, monkeypatch, field, variable, value):
+    monkeypatch.setenv(variable, value)
+    cfg = load(
+        str(tmp_path / "missing.toml"),
+        overrides={"backend_url": "https://backend.example", "guild_id": "guild"},
+    )
+    assert getattr(cfg, field) == value.rstrip("/")
+
+
+@pytest.mark.parametrize("reference_value", [None, "", "referenced-secret"])
+def test_dnsid_api_key_env_reference_does_not_fall_back_to_another_key(
+    tmp_path, monkeypatch, reference_value
+):
+    monkeypatch.setenv("DNSID_API_KEY", "different-account-key")
+    monkeypatch.delenv("ORG_DNSID_KEY", raising=False)
+    if reference_value is not None:
+        monkeypatch.setenv("ORG_DNSID_KEY", reference_value)
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\ndnsid_api_key = "env:ORG_DNSID_KEY"\n'
+    )
+    cfg = load(str(path))
+    assert cfg.dnsid_api_key == (reference_value or "")
+    assert "referenced-secret" not in repr(cfg)
+    assert "different-account-key" not in repr(cfg)
+
+
+def test_legacy_dnsid_env_table_still_selects_registry(tmp_path, monkeypatch):
+    monkeypatch.setenv("DNSID_SERVER", "https://ambient.example")
+    monkeypatch.setenv("DNSID_API_KEY", "ambient-key")
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\n[env]\nDNSID_SERVER = "https://legacy.example"\nDNSID_API_KEY = "legacy-key"\n'
+    )
+    cfg = load(str(path))
+    assert cfg.dnsid_server == "https://legacy.example"
+    assert cfg.dnsid_api_key == "legacy-key"
+
+
+def test_dnsid_top_level_settings_override_legacy_env_table(tmp_path):
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\ndnsid_server = "https://selected.example"\ndnsid_api_key = "selected-key"\n[env]\nDNSID_SERVER = "https://legacy.example"\nDNSID_API_KEY = "legacy-key"\n'
+    )
+    cfg = load(str(path))
+    assert cfg.dnsid_server == "https://selected.example"
+    assert cfg.dnsid_api_key == "selected-key"
+
+
+def test_dnsid_server_missing_env_reference_fails_before_network(tmp_path, monkeypatch):
+    monkeypatch.delenv("REGISTRY_URL", raising=False)
+    monkeypatch.setenv("DNSID_SERVER", "https://different.example")
+    path = tmp_path / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\ndnsid_server = "env:REGISTRY_URL"\n'
+    )
+    with pytest.raises(ValueError, match="dnsid_server"):
+        load(str(path))
 
 
 def test_load_max_agents_from_env(tmp_path, monkeypatch):

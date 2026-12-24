@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 
 import httpx
 import pytest
-from pioneer_worker.config import Config
+from pioneer_worker.config import Config, load
 from pioneer_worker.worker import Worker
 
 
@@ -202,6 +202,62 @@ async def test_guild_environment_cannot_reintroduce_bootstrap_credentials(config
     assert os.environ.get("PIONEER_AUTH_TOKEN") is None
     assert os.environ.get("DNSID_API_KEY") is None
     assert worker._env_for_tool("codex")["PIONEER_AUTH_TOKEN"] == "worker-secret"
+
+
+async def test_configured_registry_key_and_env_reference_alias_are_consumed(config, monkeypatch):
+    config.worker_id = "w-approved"
+    config.auth_token = "worker-secret"
+    config.dnsid_api_key = "configured-registry-secret"
+    monkeypatch.setenv("ORG_DNSID_KEY", "configured-registry-secret")
+    monkeypatch.setenv("DNSID_API_KEY", "unused-ambient-key")
+    worker = Worker(config)
+    await worker._register()
+    assert config.dnsid_api_key is None
+    alias = os.environ.get("ORG_DNSID_KEY")
+    ambient = os.environ.get("DNSID_API_KEY")
+    assert alias is None
+    assert ambient is None
+    env = worker._env_for_tool("codex")
+    assert "ORG_DNSID_KEY" not in env
+    assert "DNSID_API_KEY" not in env
+
+
+@pytest.mark.parametrize("tool", ["claude", "pi", "codex"])
+async def test_referenced_registry_key_aliases_cannot_be_restored_by_overlays(
+    config, monkeypatch, tool
+):
+    monkeypatch.setenv("ORG_DNSID_KEY", "bootstrap-registry-secret")
+    config.config_path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\nworker_id = "w-approved"\nauth_token = "worker-secret"\ndnsid_api_key = "env:ORG_DNSID_KEY"\n[env]\nORG_DNSID_KEY = "env:ORG_DNSID_KEY"\n[pi.env]\nSCOPED_REGISTRY_KEY = "env:ORG_DNSID_KEY"\n'
+    )
+    cfg = load(str(config.config_path))
+    worker = Worker(cfg)
+    await worker._register()
+    assert "bootstrap-registry-secret" not in repr(cfg)
+    assert "ORG_DNSID_KEY" not in cfg.env
+    assert "SCOPED_REGISTRY_KEY" not in cfg.tool_env["pi"]
+    worker.cfg.env["ORG_DNSID_KEY"] = "reintroduced-secret"
+    worker._tool_env[tool] = {"SCOPED_REGISTRY_KEY": "reintroduced-secret"}
+    env = worker._env_for_tool(tool)
+    assert "ORG_DNSID_KEY" not in env
+    assert "SCOPED_REGISTRY_KEY" not in env
+    assert env["PIONEER_AUTH_TOKEN"] == "worker-secret"
+
+
+async def test_explicit_empty_registry_key_never_uses_ambient_account(config, monkeypatch):
+    config.dnsid_api_key = ""
+    monkeypatch.setenv("DNSID_API_KEY", "different-account-key")
+    worker = Worker(config)
+    enroll = AsyncMock(
+        side_effect=AssertionError("An explicit empty reference must not use another account")
+    )
+    monkeypatch.setattr(worker, "_enroll_dnsid", enroll)
+    monkeypatch.setattr(
+        worker, "_http", AsyncMock(side_effect=ValueError("no enrollment credentials"))
+    )
+    with pytest.raises(ValueError, match="no enrollment credentials"):
+        await worker._register()
+    enroll.assert_not_called()
 
 
 async def test_worker_id_alone_never_creates_a_new_worker(config, monkeypatch):

@@ -196,12 +196,24 @@ def test_changed_server_or_replaced_stream_is_rejected(registry):
 
 
 @pytest.mark.parametrize("server", [None, "https://registry.example"])
-async def test_worker_waits_for_approval_before_using_worker_token(tmp_path, monkeypatch, server):
+@pytest.mark.parametrize("source", ["environment", "config"])
+async def test_worker_waits_for_approval_before_using_worker_token(
+    tmp_path, monkeypatch, server, source
+):
     monkeypatch.setenv("DNSID_API_KEY", "registry-key")
     monkeypatch.delenv("DNSID_SERVER", raising=False)
     if server:
         monkeypatch.setenv("DNSID_SERVER", server)
-    cfg = Config(backend_url="https://backend.example", guild_id="guild", work_dir=str(tmp_path))
+    registry_key = "registry-key" if source == "environment" else "configured-registry-key"
+    cfg = Config(
+        backend_url="https://backend.example",
+        guild_id="guild",
+        work_dir=str(tmp_path),
+        dnsid_server=(server or "https://app.dnsid.ai") if source == "config" else None,
+        dnsid_api_key=registry_key if source == "config" else None,
+    )
+    if source == "config":
+        monkeypatch.setenv("DNSID_SERVER", "https://unused-ambient.example")
     worker = Worker(cfg)
     provision = Mock(return_value="agent.example")
     mint = Mock(return_value=SimpleNamespace(access_token="oauth-token", expires_in=300))
@@ -239,8 +251,10 @@ async def test_worker_waits_for_approval_before_using_worker_token(tmp_path, mon
     assert cfg.auth_token == "worker-secret"
     assert "DNSID_API_KEY" not in os.environ
     provision.assert_called_once_with(
-        Path(tmp_path) / ".dnsid", server or "https://app.dnsid.ai", "registry-key"
+        Path(tmp_path) / ".dnsid", server or "https://app.dnsid.ai", registry_key
     )
+    assert cfg.dnsid_api_key is None
+    assert registry_key not in (tmp_path / "pioneer-worker.state.json").read_text()
     mint.assert_called_once()
 
 

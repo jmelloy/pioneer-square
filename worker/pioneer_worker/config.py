@@ -16,6 +16,7 @@ from urllib.parse import urlparse, urlunparse
 logger = logging.getLogger(__name__)
 
 DEFAULT_CONFIG_NAME = "pioneer-worker.toml"
+DEFAULT_DNSID_SERVER = "https://app.dnsid.ai"
 
 
 @dataclass
@@ -32,6 +33,8 @@ class Config:
     worker_id: str | None = None
     # DNSid domain whose signed proof must map to this worker, not a local state filename.
     dnsid_domain: str | None = None
+    dnsid_server: str | None = None
+    dnsid_api_key: str | None = field(default=None, repr=False)
     worker_name: str | None = None
     # Bearer token issued by the backend at registration; required for fetching
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
@@ -333,6 +336,23 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
     else:
         _install_tools_val = None
 
+    _dnsid_api_key = overrides.get("dnsid_api_key")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = raw.get("dnsid_api_key")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = _shared_env.get("DNSID_API_KEY")
+    if _dnsid_api_key is None:
+        _dnsid_api_key = os.environ.get("DNSID_API_KEY") or None
+    _dnsid_server = _env_value(
+        overrides.get("dnsid_server")
+        or raw.get("dnsid_server")
+        or _shared_env.get("DNSID_SERVER")
+        or os.environ.get("DNSID_SERVER")
+        or DEFAULT_DNSID_SERVER
+    ).rstrip("/")
+    if not _dnsid_server:
+        raise ValueError("dnsid_server must not be empty")
+
     return Config(
         backend_url=backend_url.rstrip("/"),
         guild_id=guild_id,
@@ -365,6 +385,8 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         .rstrip(".")
         .lower()
         or None,
+        dnsid_server=_dnsid_server,
+        dnsid_api_key=_env_value(_dnsid_api_key) if _dnsid_api_key is not None else None,
         auth_token=_env_value(
             overrides.get("auth_token")
             or raw.get("auth_token")

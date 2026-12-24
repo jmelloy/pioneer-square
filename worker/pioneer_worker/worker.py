@@ -245,6 +245,7 @@ class Worker:
         # credentials never leak into another's subprocess; merged over os.environ
         # only when spawning that specific tool. See _env_for_tool.
         self._tool_env: dict[str, dict[str, str]] = {k: dict(v) for k, v in cfg.tool_env.items()}
+        self._enrollment_env_keys = set(_ENROLLMENT_ENV_KEYS)
 
     # ------------------------------------------------------------------ HTTP
     def _hostname(self) -> str:
@@ -267,9 +268,27 @@ class Worker:
 
     async def _register(self) -> None:
         # Bootstrap credentials must not reach task subprocesses, including on cached startup.
-        api_key = os.environ.get("DNSID_API_KEY")
-        for key in _ENROLLMENT_ENV_KEYS:
-            os.environ.pop(key, None)
+        api_key = (
+            self.cfg.dnsid_api_key
+            if self.cfg.dnsid_api_key is not None
+            else os.environ.get("DNSID_API_KEY")
+        )
+        self.cfg.dnsid_api_key = None
+        # References and overlays can copy a bootstrap key under several names.
+        environments = (
+            os.environ,
+            self.cfg.env,
+            *self.cfg.tool_env.values(),
+            *self._tool_env.values(),
+        )
+        if api_key:
+            for environment in environments:
+                self._enrollment_env_keys.update(
+                    name for name, value in environment.items() if value == api_key
+                )
+        for environment in environments:
+            for key in self._enrollment_env_keys:
+                environment.pop(key, None)
         if self.cfg.dnsid_domain:
             self.cfg.dnsid_domain = self.cfg.dnsid_domain.strip().rstrip(".").lower()
         saved_name = None
@@ -391,7 +410,11 @@ class Worker:
             provision_identity,
         )
 
-        server = os.environ.get("DNSID_SERVER", "https://app.dnsid.ai").rstrip("/")
+        server = (
+            self.cfg.dnsid_server
+            or os.environ.get("DNSID_SERVER")
+            or config_mod.DEFAULT_DNSID_SERVER
+        ).rstrip("/")
         directory = Path(self.cfg.work_dir) / ".dnsid"
         domain = self.cfg.dnsid_domain
         if domain and not (directory / "keys.json").is_file():
@@ -583,7 +606,7 @@ class Worker:
             for item in env_vars:
                 key = item.get("key", "")
                 value = item.get("value")
-                if not key or value is None or key in _ENROLLMENT_ENV_KEYS:
+                if not key or value is None or key in self._enrollment_env_keys:
                     continue
                 if key not in os.environ:
                     os.environ[key] = value
@@ -622,7 +645,7 @@ class Worker:
         env = dict(os.environ)
         env.update(self.cfg.env)
         env.update(self._tool_env.get(tool, {}))
-        for key in _ENROLLMENT_ENV_KEYS:
+        for key in self._enrollment_env_keys:
             env.pop(key, None)
         if self.cfg.worker_id and self.cfg.auth_token:
             env["PIONEER_AUTH_TOKEN"] = self.cfg.auth_token

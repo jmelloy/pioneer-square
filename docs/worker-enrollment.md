@@ -127,13 +127,28 @@ Square instances. The backend appends `:worker-enrollment:{guild}` to bind token
 to the enrollment purpose and guild. This authentication path is independent of
 `A2A_RECEIVER_ENABLED` and does not add broad OIDC guild grants.
 
-Start a self-service worker with its normal backend/guild configuration and:
+For first managed-identity signup, add these top-level keys to the worker's TOML:
+
+```toml
+dnsid_server = "https://app.dnsid.ai" # default; optional
+dnsid_api_key = "env:DNSID_API_KEY"
+```
+
+Then supply the organization key through the environment and start the worker:
 
 ```bash
 export DNSID_API_KEY='<organization API key>'
-export DNSID_SERVER=https://app.dnsid.ai  # default; optional
 pioneer worker --config worker/pioneer-worker.toml
 ```
+
+Precedence is explicit overrides, top-level TOML, legacy TOML `[env]` settings,
+then `DNSID_SERVER` / `DNSID_API_KEY`. The key accepts a literal string or an
+`env:VAR` reference; prefer a reference and never commit a literal secret. A
+missing or empty explicit key reference means no registry key, rather than
+silently falling back to another account's ambient key. Cached startup and
+existing-domain proof do not need a registry API key. The configured key is
+consumed before tasks start, including its referenced environment source, and is
+never stored in worker credential state.
 
 For first enrollment, do not set `PIONEER_AUTH_TOKEN` or a preassigned worker ID.
 After approval, you may pin the returned `worker_id` in TOML or

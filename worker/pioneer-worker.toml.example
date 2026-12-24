@@ -16,6 +16,11 @@ guild_id = "abc123"
 # signing keys must be in [paths].work_dir/.dnsid/keys.json for initial proof.
 # The domain is the identity; identity.json is only provisioning recovery state.
 # dnsid_domain = "your-agent.example"
+# Registry for initial managed-identity signup (also DNSID_SERVER).
+# dnsid_server = "https://app.dnsid.ai"
+# Organization API key for first signup only (also DNSID_API_KEY).
+# Prefer env: references; never commit a literal API key.
+# dnsid_api_key = "env:DNSID_API_KEY"
 # Optional explicit worker token (also PIONEER_AUTH_TOKEN); never commit secrets.
 # With worker_id, skips enrollment unless a DNSid pin needs verification.
 # Without an ID, use a member login token only
