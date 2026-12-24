@@ -20,6 +20,7 @@ from conversation_activity import CONVERSATION_ACTIVITY_LEVELS  # noqa: E402
 from database import AsyncSessionLocal  # noqa: E402
 from models import (  # noqa: E402
     Conversation,
+    ConversationTask,
     ExternalA2ARequest,
     Guild,
     Message,
@@ -77,12 +78,14 @@ def _same_metadata(message: Message, log: TaskLog) -> bool:
 def _owner(message: Message):
     return (
         select(Task.id)
-        .join(Conversation, col(Conversation.id) == message.conversation_id)
+        .join(ConversationTask, col(ConversationTask.task_id) == col(Task.id))
+        .join(Conversation, col(Conversation.id) == col(ConversationTask.conversation_id))
         .where(
             col(Task.id) == message.task_id,
+            col(Conversation.id) == message.conversation_id,
             col(Task.guild_id) == message.guild_id,
             col(Conversation.guild_id) == message.guild_id,
-            task_conversation_id() == message.conversation_id,
+            task_conversation_id() == col(Conversation.id),
         )
     )
 

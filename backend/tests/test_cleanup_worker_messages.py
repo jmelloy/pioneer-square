@@ -504,6 +504,32 @@ async def test_guarded_delete_rechecks_validated_message(seeded, changes):
     assert len(await _snapshot(factory, Message)) == 1
 
 
+@pytest.mark.parametrize("binding_offset", [-1, 0, 1])
+async def test_joined_owner_only_accepts_primary_conversation(seeded, binding_offset):
+    _, url, factory, guild, conversation = seeded
+    secondary = insert_conversation(url, "g-cleanup")
+    async with factory() as db:
+        original = (
+            await db.exec(
+                select(ConversationTask).where(col(ConversationTask.task_id) == "t-cleanup")
+            )
+        ).one()
+        db.add(
+            ConversationTask(
+                conversation_id=secondary,
+                task_id="t-cleanup",
+                created_at=original.created_at + timedelta(seconds=binding_offset),
+            )
+        )
+        await db.commit()
+    first, _ = await _pair(seeded)
+    second, _ = await _pair(seeded, offset=1, message_fields={"conversation_id": secondary})
+    retained = first if binding_offset < 0 else second
+    async with factory() as db:
+        assert await cleanup.cleanup_guild(db, guild, apply=True) == (2, 1)
+        assert (await db.exec(select(Message.id))).all() == [retained]
+
+
 async def test_guarded_delete_uses_primary_key_lookup(seeded, monkeypatch):
     _, _, factory, _, _ = seeded
     message_id, _ = await _pair(seeded)
