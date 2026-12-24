@@ -6,6 +6,16 @@
     </details>
   </div>
   <div class="pane-body" ref="bodyEl">
+    <PiWidgets v-if="groupPiStatuses" :logs="logs" />
+    <details
+      v-if="groupPiStatuses && piWidgetHistory.length"
+      class="pi-widget-history"
+      :open="widgetHistoryOpen"
+      @toggle="widgetHistoryOpen = ($event.target as HTMLDetailsElement).open"
+    >
+      <summary>Raw widget history ({{ piWidgetHistory.length }})</summary>
+      <pre v-if="widgetHistoryOpen">{{ JSON.stringify(piWidgetHistory, null, 2) }}</pre>
+    </details>
     <template v-if="respondToPiUi">
       <PiDialog
         v-for="[id, dialog] in piDialogs"
@@ -21,7 +31,7 @@
     <template
       v-for="item in groupedLogs"
       :key="
-        item.type === 'event'
+        item.type === 'event' || item.type === 'pi-tool'
           ? item.key
           : item.type === 'turn'
             ? `turn-${item.turnNumber}`
@@ -33,6 +43,12 @@
         :log="item.log"
         :expanded="expandedLineIdx === item.index"
         @toggle="toggleLineDetail(item.index)"
+      />
+      <PiToolCard
+        v-else-if="item.type === 'pi-tool'"
+        :group="item"
+        :expanded="expandedEvents.has(item.key)"
+        @toggle="toggleEvent(item.key)"
       />
       <div v-else-if="item.type === 'event'" class="event-group">
         <button
@@ -87,6 +103,8 @@
 import { ref, computed, watch, nextTick } from 'vue'
 import LogLine from './LogLine.vue'
 import PiDialog from './PiDialog.vue'
+import PiToolCard from './PiToolCard.vue'
+import PiWidgets from './PiWidgets.vue'
 import type { LogEntry } from '../../types'
 import { isVisibleLogEntry } from '../../utils/logs'
 import {
@@ -97,7 +115,8 @@ import {
   type PiUiReply,
 } from '../../utils/piExtensionUi'
 import { compactClaudeLogs, type ClaudeLogGroup } from '../../utils/compactClaudeLogs'
-import { compactPiToolUpdates } from '../../utils/compactPiToolUpdates'
+import { compactPiToolUpdates, type PiToolGroup } from '../../utils/compactPiToolUpdates'
+import { piWidgetEvent } from '../../utils/piWidgets'
 import { compactAssistantMessages } from '../../utils/compactAssistantMessages'
 
 const props = withDefaults(
@@ -145,6 +164,8 @@ const piStatuses = computed(() => {
   return statuses
 })
 
+const piWidgetHistory = computed(() => props.logs.filter((log) => piWidgetEvent(log.detail)))
+const widgetHistoryOpen = ref(false)
 const bodyEl = ref<HTMLElement | null>(null)
 // Separate expansion state for top-level lines vs. lines nested inside a turn
 // body: both index into the same props.logs array, so sharing one ref would
@@ -192,12 +213,14 @@ const visibleLogs = computed(() =>
   props.logs
     .map((log, index) => ({ log, index }))
     .filter(
-      ({ log }) => isVisibleLogEntry(log) && !(props.groupPiStatuses && piStatusEvent(log.detail)),
+      ({ log }) =>
+        isVisibleLogEntry(log) &&
+        !(props.groupPiStatuses && (piStatusEvent(log.detail) || piWidgetEvent(log.detail))),
     ),
 )
 
-const groupedLogs = computed<(LineItem | TurnItem | ClaudeLogGroup)[]>(() => {
-  const result: (LineItem | TurnItem | ClaudeLogGroup)[] = []
+const groupedLogs = computed<(LineItem | TurnItem | ClaudeLogGroup | PiToolGroup)[]>(() => {
+  const result: (LineItem | TurnItem | ClaudeLogGroup | PiToolGroup)[] = []
   let turnNumber = 0
   let current: { log: LogEntry; index: number }[] = []
 
@@ -281,6 +304,7 @@ defineExpose({
     expandedTurnLineIdx.value = null
     expandedTurns.value = new Set()
     expandedEvents.value = new Set()
+    widgetHistoryOpen.value = false
   },
 })
 
@@ -310,6 +334,23 @@ watch(
 </script>
 
 <style scoped>
+.pi-widget-history {
+  color: var(--color-text-dim);
+  font: var(--text-small) / var(--leading-body) var(--font-ui);
+}
+
+.pi-widget-history summary {
+  cursor: pointer;
+}
+
+.pi-widget-history pre {
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
+}
+
 .pi-status-bar {
   display: flex;
   flex-wrap: wrap;

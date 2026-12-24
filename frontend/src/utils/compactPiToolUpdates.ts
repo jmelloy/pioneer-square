@@ -1,14 +1,23 @@
-import { piEventSummary } from './piEventSummary'
 import { shellToolSummary } from './shellToolSummary'
 import type { ClaudeLogGroup, IndexedLog } from './compactClaudeLogs'
 
-// Keep every raw entry, but show one command/state summary per tool call. Legacy logs
-// only carry IDs on progress events; never guess which old call/result they belong to.
+export interface PiToolGroup {
+  type: 'pi-tool'
+  key: string
+  summary: string
+  entries: IndexedLog[]
+  priority: number
+  call?: IndexedLog
+  output?: IndexedLog
+}
+
+// Keep the raw history, but project each identified call into one current state.
+// Legacy entries without IDs stay separate: never pair calls by adjacency.
 export function compactPiToolUpdates(
   items: (IndexedLog | ClaudeLogGroup)[],
-): (IndexedLog | ClaudeLogGroup)[] {
-  const result: (IndexedLog | ClaudeLogGroup)[] = []
-  let groups = new Map<string, ClaudeLogGroup>()
+): (IndexedLog | ClaudeLogGroup | PiToolGroup)[] {
+  const result: (IndexedLog | ClaudeLogGroup | PiToolGroup)[] = []
+  let groups = new Map<string, PiToolGroup>()
   let run = 0
 
   for (const item of items) {
@@ -35,7 +44,7 @@ export function compactPiToolUpdates(
     let group = groups.get(id)
     if (!group) {
       group = {
-        type: 'event',
+        type: 'pi-tool',
         key: JSON.stringify(['pi-tool', run, id]),
         summary: '',
         entries: [],
@@ -45,17 +54,20 @@ export function compactPiToolUpdates(
       result.push(group)
     }
     group.entries.push(item)
+    if (isCall) group.call = item
     const priority = isResult ? (detail?.is_error === true ? 3 : 2) : isCall ? 1 : 0
+    if (isUpdate && group.priority < 2) group.output = item
     if (priority < group.priority) continue
-    const call = group.entries.find((entry) => entry.log.detail?.toolType === 'tool_use')
-    const title = call
-      ? (shellToolSummary(call.log.detail) ?? call.log.line)
+    if (isResult) group.output = item
+    const title = group.call
+      ? (shellToolSummary(group.call.log.detail) ?? group.call.log.line)
       : typeof detail?.name === 'string'
         ? detail.name
-        : 'Tool'
-    if (isResult) group.summary = `${title} · ${detail?.is_error === true ? 'failed' : 'completed'}`
-    else if (isCall) group.summary = `${title} · running`
-    else group.summary = piEventSummary(detail) ?? 'Tool output'
+        : typeof event?.toolName === 'string'
+          ? event.toolName
+          : 'Tool'
+    const state = isResult ? (detail?.is_error === true ? 'failed' : 'completed') : 'running'
+    group.summary = `${title} · ${state}`
     group.priority = priority
   }
   return result

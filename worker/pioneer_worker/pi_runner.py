@@ -375,7 +375,12 @@ def parse_pi_event(event: dict, last_text: str) -> tuple[str | None, dict | None
         if len(lines) > 1:
             preview += f" (+{len(lines) - 1} lines)"
         prefix = "  ✗ " if event.get("isError") else "  → "
-        detail = {"toolType": "tool_result", "output": out, "is_error": bool(event.get("isError"))}
+        detail = {
+            "toolType": "tool_result",
+            "output": out,
+            "is_error": bool(event.get("isError")),
+            "result": event.get("result", {}),
+        }
         if isinstance(event.get("toolCallId"), str) and event["toolCallId"]:
             detail["toolCallId"] = event["toolCallId"]
         if isinstance(event.get("toolName"), str):

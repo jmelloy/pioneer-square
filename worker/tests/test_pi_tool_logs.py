@@ -33,7 +33,17 @@ def test_tool_call_ids_and_completion_are_preserved(is_error):
     assert end["output"] == "(no output)"
 
 
-async def test_widget_payloads_survive_rpc_capture_unchanged(tmp_path):
+@pytest.mark.parametrize("is_error", [False, True])
+async def test_widget_and_tool_result_payloads_survive_rpc_capture_unchanged(tmp_path, is_error):
+    result = {
+        "content": [
+            {"type": "text", "text": "  Finished\n"},
+            {"type": "image", "data": "aW1hZ2U=", "mimeType": "image/png"},
+            {"type": "custom", "payload": {"items": [1, None, False]}},
+        ],
+        "details": {"kind": "tool.snapshot", "version": 1, "runs": [{"id": "run-1"}]},
+        "structuredContent": {"status": "complete"},
+    }
     events = [
         {
             "type": "extension_ui_request",
@@ -50,6 +60,13 @@ async def test_widget_payloads_survive_rpc_capture_unchanged(tmp_path):
             "method": "setWidget",
             "widgetKey": "subagent-async",
         },
+        {
+            "type": "tool_execution_end",
+            "toolName": "custom_tool",
+            "toolCallId": "call-1",
+            "isError": is_error,
+            "result": result,
+        },
     ]
     fake_pi = tmp_path / "fake-pi"
     fake_pi.write_text(
@@ -61,8 +78,21 @@ async def test_widget_payloads_survive_rpc_capture_unchanged(tmp_path):
     captured = []
 
     async def emit(line, detail=None):
-        if detail and detail.get("toolType") == "pi_json":
-            captured.append(detail["event"])
+        if detail:
+            captured.append(detail)
 
-    await run_pi_auto("probe widgets", str(tmp_path), emit=emit, pi_path=os.fspath(fake_pi))
-    assert captured == events
+    success, _, _, _ = await run_pi_auto(
+        "probe payloads", str(tmp_path), emit=emit, pi_path=os.fspath(fake_pi)
+    )
+    assert success
+    assert captured == [
+        *({"toolType": "pi_json", "event": event} for event in events[:-1]),
+        {
+            "toolType": "tool_result",
+            "name": "custom_tool",
+            "toolCallId": "call-1",
+            "is_error": is_error,
+            "output": "Finished",
+            "result": result,
+        },
+    ]

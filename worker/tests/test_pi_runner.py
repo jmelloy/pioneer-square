@@ -235,6 +235,55 @@ def test_parse_tool_execution_end_empty_preserves_completion():
     text, detail, _ = parse_pi_event(event, "")
     assert text == "  → (no output)"
     assert detail["is_error"] is False
+    assert detail["result"] == {"content": []}
+
+
+@pytest.mark.parametrize("is_error", [False, True])
+def test_parse_tool_execution_end_preserves_structured_result(is_error):
+    result = {
+        "content": [
+            {"type": "text", "text": "  first line\nsecond line  "},
+            {"type": "image", "data": "aW1hZ2U=", "mimeType": "image/png"},
+            {"type": "custom", "payload": {"items": [1, None, False]}},
+        ],
+        "details": {"kind": "tool.snapshot", "version": 1, "runs": [{"id": "run-1"}]},
+        "structuredContent": {"status": "complete"},
+    }
+    event = {
+        "type": "tool_execution_end",
+        "toolCallId": "call-1",
+        "toolName": "custom_tool",
+        "result": result,
+        "isError": is_error,
+    }
+    text, detail, last = parse_pi_event(event, "answer")
+    prefix = "  ✗ " if is_error else "  → "
+    assert text == f"{prefix}first line (+1 lines)"
+    assert detail == {
+        "toolType": "tool_result",
+        "output": "first line\nsecond line",
+        "is_error": is_error,
+        "toolCallId": "call-1",
+        "name": "custom_tool",
+        "result": result,
+    }
+    assert last == "answer"
+
+
+@pytest.mark.parametrize(
+    "result_fields",
+    [{}, {"result": {"details": {"items": []}, "structuredContent": {"count": 0}}}],
+)
+def test_parse_tool_execution_end_without_text_preserves_result(result_fields):
+    text, detail, last = parse_pi_event({"type": "tool_execution_end", **result_fields}, "")
+    assert text == "  → (no output)"
+    assert detail == {
+        "toolType": "tool_result",
+        "output": "(no output)",
+        "is_error": False,
+        "result": result_fields.get("result", {}),
+    }
+    assert last == ""
 
 
 def test_parse_tool_execution_end_multiline_shows_count():
@@ -258,7 +307,12 @@ def test_parse_tool_execution_end_preserves_full_output_in_detail():
     }
     text, detail, _ = parse_pi_event(event, "")
     assert text == "  → line0 (+99 lines)"
-    assert detail == {"toolType": "tool_result", "output": long_output, "is_error": False}
+    assert detail == {
+        "toolType": "tool_result",
+        "output": long_output,
+        "is_error": False,
+        "result": event["result"],
+    }
 
 
 def test_parse_tool_execution_start_preserves_full_input_in_detail():

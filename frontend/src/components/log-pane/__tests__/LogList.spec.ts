@@ -363,7 +363,7 @@ function toolUpdate(id: string, output: string): LogEntry {
 }
 
 describe('LogList Pi tool execution updates', () => {
-  it('groups updates with the latest output preview, keeping full history on expand', async () => {
+  it('shows one current output per call and keeps full history behind raw events', async () => {
     const wrapper = mount(LogList, {
       props: {
         logs: [
@@ -376,16 +376,18 @@ describe('LogList Pi tool execution updates', () => {
     })
     const groups = wrapper.findAll('.event-group')
     expect(groups).toHaveLength(2)
-    expect(groups[0].text()).toContain('bash output')
-    expect(groups[0].text()).toContain('a3')
+    expect(groups[0].text()).toContain('bash · running')
     expect(groups[0].text()).not.toContain('a1')
-    expect(groups[0].text()).toContain('(3 updates)')
-    expect(groups[1].text()).toContain('b1')
     expect(wrapper.findAll('.log-line')).toHaveLength(0)
     await groups[0].find('button').trigger('click')
-    expect(groups[0].findAll('.log-line')).toHaveLength(3)
-    await groups[0].findAll('.log-line')[2]!.trigger('click')
-    expect(groups[0].find('.log-detail-body').text()).toBe('a3')
+    expect(groups[0].findAll('.pi-tool-output')).toHaveLength(1)
+    expect(groups[0].find('.pi-tool-output').text()).toBe('a3')
+    expect(groups[0].text()).not.toContain('a1')
+    const raw = groups[0].find<HTMLDetailsElement>('.pi-tool-raw')
+    raw.element.open = true
+    await raw.trigger('toggle')
+    expect(raw.find('pre').text()).toContain('a1')
+    expect(raw.find('pre').text()).toContain('a3')
   })
 
   it('combines call, progress and result into one completed tool summary', async () => {
@@ -414,12 +416,13 @@ describe('LogList Pi tool execution updates', () => {
     expect(wrapper.find('.event-summary').text()).toContain('echo done · completed')
     expect(wrapper.find('.event-summary').text()).not.toContain('running')
     await wrapper.find('.event-summary').trigger('click')
-    expect(wrapper.findAll('.log-line')).toHaveLength(3)
-    const lines = wrapper.findAll('.log-line')
-    await lines[1]!.trigger('click')
-    expect(wrapper.find('.log-detail-raw').text()).toContain('tool_execution_update')
+    expect(wrapper.findAll('.log-line')).toHaveLength(1)
+    expect(wrapper.find('.pi-tool-output').text()).toBe('done')
+    await wrapper.find('.log-line').trigger('click')
+    expect(wrapper.find('.log-detail-body').text()).toBe('echo done')
     await wrapper.setProps({ logs: [start, toolUpdate('a', 'done'), end, toolUpdate('a', 'late')] })
     expect(wrapper.find('.event-summary').text()).toContain('completed')
+    expect(wrapper.find('.pi-tool-output').text()).toBe('done')
   })
 
   it('retains failure status and keeps concurrent calls separate', () => {
@@ -472,6 +475,61 @@ describe('LogList Pi tool execution updates', () => {
     expect(summaries).toHaveLength(2)
     expect(summaries[0]!.text()).toContain('false · failed')
     expect(summaries[1]!.text()).toContain('echo ok · running')
+  })
+
+  it('shows cumulative output once and preserves expansion as updates arrive', async () => {
+    const wrapper = mount(LogList, { props: { logs: [toolUpdate('a', 'first')] } })
+    await wrapper.find('.event-summary').trigger('click')
+    await wrapper.setProps({
+      logs: [toolUpdate('a', 'first'), toolUpdate('a', 'first\nsecond')],
+    })
+    expect(wrapper.find('.event-summary').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.pi-tool-output').text()).toBe('first\nsecond')
+    expect(wrapper.findAll('.pi-tool-output')).toHaveLength(1)
+  })
+
+  it('keeps widgets out of the timeline and displays their latest keyed state', async () => {
+    const first = piUiLog({ method: 'setWidget', widgetKey: 'example', widgetLines: ['first'] })
+    const latest = piUiLog({ method: 'setWidget', widgetKey: 'example', widgetLines: ['latest'] })
+    const wrapper = mount(LogList, { props: { logs: [first, latest] } })
+    expect(wrapper.findAll('.log-line')).toHaveLength(0)
+    expect(wrapper.find('.pi-widgets').text()).toContain('latest')
+    expect(wrapper.find('.pi-widgets').text()).not.toContain('first')
+    await wrapper.setProps({ logs: [first, latest], groupPiStatuses: false })
+    expect(wrapper.findAll('.log-line')).toHaveLength(2)
+    expect(wrapper.find('.pi-widgets').exists()).toBe(false)
+  })
+
+  it('keeps lazy raw widget history after replacement, clear and subprocess reset', async () => {
+    const first = piUiLog({
+      method: 'setWidget',
+      widgetKey: 'fleet',
+      widgetLines: ['needs attention'],
+    })
+    const latest = piUiLog({ method: 'setWidget', widgetKey: 'fleet', widgetLines: ['complete'] })
+    const clear = piUiLog({ method: 'setWidget', widgetKey: 'fleet' })
+    const wrapper = mount(LogList, {
+      props: { logs: [first, latest, clear, textLog('[pi] Starting: next')] },
+    })
+    expect(wrapper.find('.pi-widgets').exists()).toBe(false)
+    expect(wrapper.find('.pi-widget-history summary').text()).toContain('3')
+    expect(wrapper.find('.pi-widget-history pre').exists()).toBe(false)
+    const history = wrapper.find<HTMLDetailsElement>('.pi-widget-history')
+    history.element.open = true
+    await history.trigger('toggle')
+    expect(history.find('pre').text()).toContain('needs attention')
+    expect(history.find('pre').text()).toContain('complete')
+    expect(wrapper.findAll('.log-line')).toHaveLength(1)
+    wrapper.vm.reset()
+    await nextTick()
+    expect(history.element.open).toBe(false)
+    expect(history.find('pre').exists()).toBe(false)
+    history.element.open = true
+    await history.trigger('toggle')
+    expect(history.find('pre').text()).toContain('needs attention')
+    await wrapper.setProps({ groupPiStatuses: false })
+    expect(wrapper.find('.pi-widget-history').exists()).toBe(false)
+    expect(wrapper.findAll('.log-line')).toHaveLength(4)
   })
 
   it('does not merge the same toolCallId across subprocesses', () => {
