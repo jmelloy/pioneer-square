@@ -21,7 +21,9 @@ class UnloggedLLM(FakeLLM):
         return result
 
 
-async def test_state_snapshots_keep_the_wire_prefix_until_budget_trimming(client, monkeypatch):
+async def test_state_snapshots_keep_the_wire_prefix_and_stop_without_discarding_memory(
+    client, monkeypatch
+):
     _, db_url = client
     guild = "cache-prefix"
     insert_guild(db_url, guild)
@@ -94,10 +96,12 @@ async def test_state_snapshots_keep_the_wire_prefix_until_budget_trimming(client
         messages = db.scalars(select(Message).where(Message.conversation_id == conversation)).all()
         assert all("<state>" not in message.content for message in messages)
 
-    monkeypatch.setattr("foreman.message_utils.FOREMAN_CONTEXT_TOKEN_BUDGET", 1)
+    monkeypatch.setattr("foreman.run.FOREMAN_CONTEXT_TOKEN_BUDGET", 1)
+    previous_call_count = len(llm.calls)
     await new_run().execute(
         "Third question", system_blocks=[], state_preamble=third_state, audit_system="sys"
     )
-    _, trimmed_wire = anthropic_messages_to_converse([], llm.calls[-1]["messages"])
-    assert len(trimmed_wire) == 1
-    assert trimmed_wire[0]["content"][0]["text"] == third_state
+    assert len(llm.calls) == previous_call_count
+    with _sync_session(db_url) as db:
+        messages = db.scalars(select(Message).where(Message.conversation_id == conversation)).all()
+        assert any("Foreman stopped" in message.content for message in messages)

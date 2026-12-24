@@ -11,12 +11,10 @@ the same slice for their own contract.
 
 Since #1294 there are two scopes, not one:
 
-  - **Conversation-scoped** (``conversation_id`` given) — the *complete*
-    conversation, oldest to newest. No human-turn window, no
-    ``(guild_id, user_id)`` fallback; the only thing that ever removes a turn
-    is the explicit token budget in ``message_utils.fit_token_budget``. Every
-    production Foreman run takes this path (``foreman.runner`` resolves a
-    conversation before it builds ``ForemanRun``).
+  - **Conversation-scoped** (``conversation_id`` given) — automatic cited
+    memory plus intact recent turns, or complete raw history before the first
+    checkpoint. No human-turn window or ``(guild_id, user_id)`` fallback.
+    Oversized intact context fails closed instead of discarding summary memory.
   - **Legacy (guild, user)-scoped** (no ``conversation_id``) — the original
     ``_HUMAN_TURN_WINDOW`` backward scan, unchanged, for callers that still
     have no conversation resolved.
@@ -35,16 +33,26 @@ from foreman.checkpoints import (
     CheckpointContext,
     CheckpointError,
     CheckpointMode,
+    _scope,
+    _source_rows,
     read_checkpoint,
     summary_message,
 )
+from foreman.compaction import generate_checkpoint
 from foreman.constants import (
     _HUMAN_TURN_WINDOW,
     CHARS_PER_TOKEN,
+    COMPACTION_SUFFIX_FRACTION,
+    COMPACTION_TRIGGER_FRACTION,
     FOREMAN_CONTEXT_TOKEN_BUDGET,
     MAX_CONVERSATION_TURNS,
 )
-from foreman.message_utils import fit_token_budget, prune_history, strip_orphaned_tool_results
+from foreman.message_utils import (
+    estimate_tokens,
+    fit_token_budget,
+    prune_history,
+    strip_orphaned_tool_results,
+)
 from models import ForemanTurn
 from sqlalchemy import func
 from sqlmodel import and_, col, select
@@ -67,7 +75,12 @@ class DebugHistory(TypedDict):
 
 class History(Protocol):
     async def load_for_llm(
-        self, guild_id: str, user_id: str, conversation_id: int | None = None
+        self,
+        guild_id: str,
+        user_id: str,
+        conversation_id: int | None = None,
+        *,
+        token_budget: int = FOREMAN_CONTEXT_TOKEN_BUDGET,
     ) -> list[dict]: ...
 
     async def load_for_debug(
@@ -86,19 +99,91 @@ class _Window:
 
 
 class ConversationHistory:
-    """Production history; checkpoint reads require explicit, non-production opt-in.
+    """Source-preserving automatic history, with explicit legacy/inspection modes.
 
-    ``shadow`` validates stored checkpoints without changing returned history.
-    It does not build summaries. ``read`` is for offline/canary inspection only: it
-    requires a committed checkpoint. Do not wire it into ForemanRun until round-time
-    budgeting fails closed instead of trimming derived memory. Reset semantics and
-    quality review remain rollout gates.
+    Compact at 65% of the available message budget toward a 30% verbatim
+    suffix, leaving room for summary memory and later tool rounds. Selection
+    reads all source before any bounded prefetch can discard older evidence.
     """
 
-    def __init__(self, *, checkpoint_mode: CheckpointMode = "off") -> None:
-        if checkpoint_mode not in ("off", "shadow", "read"):
+    def __init__(self, *, checkpoint_mode: CheckpointMode = "auto") -> None:
+        if checkpoint_mode not in ("off", "shadow", "read", "auto"):
             raise ValueError("Invalid checkpoint mode")
         self._checkpoint_mode = checkpoint_mode
+
+    async def _automatic_window(
+        self, guild_id: str, conversation_id: int, token_budget: int, *, compact: bool
+    ) -> _Window:
+        context = await read_checkpoint(guild_id, conversation_id, enforce_budget=False)
+        if context is None:
+            db = await get_db()
+            try:
+                guild_pk = await _scope(db, guild_id, conversation_id)
+                turns = await _source_rows(db, guild_pk, conversation_id)
+            finally:
+                await db.close()
+        else:
+            turns = context.suffix
+        messages = [
+            {"role": turn.role, "content": json.loads(turn.content_json)}
+            for turn in turns
+            if turn.role != "system"
+        ]
+        memory = [summary_message(context.checkpoint)] if context else []
+        if (
+            compact
+            and estimate_tokens(memory + messages) > token_budget * COMPACTION_TRIGGER_FRACTION
+        ):
+            # Pin the initiating instruction/live state and its entire active tool tail.
+            latest_user = max(
+                (
+                    i
+                    for i, turn in enumerate(turns)
+                    if turn.role == "user" and not turn.is_tool_response
+                ),
+                default=0,
+            )
+            recent_tokens = 0
+            cutoff_id = None
+            for index in range(len(turns) - 1, 0, -1):
+                turn = turns[index]
+                if turn.role != "system":
+                    recent_tokens += estimate_tokens(
+                        [{"role": turn.role, "content": json.loads(turn.content_json)}]
+                    )
+                if index > latest_user:
+                    continue
+                if recent_tokens > token_budget:
+                    break
+                if (
+                    recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION
+                    and cutoff_id is not None
+                ):
+                    break
+                if turn.role != "system" and not turn.is_tool_response:
+                    cutoff_id = turns[index - 1].id
+                if recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION:
+                    break
+            if cutoff_id is not None:
+                try:
+                    await generate_checkpoint(guild_id, conversation_id, cutoff_id=cutoff_id)
+                except Exception:
+                    logger.exception("conversation=%s automatic compaction failed", conversation_id)
+                # Revalidate even on failure: a concurrent clear must not revive memory.
+                refreshed = await read_checkpoint(guild_id, conversation_id, enforce_budget=False)
+                if refreshed is not None:
+                    context = refreshed
+                    turns = refreshed.suffix
+                else:
+                    # Reload source after a possible clear or failed first build.
+                    db = await get_db()
+                    try:
+                        guild_pk = await _scope(db, guild_id, conversation_id)
+                        turns = await _source_rows(db, guild_pk, conversation_id)
+                    finally:
+                        await db.close()
+                    context = None
+        return _Window(turns, 0, checkpoint_context=context)
 
     async def _fetch_conversation_turns(self, db, conversation_id: int) -> list[ForemanTurn]:
         """Read a conversation's turns, newest ones first, stopping at the
@@ -169,7 +254,13 @@ class ConversationHistory:
         return list(result.all())
 
     async def _load_turns(
-        self, guild_id: str, user_id: str, conversation_id: int | None = None
+        self,
+        guild_id: str,
+        user_id: str,
+        conversation_id: int | None = None,
+        *,
+        token_budget: int = FOREMAN_CONTEXT_TOKEN_BUDGET,
+        compact: bool = True,
     ) -> _Window:
         """Fetch this run's turns (oldest→newest) plus the cutoff index.
 
@@ -190,6 +281,10 @@ class ConversationHistory:
         assistant-turn / tool_result-user-turn pair after it is included
         intact — no orphaned tool_use blocks, no synthetic repairs.
         """
+        if conversation_id is not None and self._checkpoint_mode == "auto":
+            return await self._automatic_window(
+                guild_id, conversation_id, token_budget, compact=compact
+            )
         if conversation_id is not None and self._checkpoint_mode != "off":
             try:
                 context = await read_checkpoint(guild_id, conversation_id)
@@ -246,7 +341,12 @@ class ConversationHistory:
         return _Window(turns=turns, cutoff=cutoff)
 
     async def load_for_llm(
-        self, guild_id: str, user_id: str, conversation_id: int | None = None
+        self,
+        guild_id: str,
+        user_id: str,
+        conversation_id: int | None = None,
+        *,
+        token_budget: int = FOREMAN_CONTEXT_TOKEN_BUDGET,
     ) -> list[dict]:
         """Loaded turns -> plain {role, content} dicts for the Anthropic API.
 
@@ -255,21 +355,30 @@ class ConversationHistory:
         API param, not a message). Leading non-user turns are trimmed since
         the API requires the first message to have role "user".
 
-        Conversation-scoped loads then get ``fit_token_budget`` applied: the
-        whole history goes out unless it genuinely doesn't fit, at which point
-        the oldest whole messages are dropped and the drop is logged (#1294).
+        Automatic conversation loads compact older evidence before selection and
+        never trim the resulting memory. Explicit legacy modes retain their
+        original token-budget behavior.
         """
-        window = await self._load_turns(guild_id, user_id, conversation_id)
+        window = await self._load_turns(
+            guild_id, user_id, conversation_id, token_budget=token_budget
+        )
         messages = [
             {"role": t.role, "content": json.loads(t.content_json)}
             for t in window.turns[window.cutoff :]
             if t.role != "system"
         ]
         if window.checkpoint_context is not None:
-            return [summary_message(window.checkpoint_context.checkpoint), *messages]
-        while messages and messages[0]["role"] != "user":
-            messages.pop(0)
-        if conversation_id is not None:
+            messages = [summary_message(window.checkpoint_context.checkpoint), *messages]
+        else:
+            while messages and messages[0]["role"] != "user":
+                messages.pop(0)
+        if conversation_id is not None and self._checkpoint_mode == "auto":
+            if estimate_tokens(messages) > token_budget:
+                raise CheckpointError("Intact conversation history exceeds the message budget")
+            return messages
+        if window.checkpoint_context is not None:
+            return messages
+        if conversation_id is not None and self._checkpoint_mode != "auto":
             messages = fit_token_budget(messages)
         return messages
 
@@ -280,7 +389,7 @@ class ConversationHistory:
         ForemanRun's loop applies before every real API call — so the debug
         pane shows exactly what round 0 would send.
         """
-        window = await self._load_turns(guild_id, user_id, conversation_id)
+        window = await self._load_turns(guild_id, user_id, conversation_id, compact=False)
         turns = window.turns
 
         # Most-recent system turn only (there's one per invocation; showing
@@ -340,7 +449,9 @@ class ConversationHistory:
         # Mirror ForemanRun._fit_context: token budget when the run is
         # conversation-scoped, the legacy message-count window otherwise.
         messages = (
-            fit_token_budget(messages) if conversation_id is not None else prune_history(messages)
+            (messages if self._checkpoint_mode == "auto" else fit_token_budget(messages))
+            if conversation_id is not None
+            else prune_history(messages)
         )
         messages = strip_orphaned_tool_results(messages)
         return {"system": system_content, "messages": messages, "total": total}

@@ -63,6 +63,7 @@ from models import (
     Agent,
     ApiRequestLog,
     Conversation,
+    ForemanCheckpoint,
     ForemanTurn,
     GithubEvent,
     GithubIssue,
@@ -2009,17 +2010,32 @@ async def _run_foreman_ai(
 
 
 async def clear_foreman_history(guild_id: str, user_id: str) -> int:
-    """Delete all stored turns for this guild+user. Returns count removed."""
+    """Delete this guild+user's turns and affected derived memory. Return turns removed."""
     db = await get_db()
     try:
         guild_pk_val = await get_guild_pk(db, guild_id)
-        result = await db.exec(
-            delete(ForemanTurn).where(
-                col(ForemanTurn.guild_id) == guild_pk_val, col(ForemanTurn.user_id) == user_id
+        # DELETE's ROW EXCLUSIVE lock excludes checkpoint snapshots/publications until commit.
+        removed = (
+            await db.exec(
+                delete(ForemanTurn)
+                .where(
+                    col(ForemanTurn.guild_id) == guild_pk_val,
+                    col(ForemanTurn.user_id) == user_id,
+                )
+                .returning(col(ForemanTurn.conversation_id))
             )
-        )
+        ).all()
+        conversation_ids = {row[0] for row in removed if row[0] is not None}
+        if conversation_ids:
+            # Shared conversations may contain this user's turns without being owned by them.
+            await db.exec(
+                delete(ForemanCheckpoint).where(
+                    col(ForemanCheckpoint.guild_id) == guild_pk_val,
+                    col(ForemanCheckpoint.conversation_id).in_(conversation_ids),
+                )
+            )
         await db.commit()
-        return getattr(result, "rowcount", 0) or 0
+        return len(removed)
     finally:
         await db.close()
 

@@ -269,7 +269,9 @@ async def test_conversation_tool_authority_uses_actor_not_scope_owner(actor):
     )
     await run.execute("Work", system_blocks=[], state_preamble="", audit_system="")
     assert tools.exec.await_args.kwargs == {"user_id": actor, "conversation_id": 7}
-    history.load_for_llm.assert_awaited_once_with("guild", actor, 7)
+    history.load_for_llm.assert_awaited_once_with(
+        "guild", actor, 7, token_budget=run._message_budget([], run._request_tools())
+    )
 
 
 async def test_queued_failure_does_not_resolve_latest_conversation():

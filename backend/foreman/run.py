@@ -22,6 +22,8 @@ from typing import Any, Protocol
 
 import sentry_sdk
 from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
+from foreman.checkpoints import CheckpointError
+from foreman.constants import COMPACTION_TRIGGER_FRACTION, FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
 from foreman.journal import Journal
@@ -83,8 +85,8 @@ class RunConfig:
     max_rounds: int
     # Owning Conversation (#1271/#1279) this run's history is scoped to.
     # Also selects the context-trimming policy (see ForemanRun._fit_context):
-    # set -> the whole conversation, trimmed only by the explicit token budget
-    # (#1294); None -> the legacy window, except periodic-check starts fresh.
+    # set -> checkpoint plus intact recent turns; None -> the legacy window,
+    # except periodic-check starts fresh. Every request still has a hard budget.
     conversation_id: int | None = None
     # Guild routing stays tool-free until its maintenance authority/allowlist is approved.
     guild_scope: bool = False
@@ -138,12 +140,21 @@ class ForemanRun:
                     ),
                 },
             ):
-                await self._execute(
-                    human_message,
-                    system_blocks=system_blocks,
-                    state_preamble=state_preamble,
-                    audit_system=audit_system,
-                )
+                try:
+                    await self._execute(
+                        human_message,
+                        system_blocks=system_blocks,
+                        state_preamble=state_preamble,
+                        audit_system=audit_system,
+                    )
+                except CheckpointError:
+                    logger.exception(
+                        "guild=%s Foreman context cannot safely fit", self._cfg.guild_id
+                    )
+                    await self._journal.text(
+                        "Foreman stopped: valid conversation context could not fit safely. "
+                        "No summary memory was discarded. Please retry or clear context."
+                    )
 
     async def _execute(
         self,
@@ -165,7 +176,10 @@ class ForemanRun:
             messages = current
         else:
             messages = await self._history.load_for_llm(
-                self._cfg.guild_id, self._cfg.user_id, self._cfg.conversation_id
+                self._cfg.guild_id,
+                self._cfg.user_id,
+                self._cfg.conversation_id,
+                token_budget=self._message_budget(system_blocks, self._request_tools()),
             )
 
         capped = True
@@ -193,18 +207,46 @@ class ForemanRun:
         cap_note = f"_(Foreman hit {self._cfg.max_rounds}-round safety cap and stopped.)_"
         await self._journal.text(cap_note)
 
-    def _fit_context(self, messages: list[dict]) -> list[dict]:
-        """Trim the messages array to what the provider will accept.
+    def _request_tools(self) -> list[dict]:
+        if self._cfg.guild_scope or self._cfg.trigger == "github-event-observer":
+            return []
+        if not self._can_request_input():
+            return [tool for tool in FOREMAN_TOOLS if tool["name"] != "request_input"]
+        return FOREMAN_TOOLS
 
-        Conversation-scoped runs (#1294) send the complete conversation and
-        only lose the oldest whole messages once the token estimate exceeds
-        ``FOREMAN_CONTEXT_TOKEN_BUDGET`` — an explicit, logged truncation.
-        Runs with no conversation resolved keep the old unconditional
-        ``MAX_HISTORY_MESSAGES`` sliding window.
-        """
-        if self._cfg.conversation_id is None:
-            return prune_history(messages)
-        return fit_token_budget(messages)
+    def _can_request_input(self) -> bool:
+        return (
+            self._cfg.conversation_id is not None
+            and bool(self._cfg.user_id)
+            and not self._cfg.uses_fallback_user
+        )
+
+    def _message_budget(self, system_blocks: list[dict], tools: list[dict]) -> int:
+        # Reserve output plus request framing/cache markers beyond the serialized estimate.
+        overhead = estimate_tokens([{"system": system_blocks, "tools": tools}]) + 1024 + 2048
+        budget = FOREMAN_CONTEXT_TOKEN_BUDGET - overhead
+        if budget <= 0:
+            raise CheckpointError("System and tools exhaust the context budget")
+        return budget
+
+    async def _fit_context(self, messages: list[dict], budget: int, *, reload: bool) -> list[dict]:
+        if (
+            self._cfg.conversation_id is None
+            or self._cfg.guild_scope
+            or self._cfg.trigger == "periodic-check"
+        ):
+            messages = fit_token_budget(prune_history(messages), budget=budget)
+        elif reload and estimate_tokens(messages) > budget * COMPACTION_TRIGGER_FRACTION:
+            # Journaled tool batches are now complete; reload through the same compaction policy.
+            messages = await self._history.load_for_llm(
+                self._cfg.guild_id,
+                self._cfg.user_id,
+                self._cfg.conversation_id,
+                token_budget=budget,
+            )
+        if estimate_tokens(messages) > budget:
+            raise CheckpointError("Intact conversation context exceeds the request budget")
+        return messages
 
     async def _one_round(
         self,
@@ -214,7 +256,9 @@ class ForemanRun:
         *,
         tool_choice: dict[str, Any] | None = None,
     ) -> tuple[list[dict], list[Any]]:
-        messages = self._fit_context(messages)
+        tools = self._request_tools()
+        budget = self._message_budget(system_blocks, tools)
+        messages = await self._fit_context(messages, budget, reload=round_num > 0)
         messages = strip_orphaned_tool_results(messages)
         _stamp_message_cache_breakpoint(messages)
         logger.info(
@@ -226,14 +270,7 @@ class ForemanRun:
         )
 
         read_only = self._cfg.guild_scope or self._cfg.trigger == "github-event-observer"
-        can_request_input = (
-            self._cfg.conversation_id is not None
-            and bool(self._cfg.user_id)
-            and not self._cfg.uses_fallback_user
-        )
-        tools = [] if read_only else FOREMAN_TOOLS
-        if not can_request_input:
-            tools = [tool for tool in tools if tool["name"] != "request_input"]
+        can_request_input = self._can_request_input()
         with sentry_sdk.start_span(
             name="Foreman model call",
             attributes={"sentry.op": "foreman.llm", "pioneer.round": round_num},

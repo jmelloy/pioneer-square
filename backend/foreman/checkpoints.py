@@ -1,13 +1,13 @@
-"""Opt-in, source-preserving checkpoint primitives; no model calls or cutoff policy.
+"""Source-preserving checkpoint primitives; no model calls or cutoff policy.
 
 Callers explicitly select a cutoff and supply a reviewed, cited summary. Preparation
 returns *every* newly covered row, not the bounded history prefetch. Publication
 compares the previous generation and full source fingerprint in one transaction.
 Reads recheck the source, never silently trimming an invalid/oversized checkpoint.
 
-Provisional tradeoff: short PostgreSQL SHARE locks prevent source edits/deletions
-while snapshotting. They block all turn writers, so this is default-off infrastructure,
-not a production rollout. No transaction/lease spans external summary generation;
+Tradeoff: short PostgreSQL SHARE locks prevent source edits/deletions while
+snapshotting. They block turn writers; monitor contention during automatic use.
+No transaction/lease spans external summary generation;
 duplicate builders are harmless and only one generation can win publication.
 """
 
@@ -27,7 +27,7 @@ from models import Conversation, ForemanCheckpoint, ForemanTurn
 from sqlalchemy import text
 from sqlmodel import col, select
 
-CheckpointMode = Literal["off", "shadow", "read"]
+CheckpointMode = Literal["off", "shadow", "read", "auto"]
 RENDERER_VERSION = 1
 SOURCE_PAGE_SIZE = 256
 SUMMARY_SECTIONS = (
@@ -88,6 +88,8 @@ class CheckpointSource:
     source_digest: str
     # Full immutable coverage, including audit rows, lets citations be checked.
     source_ids: tuple[int, ...]
+    # Include the suffix so a clear during generation invalidates first builds too.
+    observed_ids: tuple[int, ...]
     # System audit duplicates are omitted; uncertain/historical state blocks are retained.
     uncovered: tuple[SourceTurn, ...]
 
@@ -304,6 +306,7 @@ async def prepare_checkpoint(
             source_count=len(covered),
             source_digest=_digest(covered),
             source_ids=tuple(row.id for row in covered if row.role != "system"),
+            observed_ids=tuple(row.id for row in rows),
             uncovered=tuple(
                 SourceTurn.from_row(row)
                 for row in covered
@@ -342,6 +345,8 @@ async def publish_checkpoint(
         ) != source.previous_generation:
             raise CheckpointError("Checkpoint generation lost compare-and-swap")
         rows = await _source_rows(db, guild_pk, source.conversation_id)
+        if not set(source.observed_ids).issubset(row.id for row in rows):
+            raise CheckpointError("Checkpoint source changed: cleared during generation")
         if previous:
             _validate_checkpoint(previous, rows)
         checkpoint = ForemanCheckpoint(
@@ -389,7 +394,9 @@ async def publish_checkpoint(
         await db.close()
 
 
-async def read_checkpoint(guild_id: str, conversation_id: int) -> CheckpointContext | None:
+async def read_checkpoint(
+    guild_id: str, conversation_id: int, *, enforce_budget: bool = True
+) -> CheckpointContext | None:
     """Load a committed generation and exact suffix, failing closed on source changes."""
     db = await get_db()
     try:
@@ -406,7 +413,7 @@ async def read_checkpoint(guild_id: str, conversation_id: int) -> CheckpointCont
             for row in suffix
             if row.role != "system"
         ]
-        if estimate_tokens(messages) > FOREMAN_CONTEXT_TOKEN_BUDGET:
+        if enforce_budget and estimate_tokens(messages) > FOREMAN_CONTEXT_TOKEN_BUDGET:
             raise CheckpointError("Checkpoint plus exact suffix exceeds context budget")
         return CheckpointContext(
             checkpoint=checkpoint,

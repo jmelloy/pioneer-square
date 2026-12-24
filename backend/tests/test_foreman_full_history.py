@@ -256,9 +256,9 @@ async def test_run_without_conversation_id_still_prunes_to_the_legacy_window():
     assert len(llm.calls[0]["messages"]) <= MAX_HISTORY_MESSAGES
 
 
-async def test_conversation_run_truncates_explicitly_when_over_budget(monkeypatch):
-    """Over-budget histories lose their oldest turns — and only then."""
-    monkeypatch.setattr("foreman.message_utils.FOREMAN_CONTEXT_TOKEN_BUDGET", 500)
+async def test_conversation_run_stops_visibly_when_intact_history_cannot_fit(monkeypatch):
+    """A failed/unavailable compactor must not discard conversation memory."""
+    monkeypatch.setattr("foreman.run.FOREMAN_CONTEXT_TOKEN_BUDGET", 5000)
     history = _msgs(100, filler="w" * 200)
     llm = FakeLLM([[_text_block("ok")]])
     run = ForemanRun(
@@ -278,10 +278,8 @@ async def test_conversation_run_truncates_explicitly_when_over_budget(monkeypatc
 
     await run.execute("hello", system_blocks=[], state_preamble="<state/>", audit_system="sys")
 
-    sent = llm.calls[0]["messages"]
-    assert 0 < len(sent) < len(history)
-    # (the newest turn is block-wrapped by the cache breakpoint stamper)
-    assert history[-1]["content"] in json.dumps(sent[-1])
+    assert llm.calls == []
+    assert any(call[0] == "text" and "Foreman stopped" in call[1] for call in run._journal.calls)
 
 
 # --- conversation-linked context ------------------------------------------
