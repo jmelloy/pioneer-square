@@ -250,6 +250,10 @@ profile’s APNs environment. Keep signing keys local. A simulator build does no
 4. Disable alerts and check removal. Enable again, sign out offline and verify delivered alerts disappear.
 5. Sign in as a different user. Alerts should be off. A failed removal is retried when the original account signs back in; the backend only deletes tokens still owned by that account.
 
+Alerts show the status, a one-line task summary (up to 120 characters) and the linked
+PR or issue. This text is visible on the lock screen unless notification previews are
+hidden in iOS Settings. Questions and worker output are not included.
+
 ## Simulate an alert without an Apple Developer membership
 
 Run the app in Simulator and allow notifications under More. Simulator injection does not
