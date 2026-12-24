@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import os
 import subprocess
@@ -19,9 +20,8 @@ from helpers import (
     make_auth_token,
     truncate_all,
 )
-from models import ConversationTask, ExternalA2ARequest, Guild, Message, TaskLog
+from models import Conversation, ConversationTask, ExternalA2ARequest, Guild, Message, Task, TaskLog
 from sqlalchemy import delete, text, update
-from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 from sqlmodel import col, select
@@ -291,7 +291,7 @@ async def test_ambiguous_or_still_suppressed_replacement_survives(seeded, kind):
         assert await db.get(Message, message_id) is not None
 
 
-async def test_apply_rechecks_after_dry_run_and_excludes_concurrent_writes(seeded, monkeypatch):
+async def test_apply_rechecks_after_dry_run(seeded):
     _, _, factory, guild, _ = seeded
     message_id, log_id = await _pair(seeded)
     async with factory() as db:
@@ -299,28 +299,262 @@ async def test_apply_rechecks_after_dry_run_and_excludes_concurrent_writes(seede
     async with factory() as db:
         await db.exec(update(TaskLog).where(col(TaskLog.id) == log_id).values(line="changed"))
         await db.commit()
-    original = cleanup._replacement
-
-    async def checked_replacement(db, message):
-        for table in (
-            "messages",
-            "task_logs",
-            "tasks",
-            "conversation_tasks",
-            "conversations",
-            "external_a2a_requests",
-        ):
-            async with factory() as concurrent:
-                await concurrent.exec(text("SET LOCAL lock_timeout = '50ms'"))
-                with pytest.raises(DBAPIError, match="lock timeout"):
-                    await concurrent.exec(text(f"LOCK TABLE {table} IN ROW EXCLUSIVE MODE"))
-                await concurrent.rollback()
-        return await original(db, message)
-
-    monkeypatch.setattr(cleanup, "_replacement", checked_replacement)
     async with factory() as db:
         assert await cleanup.cleanup_guild(db, guild, apply=True) == (1, 0)
         assert await db.get(Message, message_id) is not None
+
+
+async def test_unrelated_writes_succeed_during_cleanup(seeded, monkeypatch):
+    _, _, factory, guild, conversation = seeded
+    await _pair(seeded)
+    other_message, other_log = await _pair(seeded, offset=1, message_fields={"source": "api"})
+    original = cleanup._replacement
+
+    async def checked_replacement(db, message):
+        log = await original(db, message)
+        assert log is not None
+        async with factory() as concurrent:
+            await concurrent.exec(text("SET LOCAL lock_timeout = '100ms'"))
+            await concurrent.exec(
+                update(Message).where(col(Message.id) == other_message).values(content="updated")
+            )
+            await concurrent.exec(
+                update(TaskLog).where(col(TaskLog.id) == other_log).values(line="updated")
+            )
+            await concurrent.exec(
+                update(Task).where(col(Task.id) == "t-cleanup").values(description="updated")
+            )
+            await concurrent.exec(
+                update(ConversationTask)
+                .where(col(ConversationTask.task_id) == "t-cleanup")
+                .values(last_message_at=datetime.now(UTC))
+            )
+            await concurrent.exec(
+                update(Conversation)
+                .where(col(Conversation.id) == conversation)
+                .values(name="updated")
+            )
+            concurrent.add(
+                ExternalA2ARequest(
+                    guild_id=guild,
+                    replay_key="unrelated",
+                    external_message_id="unrelated",
+                    sender_fqdn="example.com",
+                    governance_id="gov",
+                    dnssec_state="secure",
+                    dnsid_status="valid",
+                    verified_at=datetime.now(UTC),
+                    skill="work",
+                    message_id=other_message,
+                )
+            )
+            await concurrent.commit()
+        return log
+
+    monkeypatch.setattr(cleanup, "_replacement", checked_replacement)
+    async with factory() as db:
+        assert await cleanup.cleanup_guild(db, guild, apply=True) == (1, 1)
+
+
+async def test_locked_message_is_skipped_until_rerun(seeded):
+    _, _, factory, guild, _ = seeded
+    locked_id, _ = await _pair(seeded)
+    await _pair(seeded, offset=1)
+    await _pair(seeded, offset=2)
+    async with factory() as locked:
+        await locked.exec(select(Message).where(col(Message.id) == locked_id).with_for_update())
+        async with factory() as db, asyncio.timeout(2):
+            assert await cleanup.cleanup_guild(db, guild, apply=True, batch_size=1) == (2, 2)
+        assert [m["id"] for m in await _snapshot(factory, Message)] == [locked_id]
+        await locked.rollback()
+    async with factory() as db:
+        assert await cleanup.cleanup_guild(db, guild, apply=True) == (1, 1)
+        assert await cleanup.cleanup_guild(db, guild, apply=True) == (0, 0)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "line",
+        "data",
+        "level",
+        "sender",
+        "timestamp",
+        "log-id",
+        "extra-log",
+        "binding",
+        "task-guild",
+        "conversation-guild",
+        "worker-suppressor",
+        "api-suppressor",
+        "reference",
+    ],
+)
+async def test_guarded_delete_preserves_changed_replacement(seeded, monkeypatch, mutation, capsys):
+    _, url, factory, guild, conversation = seeded
+    message_id, log_id = await _pair(
+        seeded, message_fields={"content": "Artifact: file"}, log_fields={"line": "Artifact: file"}
+    )
+    rebound = insert_conversation(url, "g-cleanup")
+    insert_guild(url, "g-foreign")
+    with _sync_session(url) as sync:
+        foreign = sync.scalar(select(Guild.id).where(col(Guild.slug) == "g-foreign"))
+    original = cleanup._replacement
+
+    async def changed_replacement(db, message):
+        log = await original(db, message)
+        assert log is not None
+        if mutation == "reference":
+            # A concurrent FK insert waits on the locked Message; inject in this transaction.
+            db.add(
+                ExternalA2ARequest(
+                    guild_id=guild,
+                    replay_key="racing-ref",
+                    external_message_id="racing-ref",
+                    sender_fqdn="example.com",
+                    governance_id="gov",
+                    dnssec_state="secure",
+                    dnsid_status="valid",
+                    verified_at=datetime.now(UTC),
+                    skill="work",
+                    message_id=message_id,
+                )
+            )
+            await db.flush()
+            return log
+        async with factory() as concurrent:
+            await concurrent.exec(text("SET LOCAL lock_timeout = '100ms'"))
+            log_changes = {
+                "line": {"line": "changed"},
+                # Even equivalent JSON must not bypass the validated raw-data guard.
+                "data": {"data": '{"b":true,"a":1}'},
+                "level": {"level": "warning"},
+                "sender": {"agent_id": "changed"},
+                "timestamp": {"timestamp": log.timestamp + timedelta(seconds=1)},
+            }
+            if mutation in log_changes:
+                await concurrent.exec(
+                    update(TaskLog).where(col(TaskLog.id) == log_id).values(**log_changes[mutation])
+                )
+            elif mutation in ("log-id", "extra-log"):
+                if mutation == "log-id":
+                    await concurrent.exec(delete(TaskLog).where(col(TaskLog.id) == log_id))
+                concurrent.add(TaskLog(**{**log.model_dump(), "id": None}))
+            elif mutation == "binding":
+                await concurrent.exec(
+                    update(ConversationTask)
+                    .where(col(ConversationTask.task_id) == "t-cleanup")
+                    .values(conversation_id=rebound)
+                )
+            elif mutation == "task-guild":
+                await concurrent.exec(
+                    update(Task).where(col(Task.id) == "t-cleanup").values(guild_id=foreign)
+                )
+            elif mutation == "conversation-guild":
+                await concurrent.exec(
+                    update(Conversation)
+                    .where(col(Conversation.id) == conversation)
+                    .values(guild_id=foreign)
+                )
+            elif mutation in ("worker-suppressor", "api-suppressor"):
+                concurrent.add(
+                    Message(
+                        **{
+                            **message.model_dump(),
+                            "id": None,
+                            "source": "api" if mutation == "api-suppressor" else "worker",
+                        }
+                    )
+                )
+            await concurrent.commit()
+        return log
+
+    monkeypatch.setattr(cleanup, "_replacement", changed_replacement)
+    async with factory() as db:
+        assert await cleanup.cleanup_guild(db, guild, apply=True) == (1, 0)
+        assert await db.get(Message, message_id) is not None
+    assert "batch scanned=1 deleted=0 skipped=1" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"meta": '{"level":"info"}'},
+        {"content": "changed"},
+        {"role": "tool_result"},
+        {"source": "api"},
+    ],
+)
+async def test_guarded_delete_rechecks_validated_message(seeded, changes):
+    _, _, factory, _, _ = seeded
+    message_id, _ = await _pair(seeded)
+    async with factory() as db:
+        message = await db.get(Message, message_id)
+        log = await cleanup._replacement(db, message)
+        assert log is not None
+        # Message row locking prevents concurrent edits; exercise its guard directly.
+        await db.exec(
+            update(Message)
+            .where(col(Message.id) == message_id)
+            .values(**changes)
+            .execution_options(synchronize_session=False)
+        )
+        assert not await cleanup._delete_replacement(db, message, log)
+        await db.commit()
+    assert len(await _snapshot(factory, Message)) == 1
+
+
+async def test_batches_cap_candidates_and_commit_before_progress(seeded, monkeypatch, capsys):
+    _, _, factory, guild, _ = seeded
+    for offset in range(205):
+        await _pair(seeded, offset=offset)
+    commits = []
+    calls = 0
+    original = cleanup._replacement
+
+    async def counted_replacement(db, message):
+        nonlocal calls
+        calls += 1
+        return await original(db, message)
+
+    monkeypatch.setattr(cleanup, "_replacement", counted_replacement)
+    async with factory() as db:
+        commit = db.commit
+
+        async def checked_commit():
+            await commit()
+            commits.append(calls - sum(commits))
+            remaining = await _snapshot(factory, Message)
+            assert len(remaining) == 205 - calls
+            # Only previous committed batches have been reported at this point.
+            assert capsys.readouterr().out.count("batch scanned=") == (
+                0 if len(commits) == 1 else 1
+            )
+
+        monkeypatch.setattr(db, "commit", checked_commit)
+        assert await cleanup.cleanup_guild(db, guild, apply=True, batch_size=1000) == (205, 205)
+    assert commits == [100, 100, 5]
+    assert (
+        "batch scanned=5 deleted=5 skipped=0 total_scanned=205 total_deleted=205"
+        in capsys.readouterr().out
+    )
+
+
+async def test_scan_does_not_include_new_messages_above_initial_upper_id(seeded, monkeypatch):
+    _, _, factory, guild, _ = seeded
+    await _pair(seeded)
+    original = cleanup._replacement
+    added_id = None
+
+    async def appending_replacement(db, message):
+        nonlocal added_id
+        added_id, _ = await _pair(seeded, offset=1)
+        return await original(db, message)
+
+    monkeypatch.setattr(cleanup, "_replacement", appending_replacement)
+    async with factory() as db:
+        assert await cleanup.cleanup_guild(db, guild, apply=True, batch_size=1) == (1, 1)
+        assert await db.get(Message, added_id) is not None
 
 
 @pytest.mark.parametrize("args", [["--unknown"], ["--guild"], ["--guild", ""], ["--apply=true"]])
@@ -365,8 +599,9 @@ async def test_missing_replacement_or_primary_binding_survives(seeded, missing):
         assert await db.get(Message, message_id) is not None
 
 
-async def test_apply_error_rolls_back_current_batch(seeded, monkeypatch):
-    _, _, factory, _, _ = seeded
+@pytest.mark.parametrize("batch_size", [1, 100])
+async def test_apply_error_rolls_back_current_batch(seeded, monkeypatch, batch_size, capsys):
+    _, _, factory, guild, _ = seeded
     await _pair(seeded)
     await _pair(seeded, offset=1)
     before = await _snapshot(factory, Message)
@@ -382,8 +617,15 @@ async def test_apply_error_rolls_back_current_batch(seeded, monkeypatch):
         return await original(db, message)
 
     monkeypatch.setattr(cleanup, "_replacement", failing_replacement)
-    with pytest.raises(RuntimeError, match="injected verification failure"):
-        await cleanup.main("g-cleanup", True)
+    async with factory() as db:
+        with pytest.raises(RuntimeError, match="injected verification failure"):
+            await cleanup.cleanup_guild(db, guild, apply=True, batch_size=batch_size)
+        # The caller can reuse the session after the failed batch was rolled back.
+        remaining = (await db.exec(select(Message.id).order_by(Message.id))).all()
     assert calls == 2
-    assert await _snapshot(factory, Message) == before
+    expected = before[1:] if batch_size == 1 else before
+    assert remaining == [message["id"] for message in expected]
+    assert await _snapshot(factory, Message) == expected
     assert await _snapshot(factory, TaskLog) == logs
+    output = capsys.readouterr().out
+    assert output.count("batch scanned=") == (1 if batch_size == 1 else 0)

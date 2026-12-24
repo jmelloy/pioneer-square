@@ -9,12 +9,12 @@ DB on :5434 or production.
 1. Take and verify a restorable database backup. Confirm the intended
    `DATABASE_URL` explicitly in the operator shell (same setting as the backend;
    do not print credentials). Deploy #1804 before proceeding.
-2. Schedule a maintenance/off-peak window. Apply takes PostgreSQL write-excluding
-   table locks on messages, task_logs, tasks, conversation_tasks, conversations,
-   and external_a2a_requests. This **blocks application writers**, not ordinary
-   reads, during each batch of at most 100 candidate Messages. Each batch commits
-   separately; a 5-second lock-acquisition timeout aborts rather than waiting
-   indefinitely. This is not a zero-impact online cleanup.
+2. Prefer an off-peak window. Apply selects at most 100 candidate Messages per
+   batch with `FOR UPDATE OF messages SKIP LOCKED`, then commits each batch
+   separately. Only those Message rows are explicitly locked; other tables are
+   read-only and unrelated writes can continue. Writes/references to selected
+   Messages can wait until that batch commits. A 5-second lock timeout aborts
+   other lock waits; this is not a zero-impact cleanup.
 3. From the repository root, in the installed Python environment, review counts:
    ```sh
    python scripts/cleanup_worker_messages.py --guild <guild-slug>
@@ -25,11 +25,23 @@ DB on :5434 or production.
    ```sh
    python scripts/cleanup_worker_messages.py --guild <guild-slug> --apply
    ```
-   Apply re-reads and revalidates every candidate under locks in the same
-   transaction as deletion; it does not trust a previous dry-run. On any error,
-   the current batch rolls back, earlier committed batches remain. Fix contention
-   or the underlying error and rerun; the script is idempotent. Counts can change
-   between dry-run and apply. There is no force mode, vacuum, or sequence reset.
+   Apply revalidates every candidate; it does not trust a previous dry-run. A
+   conditional DELETE rechecks the validated Message and exact raw TaskLog,
+   current same-guild primary binding, visibility, and absence of other
+   suppressors/references at that DELETE's statement snapshot. Changed or missing
+   replacements/bindings are retained. Other tables are **not globally stabilized**:
+   changes after that snapshot, including future log retention or rebinding, can
+   change conversation history independently of cleanup.
+
+   Each committed batch immediately prints visited, actually deleted, skipped,
+   and cumulative counts (no contents). On any error, the current batch rolls
+   back; earlier committed batches and their progress reports remain. Fix the
+   underlying error and rerun; the script is idempotent. Counts cover only visited
+   candidates, not all guild Messages. Apply skips locked rows without counting
+   them, and advances its ID cursor past them; they need a later rerun. Each guild
+   scan has a fixed upper Message ID, so newer inserts also wait for a rerun.
+   Dry-run does not lock rows, so its counts can differ. There is no force mode,
+   vacuum, or sequence reset.
 
 Only unambiguously redundant worker activity Messages are removed: exact
 same-guild primary conversation, task, timestamp, sender, line, valid JSON detail,
@@ -39,9 +51,9 @@ JSON, orphan/mismatched/rebound bindings, and referenced A2A messages are retain
 Conservative skips are expected, not a reason to loosen checks on a live DB.
 TaskLogs, artifacts, and foreman_turns are never modified by this script.
 
-Visible conversation content is preserved, but deleted historical **positive
-Message cursors/IDs become negative TaskLog IDs**. Old positive `before_id` cursors
-can return 404; reload conversation history to obtain new cursors. Raw `meta`
+At deletion's statement snapshot, visible conversation content is preserved, but
+deleted Messages' **positive cursors/IDs become negative TaskLog IDs**. Old positive
+`before_id` cursors can return 404; reload conversation history to obtain new cursors. Raw `meta`
 serialization and equal-timestamp ordering can also change. This only preserves
 the current conversation-history view, not legacy consumers of raw Message rows.
 Reverting the deletion requires restoring the backup.
