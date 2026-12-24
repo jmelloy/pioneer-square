@@ -1,0 +1,38 @@
+{
+  "id": "17f73770-8bb4-4972-b8e1-b9d72fca704c",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/65b5bde3def63ef32e4828b47645084f.jpg",
+  "hash": "65b5bde3def63ef32e4828b47645084f",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "87c86f46bb7c6f7c7ba6a82f8a917531",
+  "concept_id": "46ddf49250854d4e8d83725c6517c86c",
+  "concept_override": null,
+  "architecture_config": {
+    "seed": null,
+    "prompt": "view of a pixel art factory workshop interior, wide establishing shot, SNES 16-bit style,\nwarm amber and gold lighting, deep dark brown stone walls and floor,\ncopper and brass pipes running along the ceiling with riveted joints,\nglowing teal computer terminals and control panels in the background,\na large furnace with orange fire glow on the right side,\nriveted metal catwalks and scaffolding, warm lantern light casting long shadows,\ncozy industrial atmosphere, Chrono Trigger Lucca's workshop aesthetic,\nno characters, game background art, rich warm color palette,\ndark browns and oranges with teal accent lighting",
+    "model_id": "guava",
+    "fast_mode": true,
+    "resolution": "1K",
+    "architecture": "guava",
+    "aspect_ratio": "computer",
+    "prompt_extend": false
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 1152,
+    "height": 896,
+    "duration": 2.212554693222046,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:16:32.022Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

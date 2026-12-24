@@ -1,0 +1,38 @@
+{
+  "id": "a44e7e96-451d-467c-be01-69dce212a572",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/cec0a97cd3425f373cc1fe6cec61a0b8.jpg",
+  "hash": "cec0a97cd3425f373cc1fe6cec61a0b8",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "869ea70179ef2f520553a5805a82b3a6",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art overhead view of a steampunk craftsman hunched over large kraft paper blueprints on a pine workbench, worn leather apron, pencil marking measurements, brass ruler and set square nearby, warm lamp light on the paper, detailed top-down pixel art composition",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 611977624165760,
+    "width": 832,
+    "height": 1216,
+    "duration": 41.94286227226257,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:36:05.293Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

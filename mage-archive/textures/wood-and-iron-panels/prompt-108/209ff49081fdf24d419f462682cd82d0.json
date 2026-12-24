@@ -1,0 +1,38 @@
+{
+  "id": "1578de0c-bc23-4aac-b083-384b9778ff41",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/209ff49081fdf24d419f462682cd82d0.jpg",
+  "hash": "209ff49081fdf24d419f462682cd82d0",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "2a5a8e0f314b350e3772c9870711b356",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "pixel art dark wood and iron panel texture, SNES 16-bit style, tileable,\nvertical orientation, deep walnut brown wood grain with copper metal\ntrim and rivets, subtle warm amber glow from edge lighting,\nclean and simple, no characters, no text, RPG steampunk workshop aesthetic",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 2320815805636781,
+    "width": 832,
+    "height": 1216,
+    "duration": 42.038925647735596,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:12:44.944Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

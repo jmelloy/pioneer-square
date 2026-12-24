@@ -1,0 +1,38 @@
+{
+  "id": "182ac6b0-7389-419b-b8d2-6aeb270db24e",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/16d067ea9fa5c98ea1ff8a97ef8af341.jpg",
+  "hash": "16d067ea9fa5c98ea1ff8a97ef8af341",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "ee3e17ab53dbf197e51d70ee2c30cb0f",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Walking suit of articulated plate armor with copper piping along every joint. A vent slit visor glows ember-red; a tabard of oil-stained crimson hangs over the cuirass. Carries a wrench-hammer hybrid as long as he is tall. Stomps leave faint dust puffs.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 5651177104013939,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.39356708526611,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T09:52:25.841Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

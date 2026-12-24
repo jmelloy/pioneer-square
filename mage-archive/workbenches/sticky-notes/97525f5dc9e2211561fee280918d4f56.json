@@ -1,0 +1,38 @@
+{
+  "id": "b9c2e2be-81d1-4fe0-b10f-804abf99a9f9",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/97525f5dc9e2211561fee280918d4f56.jpg",
+  "hash": "97525f5dc9e2211561fee280918d4f56",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "010bfd32e34bc16c93bc657eda2995c6",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench buried in orange sticky notes, some pinned to the brick wall behind with tiny brass tacks, a small orange pennant flag on a stick, warm amber desk lamp, handwritten annotations on kraft paper, busy productive chaos, warm orange tones",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 1147421168123370,
+    "width": 1024,
+    "height": 1024,
+    "duration": 43.25057363510132,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:19:33.477Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

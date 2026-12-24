@@ -1,0 +1,837 @@
+[
+  {
+    "hash": "eb984cf91a0c0ad09018f3b7d6878a3c",
+    "path": "workshop-scenes/factory-concepts/prompt-001/eb984cf91a0c0ad09018f3b7d6878a3c.jpg",
+    "bytes": 671367
+  },
+  {
+    "hash": "dbe84702f1b76b6c44a3b267db558408",
+    "path": "workshop-scenes/factory-concepts/prompt-001/dbe84702f1b76b6c44a3b267db558408.jpg",
+    "bytes": 501430
+  },
+  {
+    "hash": "26f6d932b4614978e3f2d6f4c7dd5bfb",
+    "path": "workshop-scenes/factory-concepts/prompt-002/26f6d932b4614978e3f2d6f4c7dd5bfb.jpg",
+    "bytes": 858142
+  },
+  {
+    "hash": "8706f1ea998060bd79b58e8382d397be",
+    "path": "workshop-scenes/factory-concepts/prompt-002/8706f1ea998060bd79b58e8382d397be.jpg",
+    "bytes": 798809
+  },
+  {
+    "hash": "58450a2dd42174cc735b60959b80fa5b",
+    "path": "workshop-scenes/factory-concepts/prompt-003/58450a2dd42174cc735b60959b80fa5b.jpg",
+    "bytes": 398689
+  },
+  {
+    "hash": "e3d6b25bdf1f258ce633957c44062e7b",
+    "path": "workshop-scenes/factory-concepts/prompt-004/e3d6b25bdf1f258ce633957c44062e7b.jpg",
+    "bytes": 752582
+  },
+  {
+    "hash": "45498787c70550b3041da191a5bf0dbe",
+    "path": "workshop-scenes/factory-concepts/prompt-004/45498787c70550b3041da191a5bf0dbe.jpg",
+    "bytes": 1099864
+  },
+  {
+    "hash": "87bbfd814cc2dd3b2a28eea650ef8dc7",
+    "path": "workshop-scenes/factory-concepts/prompt-004/87bbfd814cc2dd3b2a28eea650ef8dc7.jpg",
+    "bytes": 1071970
+  },
+  {
+    "hash": "dbab1526985b121879502c612d971b91",
+    "path": "workshop-scenes/factory-concepts/prompt-004/dbab1526985b121879502c612d971b91.jpg",
+    "bytes": 365421
+  },
+  {
+    "hash": "1e646ec021c4ef69b3f678d09371aad6",
+    "path": "workshop-scenes/factory-concepts/prompt-004/1e646ec021c4ef69b3f678d09371aad6.jpg",
+    "bytes": 818694
+  },
+  {
+    "hash": "a630d1a2d1da1e5bb1e2f3efc378c63f",
+    "path": "workshop-scenes/factory-concepts/prompt-005/a630d1a2d1da1e5bb1e2f3efc378c63f.jpg",
+    "bytes": 386160
+  },
+  {
+    "hash": "f973302516f13ba346597914904a7cb9",
+    "path": "workshop-scenes/factory-concepts/prompt-006/f973302516f13ba346597914904a7cb9.jpg",
+    "bytes": 349954
+  },
+  {
+    "hash": "83c4f7dccc1e7be9e1b79788010aa605",
+    "path": "characters/automaton/prompt-007/83c4f7dccc1e7be9e1b79788010aa605.jpg",
+    "bytes": 820801
+  },
+  {
+    "hash": "1f4004d838b7840be88a187809711d4d",
+    "path": "characters/automaton/prompt-007/1f4004d838b7840be88a187809711d4d.jpg",
+    "bytes": 982857
+  },
+  {
+    "hash": "98077e78004271111d0042617a70c114",
+    "path": "characters/foreman/prompt-008/98077e78004271111d0042617a70c114.jpg",
+    "bytes": 798250
+  },
+  {
+    "hash": "1925c95fc0dacd403cc58561c5fd3faf",
+    "path": "characters/foreman/prompt-008/1925c95fc0dacd403cc58561c5fd3faf.jpg",
+    "bytes": 1122684
+  },
+  {
+    "hash": "df03aa92b80566c9ab1739cea9f9a307",
+    "path": "characters/automaton/prompt-009/df03aa92b80566c9ab1739cea9f9a307.jpg",
+    "bytes": 1143001
+  },
+  {
+    "hash": "ec448fe18c6094db8c920f0fab96bf57",
+    "path": "characters/automaton/prompt-009/ec448fe18c6094db8c920f0fab96bf57.jpg",
+    "bytes": 922265
+  },
+  {
+    "hash": "e59f0c5f10e197b3aaff256ea24ee4cc",
+    "path": "characters/foreman/prompt-010/e59f0c5f10e197b3aaff256ea24ee4cc.jpg",
+    "bytes": 885685
+  },
+  {
+    "hash": "f1fa0830eeb95097aba0935449966350",
+    "path": "characters/foreman/prompt-010/f1fa0830eeb95097aba0935449966350.jpg",
+    "bytes": 865750
+  },
+  {
+    "hash": "07bd5a31a6eea86580441405b1c62b02",
+    "path": "workshop-scenes/airship-and-machinery/prompt-011/07bd5a31a6eea86580441405b1c62b02.jpg",
+    "bytes": 1029684
+  },
+  {
+    "hash": "179f0f14ace0bbd32435a678a657fcda",
+    "path": "workshop-scenes/airship-and-machinery/prompt-012/179f0f14ace0bbd32435a678a657fcda.jpg",
+    "bytes": 947521
+  },
+  {
+    "hash": "7fdf6942a0cefe84dc1b2c630bbefadc",
+    "path": "workshop-scenes/airship-and-machinery/prompt-013/7fdf6942a0cefe84dc1b2c630bbefadc.jpg",
+    "bytes": 815734
+  },
+  {
+    "hash": "4dc9a8c6fc34aa8680e61bc1996f2dce",
+    "path": "workshop-scenes/airship-and-machinery/prompt-014/4dc9a8c6fc34aa8680e61bc1996f2dce.jpg",
+    "bytes": 912594
+  },
+  {
+    "hash": "b988260bf4e3c9712d3d2ce2e0441f53",
+    "path": "workshop-scenes/airship-and-machinery/prompt-015/b988260bf4e3c9712d3d2ce2e0441f53.jpg",
+    "bytes": 816394
+  },
+  {
+    "hash": "4a4078063e37e4133c7494c919673d2d",
+    "path": "workshop-scenes/airship-and-machinery/prompt-016/4a4078063e37e4133c7494c919673d2d.jpg",
+    "bytes": 1000082
+  },
+  {
+    "hash": "dd83d4cb468e7d246c79849ebbb33969",
+    "path": "workshop-scenes/airship-and-machinery/prompt-017/dd83d4cb468e7d246c79849ebbb33969.jpg",
+    "bytes": 958370
+  },
+  {
+    "hash": "22aa8447b544f97a705dc6c69604d9e2",
+    "path": "workshop-scenes/airship-and-machinery/prompt-018/22aa8447b544f97a705dc6c69604d9e2.jpg",
+    "bytes": 899922
+  },
+  {
+    "hash": "0d9fde70644eb94e3c0558621a9b3d61",
+    "path": "workshop-scenes/airship-and-machinery/prompt-019/0d9fde70644eb94e3c0558621a9b3d61.jpg",
+    "bytes": 940197
+  },
+  {
+    "hash": "03aa65be53ea11915f4a6b0e784ebca2",
+    "path": "workshop-scenes/airship-and-machinery/prompt-020/03aa65be53ea11915f4a6b0e784ebca2.jpg",
+    "bytes": 950259
+  },
+  {
+    "hash": "d81897068b2a982e086a076be38c93f6",
+    "path": "workshop-scenes/airship-and-machinery/prompt-021/d81897068b2a982e086a076be38c93f6.jpg",
+    "bytes": 969378
+  },
+  {
+    "hash": "3edeebbe63f48645b3d4d6e7cd1cc28f",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-022/3edeebbe63f48645b3d4d6e7cd1cc28f.jpg",
+    "bytes": 1006511
+  },
+  {
+    "hash": "1f58b806b4f2055eda6e5fadef9cd3dd",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-023/1f58b806b4f2055eda6e5fadef9cd3dd.jpg",
+    "bytes": 1007567
+  },
+  {
+    "hash": "3c64acd5b4fd50503779fa012b4febdb",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-023/3c64acd5b4fd50503779fa012b4febdb.jpg",
+    "bytes": 971354
+  },
+  {
+    "hash": "a5bc8510690d22cb20479f044788cab5",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-023/a5bc8510690d22cb20479f044788cab5.jpg",
+    "bytes": 1013188
+  },
+  {
+    "hash": "01e0a33144795d606fb2d736533ff8f2",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-023/01e0a33144795d606fb2d736533ff8f2.jpg",
+    "bytes": 977248
+  },
+  {
+    "hash": "17f33971bb6794b36ee0bab0513d8383",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-024/17f33971bb6794b36ee0bab0513d8383.jpg",
+    "bytes": 1003638
+  },
+  {
+    "hash": "8ead63f5ef76538b4b2f62d251f6b4fc",
+    "path": "workshop-scenes/airship-and-machinery/prompt-025/8ead63f5ef76538b4b2f62d251f6b4fc.jpg",
+    "bytes": 878174
+  },
+  {
+    "hash": "fd731568b669f2d5385f19ab45630f66",
+    "path": "workshop-scenes/airship-and-machinery/prompt-025/fd731568b669f2d5385f19ab45630f66.jpg",
+    "bytes": 947585
+  },
+  {
+    "hash": "a6c5b8a7989395e2286664722593a755",
+    "path": "workshop-scenes/airship-and-machinery/prompt-026/a6c5b8a7989395e2286664722593a755.jpg",
+    "bytes": 939589
+  },
+  {
+    "hash": "531dcff5a5b6be9039717415ef897bbd",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-027/531dcff5a5b6be9039717415ef897bbd.jpg",
+    "bytes": 1051466
+  },
+  {
+    "hash": "bb1c37b1b14416311f3666f8fad1a6bf",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-028/bb1c37b1b14416311f3666f8fad1a6bf.jpg",
+    "bytes": 870840
+  },
+  {
+    "hash": "a900b4512faeb6cf08e20ef44b17f375",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-029/a900b4512faeb6cf08e20ef44b17f375.jpg",
+    "bytes": 1024481
+  },
+  {
+    "hash": "a0d59101a78eb46948b697116eaf6fab",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-030/a0d59101a78eb46948b697116eaf6fab.jpg",
+    "bytes": 1195640
+  },
+  {
+    "hash": "be5c5af9bbdb5bb83811f363f23b542a",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-031/be5c5af9bbdb5bb83811f363f23b542a.jpg",
+    "bytes": 883998
+  },
+  {
+    "hash": "70697c8b5c9fd85a4a64909eb4413926",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-032/70697c8b5c9fd85a4a64909eb4413926.jpg",
+    "bytes": 1157371
+  },
+  {
+    "hash": "fcbaf4b3032d43ff1b027f0754d0ca12",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-033/fcbaf4b3032d43ff1b027f0754d0ca12.jpg",
+    "bytes": 923051
+  },
+  {
+    "hash": "a5ff9bf5210c6763a7d8184f4a1da354",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-033/a5ff9bf5210c6763a7d8184f4a1da354.jpg",
+    "bytes": 942623
+  },
+  {
+    "hash": "08671bb739e78598582ba1f42d6e5c9b",
+    "path": "workshop-scenes/airship-and-machinery/prompt-034/08671bb739e78598582ba1f42d6e5c9b.jpg",
+    "bytes": 915696
+  },
+  {
+    "hash": "dcf8477d49b5f2ebc1363d7cf8b9c8a1",
+    "path": "workshop-scenes/airship-and-machinery/prompt-035/dcf8477d49b5f2ebc1363d7cf8b9c8a1.jpg",
+    "bytes": 916410
+  },
+  {
+    "hash": "0fb7bf5a67f296bd0253bfcb6283eb49",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-036/0fb7bf5a67f296bd0253bfcb6283eb49.jpg",
+    "bytes": 1108771
+  },
+  {
+    "hash": "386f5f6bd0f5aafdcd1df330ba1ce7f6",
+    "path": "workbenches/chemistry/prompt-037/386f5f6bd0f5aafdcd1df330ba1ce7f6.jpg",
+    "bytes": 332873
+  },
+  {
+    "hash": "d8f0fb9d552aa98f3c50c6f0e394208c",
+    "path": "workbenches/roller-coaster-contraptions/prompt-038/d8f0fb9d552aa98f3c50c6f0e394208c.jpg",
+    "bytes": 597996
+  },
+  {
+    "hash": "25e7d6ab20f8baf2126fc0b58720560b",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-039/25e7d6ab20f8baf2126fc0b58720560b.jpg",
+    "bytes": 1101992
+  },
+  {
+    "hash": "601887611d8b3f0dc4f8e0568ce7bc39",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-040/601887611d8b3f0dc4f8e0568ce7bc39.jpg",
+    "bytes": 1181897
+  },
+  {
+    "hash": "eefbcbacd36b4b8c6c4677836ea85c96",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-041/eefbcbacd36b4b8c6c4677836ea85c96.jpg",
+    "bytes": 1148417
+  },
+  {
+    "hash": "7d1e5c1b8edeff736cf03ba8a70552cb",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-042/7d1e5c1b8edeff736cf03ba8a70552cb.jpg",
+    "bytes": 933125
+  },
+  {
+    "hash": "0f43e8bf0781ac09fa6d740663001c24",
+    "path": "workbenches/roller-coaster-contraptions/prompt-043/0f43e8bf0781ac09fa6d740663001c24.jpg",
+    "bytes": 457999
+  },
+  {
+    "hash": "598c5b9276256ecb60f256fc61a937eb",
+    "path": "workbenches/empty/prompt-044/598c5b9276256ecb60f256fc61a937eb.jpg",
+    "bytes": 363857
+  },
+  {
+    "hash": "b99d1e8454536326b4ac5c8f59ae46c1",
+    "path": "workbenches/empty/prompt-045/b99d1e8454536326b4ac5c8f59ae46c1.jpg",
+    "bytes": 521036
+  },
+  {
+    "hash": "9af0ebc3a4de4925583a27e7180cd8b8",
+    "path": "textures/leather-apron/prompt-046/9af0ebc3a4de4925583a27e7180cd8b8.jpg",
+    "bytes": 725637
+  },
+  {
+    "hash": "b097daa5061617fc57b3ac41ee9b17c7",
+    "path": "textures/blueprint-paper/prompt-047/b097daa5061617fc57b3ac41ee9b17c7.jpg",
+    "bytes": 651041
+  },
+  {
+    "hash": "bd91a9539091f2ab67383dc9e5a5695c",
+    "path": "textures/pine-workbench/prompt-048/bd91a9539091f2ab67383dc9e5a5695c.jpg",
+    "bytes": 776724
+  },
+  {
+    "hash": "cec0a97cd3425f373cc1fe6cec61a0b8",
+    "path": "craftsmen/blueprint-drafting/prompt-049/cec0a97cd3425f373cc1fe6cec61a0b8.jpg",
+    "bytes": 836078
+  },
+  {
+    "hash": "c94cf57804ef64331d2a076bd999e9f8",
+    "path": "craftsmen/blueprint-drafting/prompt-050/c94cf57804ef64331d2a076bd999e9f8.jpg",
+    "bytes": 851955
+  },
+  {
+    "hash": "331bd6d23e75251d712aebfe7a9fe352",
+    "path": "craftsmen/coder/prompt-051/331bd6d23e75251d712aebfe7a9fe352.jpg",
+    "bytes": 781129
+  },
+  {
+    "hash": "6114502f5cfb336f365b7da9ef726539",
+    "path": "break-areas/empty/prompt-052/6114502f5cfb336f365b7da9ef726539.jpg",
+    "bytes": 750064
+  },
+  {
+    "hash": "98db59bd4d872146ba51e241d53bbf82",
+    "path": "break-areas/workers/prompt-053/98db59bd4d872146ba51e241d53bbf82.jpg",
+    "bytes": 847625
+  },
+  {
+    "hash": "3e8378da4a20ed19ad9583f9ed18f90e",
+    "path": "workbenches/disarray/prompt-054/3e8378da4a20ed19ad9583f9ed18f90e.jpg",
+    "bytes": 680559
+  },
+  {
+    "hash": "10ef8849ecd61850991a4bb7b88bf542",
+    "path": "workbenches/completed/prompt-055/10ef8849ecd61850991a4bb7b88bf542.jpg",
+    "bytes": 680333
+  },
+  {
+    "hash": "6d72bd9398434dfbdded2be8c78b6bde",
+    "path": "workbenches/completed/prompt-056/6d72bd9398434dfbdded2be8c78b6bde.jpg",
+    "bytes": 776599
+  },
+  {
+    "hash": "97525f5dc9e2211561fee280918d4f56",
+    "path": "workbenches/sticky-notes/prompt-057/97525f5dc9e2211561fee280918d4f56.jpg",
+    "bytes": 945044
+  },
+  {
+    "hash": "1d80d8ff352736d3e1fb55d92ae5f9c0",
+    "path": "workbenches/code-review/prompt-058/1d80d8ff352736d3e1fb55d92ae5f9c0.jpg",
+    "bytes": 875584
+  },
+  {
+    "hash": "ee1b0423f76a7fdf19406c7b049ce0df",
+    "path": "workbenches/blueprints/prompt-059/ee1b0423f76a7fdf19406c7b049ce0df.jpg",
+    "bytes": 894662
+  },
+  {
+    "hash": "4449140312503818ecff1d74739a3931",
+    "path": "workbenches/coding/prompt-060/4449140312503818ecff1d74739a3931.jpg",
+    "bytes": 897820
+  },
+  {
+    "hash": "f916660c391a0b65f459f2773385c25f",
+    "path": "workbenches/empty/prompt-061/f916660c391a0b65f459f2773385c25f.jpg",
+    "bytes": 603603
+  },
+  {
+    "hash": "fd371432834c6c28650085c222098b08",
+    "path": "workshop-scenes/dawn/prompt-062/fd371432834c6c28650085c222098b08.jpg",
+    "bytes": 777305
+  },
+  {
+    "hash": "bb6abf733cfcc98ed67ebb010157f631",
+    "path": "workshop-scenes/dawn/prompt-062/bb6abf733cfcc98ed67ebb010157f631.jpg",
+    "bytes": 815509
+  },
+  {
+    "hash": "4c964082fb2722b3f468cce6015daaec",
+    "path": "workshop-scenes/dawn/prompt-062/4c964082fb2722b3f468cce6015daaec.jpg",
+    "bytes": 764642
+  },
+  {
+    "hash": "3e96791114b801cde533c768f5a08a8f",
+    "path": "workshop-scenes/dusk/prompt-063/3e96791114b801cde533c768f5a08a8f.jpg",
+    "bytes": 848710
+  },
+  {
+    "hash": "4e36cfdd51d4081b4adf8d9b2b61ab73",
+    "path": "workshop-scenes/dusk/prompt-063/4e36cfdd51d4081b4adf8d9b2b61ab73.jpg",
+    "bytes": 903565
+  },
+  {
+    "hash": "b30db760c968a42910b0540e2883106c",
+    "path": "workshop-scenes/dusk/prompt-063/b30db760c968a42910b0540e2883106c.jpg",
+    "bytes": 892783
+  },
+  {
+    "hash": "3bd7887ff248f1385a1d1eed02639510",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-064/3bd7887ff248f1385a1d1eed02639510.jpg",
+    "bytes": 1045017
+  },
+  {
+    "hash": "7dde1f2799c3a5fbdd153d0d5b7eca4c",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-064/7dde1f2799c3a5fbdd153d0d5b7eca4c.jpg",
+    "bytes": 1473161
+  },
+  {
+    "hash": "073aec7753a1259443faff3fad0b601f",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-064/073aec7753a1259443faff3fad0b601f.jpg",
+    "bytes": 1076950
+  },
+  {
+    "hash": "827a5cf36485fe05e5a0a46f68ed8d44",
+    "path": "workbenches/roller-coaster-contraptions/prompt-065/827a5cf36485fe05e5a0a46f68ed8d44.jpg",
+    "bytes": 688726
+  },
+  {
+    "hash": "b096460f244f217860c40744659eb4b8",
+    "path": "workshop-scenes/layout-and-empty-tables/prompt-066/b096460f244f217860c40744659eb4b8.jpg",
+    "bytes": 849071
+  },
+  {
+    "hash": "33a35ca6623d2a6423337a7d12841e07",
+    "path": "workshop-scenes/airship-and-machinery/prompt-067/33a35ca6623d2a6423337a7d12841e07.jpg",
+    "bytes": 902074
+  },
+  {
+    "hash": "c0ebc276eab28055f21e9f88a8e751ec",
+    "path": "workshop-scenes/airship-and-machinery/prompt-068/c0ebc276eab28055f21e9f88a8e751ec.jpg",
+    "bytes": 934451
+  },
+  {
+    "hash": "a4aec5fb5cfbde1f1dc01aa4a2446706",
+    "path": "characters/automaton/prompt-069/a4aec5fb5cfbde1f1dc01aa4a2446706.jpg",
+    "bytes": 560576
+  },
+  {
+    "hash": "0db1ea57fd1821add50dac3636708d82",
+    "path": "characters/unspecified-reference-sheet/prompt-070/0db1ea57fd1821add50dac3636708d82.jpg",
+    "bytes": 483369
+  },
+  {
+    "hash": "114755c69f172106ee9106e22e825d7b",
+    "path": "characters/automaton/prompt-071/114755c69f172106ee9106e22e825d7b.jpg",
+    "bytes": 515571
+  },
+  {
+    "hash": "af2498b302fa4b108aebbeff3894a1fa",
+    "path": "characters/apprentice/prompt-072/af2498b302fa4b108aebbeff3894a1fa.jpg",
+    "bytes": 840031
+  },
+  {
+    "hash": "b37bcbafad87b048bf8fa940dce36612",
+    "path": "characters/apprentice/prompt-072/b37bcbafad87b048bf8fa940dce36612.jpg",
+    "bytes": 573437
+  },
+  {
+    "hash": "a5cd0da10e8ec1abe1a3e7b3022b5efb",
+    "path": "characters/apprentice/prompt-072/a5cd0da10e8ec1abe1a3e7b3022b5efb.jpg",
+    "bytes": 748821
+  },
+  {
+    "hash": "c150391f7fa0c3e43e9c929776eecc35",
+    "path": "characters/vampire-calculator/prompt-073/c150391f7fa0c3e43e9c929776eecc35.jpg",
+    "bytes": 828425
+  },
+  {
+    "hash": "d600cd8c30fe49ead26765db1a4f2ea3",
+    "path": "characters/vampire-calculator/prompt-073/d600cd8c30fe49ead26765db1a4f2ea3.jpg",
+    "bytes": 1045880
+  },
+  {
+    "hash": "262848f0bf58feea61468c3d9b0af5d3",
+    "path": "characters/vampire-calculator/prompt-073/262848f0bf58feea61468c3d9b0af5d3.jpg",
+    "bytes": 900163
+  },
+  {
+    "hash": "1dedd1efb167c58f5ac69c594a5a4163",
+    "path": "characters/centaur-teamster/prompt-074/1dedd1efb167c58f5ac69c594a5a4163.jpg",
+    "bytes": 838428
+  },
+  {
+    "hash": "4098429f149a6caa777e1eb4b2f74a88",
+    "path": "characters/centaur-teamster/prompt-074/4098429f149a6caa777e1eb4b2f74a88.jpg",
+    "bytes": 1043038
+  },
+  {
+    "hash": "079b842daf576c2b9c685bc2ad916cde",
+    "path": "characters/centaur-teamster/prompt-074/079b842daf576c2b9c685bc2ad916cde.jpg",
+    "bytes": 989766
+  },
+  {
+    "hash": "bec80a088c054c87c81759dd035d9cf3",
+    "path": "characters/punch-card-wizard/prompt-075/bec80a088c054c87c81759dd035d9cf3.jpg",
+    "bytes": 603619
+  },
+  {
+    "hash": "6aa638cbc75923beaa12795a01da6378",
+    "path": "characters/punch-card-wizard/prompt-075/6aa638cbc75923beaa12795a01da6378.jpg",
+    "bytes": 1031330
+  },
+  {
+    "hash": "92c5e91200b9b013d7d91de8a4ed9203",
+    "path": "characters/punch-card-wizard/prompt-075/92c5e91200b9b013d7d91de8a4ed9203.jpg",
+    "bytes": 1036128
+  },
+  {
+    "hash": "4da5051aadaff52730dd88dc341ff8c8",
+    "path": "characters/bard/prompt-076/4da5051aadaff52730dd88dc341ff8c8.jpg",
+    "bytes": 618064
+  },
+  {
+    "hash": "d536ca0ed35b1b0c3fe320477aef154d",
+    "path": "characters/bard/prompt-076/d536ca0ed35b1b0c3fe320477aef154d.jpg",
+    "bytes": 952102
+  },
+  {
+    "hash": "2125a5a45ab7dee64322bbfd9e2a8341",
+    "path": "characters/bard/prompt-076/2125a5a45ab7dee64322bbfd9e2a8341.jpg",
+    "bytes": 779305
+  },
+  {
+    "hash": "c3908feb897fe7a338bfc76f54b9b25c",
+    "path": "characters/ember-imp/prompt-077/c3908feb897fe7a338bfc76f54b9b25c.jpg",
+    "bytes": 704226
+  },
+  {
+    "hash": "8f2508edd0f0b3bc5f3cc83b4ac44b27",
+    "path": "characters/ember-imp/prompt-077/8f2508edd0f0b3bc5f3cc83b4ac44b27.jpg",
+    "bytes": 1326512
+  },
+  {
+    "hash": "f76cbb7ec73ea97c4b5bb39cac1986f4",
+    "path": "characters/ember-imp/prompt-077/f76cbb7ec73ea97c4b5bb39cac1986f4.jpg",
+    "bytes": 974619
+  },
+  {
+    "hash": "e3feaf50175dff3cdf95b04d084a6c16",
+    "path": "characters/aquatic-machinist/prompt-078/e3feaf50175dff3cdf95b04d084a6c16.jpg",
+    "bytes": 683022
+  },
+  {
+    "hash": "6f0b17571c7df85102da8d48935a084d",
+    "path": "characters/aquatic-machinist/prompt-078/6f0b17571c7df85102da8d48935a084d.jpg",
+    "bytes": 924108
+  },
+  {
+    "hash": "1e983086b60acf9889abdf9df0f55725",
+    "path": "characters/aquatic-machinist/prompt-078/1e983086b60acf9889abdf9df0f55725.jpg",
+    "bytes": 1440055
+  },
+  {
+    "hash": "96aa77da071a71433973668b288a1ee4",
+    "path": "characters/skeleton-bookkeeper/prompt-079/96aa77da071a71433973668b288a1ee4.jpg",
+    "bytes": 620818
+  },
+  {
+    "hash": "baa6154bbf327edafb107a653a131c66",
+    "path": "characters/skeleton-bookkeeper/prompt-079/baa6154bbf327edafb107a653a131c66.jpg",
+    "bytes": 1087415
+  },
+  {
+    "hash": "86cfad0d765c3983bef3ad8bcb805afb",
+    "path": "characters/skeleton-bookkeeper/prompt-079/86cfad0d765c3983bef3ad8bcb805afb.jpg",
+    "bytes": 1084612
+  },
+  {
+    "hash": "2485eba773cef35ee314b5e66a9e92bd",
+    "path": "characters/orc-welder/prompt-080/2485eba773cef35ee314b5e66a9e92bd.jpg",
+    "bytes": 760843
+  },
+  {
+    "hash": "cd56d33bf981efc2c93e836d483a7b31",
+    "path": "characters/orc-welder/prompt-080/cd56d33bf981efc2c93e836d483a7b31.jpg",
+    "bytes": 974798
+  },
+  {
+    "hash": "a8b8fc9ba1c14d4ee56b9c4702fbc081",
+    "path": "characters/orc-welder/prompt-080/a8b8fc9ba1c14d4ee56b9c4702fbc081.jpg",
+    "bytes": 966782
+  },
+  {
+    "hash": "a8bcd57fae612a35f2ff0336ea38d192",
+    "path": "characters/clockwork-surgeon/prompt-081/a8bcd57fae612a35f2ff0336ea38d192.jpg",
+    "bytes": 483572
+  },
+  {
+    "hash": "d0758c59364e082dba28323597d7bb49",
+    "path": "characters/clockwork-surgeon/prompt-081/d0758c59364e082dba28323597d7bb49.jpg",
+    "bytes": 967267
+  },
+  {
+    "hash": "7269dabafedb35fdfad48d39791151bd",
+    "path": "characters/clockwork-surgeon/prompt-081/7269dabafedb35fdfad48d39791151bd.jpg",
+    "bytes": 993557
+  },
+  {
+    "hash": "56b4f656cef9acca53292709d5316502",
+    "path": "characters/goblin-scavenger/prompt-082/56b4f656cef9acca53292709d5316502.jpg",
+    "bytes": 506111
+  },
+  {
+    "hash": "97c3dc94a74cd5474606967331f4919f",
+    "path": "characters/goblin-scavenger/prompt-082/97c3dc94a74cd5474606967331f4919f.jpg",
+    "bytes": 1013663
+  },
+  {
+    "hash": "1e7037d0fef99117d608ebbb1c81304b",
+    "path": "characters/goblin-scavenger/prompt-082/1e7037d0fef99117d608ebbb1c81304b.jpg",
+    "bytes": 917618
+  },
+  {
+    "hash": "804322912540446d8408d60ec3e9976a",
+    "path": "characters/courier/prompt-083/804322912540446d8408d60ec3e9976a.jpg",
+    "bytes": 755883
+  },
+  {
+    "hash": "a6342ae92760ae6b9607daa757cea67a",
+    "path": "characters/courier/prompt-083/a6342ae92760ae6b9607daa757cea67a.jpg",
+    "bytes": 1330597
+  },
+  {
+    "hash": "8ff4d3b55593f0fbc93d45bc135a4526",
+    "path": "characters/cat-mascot/prompt-084/8ff4d3b55593f0fbc93d45bc135a4526.jpg",
+    "bytes": 793407
+  },
+  {
+    "hash": "efad5309a258f924de567f0a15225c70",
+    "path": "characters/cat-mascot/prompt-084/efad5309a258f924de567f0a15225c70.jpg",
+    "bytes": 876183
+  },
+  {
+    "hash": "bf1b8aeb20240d204a314600fbda1902",
+    "path": "characters/cat-mascot/prompt-084/bf1b8aeb20240d204a314600fbda1902.jpg",
+    "bytes": 1079723
+  },
+  {
+    "hash": "5435169f02b8ded389862a38d4ffc361",
+    "path": "characters/airship-pilot/prompt-085/5435169f02b8ded389862a38d4ffc361.jpg",
+    "bytes": 474070
+  },
+  {
+    "hash": "db697332fb77c2963f4ff52f6c9ee832",
+    "path": "characters/airship-pilot/prompt-085/db697332fb77c2963f4ff52f6c9ee832.jpg",
+    "bytes": 591247
+  },
+  {
+    "hash": "e4f00a38d7b2051392bd00309c6d35d8",
+    "path": "characters/airship-pilot/prompt-085/e4f00a38d7b2051392bd00309c6d35d8.jpg",
+    "bytes": 642264
+  },
+  {
+    "hash": "9ee21309b63eda9a4ae417484312277f",
+    "path": "characters/aether-witch/prompt-086/9ee21309b63eda9a4ae417484312277f.jpg",
+    "bytes": 876176
+  },
+  {
+    "hash": "aee170d0e22b52e9f46c16d6ddb25fda",
+    "path": "characters/aether-witch/prompt-086/aee170d0e22b52e9f46c16d6ddb25fda.jpg",
+    "bytes": 894582
+  },
+  {
+    "hash": "c60848c81a8f69d6d3729b18c20a0e31",
+    "path": "characters/aether-witch/prompt-086/c60848c81a8f69d6d3729b18c20a0e31.jpg",
+    "bytes": 873971
+  },
+  {
+    "hash": "16d067ea9fa5c98ea1ff8a97ef8af341",
+    "path": "characters/armored-worker/prompt-087/16d067ea9fa5c98ea1ff8a97ef8af341.jpg",
+    "bytes": 490255
+  },
+  {
+    "hash": "94cbcabaf49fcc4906356b2de7a006c4",
+    "path": "characters/armored-worker/prompt-087/94cbcabaf49fcc4906356b2de7a006c4.jpg",
+    "bytes": 965335
+  },
+  {
+    "hash": "52bc9aa22b5805cbb7cdde6ae8e4ede7",
+    "path": "characters/armored-worker/prompt-087/52bc9aa22b5805cbb7cdde6ae8e4ede7.jpg",
+    "bytes": 994932
+  },
+  {
+    "hash": "083aa5ad23cc28f00a51f698aabc5005",
+    "path": "characters/frog-diver/prompt-088/083aa5ad23cc28f00a51f698aabc5005.jpg",
+    "bytes": 474876
+  },
+  {
+    "hash": "a2619634322fef5efe7fbbe044ef35ae",
+    "path": "characters/frog-diver/prompt-088/a2619634322fef5efe7fbbe044ef35ae.jpg",
+    "bytes": 835828
+  },
+  {
+    "hash": "fc31660bcc55bd823740422e6d19c8b8",
+    "path": "characters/frog-diver/prompt-088/fc31660bcc55bd823740422e6d19c8b8.jpg",
+    "bytes": 1032793
+  },
+  {
+    "hash": "b915aa2798576a04c52662300a391421",
+    "path": "characters/alchemist/prompt-089/b915aa2798576a04c52662300a391421.jpg",
+    "bytes": 788920
+  },
+  {
+    "hash": "b95a35924c92065ea8fab2a9ae4fdbc6",
+    "path": "characters/alchemist/prompt-089/b95a35924c92065ea8fab2a9ae4fdbc6.jpg",
+    "bytes": 873801
+  },
+  {
+    "hash": "5f29e4ab5112039957b3670f8ae6b999",
+    "path": "characters/alchemist/prompt-089/5f29e4ab5112039957b3670f8ae6b999.jpg",
+    "bytes": 1136920
+  },
+  {
+    "hash": "33cc27dfe0c815d7342f52044fdd6518",
+    "path": "characters/dwarf-riveter/prompt-090/33cc27dfe0c815d7342f52044fdd6518.jpg",
+    "bytes": 798854
+  },
+  {
+    "hash": "e966eaae3d0e3326d9918bf8322811c3",
+    "path": "characters/dwarf-riveter/prompt-090/e966eaae3d0e3326d9918bf8322811c3.jpg",
+    "bytes": 977174
+  },
+  {
+    "hash": "4a39e5f8d3ab88eafe59d8ba52d21cae",
+    "path": "characters/dwarf-riveter/prompt-090/4a39e5f8d3ab88eafe59d8ba52d21cae.jpg",
+    "bytes": 851486
+  },
+  {
+    "hash": "a19ec1d182179cd7230636fd72763997",
+    "path": "characters/ogre-stoker/prompt-091/a19ec1d182179cd7230636fd72763997.jpg",
+    "bytes": 823940
+  },
+  {
+    "hash": "f476c6f53c5a6597a7f5e3bf151121e0",
+    "path": "characters/ogre-stoker/prompt-091/f476c6f53c5a6597a7f5e3bf151121e0.jpg",
+    "bytes": 858682
+  },
+  {
+    "hash": "476558c0fdbfd842e369a8f86a3def57",
+    "path": "characters/ogre-stoker/prompt-091/476558c0fdbfd842e369a8f86a3def57.jpg",
+    "bytes": 834431
+  },
+  {
+    "hash": "0812e2f533ee3565db0d02f6c2292212",
+    "path": "characters/elf-tinkerer/prompt-092/0812e2f533ee3565db0d02f6c2292212.jpg",
+    "bytes": 425915
+  },
+  {
+    "hash": "f783e0f30e2348887a016070dd034e9e",
+    "path": "characters/elf-tinkerer/prompt-092/f783e0f30e2348887a016070dd034e9e.jpg",
+    "bytes": 1015881
+  },
+  {
+    "hash": "cfc7776436a40c92aa0a7b5810bd6c63",
+    "path": "characters/elf-tinkerer/prompt-092/cfc7776436a40c92aa0a7b5810bd6c63.jpg",
+    "bytes": 857904
+  },
+  {
+    "hash": "646914460bf4a74d1ca50d0590518c07",
+    "path": "characters/automaton/prompt-093/646914460bf4a74d1ca50d0590518c07.jpg",
+    "bytes": 554008
+  },
+  {
+    "hash": "285891b096ab163bfe9745a054021ece",
+    "path": "characters/automaton/prompt-093/285891b096ab163bfe9745a054021ece.jpg",
+    "bytes": 895749
+  },
+  {
+    "hash": "b89760a2eb64809548257bda2cf8c198",
+    "path": "characters/automaton/prompt-093/b89760a2eb64809548257bda2cf8c198.jpg",
+    "bytes": 781802
+  },
+  {
+    "hash": "3c09abb57b5453ed8a4a0fca1b2dcc2f",
+    "path": "characters/foreman/prompt-094/3c09abb57b5453ed8a4a0fca1b2dcc2f.jpg",
+    "bytes": 827028
+  },
+  {
+    "hash": "22e2d488f4032419d36f6e1e7b488a0b",
+    "path": "characters/foreman/prompt-094/22e2d488f4032419d36f6e1e7b488a0b.jpg",
+    "bytes": 847457
+  },
+  {
+    "hash": "af73d8e5aecb1873796346c469b7a4a9",
+    "path": "characters/foreman/prompt-094/af73d8e5aecb1873796346c469b7a4a9.jpg",
+    "bytes": 759329
+  },
+  {
+    "hash": "3b8a9e68e880950dad41735f801997b8",
+    "path": "characters/plague-doctor-inspector/prompt-095/3b8a9e68e880950dad41735f801997b8.jpg",
+    "bytes": 580957
+  },
+  {
+    "hash": "e5da891a695cfd13bf6e544fe1cc10cf",
+    "path": "characters/plague-doctor-inspector/prompt-095/e5da891a695cfd13bf6e544fe1cc10cf.jpg",
+    "bytes": 1192280
+  },
+  {
+    "hash": "f83c387ddfc1a9453efbf422cc76684d",
+    "path": "characters/time-traveler/prompt-096/f83c387ddfc1a9453efbf422cc76684d.jpg",
+    "bytes": 981542
+  },
+  {
+    "hash": "c4eee32e6bba3c3e6b28fa766a22c4ac",
+    "path": "characters/time-traveler/prompt-096/c4eee32e6bba3c3e6b28fa766a22c4ac.jpg",
+    "bytes": 739782
+  },
+  {
+    "hash": "714124243bf0cb6b178467a4cca73f42",
+    "path": "characters/ogre-stoker/prompt-097/714124243bf0cb6b178467a4cca73f42.jpg",
+    "bytes": 831573
+  },
+  {
+    "hash": "1d859286f4ee04dfd99e3136e227d708",
+    "path": "characters/elf-tinkerer/prompt-098/1d859286f4ee04dfd99e3136e227d708.jpg",
+    "bytes": 674453
+  },
+  {
+    "hash": "5c58e9b656a68859419e1c4e422224bc",
+    "path": "workshop-scenes/factory-concepts/prompt-099/5c58e9b656a68859419e1c4e422224bc.jpg",
+    "bytes": 853501
+  }
+]

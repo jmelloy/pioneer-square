@@ -1,0 +1,37 @@
+{
+  "id": "929f03d5-aeb1-4a9a-b291-0a64cfe0aca3",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/af73d8e5aecb1873796346c469b7a4a9.jpg",
+  "hash": "af73d8e5aecb1873796346c469b7a4a9",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "366a14df3b49a4011aeaacb68e4d7f9a",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A barrel-chested human in a soot-streaked waistcoat, brass-buckled belt, and a stovepipe hat dented from years of falling rivets. Holds a clipboard in one hand and a brass speaking-trumpet in the other. Bushy mustache; one eye covered by a monocle wired to a tiny ticker-tape readout. Palette: deep maroon coat, brass fittings, charcoal trousers.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 119.52744007110596,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T06:41:16.949Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

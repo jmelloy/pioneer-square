@@ -1,0 +1,37 @@
+{
+  "id": "d611ceb2-3a72-4743-ba47-5c6ba2337565",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/a9a0e154f553894bae84f08310aca711.jpg",
+  "hash": "a9a0e154f553894bae84f08310aca711",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "1868b717a9ffe64142a65969a132d7c1",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Wiry courier in a slate-blue uniform with brass buttons, a satchel bulging with pneumatic-tube canisters. Cap with a winged-envelope badge. One arm is a sleek brass prosthetic ending in a tube-launcher. Sprite has a running animation that's faster than everyone else's.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 119.9558162689209,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T08:08:30.970Z",
+  "updated_at": "$D2026-12-24T01:17:46.656Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

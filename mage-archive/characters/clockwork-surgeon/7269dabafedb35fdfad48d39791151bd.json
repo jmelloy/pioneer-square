@@ -1,0 +1,37 @@
+{
+  "id": "49172a3d-9897-487c-a6ec-f7a87075137f",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/7269dabafedb35fdfad48d39791151bd.jpg",
+  "hash": "7269dabafedb35fdfad48d39791151bd",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "9f29c42c050b14732e1462251b02c66e",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Half-flesh, half-clockwork woman in a long apron over surgical scrubs. Right eye replaced by a magnifying ocular array of three nested lenses. Holds delicate forceps and a tiny soldering iron. A row of glass-stoppered syringes lines a chest bandolier. Calm, unblinking sprite.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 125.85230469703674,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T08:19:09.322Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

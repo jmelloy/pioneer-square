@@ -1,0 +1,38 @@
+{
+  "id": "1236733c-a65c-4bd5-bd51-eecec4ba1ea5",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/fcbe02cc64805c23f46ca48b6f69d7ad.jpg",
+  "hash": "fcbe02cc64805c23f46ca48b6f69d7ad",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "84e678fce16ea94c0708533f84bf5007",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "Pixel art image \"the idea factory\". Overhead view of a fantasy themed office. Multiple  tables, different characters working at different tables. Should evole a Super Nintendo game. ",
+    "model_id": "guava",
+    "fast_mode": true,
+    "resolution": "1K",
+    "architecture": "guava",
+    "aspect_ratio": "tablet",
+    "prompt_extend": false,
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 832,
+    "height": 1216,
+    "duration": 2.170652389526367,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-25T13:30:50.283Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

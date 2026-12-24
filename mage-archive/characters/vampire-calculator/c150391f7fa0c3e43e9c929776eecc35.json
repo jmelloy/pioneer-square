@@ -1,0 +1,38 @@
+{
+  "id": "bf3250cd-a204-434f-9831-3699784d8810",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c150391f7fa0c3e43e9c929776eecc35.jpg",
+  "hash": "c150391f7fa0c3e43e9c929776eecc35",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "30057f6c32449af3d2a4082c9dc87b5b",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Pale, slicked-back-hair gentleman in an immaculate pinstripe waistcoat, sleeve garters, and rose-tinted pince-nez (sunlight precaution). Operates a hand-cranked brass calculator faster than the eye can follow. Sprite never breathes — completely still between actions, then a blur of motion.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 4338249274725241,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.51077461242676,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T10:25:06.890Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

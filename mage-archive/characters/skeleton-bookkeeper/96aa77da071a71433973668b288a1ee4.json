@@ -1,0 +1,38 @@
+{
+  "id": "01f69a90-eedf-4991-a80b-efbabcb24847",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/96aa77da071a71433973668b288a1ee4.jpg",
+  "hash": "96aa77da071a71433973668b288a1ee4",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "bcfae45f12a97b6a070a40ce62956938",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A neatly dressed skeleton in a brown suit with sleeve garters, green eyeshade, and round spectacles perched on bone. Sits behind a tiny rolltop desk piled with ledgers. Quill pen scratches in a continuous loop. Occasionally a moth flutters out of his ribcage.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 4937686832483012,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.622275829315186,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T10:09:53.830Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

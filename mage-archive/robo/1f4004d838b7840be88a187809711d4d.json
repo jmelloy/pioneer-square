@@ -1,0 +1,37 @@
+{
+  "id": "03f921cf-581c-43ad-a7c3-c40c17e07ea9",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/1f4004d838b7840be88a187809711d4d.jpg",
+  "hash": "1f4004d838b7840be88a187809711d4d",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "a56ebe4ce4425c5f5cfab81e55972e62",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Lighting: side-lit from the top-left (workshop windows); rim-light in ember on furnace-adjacent sprites.  Plain light green background.  Full body.. A blocky automaton built from riveted iron plates with a domed copper head and two glowing amber porthole eyes. Steam vents on its shoulders huff white puffs every few frames. Articulated claw hands; chest hatch reveals a softly pulsing furnace. Walks with a heavy two-frame stomp.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 121.0180652141571,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T06:21:34.918Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

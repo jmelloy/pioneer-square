@@ -1,0 +1,37 @@
+{
+  "id": "ee093d1c-b1b4-4430-8fe3-3c694cc73698",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/3621b11a632aab3e0a1c604d01db667c.jpg",
+  "hash": "3621b11a632aab3e0a1c604d01db667c",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "f6d1920268b1f0bdeda0bf0691b334d0",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "Pixel art image  of a fantasy tavern factory.  6  tables, unknown widgets in various stages of completion. Boss desk in the lower right. 4 different characters working at different tables. Should evoke a Super Nintendo game. ",
+    "model_id": "z-image-turbo",
+    "architecture": "z_image",
+    "aspect_ratio": "square",
+    "guidance_scale": 0,
+    "additional_images": [],
+    "num_inference_steps": 9
+  },
+  "metadata": {
+    "seed": 6887053460449681,
+    "width": 1024,
+    "height": 1024,
+    "duration": 3.6287145614624023,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-25T13:45:24.694Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

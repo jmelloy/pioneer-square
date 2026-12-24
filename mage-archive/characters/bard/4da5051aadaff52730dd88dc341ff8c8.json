@@ -1,0 +1,38 @@
+{
+  "id": "64b38870-9963-487c-b6cb-012e56491124",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/4da5051aadaff52730dd88dc341ff8c8.jpg",
+  "hash": "4da5051aadaff52730dd88dc341ff8c8",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "d823780246549ab6fca36372b2d4be90",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A flamboyant figure in a velvet doublet and feathered tricorn, strapped into a one-man-band rig of pipes, accordion, and clockwork drum. Plays a tune nobody asked for but everyone secretly hums. Sprite has a foot-tap idle and a full strumming animation when active.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 596667987718659,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.67543172836304,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T10:18:37.602Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

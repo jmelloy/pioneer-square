@@ -1,0 +1,38 @@
+{
+  "id": "7586ef50-19ef-45e9-a3fd-103ac76852cc",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/10ef8849ecd61850991a4bb7b88bf542.jpg",
+  "hash": "10ef8849ecd61850991a4bb7b88bf542",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "8eb05ffa0d84f6df8f0af6b930e96071",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a freshly cleared steampunk workbench, clean pine surface with brass fittings, a single ceramic mug left behind emitting a faint soft green glow, overhead brass lantern dimly warm, stool pushed back, a sense of quiet completion, subtle green ambient tint",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 4113662442613157,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.75125551223755,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:23:39.897Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "id": "9e6eb73d-ce77-4046-9bf1-7250fc423027",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/179f0f14ace0bbd32435a678a657fcda.jpg",
+  "hash": "179f0f14ace0bbd32435a678a657fcda",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "cee98f53f84fc454305a222ec41e2401",
+  "concept_id": "1671da7abd264bf79b4689d1e793b5b7",
+  "concept_override": null,
+  "architecture_config": {
+    "image": "https://cdn3.mage.space/temp/30d/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/3c64acd5b4fd50503779fa012b4febdb.jpg",
+    "prompt": "On the lower left side of the lower desk, put a small half assembled model airship",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "portrait",
+    "guidance_scale": 4,
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 1928301804906225,
+    "width": 896,
+    "height": 1168,
+    "duration": 85.56151723861694,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-22T22:16:37.331Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}
