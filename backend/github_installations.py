@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 
 import httpx
 from github_app_auth import get_app_installation_token
+from github_log import EVENT_HOOKS
 from models import GithubAppInstallation, GithubInstallationRepository
 from sqlalchemy import delete, func
 from sqlmodel import select
@@ -60,6 +61,7 @@ async def list_installation_repositories(
     async with httpx.AsyncClient(
         headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"},
         timeout=30,
+        event_hooks=EVENT_HOOKS,
     ) as client:
         while True:
             response = await client.get(

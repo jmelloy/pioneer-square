@@ -33,6 +33,7 @@ import httpx
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
+from github_log import describe_token, log_response, redact, register_token
 
 logger = logging.getLogger(__name__)
 
@@ -90,7 +91,9 @@ def generate_jwt(app_id: str, private_key_pem: str) -> str:
 
     private_key = load_pem_private_key(private_key_pem.encode(), password=None)
     signature = private_key.sign(signing_input, padding.PKCS1v15(), hashes.SHA256())
-    return f"{header_b64}.{payload_b64}.{_b64url_encode(signature)}"
+    token = f"{header_b64}.{payload_b64}.{_b64url_encode(signature)}"
+    register_token(token, f"app:{app_id}")
+    return token
 
 
 def _request_installation_token(app_id: str, private_key_pem: str, installation_id: str) -> dict:
@@ -104,8 +107,11 @@ def _request_installation_token(app_id: str, private_key_pem: str, installation_
         },
         timeout=15,
     )
+    log_response(response)
     response.raise_for_status()
-    return response.json()
+    data = response.json()
+    register_token(data["token"], f"app-installation:{installation_id}")
+    return data
 
 
 def get_installation_token(app_id: str, private_key_pem: str, installation_id: str) -> str:
@@ -136,6 +142,10 @@ def _app_key_credentials() -> tuple[str, str] | None:
     if app_id and private_key_pem:
         return app_id, private_key_pem
     return None
+
+
+def is_app_configured() -> bool:
+    return _app_key_credentials() is not None
 
 
 def invalidate_installation_tokens(installation_id: str) -> None:
@@ -182,13 +192,55 @@ def get_app_installation_token(installation_id: str | None = None) -> str | None
             )
             return entry["token"]
 
-        data = _request_installation_token(app_id, private_key_pem, installation_id)
-        expires_at = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00"))
-        _token_cache[installation_id] = {"token": data["token"], "expires_at": expires_at}
-        logger.info(
-            "Minted installation token for %s (expires %s)", installation_id, expires_at.isoformat()
-        )
-        return data["token"]
+        return _mint_locked(app_id, private_key_pem, installation_id)
+
+
+def _mint_locked(app_id: str, private_key_pem: str, installation_id: str) -> str:
+    """Mint and cache an installation token. The caller must hold ``_cache_lock``."""
+    data = _request_installation_token(app_id, private_key_pem, installation_id)
+    expires_at = datetime.fromisoformat(data["expires_at"].replace("Z", "+00:00"))
+    _token_cache[installation_id] = {"token": data["token"], "expires_at": expires_at}
+    permissions = data.get("permissions") or {}
+    logger.info(
+        "Minted installation token for %s (%s, permissions %s, expires %s)",
+        installation_id,
+        describe_token(data["token"]),
+        redact(",".join(f"{name}:{level}" for name, level in sorted(permissions.items()))),
+        expires_at.isoformat(),
+    )
+    return data["token"]
+
+
+def refresh_installation_token(installation_id: str) -> None:
+    """Replace cached tokens so current permissions apply, even before expiry.
+
+    A failed mint leaves the previous token cached.
+    """
+    creds = _app_key_credentials()
+    if creds is None:
+        return
+    with _cache_lock:
+        _mint_locked(*creds, installation_id)
+        for key in list(_publish_token_cache):
+            if key[0] == installation_id:
+                del _publish_token_cache[key]
+
+
+def get_app_installation(installation_id: str) -> httpx.Response:
+    """GET the installation's current state, authenticated as the App."""
+    creds = _app_key_credentials()
+    if creds is None:
+        raise ValueError("GitHub App is not configured")
+    response = httpx.get(
+        f"https://api.github.com/app/installations/{installation_id}",
+        headers={
+            "Authorization": f"Bearer {generate_jwt(*creds)}",
+            "Accept": "application/vnd.github+json",
+        },
+        timeout=15,
+    )
+    log_response(response)
+    return response
 
 
 def get_app_publish_credentials(repo: str, installation_id: str) -> dict[str, str]:
@@ -214,6 +266,7 @@ def get_app_publish_credentials(repo: str, installation_id: str) -> dict[str, st
         response = httpx.get(
             f"https://api.github.com/repos/{repo}/installation", headers=headers, timeout=15
         )
+        log_response(response)
         response.raise_for_status()
         installation = response.json()
         if str(installation["id"]) != installation_id:
@@ -233,8 +286,10 @@ def get_app_publish_credentials(repo: str, installation_id: str) -> dict[str, st
             json={"repositories": [repo.split("/")[1]], "permissions": permissions},
             timeout=15,
         )
+        log_response(response)
         response.raise_for_status()
         data = response.json()
+        register_token(data["token"], f"app-publish:{installation_id}:{repo}")
         credentials = {
             "access_token": data["token"],
             "username": f"{installation['app_slug']}[bot]",
@@ -274,6 +329,7 @@ def get_app_bot_identity() -> tuple[str, str] | None:
             headers={"Accept": "application/vnd.github+json"},
             timeout=15,
         )
+        log_response(resp)
         resp.raise_for_status()
         user_id = resp.json()["id"]
     except (httpx.HTTPError, KeyError):

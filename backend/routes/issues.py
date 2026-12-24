@@ -28,6 +28,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from github_app_auth import get_app_installation_token
 from github_errors import github_http_error
 from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS, register_token
 from models import GithubIssue, GithubPullRequest, GithubToken, Guild
 from pydantic import BaseModel
 from sqlalchemy import func, or_
@@ -55,6 +56,7 @@ async def _get_github_token(github_user_id: str, db: AsyncSession) -> str:
                 "message": "No GitHub token on file. Reconnect GitHub.",
             },
         )
+    register_token(token, f"oauth-user:{github_user_id}")
     return token
 
 
@@ -269,7 +271,7 @@ async def get_issue(
     """Fetch issue details and comments, preferring authorized guild App access."""
     app_token = await _get_issue_app_token(github_user_id, guild_id, f"{owner}/{repo}", db)
     token = app_token or await _get_github_token(github_user_id, db)
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
         while True:
             headers = _gh_headers(token)
             issue_res = await client.get(
@@ -302,7 +304,7 @@ async def post_comment(
 ):
     """Post a new comment on the issue."""
     token = await _get_github_token(github_user_id, db)
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
         res = await client.post(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments",
             headers=_gh_headers(token),
@@ -327,7 +329,7 @@ async def update_issue(
     payload = {k: v for k, v in update.model_dump().items() if v is not None}
     if not payload:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
         res = await client.patch(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}",
             headers=_gh_headers(token),

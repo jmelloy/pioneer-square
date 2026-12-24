@@ -123,6 +123,22 @@ HTTP Retry-After and rate-reset deadlines defer the entire installation durably
 across restarts/replicas. Authorization failures invalidate the cached token and
 stop that installation for the pass; no broader credentials are tried.
 
+## Installation token refresh and API call logs
+
+`backend/github_app_refresh.py` runs at startup and every 15 minutes whenever the
+App is configured. For every known installation (all guild bindings,
+webhook-discovered rows and `GITHUB_APP_INSTALLATION_ID`) it reads the
+installation, persists its permissions, repository selection and suspension state,
+and mints a new token. A failure affects only that installation. This picks up
+permission changes even when the lifecycle webhook is missed. Workers re-fetch
+their token every 15 minutes.
+
+GitHub API calls log one `github_api` line (`github_cli` for worker `gh` commands)
+with a token label and truncated SHA-256 fingerprint, method, path, status, and
+the accepted-permissions, scope, rate-limit and request-id headers. Tokens,
+request bodies, query strings and response bodies are not logged; GitHub's error
+`message` is redacted and truncated.
+
 ## Migration and explicit boundaries
 
 - Existing guild-secret repository hooks remain supported. Workers no longer

@@ -25,6 +25,7 @@ from time import monotonic
 
 from database import get_db
 from fastapi import HTTPException
+from github_log import urlopen_logged
 from models import GithubToken, GuildInvite, GuildMember, User, UserSession
 from sqlalchemy import or_, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -107,7 +108,7 @@ def _gh_exchange_code(code: str, code_verifier: str | None = None) -> dict:
         headers={"Accept": "application/json", "Content-Type": "application/x-www-form-urlencoded"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
         return json.loads(resp.read())
 
 
@@ -119,7 +120,7 @@ def _gh_get_user(token: str) -> dict:
             "Accept": "application/vnd.github.v3+json",
         },
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
+    with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
         return json.loads(resp.read())
 
 

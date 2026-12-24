@@ -13,6 +13,7 @@ from db.github_installations import list_installation_ids
 from foreman.tools import _PR_URL_RE, _guild_github_token
 from github_app_auth import get_app_installation_token
 from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS
 from models import GithubRepositorySync, Guild, Task
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -114,7 +115,7 @@ async def sync_all_repos_once() -> None:
                 continue
             try:
                 creds = None if installation_ids else await _guild_github_token(guild.slug)
-                async with httpx.AsyncClient(timeout=30) as client:
+                async with httpx.AsyncClient(timeout=30, event_hooks=EVENT_HOOKS) as client:
                     for repo in sorted(repos):
                         started_at = datetime.now(UTC)
                         try:

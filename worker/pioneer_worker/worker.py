@@ -33,6 +33,7 @@ from . import (  # noqa: F401 - test patch compatibility
 from . import config as config_mod
 from .bedrock_role import apply_bedrock_role
 from .control_api import ControlServer
+from .github_log import describe_token, redact_secrets
 from .pre_agents import apply_pre_agents
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
 from .runner_types import (  # pyright: ignore[reportMissingImports]
@@ -100,10 +101,10 @@ REPO_REFRESH_INTERVAL_SECONDS = 20 * 60
 # after an hour; a worker process is designed to run for days (see
 # WORKTREE_TTL_SECONDS), so without a periodic re-fetch the cached token goes
 # stale partway through the worker's life and every `gh` CLI call and idle repo
-# pull relying on it starts failing. Well under an
-# hour to leave margin. Task-scoped push/PR tokens are unaffected — those are
+# pull relying on it starts failing. The backend re-mints App tokens every 15
+# minutes, so this also bounds how long new App permissions take to reach us. Task-scoped push/PR tokens are unaffected — those are
 # already re-fetched fresh per task by _task_github_token.
-GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 45 * 60
+GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 15 * 60
 
 # Cancelled ids linger only until the cancellation is honoured (see
 # _clear_cancelled); this caps the residual entries for cancels that never
@@ -383,7 +384,11 @@ class Worker:
                 return
             self.cfg.github_token = token
             os.environ["GITHUB_TOKEN"] = token
-            logger.info("Refreshed GitHub token for user %s", data.get("username"))
+            logger.info(
+                "Refreshed GitHub token for user %s (token %s)",
+                data.get("username"),
+                describe_token(token),
+            )
             # When the backend is App-authenticated it also returns the
             # bot's git author identity; set it so commits attribute to
             # the App rather than the push token's default identity.
@@ -560,7 +565,8 @@ class Worker:
                 await proc.wait()
             return
 
-        output = stdout.decode(errors="replace").strip()
+        # gh masks most of the token; drop whatever token-shaped prefix remains.
+        output = redact_secrets(stdout.decode(errors="replace").strip())
         if proc.returncode == 0:
             logger.info("gh auth status: authenticated\n%s", output)
         else:

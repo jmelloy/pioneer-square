@@ -401,6 +401,10 @@ async def lifespan(app: FastAPI):
 
     graphql_syncer = spawn(graphql_reconciliation_sweeper(), name="github-graphql-reconciliation")
 
+    from github_app_refresh import installation_refresh_sweeper  # noqa: PLC0415
+
+    app_refresher = spawn(installation_refresh_sweeper(), name="github-app-token-refresh")
+
     from foreman.conversation_maintenance import conversation_maintenance_sweeper  # noqa: PLC0415
 
     conversation_sweeper = spawn(
@@ -429,6 +433,7 @@ async def lifespan(app: FastAPI):
         project_syncer.cancel()
         repository_syncer.cancel()
         graphql_syncer.cancel()
+        app_refresher.cancel()
         conversation_sweeper.cancel()
         poll_dispatcher.cancel()
         check_in_dispatcher.cancel()
@@ -453,6 +458,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await graphql_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await app_refresher
         except (asyncio.CancelledError, Exception):
             pass
         try:
