@@ -24,8 +24,9 @@ Implementation for [#1559](https://github.com/jmelloy/pioneer-square/issues/1559
    installation IDs explicitly in Guild Settings → General (comma-separated), or
    `PUT /guilds/{guild_id}/github-app-installations` with
    `{"installation_ids": ["149025654", "182639452"]}` (owner only).
-   The first ID remains `github_app_installation_id`, the default for requests
-   without a repository; existing singular bindings and clients remain supported.
+   The first binding is the default for requests without a repository. The
+   `github_app_installation_id` and `github_app_installation_ids` HTTP fields remain
+   supported, but are derived from ordered rows in `guild_github_app_installations`.
    The legacy singular setter replaces the entire list with one ID (or clears it).
    Receiving an installation event never creates a guild or authorizes one.
    The ingress route never uses the deployment's default ID as a tenant binding.
@@ -34,8 +35,9 @@ Implementation for [#1559](https://github.com/jmelloy/pioneer-square/issues/1559
    or within seven days after `finished_at`; old finished tasks no longer keep a
    repo watched indefinitely. Explicit primary/browse repos do not expire.
    An installation grant alone does not expose every repository to every guild.
-   For multiple bindings, GraphQL and publication resolve the repo's installation
-   using the App API and reject installations outside the guild's list.
+   GraphQL, repository reads, review credentials and publication resolve the repo's
+   installation from cached installation repository grants. This checks repository
+   membership even with a single binding and rejects installations outside the guild's list.
    Repo-less token consumers still use the first binding; they do not receive a
    combined token spanning multiple installations.
 
@@ -43,6 +45,33 @@ Incoming deliveries use raw-body HMAC-SHA256, **not JWT**. Outbound authenticati
 reuses `github_app_auth.py`: RS256 App JWTs mint short-lived installation tokens,
 refreshed five minutes before expiry. GraphQL never substitutes an OAuth/PAT or
 another installation's token after an authorization failure.
+
+## Installation storage and repository cache
+
+- `github_app_installations` stores the installation account, selection mode, active
+  state, observed GitHub permissions and repository-cache timestamp. Permissions
+  come from authenticated lifecycle events; they are diagnostic metadata, not a
+  replacement for GitHub's authorization checks.
+- `guild_github_app_installations` stores explicit guild grants, with a composite
+  primary key and ordered positions. An installation can be bound to multiple guilds.
+- `github_installation_repositories` stores canonical, case-insensitive repository
+  names and each repository's full GitHub response, partitioned by installation.
+
+The repository catalog and credential selection share a five-minute database cache
+of the paginated `GET /installation/repositories` response. A refresh replaces rows
+only after every page succeeds. Failed refreshes do not serve stale grants. Lifecycle
+changes invalidate freshness immediately, apply repository additions/removals and
+update suspension/permissions. A transaction-scoped installation lock serializes
+refreshes and lifecycle updates across replicas. Cache entries never grant guild access
+without an explicit binding, and GitHub still validates every downstream request.
+Without lifecycle delivery, a repository revocation can remain cached for up to five
+minutes; it cannot make GitHub accept a revoked token or grant.
+
+Migration `20261223_000003` backfills the singular ID followed by unique JSON-list IDs
+into ordered bindings, preserves event inventory as stale repository rows, and removes
+the old guild columns and inventory repository list. Stop old backend replicas before
+this migration: old code requires the removed columns. Downgrade reconstructs the old
+IDs and repository names; the new payload/permission cache can be rebuilt afterward.
 
 ## Tier 1: webhook processing
 
@@ -117,8 +146,9 @@ stop that installation for the pass; no broader credentials are tried.
 - Existing webhook check-event first-PR correlation and status SHA-to-PR lookup
   limitations remain; direct GraphQL current-head reads repair watched-object state
   without relying on those webhook correlations.
-- Inventory is event-maintained, not a complete installation REST bootstrap. Older
-  out-of-order lifecycle deliveries with different IDs are not ordered by timestamp.
+- Installation account/permission metadata is event-maintained; repository grants
+  are also refreshed through the installation REST cache. Older out-of-order
+  lifecycle deliveries with different IDs are not ordered by timestamp.
   Token invalidation is local to a replica; all replicas consult durable inventory
   for ingress/polling but other existing token consumers retain their normal expiry.
 - Downgrade to global delivery uniqueness fails safely if multi-guild fan-out history

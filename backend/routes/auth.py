@@ -21,6 +21,7 @@ from auth_deps import (
     require_worker_or_member,
 )
 from database import get_db_dep
+from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials
@@ -29,8 +30,8 @@ from github_app_auth import (
     get_app_installation_token,
     get_app_publish_credentials,
     get_app_slug,
-    get_repo_installation_id,
 )
+from github_installations import resolve_repo_installation
 from models import (
     GithubToken,
     Guild,
@@ -144,7 +145,8 @@ async def get_github_token(
     Without auth, anyone knowing a guild_id could exfiltrate the GitHub token."""
     guild_res = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
     guild = guild_res.one_or_none()
-    installation_id = guild.github_app_installation_id if guild else None
+    installation_ids = await list_installation_ids(db, guild.id) if guild else []
+    installation_id = next(iter(installation_ids), None)
 
     is_review = False
     review_repo = None
@@ -188,9 +190,8 @@ async def get_github_token(
 
     try:
         if review_repo:
-            installation_id = await asyncio.to_thread(
-                get_repo_installation_id, review_repo, guild.app_installation_ids
-            )
+            installation_id = await resolve_repo_installation(db, review_repo, installation_ids)
+            await db.commit()
         app_token = await asyncio.to_thread(get_app_installation_token, installation_id)
     except Exception as exc:
         if not is_review:
@@ -274,15 +275,15 @@ async def get_publish_token(
         raise HTTPException(status_code=404, detail="Guild not found")
     if repo.split("/")[1] in (".", ".."):
         raise HTTPException(status_code=422, detail="Invalid repository")
-    if not guild.app_installation_ids:
+    installation_ids = await list_installation_ids(db, guild.id)
+    if not installation_ids:
         raise HTTPException(
             status_code=503, detail="Configure this guild's GitHub App installation"
         )
     installation_id = None
     try:
-        installation_id = await asyncio.to_thread(
-            get_repo_installation_id, repo, guild.app_installation_ids
-        )
+        installation_id = await resolve_repo_installation(db, repo, installation_ids)
+        await db.commit()
         return await asyncio.to_thread(get_app_publish_credentials, repo, installation_id)
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -292,7 +293,7 @@ async def get_publish_token(
             "guild": guild_id,
             "repo": repo,
             "installation_id": installation_id or "unresolved",
-            "bound_installation_ids": ",".join(guild.app_installation_ids),
+            "bound_installation_ids": ",".join(installation_ids),
             "github_method": exc.request.method,
             "github_path": exc.request.url.path,
             "github_status": exc.response.status_code,

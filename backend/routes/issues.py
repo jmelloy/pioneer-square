@@ -23,9 +23,11 @@ from typing import Annotated, Literal
 import httpx
 from auth_deps import ensure_membership, require_member, require_user
 from database import get_db_dep
+from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException, Query
-from github_app_auth import get_app_installation_token, get_repo_installation_id
+from github_app_auth import get_app_installation_token
 from github_errors import github_http_error
+from github_installations import resolve_repo_installation
 from models import GithubIssue, GithubPullRequest, GithubToken, Guild
 from pydantic import BaseModel
 from sqlalchemy import func, or_
@@ -67,12 +69,12 @@ async def _get_issue_app_token(
     ).one()
     if repo not in {guild.primary_repo, *(guild.browse_repos or [])}:
         return None
-    if not guild.app_installation_ids:
+    installation_ids = await list_installation_ids(db, guild.id)
+    if not installation_ids:
         return None
     try:
-        installation_id = await asyncio.to_thread(
-            get_repo_installation_id, repo, guild.app_installation_ids
-        )
+        installation_id = await resolve_repo_installation(db, repo, installation_ids)
+        await db.commit()
         return await asyncio.to_thread(get_app_installation_token, installation_id)
     except (httpx.HTTPError, ValueError) as exc:
         logger.warning(

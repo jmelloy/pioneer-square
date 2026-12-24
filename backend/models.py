@@ -148,14 +148,6 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     # this guild. NULL until an owner first requests one via the
     # webhook-secret endpoint.
     webhook_secret: str | None = None
-    # GitHub App installation id for this guild's account/org. One App serves
-    # every guild; only the installation id varies. NULL = fall back to the
-    # process-wide GITHUB_APP_INSTALLATION_ID env var (single-tenant deploys).
-    github_app_installation_id: str | None = None
-    # Explicit bindings; the singular field remains the default for repo-less clients.
-    github_app_installation_ids: list[str] | None = Field(
-        default=None, sa_column=Column(JSON, nullable=True)
-    )
     # A2A AgentCard fields — used to populate /.well-known/agent.json
     description: str | None = None
     url: str | None = None
@@ -168,15 +160,6 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     pre_agents_prompt_updated_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-
-    @property
-    def app_installation_ids(self) -> list[str]:
-        return list(
-            dict.fromkeys(
-                ([self.github_app_installation_id] if self.github_app_installation_id else [])
-                + (self.github_app_installation_ids or [])
-            )
-        )
 
 
 class ForemanPollSchedule(SQLModel, table=True):
@@ -981,10 +964,34 @@ class GithubAppInstallation(SQLModel, table=True):
     __tablename__ = "github_app_installations"
 
     installation_id: str = Field(primary_key=True)
-    account: str
-    repository_selection: str
-    repositories: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
-    active: bool = True
+    account: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    repository_selection: str = Field(default="all", sa_column_kwargs={"server_default": "all"})
+    permissions: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    )
+    repositories_synced_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    active: bool = Field(default=True, sa_column_kwargs={"server_default": "true"})
+
+
+class GuildGithubAppInstallation(SQLModel, table=True):
+    __tablename__ = "guild_github_app_installations"
+
+    guild_id: int = Field(foreign_key="guilds.id", primary_key=True, ondelete="CASCADE")
+    installation_id: str = Field(
+        foreign_key="github_app_installations.installation_id", primary_key=True, ondelete="CASCADE"
+    )
+    position: int
+
+
+class GithubInstallationRepository(SQLModel, table=True):
+    __tablename__ = "github_installation_repositories"
+
+    installation_id: str = Field(
+        foreign_key="github_app_installations.installation_id", primary_key=True, ondelete="CASCADE"
+    )
+    full_name: str = Field(primary_key=True)
+    payload: dict = Field(sa_column=Column(JSONB, nullable=False))
 
 
 class GithubEvent(SQLModel, table=True):
