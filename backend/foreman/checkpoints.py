@@ -346,7 +346,7 @@ async def publish_checkpoint(
             raise CheckpointError("Checkpoint generation lost compare-and-swap")
         rows = await _source_rows(db, guild_pk, source.conversation_id)
         if not set(source.observed_ids).issubset(row.id for row in rows):
-            raise CheckpointError("Checkpoint source was cleared during generation")
+            raise CheckpointError("Checkpoint source changed: cleared during generation")
         if previous:
             _validate_checkpoint(previous, rows)
         checkpoint = ForemanCheckpoint(
