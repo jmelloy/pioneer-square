@@ -442,6 +442,37 @@ describe('ConversationDetailPanel reply', () => {
     wrapper.unmount()
   })
 
+  it('uses backend author fields for Foreman and worker history', async () => {
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    apiMock.mockResolvedValueOnce([
+      {
+        from_agent: 'foreman',
+        content: 'Checking now',
+        authorName: 'Backend Foreman',
+        authorAvatar: 'https://pioneer.example/assets/foreman.jpg',
+      },
+      {
+        from_agent: 'a-worker',
+        source: 'worker',
+        content: 'Working now',
+        authorName: 'Backend worker',
+        authorAvatar: null,
+      },
+    ])
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(wrapper.findAll('.msg-from').map((label) => label.text())).toEqual([
+      'Backend Foreman',
+      'Backend worker',
+    ])
+    expect(wrapper.get('img.foreman-avatar').attributes('src')).toBe(
+      'https://pioneer.example/assets/foreman.jpg',
+    )
+    wrapper.unmount()
+  })
+
   it('keeps tool-cell sender and task attribution separate', async () => {
     const { wrapper, guildStore } = mountPanel()
     await flushPromises()
