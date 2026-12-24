@@ -20,11 +20,33 @@ jobs:
     name: iOS unit, fixture and UI tests
     runs-on: xcode-27
     timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    defaults:
+      run:
+        working-directory: ios/PioneerSquare
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - run: bash ios/test.sh
+      - name: Swift unit and fixture checks
+        run: bash ../test.sh --checks-only
+      - name: Boot iPhone 17 on iOS 27.2
+        timeout-minutes: 4
+        run: |
+          xcodebuild -version
+          udid=$(xcrun simctl list devices 'iOS 27.2' available | awk -F '[()]' '/iPhone 17 \(/ {print $2}')
+          : "${udid:?No iPhone 17 simulator installed for iOS 27.2}"
+          xcrun simctl bootstatus "$udid" -b
+          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
+      - name: Build app and UI tests
+        timeout-minutes: 5
+        run: xcodebuild build-for-testing -scheme PioneerSquare -destination "$DESTINATION" -derivedDataPath build
+      - name: Run UI tests
+        timeout-minutes: 5
+        run: |
+          xcodebuild test-without-building -scheme PioneerSquare -destination "$DESTINATION" \
+            -derivedDataPath build -parallel-testing-enabled NO
 
   upload:
     needs: test
