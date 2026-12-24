@@ -526,6 +526,7 @@ from routes import guilds as _guilds_routes  # noqa: E402
 from routes import issues as _issues_routes  # noqa: E402
 from routes import mcp as _mcp_routes  # noqa: E402
 from routes import models as _models_routes  # noqa: E402
+from routes import pull_requests as _pull_requests_routes  # noqa: E402
 from routes import push as _push_routes  # noqa: E402
 from routes import repo_setup as _repo_setup_routes  # noqa: E402
 from routes import tasks as _tasks_routes  # noqa: E402
@@ -546,6 +547,7 @@ app.include_router(_workers_routes.router)
 app.include_router(_repo_setup_routes.router)
 app.include_router(_artifacts_routes.router)
 app.include_router(_tasks_routes.router)
+app.include_router(_pull_requests_routes.router)
 app.include_router(_conversations_routes.router)
 app.include_router(_usage_routes.router)
 app.include_router(_foreman_routes.router)

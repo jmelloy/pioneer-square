@@ -75,6 +75,12 @@ clears local credentials but cannot revoke the server session.
   latest output and available actions. **Stream output** shows the 50 newest saved and live
   lines, newest first. Pause freezes the display, not the worker. Resume jumps to current
   output. **Task logs** still pages through the complete saved history, 100 lines at a time.
+- **Review pull request** appears on tasks with a linked PR. It shows state, base and head
+  branches, checks for the current head and changed files. Open a file for its diff and review
+  comments. Binary, truncated and oversized diffs and unreadable checks are labelled. The
+  review is read-only; use **Open in GitHub** for review actions. It reads GitHub with your
+  own authorization, so you need access to the repository. A failed refresh hides the previous
+  content. If the head moves while you are reading a file, go back to reload the file list.
 - **Start interactive task** lets a guild owner or member pick a free agent, tool and optional
   model (and provider for Pi). Enter a prompt and choose Start. In **Interactive session**,
   messages go to the worker, not the Foreman. To resume a paused session, reconnect its
@@ -167,6 +173,7 @@ The offline Mac checks cannot exercise that iOS system callback.
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
+| Pull request review (#1738) | `GET /guilds/{guild}/tasks/{task}/pull-request`, `GET …/pull-request/file?path=…&head_sha=…` | Guild members only, using the caller's stored GitHub token; nothing is cached. 424 means GitHub access or authorization failed, 429 rate limited, 409 the head or file moved. |
 | Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |
 | Interactive and streaming | `POST /guilds/{guild}/agents/{agent}/run`, `GET /guilds/{guild}/tasks/{task}/logs?tail=true&limit=50` | Roster `can_start_interactive` gates launch. The client sends a UUID `request_id`. Merge recent logs with task-scoped `terminal-output` events; reload after reconnect. |
 | Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read` | Only the owner can clear the specific result. No Apple push registration is required. |

@@ -35,6 +35,8 @@ private final class NoRedirects: NSObject, URLSessionTaskDelegate {
     ) async -> URLRequest? { nil }
 }
 
+private struct Failure: Decodable { let detail: PioneerClient.Rejected }
+
 struct PioneerClient {
     let origin: URL
     var session: URLSession = URLSession(configuration: .ephemeral)
@@ -43,6 +45,11 @@ struct PioneerClient {
 
     struct Unavailable: Error {}
     struct HTMLResponse: Error {}
+    /// A pull request failure the server explains, such as a rate limit or a moved head.
+    struct Rejected: Error, Decodable {
+        let code: String
+        let message: String
+    }
 
     func request<T: Decodable>(
         _ url: URL, method: String = "GET", token: String? = nil, body: [String: String]? = nil
@@ -60,7 +67,14 @@ struct PioneerClient {
         let status = (response as? HTTPURLResponse)?.statusCode
         if status == 401 { throw Unauthorized() }
         if status == 403 || status == 404 { throw Unavailable() }
-        guard let status, (200...299).contains(status) else { throw URLError(.badServerResponse) }
+        guard let status, (200...299).contains(status) else {
+            if let failure = try? JSONDecoder().decode(Failure.self, from: data),
+                failure.detail.code.hasPrefix("pull_")
+            {
+                throw failure.detail
+            }
+            throw URLError(.badServerResponse)
+        }
         if response.mimeType == "text/html" { throw HTMLResponse() }
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
