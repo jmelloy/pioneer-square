@@ -266,19 +266,35 @@ class Worker:
     async def _register(self) -> None:
         # Bootstrap credentials must not reach task subprocesses, including on cached startup.
         api_key = os.environ.pop("DNSID_API_KEY", None)
+        if self.cfg.dnsid_domain:
+            self.cfg.dnsid_domain = self.cfg.dnsid_domain.strip().rstrip(".").lower()
         saved_name = None
-        if not (self.cfg.worker_id and self.cfg.auth_token):
+        explicit_pair = bool(self.cfg.worker_id and self.cfg.auth_token)
+        needs_dnsid_proof = bool(self.cfg.dnsid_domain)
+        if not explicit_pair or needs_dnsid_proof:
             saved = load_registration(self.cfg)
-            if saved:
-                if self.cfg.auth_token:
+            if (
+                saved
+                and (
+                    not self.cfg.dnsid_domain or saved.get("dnsid_domain") == self.cfg.dnsid_domain
+                )
+                and (not explicit_pair or saved["auth_token"] == self.cfg.auth_token)
+            ):
+                if self.cfg.auth_token and not explicit_pair:
                     raise ValueError(
                         "Worker state already exists; unset the bootstrap auth_token to reuse it, "
                         "or configure both worker_id and its worker token explicitly"
                     )
-                self.cfg.worker_id = saved["worker_id"]
-                self.cfg.auth_token = saved["auth_token"]
+                if not explicit_pair:
+                    self.cfg.worker_id = saved["worker_id"]
+                    self.cfg.auth_token = saved["auth_token"]
+                self.cfg.dnsid_domain = self.cfg.dnsid_domain or saved.get("dnsid_domain")
                 saved_name = saved.get("name")
-        if self.cfg.worker_id and self.cfg.auth_token:
+                needs_dnsid_proof = False
+            elif saved:
+                # Missing mapping or changed credentials require a fresh domain proof.
+                self.cfg.worker_id = self.cfg.worker_id or saved["worker_id"]
+        if self.cfg.worker_id and self.cfg.auth_token and not needs_dnsid_proof:
             self._worker_name = self.cfg.worker_name or saved_name or self.cfg.worker_id
             logger.info(
                 "Using worker_id=%s name=%s (skipping self-registration)",
@@ -296,13 +312,13 @@ class Worker:
         }
         has_dnsid = api_key or (Path(self.cfg.work_dir) / ".dnsid" / "identity.json").exists()
         if self.cfg.worker_id:
-            if not has_dnsid:
+            if not has_dnsid and not needs_dnsid_proof:
                 raise ValueError(
                     "Configured worker_id requires its worker token, saved worker state, "
                     "or the DNSid identity that originally enrolled it"
                 )
             data["worker_id"] = self.cfg.worker_id
-        if has_dnsid and not self.cfg.auth_token:
+        if needs_dnsid_proof or (has_dnsid and not self.cfg.auth_token):
             payload = await self._enroll_dnsid(data, api_key=api_key)
         else:
             async with await self._http(authed=True) as client:
@@ -373,14 +389,20 @@ class Worker:
 
         server = os.environ.get("DNSID_SERVER", "https://app.dnsid.ai").rstrip("/")
         directory = Path(self.cfg.work_dir) / ".dnsid"
+        domain = self.cfg.dnsid_domain
+        if domain and not (directory / "keys.json").is_file():
+            raise ValueError(
+                "Configured dnsid_domain requires its private signing keys in work_dir/.dnsid/keys.json"
+            )
         async with await self._http() as client:
             response = await client.get(f"/guilds/{self.cfg.guild_id}/worker-enrollment-config")
             response.raise_for_status()
             config = response.json()
-            if api_key:
-                domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
-            else:
-                domain = await asyncio.to_thread(load_issued_identity, directory, server)
+            if not domain:
+                if api_key:
+                    domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
+                else:
+                    domain = await asyncio.to_thread(load_issued_identity, directory, server)
             logger.info("DNSid identity %s requesting enrollment in %s", domain, self.cfg.guild_id)
             token = None
             refresh_at = 0.0
@@ -394,12 +416,13 @@ class Worker:
                     refresh_at = now + max(1, (issued.expires_in or 60) - 30)
                 response = await client.post(
                     f"/guilds/{self.cfg.guild_id}/worker-enrollments",
-                    json=data,
+                    json={**data, "dnsid_domain": domain},
                     headers={"Authorization": f"Bearer {token}"},
                 )
                 response.raise_for_status()
                 payload = response.json()
                 if payload["status"] == "approved":
+                    self.cfg.dnsid_domain = domain
                     return payload
                 logger.info("Enrollment %s pending guild owner approval", payload["id"])
                 await asyncio.sleep(10)

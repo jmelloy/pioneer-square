@@ -36,6 +36,8 @@ def load_registration(config: Config) -> dict | None:
         raise ValueError(
             f"Worker state at {path} does not match configured worker_id; use a separate config directory"
         )
+    if config.dnsid_domain and state.get("dnsid_domain") not in (None, config.dnsid_domain):
+        raise ValueError(f"Worker state at {path} does not match configured dnsid_domain")
     return state
 
 
@@ -46,6 +48,7 @@ def save_registration(config: Config, name: str) -> None:
         "backend_url": config.http_url,
         "guild_id": config.guild_id,
         "worker_id": config.worker_id,
+        "dnsid_domain": config.dnsid_domain,
         "auth_token": config.auth_token,
         "name": name,
     }

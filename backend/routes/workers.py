@@ -66,6 +66,7 @@ class WorkerCreate(BaseModel):
 
 class WorkerEnrollmentRequest(WorkerCreate):
     worker_id: str | None = None
+    dnsid_domain: str | None = None
 
 
 _MAX_ENV_VARS = 20
@@ -227,6 +228,10 @@ async def enroll_worker(
     issuer, subject = await verify_enrollment_token(
         guild_id, credentials.credentials if credentials else None
     )
+    if data.dnsid_domain is not None and (
+        data.dnsid_domain.lower().rstrip(".") != subject.lower().rstrip(".")
+    ):
+        raise HTTPException(status_code=403, detail="Worker enrollment identity mismatch")
     guild_pk = await get_guild_pk(db, guild_id)
     if guild_pk is None:
         raise HTTPException(status_code=404, detail="Guild not found")

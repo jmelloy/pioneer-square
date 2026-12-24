@@ -338,7 +338,12 @@ def test_load_worker_id_none_by_default(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "field,variable", [("worker_id", "PIONEER_WORKER_ID"), ("auth_token", "PIONEER_AUTH_TOKEN")]
+    "field,variable",
+    [
+        ("worker_id", "PIONEER_WORKER_ID"),
+        ("auth_token", "PIONEER_AUTH_TOKEN"),
+        ("dnsid_domain", "PIONEER_DNSID_DOMAIN"),
+    ],
 )
 def test_load_worker_credentials_from_toml_with_override_precedence(
     tmp_path, monkeypatch, field, variable
@@ -350,6 +355,13 @@ def test_load_worker_credentials_from_toml_with_override_precedence(
     )
     assert getattr(load(str(path)), field) == "from-toml"
     assert getattr(load(str(path), overrides={field: "from-override"}), field) == "from-override"
+
+
+def test_load_dnsid_domain_from_env(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIONEER_BACKEND_URL", "https://backend.example")
+    monkeypatch.setenv("PIONEER_GUILD_ID", "guild")
+    monkeypatch.setenv("PIONEER_DNSID_DOMAIN", "AGENT.EXAMPLE.")
+    assert load(str(tmp_path / "missing.toml")).dnsid_domain == "agent.example"
 
 
 def test_load_auth_token_from_toml_env_reference(tmp_path, monkeypatch):

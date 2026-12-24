@@ -79,6 +79,42 @@ def test_pending_identity_gets_no_worker_or_credentials(enrollment):
     verify.assert_called()
 
 
+@pytest.mark.parametrize(
+    ("dnsid_domain", "subject"),
+    [
+        ("agent.example", "agent.example"),
+        ("AGENT.Example.", "agent.example"),
+        ("agent.example", "AGENT.Example."),
+    ],
+)
+def test_dnsid_domain_assertion_accepts_matching_verified_subject(
+    enrollment, dnsid_domain, subject
+):
+    http, db_url, slug, _, verify = enrollment
+    verify.return_value = ("https://oidc-sandbox.dnsid.ai", subject)
+    response = _request(http, slug, dnsid_domain=dnsid_domain)
+    assert response.status_code == 200, response.text
+    assert response.json()["status"] == "pending"
+    assert "auth_token" not in response.json()
+    with _sync_session(db_url) as db:
+        assert _guild_rows(db, Worker, slug) == []
+        enrollments = _guild_rows(db, WorkerEnrollment, slug)
+        assert len(enrollments) == 1
+        assert enrollments[0].subject == subject
+
+
+@pytest.mark.parametrize("dnsid_domain", ["different.example", ""])
+def test_dnsid_domain_mismatch_creates_nothing(enrollment, dnsid_domain):
+    http, db_url, slug, _, verify = enrollment
+    response = _request(http, slug, dnsid_domain=dnsid_domain)
+    assert response.status_code == 403, response.text
+    assert response.json() == {"detail": "Worker enrollment identity mismatch"}
+    verify.assert_called_once()
+    with _sync_session(db_url) as db:
+        assert _guild_rows(db, WorkerEnrollment, slug) == []
+        assert _guild_rows(db, Worker, slug) == []
+
+
 def test_only_owner_can_approve_then_identity_claims_once(enrollment):
     http, db_url, slug, owner, _ = enrollment
     pending = _request(http, slug).json()
@@ -152,7 +188,7 @@ def test_configured_id_cannot_create_or_claim_enrollment(enrollment, status):
 
 
 @pytest.mark.parametrize(
-    "mismatch", ["unknown_id", "registered_worker", "subject", "issuer", "guild"]
+    "mismatch", ["unknown_id", "registered_worker", "subject", "issuer", "guild", "dnsid_domain"]
 )
 def test_configured_id_requires_matching_enrollment_identity(enrollment, mismatch):
     http, db_url, slug, owner, verify = enrollment
@@ -167,6 +203,7 @@ def test_configured_id_requires_matching_enrollment_identity(enrollment, mismatc
     worker_id = claimed["id"]
     target_slug = slug
     expected_workers = 1
+    data = {}
     if mismatch == "unknown_id":
         worker_id = "w-unknown"
     elif mismatch == "registered_worker":
@@ -178,10 +215,12 @@ def test_configured_id_requires_matching_enrollment_identity(enrollment, mismatc
         verify.return_value = ("https://oidc-sandbox.dnsid.ai", "different.example")
     elif mismatch == "issuer":
         verify.return_value = ("https://different.example", "agent.example")
+    elif mismatch == "dnsid_domain":
+        data["dnsid_domain"] = "different.example"
     else:
         target_slug = "dnsid-" + secrets.token_hex(4)
         insert_guild(db_url, target_slug)
-    response = _request(http, target_slug, worker_id=worker_id)
+    response = _request(http, target_slug, worker_id=worker_id, **data)
     assert response.status_code == 403, response.text
     assert "auth_token" not in response.json()
     with _sync_session(db_url) as db:

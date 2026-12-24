@@ -68,9 +68,15 @@ Optional:
 - `worker_id` — persistent `w-…` identity from the backend. Also reads
   `PIONEER_WORKER_ID`. Startup reuses saved credentials or proves the original
   DNSid identity to reclaim this exact worker; an ID alone is not authorization.
+- `dnsid_domain` — the DNSid domain mapped to this worker, also read from
+  `PIONEER_DNSID_DOMAIN`. This domain, not `identity.json`, selects the signing
+  identity. Initial proof uses `.dnsid/keys.json` under `work_dir`; the backend
+  checks the verified token subject matches this domain and its approved worker.
+  Matching verified state is reused; an older cache without the domain must be
+  verified once before reuse. No new DNSid identity is created for a configured domain.
 - `auth_token` — the worker's bearer token when paired with `worker_id`; also
   reads `PIONEER_AUTH_TOKEN` and supports `"env:VAR"` in TOML. An explicit pair
-  skips registration. Without an ID, this is a member login token for initial
+  skips registration unless a configured DNSid mapping needs verification. Without an ID, this is a member login token for initial
   registration only. Explicit overrides take precedence over TOML, then env.
 - Successful enrollment saves the worker ID/token privately (mode `0600`) in
   `pioneer-worker.state.json` next to the config. Preserve it across restarts and

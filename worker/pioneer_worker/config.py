@@ -30,6 +30,8 @@ class Config:
     # Persistent backend identity. With auth_token, skip registration; with
     # saved DNSid keys, reclaim only the enrollment bound to this worker ID.
     worker_id: str | None = None
+    # DNSid domain whose signed proof must map to this worker, not a local state filename.
+    dnsid_domain: str | None = None
     worker_name: str | None = None
     # Bearer token issued by the backend at registration; required for fetching
     # guild secrets (Claude credentials, GitHub token). Populated by Worker.run
@@ -352,6 +354,16 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         worker_id=overrides.get("worker_id")
         or raw.get("worker_id")
         or os.environ.get("PIONEER_WORKER_ID")
+        or None,
+        dnsid_domain=_env_value(
+            overrides.get("dnsid_domain")
+            or raw.get("dnsid_domain")
+            or os.environ.get("PIONEER_DNSID_DOMAIN")
+            or ""
+        )
+        .strip()
+        .rstrip(".")
+        .lower()
         or None,
         auth_token=_env_value(
             overrides.get("auth_token")

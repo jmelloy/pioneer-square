@@ -12,8 +12,13 @@ guild_id = "abc123"
 # Saved pioneer-worker.state.json credentials or the original DNSid identity
 # recover this exact worker. A bare ID is not authorization.
 # worker_id = "w-yourworker"
+# DNSid domain mapped to this worker (also PIONEER_DNSID_DOMAIN). Its private
+# signing keys must be in [paths].work_dir/.dnsid/keys.json for initial proof.
+# The domain is the identity; identity.json is only provisioning recovery state.
+# dnsid_domain = "your-agent.example"
 # Optional explicit worker token (also PIONEER_AUTH_TOKEN); never commit secrets.
-# With worker_id, skips enrollment. Without an ID, use a member login token only
+# With worker_id, skips enrollment unless a DNSid pin needs verification.
+# Without an ID, use a member login token only
 # for initial registration, then unset it to reuse saved worker credentials.
 # auth_token = "env:PIONEER_AUTH_TOKEN"
 

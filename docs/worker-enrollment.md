@@ -20,22 +20,47 @@ The backend's `w-…` worker ID is persistent; the runtime `a-…` agent-slot ID
 Configure an existing worker at the top level of `pioneer-worker.toml`:
 
 ```toml
-worker_id = "w-yourworker"
+dnsid_domain = "your-agent.example"
+# Optional assertion: reject a mapping to a different Pioneer worker.
+# worker_id = "w-yourworker"
 # Optional when saved state or the original DNSid identity can recover the token.
-auth_token = "env:PIONEER_AUTH_TOKEN"
+# auth_token = "env:PIONEER_AUTH_TOKEN"
 ```
 
-Both fields also read `PIONEER_WORKER_ID` / `PIONEER_AUTH_TOKEN`. Precedence is
-explicit overrides, then TOML, then environment. A configured ID/token pair skips
-registration, including the existing backend-spawned path. The ID is not a secret
-and is never authorization by itself.
+These fields also read `PIONEER_WORKER_ID`, `PIONEER_DNSID_DOMAIN` and
+`PIONEER_AUTH_TOKEN`. Precedence is explicit overrides, then TOML, then environment.
+A configured ID/token pair without a DNSid pin retains the existing startup path,
+including backend-spawned workers. The worker ID and DNSid domain are identifiers,
+not authorization by themselves.
+
+`dnsid_domain` explicitly selects the identity used for the signed OAuth proof.
+Its private signing keys must be available at `{work_dir}/.dnsid/keys.json`; the
+configured-domain path does not read `identity.json` to choose a domain and does
+not register another managed identity. The OAuth issuer validates the key's proof;
+Pioneer checks that the verified token subject matches the requested domain and
+that its approved enrollment maps to the requested worker ID. The name in TOML
+cannot bind an unrelated worker or key to itself. With only `dnsid_domain` set,
+the backend finds that identity's enrollment and returns its existing `w-…` ID;
+the domain is not sent in the `worker_id` field. A new identity still needs owner
+approval before its first worker can be created.
+
+`WorkerEnrollment` is the backend approval table: `(guild, issuer, subject)`
+uniquely identifies an enrollment, where `subject` is the verified DNSid domain.
+After owner approval and the first claim, its `worker_id` points to the persistent
+worker. `.dnsid/identity.json` is only local automatic-provisioning/recovery state,
+not the authority for this mapping. First-time automatic signup can discover its
+domain there; you can pin that domain in TOML afterward.
 
 After successful registration or DNSid approval, the worker atomically saves its
 worker ID, bearer token and display name in `pioneer-worker.state.json` next to the
 config file, with mode `0600`. Preserve this private file across restarts. Without
 an explicit token, startup reuses the saved pair without re-registering or asking
 for approval again. It must match the backend URL, guild and any configured worker
-ID. Corrupt or mismatched state stops startup rather than silently creating a new
+ID and DNSid domain. The state records the domain only after successful verified
+enrollment. An older state file without the configured domain, or an explicitly
+changed token, requires a fresh signed proof before the pinned mapping is cached.
+Owner approval is not repeated for the same approved identity. Corrupt or
+mismatched state stops startup rather than silently creating a new
 identity. Separate workers need separate config directories. The TOML file is not
 rewritten; neither a member login token nor the DNSid API key is saved here.
 Docker Compose persists `/config` in `worker-config` while mounting the TOML
@@ -48,9 +73,11 @@ an ID is still explicitly configured alongside existing state, startup refuses t
 overwrite the saved identity; supply the worker's full ID/token pair for an
 intentional override instead.
 
-If the local worker state is lost but the original `.dnsid/` keys and issued
-identity remain, the worker can prove that identity again and recover the same
-approved worker. `DNSID_API_KEY` is not required for this recovery. A configured
+If the local worker state is lost, the configured `dnsid_domain` and its original
+`.dnsid/keys.json` can prove that identity again and recover the same approved
+worker, even without `identity.json`. Without a configured domain, the existing
+issued provisioning state can still select the original identity for recovery.
+`DNSID_API_KEY` is not required for this recovery. A configured
 `worker_id` is sent as an assertion and must match the already approved and
 claimed enrollment; a different identity cannot claim it, and an unknown or
 unclaimed ID does not create another pending request. If neither saved worker
