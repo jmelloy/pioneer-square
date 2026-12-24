@@ -11,6 +11,7 @@ from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException
 from github_errors import github_http_error
 from github_installations import list_installation_repositories
+from github_log import EVENT_HOOKS
 from models import Guild, GuildMember
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
@@ -56,7 +57,7 @@ async def list_repositories(
     installation_ids = await list_installation_ids(db, guild.id)
     repositories = {}
     try:
-        async with httpx.AsyncClient(timeout=20) as client:
+        async with httpx.AsyncClient(timeout=20, event_hooks=EVENT_HOOKS) as client:
             if installation_ids:
                 for installation_id in sorted(installation_ids):
                     for repo in await list_installation_repositories(db, installation_id):
@@ -116,7 +117,7 @@ async def list_projects(
     repos = list(dict.fromkeys([r for r in [guild.primary_repo, *(guild.browse_repos or [])] if r]))
     owners = sorted({repo.split("/")[0] for repo in repos})
     projects = {}
-    async with httpx.AsyncClient(timeout=20) as client:
+    async with httpx.AsyncClient(timeout=20, event_hooks=EVENT_HOOKS) as client:
 
         async def classic(path: str, owner: str, kind: str):
             try:

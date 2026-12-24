@@ -20,6 +20,7 @@ from datetime import UTC, datetime
 import database
 import httpx
 from db.github_cache import upsert_issue
+from github_log import EVENT_HOOKS
 from models import GithubIssue, GithubProjectItem, GithubToken, Guild, GuildMember
 from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -102,7 +103,7 @@ async def _fetch_items(project_id: str, token: str) -> list[tuple[str, dict, str
     """Return ``(repo, rest_payload, status)`` for every issue on the board."""
     out: list[tuple[str, dict, str | None]] = []
     after: str | None = None
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, event_hooks=EVENT_HOOKS) as client:
         for _ in range(_MAX_PAGES):
             res = await client.post(
                 GH_GRAPHQL,

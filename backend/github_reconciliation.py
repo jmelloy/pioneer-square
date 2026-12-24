@@ -25,6 +25,7 @@ from github_app_auth import (
 )
 from github_graphql import GraphQLRateLimited, cache_payload, fetch_observation
 from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS
 from lock_service import LockService
 from models import GithubAppInstallation, GithubAppPollState, GithubReconciliation, Guild, Task
 from sqlalchemy import func, update
@@ -197,6 +198,7 @@ async def reconcile_watched_once() -> None:
                         "Accept": "application/vnd.github+json",
                     },
                     timeout=30,
+                    event_hooks=EVENT_HOOKS,
                 ) as client:
                     async with asyncio.timeout(10 * 60):
                         node = await fetch_observation(client, repo, number, kind)

@@ -14,6 +14,7 @@ import httpx
 from auth_deps import require_member
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from github_log import EVENT_HOOKS
 from github_task_links import task_targets
 from models import Guild, Task
 from routes.issues import _get_github_token, _gh_headers
@@ -145,7 +146,7 @@ async def _client_for(db: AsyncSession, user_id: str) -> httpx.AsyncClient:
         raise _error(
             424, "pull_github_reconnect", "No GitHub authorization. Sign in to GitHub again."
         ) from exc
-    return httpx.AsyncClient(timeout=20, headers=_gh_headers(token))
+    return httpx.AsyncClient(timeout=20, headers=_gh_headers(token), event_hooks=EVENT_HOOKS)
 
 
 def _file(row: dict) -> dict:

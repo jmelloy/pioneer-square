@@ -17,6 +17,7 @@ from urllib.parse import quote
 import httpx
 
 from . import git_ops
+from .github_log import EVENT_HOOKS, describe_token
 
 logger = logging.getLogger(__name__)
 
@@ -307,14 +308,15 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
     merge_head = git_dir / "MERGE_HEAD"
     merge_state = merge_head.read_bytes() if merge_head.exists() else b""
     repo = await _repository(cwd)
-    async with httpx.AsyncClient(timeout=60) as client:
+    async with httpx.AsyncClient(timeout=60, event_hooks=EVENT_HOOKS) as client:
         credentials = await _credentials(client, context, repo)
         token = credentials["access_token"]
         logger.info(
-            "Publishing %s@%s as %s: author=%s committer=%s (expires %s)",
+            "Publishing %s@%s as %s (token %s): author=%s committer=%s (expires %s)",
             repo,
             context.branch,
             credentials["username"],
+            describe_token(token),
             context.author,
             context.committer,
             credentials.get("expires_at"),

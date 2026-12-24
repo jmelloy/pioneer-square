@@ -11,6 +11,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable
 
 from . import git_ops, publish
+from .github_log import urlopen_logged
 
 # emit(line, detail=None, level=...) — the worker's task/worker emit closures
 # accept an optional ``level`` kwarg that types the line for the frontend.
@@ -99,7 +100,7 @@ async def find_existing_pr(
                 "Accept": "application/vnd.github.v3+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:
@@ -163,7 +164,7 @@ async def open_pr(
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:
@@ -270,7 +271,7 @@ async def ensure_webhook(
                 "Accept": "application/vnd.github.v3+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     def _create_hook() -> dict:
@@ -297,7 +298,7 @@ async def ensure_webhook(
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     def _patch_hook(hook_id: int) -> dict:
@@ -323,7 +324,7 @@ async def ensure_webhook(
             },
             method="PATCH",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:

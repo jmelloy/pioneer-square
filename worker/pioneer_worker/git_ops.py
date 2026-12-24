@@ -10,6 +10,8 @@ import re
 import time
 from collections.abc import Awaitable, Callable
 
+from .github_log import log_gh
+
 logger = logging.getLogger(__name__)
 
 # emit(line, detail=None, level=...) — accepts an optional ``level`` kwarg that
@@ -253,7 +255,6 @@ async def run_gh(
     args: list[str], cwd: str | None = None, token: str | None = None
 ) -> tuple[int, str, str]:
     """Run a gh command. *token*, when given, authenticates this call only."""
-    logger.debug("gh %s (cwd=%s)", " ".join(args), cwd or os.getcwd())
     auth = gh_token_env(token)
     proc = await asyncio.create_subprocess_exec(
         "gh",
@@ -265,14 +266,8 @@ async def run_gh(
     )
     stdout, stderr = await proc.communicate()
     rc = proc.returncode if proc.returncode is not None else -1
-    if rc != 0:
-        logger.warning(
-            "gh %s failed rc=%s (repo=%s): %s",
-            " ".join(args),
-            rc,
-            cwd or os.getcwd(),
-            stderr.decode(errors="replace").strip()[:200],
-        )
+    used = token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    log_gh(args, cwd or os.getcwd(), used, rc, stderr.decode(errors="replace"))
     return rc, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
 

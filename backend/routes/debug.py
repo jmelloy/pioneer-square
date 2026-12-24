@@ -19,6 +19,7 @@ from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException
 from foreman.github_url_parser import parse_github_urls
 from github_app_auth import get_github_token
+from github_log import EVENT_HOOKS
 from models import GithubEvent, GithubToken, LlmUsage, Task, TaskLog
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -105,7 +106,9 @@ async def _fetch_github_timeline(pr_url: str, token: str | None) -> tuple[list[d
     warnings: list[str] = []
     head_sha: str | None = None
 
-    async with httpx.AsyncClient(headers=base_headers, timeout=15.0) as client:
+    async with httpx.AsyncClient(
+        headers=base_headers, timeout=15.0, event_hooks=EVENT_HOOKS
+    ) as client:
         # PR metadata
         pr_data, err = await _gh_get(
             client, f"{_GITHUB_API}/repos/{owner}/{repo}/pulls/{pr_number}"

@@ -42,6 +42,7 @@ from foreman.tools_schema import (
 )
 from github_app_auth import get_app_installation_token, get_app_slug
 from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels, finalize_issue_phase
+from github_log import register_token, urlopen_logged
 from guild_settings import get_guild_pre_agents_prompt
 from lock_service import LockService
 from models import (
@@ -241,7 +242,7 @@ def _gh_api(path: str, token: str) -> Any:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(path, resp.status, resp.headers)
             return data
@@ -264,7 +265,7 @@ def _gh_api_post(path: str, token: str, payload: dict, method: str = "POST") -> 
         method=method,
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(path, resp.status, resp.headers)
             return data
@@ -292,7 +293,7 @@ def _create_pr_api(repo: str, token: str, payload: dict) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(f"/repos/{repo}/pulls", resp.status, resp.headers)
             return data
@@ -345,7 +346,7 @@ def _gh_api_diff(path: str, token: str) -> str:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 30) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             _record_api_call(path, resp.status, resp.headers)
             return text
@@ -368,7 +369,7 @@ def _gh_graphql(token: str, query: str, variables: dict) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call("/graphql", resp.status, resp.headers)
             return data
@@ -462,6 +463,7 @@ async def _guild_github_token(
             )
             row = result.first()
             if row:
+                register_token(row.access_token, f"oauth-user:{row.github_username}")
                 return (row.access_token, row.github_username)
 
         result = await db.exec(
@@ -471,7 +473,10 @@ async def _guild_github_token(
             .limit(1)
         )
         row = result.first()
-        return (row.access_token, row.github_username) if row else None
+        if not row:
+            return None
+        register_token(row.access_token, f"oauth-guild-owner:{row.github_username}")
+        return (row.access_token, row.github_username)
     finally:
         await db.close()
 

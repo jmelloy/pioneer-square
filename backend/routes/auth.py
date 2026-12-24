@@ -32,6 +32,7 @@ from github_app_auth import (
     get_app_slug,
 )
 from github_installations import resolve_repo_installation
+from github_log import describe_token, register_token
 from models import (
     GithubToken,
     Guild,
@@ -178,6 +179,7 @@ async def get_github_token(
                 )
             ).first()
             if row:
+                register_token(row.access_token, f"oauth-user:{row.github_username}")
                 user_token = {"access_token": row.access_token, "username": row.github_username}
                 if not is_review:
                     logger.info(
@@ -210,6 +212,7 @@ async def get_github_token(
             "app-review" if is_review else "app-guild",
             get_app_slug(),
         )
+        logger.info("GitHub App credential handed out token=%s", describe_token(app_token))
         resp = {"access_token": app_token, "username": get_app_slug()}
         # Author name/email so the worker can `git config` commits as the bot.
         identity = get_app_bot_identity()
@@ -247,11 +250,13 @@ async def get_github_token(
     token_row = result.first()
     if not token_row:
         raise HTTPException(status_code=404, detail="GitHub token not found")
+    register_token(token_row.access_token, f"oauth-guild-owner:{token_row.github_username}")
     logger.info(
-        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s",
+        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s token=%s",
         guild_id,
         task_id,
         token_row.github_username,
+        describe_token(token_row.access_token),
     )
     return {"access_token": token_row.access_token, "username": token_row.github_username}
 
