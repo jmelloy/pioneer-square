@@ -84,10 +84,11 @@ clears local credentials but cannot revoke the server session.
   ends review without closing the GitHub issue. Cancellation requires confirmation and
   does not undo changes. Viewers can read output but cannot operate tasks.
 
-Foreman replies, task descriptions and assistant output render native inline Markdown
-(bold, emphasis, code and links), with line breaks preserved and text selectable.
+Foreman replies, GitHub activity, task descriptions and assistant output render Markdown:
+bold, emphasis, code, links, headings, lists, task lists, quotes, code blocks and tables,
+with line breaks preserved and text selectable within each block. Wide tables scroll sideways.
 Human/system messages, tool details and worker/auth status stay plain text, as in Vue.
-The native view does not render Vue's block layouts (tables, headings or lists), inline
+The native view does not render raw HTML (other than hiding comment blocks), inline
 images or artifact previews. The Inbox's `latest_output` snapshot has no log metadata,
 so it uses Vue's legacy prefix rules; saved and live logs use their supplied types.
 

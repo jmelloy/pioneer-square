@@ -82,6 +82,9 @@ struct ChatLine: Identifiable, Decodable {
     let role: String?
     let userId: String?
     let createdAt: String
+    var source: String? = nil
+    var level: String? = nil
+    var detail: LogPage.Entry.Detail? = nil
 }
 
 struct LogPage: Decodable {
