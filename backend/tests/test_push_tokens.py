@@ -14,7 +14,7 @@ import sys
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import httpx
 import pytest
@@ -343,6 +343,16 @@ async def test_task_alerts_only_notify_initiator_on_new_question_and_final_resul
     post = AsyncMock(return_value=httpx.Response(200))
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
 
+    await ctx.db.exec(
+        update(Task)
+        .where(Task.id == msg.taskId)
+        .values(
+            name="Show task summaries in notifications",
+            issue_repo="jmelloy/pioneer-square",
+            issue_number=1793,
+        )
+    )
+    await ctx.db.commit()
     await ws_handlers.handle_needs_input(ctx, msg)
     await ws_handlers.handle_needs_input(ctx, msg)
     assert len(pending) == 1
@@ -370,7 +380,7 @@ async def test_task_alerts_only_notify_initiator_on_new_question_and_final_resul
     assert post.await_count == 3
     assert post.await_args.args[0].endswith("/device/device-push-initiator")
     expected["kind"] = "task-result"
-    expected["aps"]["alert"]["body"] = "A task has finished."
+    expected["aps"]["alert"]["title"] = "Task completed"
     assert json.loads(post.await_args.kwargs["content"]) == expected
 
 
@@ -515,9 +525,7 @@ async def test_concurrent_question_and_terminal_retries_dispatch_once(task_alert
 
 
 @pytest.mark.parametrize("outcome", sorted(task_lifecycle.TERMINAL_STATES))
-async def test_each_terminal_transition_dispatches_one_generic_result(
-    task_alerts, monkeypatch, outcome
-):
+async def test_each_terminal_transition_dispatches_one_result(task_alerts, monkeypatch, outcome):
     ctx, msg, pending = task_alerts
     send = AsyncMock()
     monkeypatch.setattr(push, "send_to_user", send)
@@ -533,10 +541,72 @@ async def test_each_terminal_transition_dispatches_one_generic_result(
     await asyncio.gather(*pending)
     send.assert_awaited_once_with(
         "push-initiator",
-        title="Pioneer Square",
-        body="A task has finished.",
+        title={"done": "Task completed", "cancelled": "Task cancelled"}.get(outcome, "Task failed"),
+        subtitle=None,
+        body=ANY,
         data={"version": 1, "kind": "task-result", "guild_id": ctx.guild_id, "task_id": msg.taskId},
     )
+
+
+@pytest.mark.parametrize(
+    ("fields", "summary", "context"),
+    [
+        ({"name": " Fix  login "}, "Fix login", None),
+        ({"issue_title": "Login loops"}, "Login loops", None),
+        ({"description": "## Goal\n\nStop the loop.\nSecret detail"}, "Stop the loop.", None),
+        ({"description": "x" * 200}, "x" * 119 + "…", None),
+        ({"name": "## Goal", "issue_title": "Login loops"}, "Login loops", None),
+        ({"issue_title": "#12 crashes on login"}, "#12 crashes on login", None),
+        ({"description": " \n"}, "Open the task for details.", None),
+        (
+            {"issue_repo": "o/repo", "issue_number": 1, "pr_repo": "o/repo", "pr_number": 2},
+            "Do it",
+            "repo · PR #2",
+        ),
+    ],
+)
+def test_task_alert_summary_and_context(fields, summary, context):
+    task = Task(**{"id": "t-1", "guild_id": 1, "description": "Do it"} | fields)
+    assert push._task_summary(task) == summary
+    assert push._task_context(task) == context
+
+
+@pytest.mark.parametrize(
+    ("issue_title", "summary"),
+    [("Show task summaries", "Show task summaries"), (None, "Improve the notifications")],
+)
+def test_task_alert_summary_ignores_name_copied_from_description(issue_title, summary):
+    description = "## Goal\nImprove the notifications\n\n## Acceptance criteria\n- Show status"
+    task = Task(
+        id="t-1",
+        guild_id=1,
+        description=description,
+        name=description[:60],
+        issue_title=issue_title,
+    )
+    assert push._task_summary(task) == summary
+
+
+@pytest.mark.parametrize(
+    ("state", "reason", "title"),
+    [
+        ("done", "pr_merged", "PR merged"),
+        ("done", "pr_closed_unmerged", "PR closed without merge"),
+        ("working", None, "Task finished"),
+    ],
+)
+async def test_task_result_alert_reports_current_status(
+    task_alerts, monkeypatch, state, reason, title
+):
+    ctx, msg, _ = task_alerts
+    send = AsyncMock()
+    monkeypatch.setattr(push, "send_to_user", send)
+    await ctx.db.exec(
+        update(Task).where(Task.id == msg.taskId).values(state=state, completion_reason=reason)
+    )
+    await ctx.db.commit()
+    await push.send_task_alert(ctx.guild_id, msg.taskId, "push-initiator", "task-result")
+    assert send.await_args.kwargs["title"] == title
 
 
 def test_deployment_dependencies_support_apns_http2():

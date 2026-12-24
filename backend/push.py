@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -119,6 +120,46 @@ async def _delete_tokens(tokens: list[str]) -> None:
         await db.close()
 
 
+_SUMMARY_MAX_CHARS = 120
+_RESULT_STATUS = {
+    "done": "Task completed",
+    "failed": "Task failed",
+    "error": "Task failed",
+    "cancelled": "Task cancelled",
+}
+_PR_OUTCOME_STATUS = {"pr_merged": "PR merged", "pr_closed_unmerged": "PR closed without merge"}
+
+
+def _task_summary(task: Task) -> str:
+    """One short line naming the task: its name, issue title or first description line."""
+    name = (task.name or "").strip()
+    # Unnamed tasks are stored with a copy of the description's start (description[:60]).
+    if (task.description or "").lstrip().startswith(name):
+        name = ""
+    for text in (name, task.issue_title, task.description):
+        for line in (text or "").splitlines():
+            line = " ".join(line.split())
+            # Skip markdown headings such as "## Goal"; "#12 crashes" is not one.
+            if re.match(r"#{1,6}( |$)", line):
+                continue
+            if len(line) > _SUMMARY_MAX_CHARS:
+                return line[: _SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+            if line:
+                return line
+    return "Open the task for details."
+
+
+def _task_context(task: Task) -> str | None:
+    """Short "repo · PR #n" (or issue) label, when the task is linked to one."""
+    for label, repo, number in (
+        ("PR", task.pr_repo, task.pr_number),
+        ("Issue", task.issue_repo, task.issue_number),
+    ):
+        if repo and number:
+            return f"{repo.rsplit('/', 1)[-1]} · {label} #{number}"
+    return None
+
+
 async def send_task_alert(
     guild_id: str, task_id: str, user_id: str, kind: Literal["needs-input", "task-result"]
 ) -> None:
@@ -126,7 +167,7 @@ async def send_task_alert(
     db = await get_db()
     try:
         result = await db.exec(
-            select(Task.user_id)
+            select(Task)
             .join(Guild, Guild.id == Task.guild_id)
             .join(GuildMember, GuildMember.guild_id == Guild.id)
             .where(
@@ -138,17 +179,29 @@ async def send_task_alert(
                 col(GuildMember.deleted_at).is_(None),
             )
         )
-        if not result.scalar_one_or_none():
+        task = result.scalar_one_or_none()
+        if task is None:
             return
+        if kind == "needs-input":
+            status = "Needs input"
+        else:
+            # A follow-up may have reopened the task before this background send ran.
+            status = _PR_OUTCOME_STATUS.get(task.completion_reason or "") or _RESULT_STATUS.get(
+                task.state, "Task finished"
+            )
+        summary = _task_summary(task)
+        context = _task_context(task)
     finally:
         await db.close()
 
     # #1708 routes this v1 shape; keep ios/Fixtures/task-alert.apns and its Swift tests in sync.
-    # Only public identifiers and generic text belong on the lock screen, never task content.
+    # The lock screen shows status, a short summary and the linked PR/issue (#1793). Questions,
+    # worker output and full descriptions stay behind sign-in.
     await send_to_user(
         user_id,
-        title="Pioneer Square",
-        body="A task needs your input." if kind == "needs-input" else "A task has finished.",
+        title=status,
+        subtitle=context,
+        body=summary,
         data={"version": 1, "kind": kind, "guild_id": guild_id, "task_id": task_id},
     )
 
@@ -158,6 +211,7 @@ async def send_to_user(
     *,
     title: str,
     body: str,
+    subtitle: str | None = None,
     data: dict[str, Any] | None = None,
 ) -> int:
     """Send a push to every device registered by ``user_id``.
@@ -187,9 +241,10 @@ async def send_to_user(
         return 0
 
     jwt = _make_jwt(config)
-    apns_payload: dict[str, Any] = {
-        "aps": {"alert": {"title": title, "body": body}, "sound": "default"}
-    }
+    alert = {"title": title, "body": body}
+    if subtitle:
+        alert["subtitle"] = subtitle
+    apns_payload: dict[str, Any] = {"aps": {"alert": alert, "sound": "default"}}
     if data:
         # Custom keys live alongside ``aps`` (Apple convention).
         apns_payload.update({k: v for k, v in data.items() if k != "aps"})

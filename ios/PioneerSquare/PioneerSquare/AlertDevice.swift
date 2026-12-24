@@ -76,7 +76,7 @@
         var body: some View {
             Section("Task alerts") {
                 Text(
-                    "Get notified when a worker needs your input or a task finishes. Alerts omit task details."
+                    "Get notified when a worker needs your input or a task finishes. Alerts show the status, a short task summary and any linked PR or issue."
                 )
                 Toggle(
                     "Allow task alerts",
