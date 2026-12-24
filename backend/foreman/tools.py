@@ -3529,6 +3529,9 @@ async def _dispatch_tool(
                 if conversation is None or conversation.guild_id != ctx.guild_pk:
                     raise ValueError("Conversation does not belong to this guild")
 
+            # Release setup reads before nested sessions/I/O; commit preserves loaded ORM state.
+            await db.commit()
+
             if tool.context == _CTX_DB:
                 result_text, is_error = await tool.handler(inp, ctx)
 

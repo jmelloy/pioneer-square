@@ -146,6 +146,8 @@ async def _client_for(db: AsyncSession, user_id: str) -> httpx.AsyncClient:
         raise _error(
             424, "pull_github_reconnect", "No GitHub authorization. Sign in to GitHub again."
         ) from exc
+    # Task, membership and token reads must not hold a connection during GitHub pagination.
+    await db.commit()
     return httpx.AsyncClient(timeout=20, headers=_gh_headers(token), event_hooks=EVENT_HOOKS)
 
 

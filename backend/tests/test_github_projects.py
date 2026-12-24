@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import os
 import sys
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 sys.path.insert(0, os.path.dirname(__file__))
 import github_projects
@@ -46,10 +51,20 @@ async def test_project_issues_cached_and_resynced(client, monkeypatch):
     board = [("team/app", _issue(1, "One"), "Todo"), ("team/app", _issue(2, "Two"), "Done")]
     calls = []
 
+    sync_project = github_projects.sync_project
+    active_db = None
+
+    async def checked_sync(db, project_id, token):
+        nonlocal active_db
+        active_db = db
+        return await sync_project(db, project_id, token)
+
     async def fake_fetch(project_id, token):
+        assert not active_db.in_transaction()
         calls.append(project_id)
         return list(board)
 
+    monkeypatch.setattr(github_projects, "sync_project", checked_sync)
     monkeypatch.setattr(github_projects, "_fetch_items", fake_fetch)
 
     # First view fills the empty cache; the second is served from the DB.
@@ -78,6 +93,66 @@ async def test_project_issues_cached_and_resynced(client, monkeypatch):
 
     assert test_client.get(f"{base}/classic-9/issues", headers=h).status_code == 400
     assert test_client.get(f"{base}/PVT_other/issues", headers=h).status_code == 404
+    stranger = {
+        "Authorization": f"Bearer {make_auth_token(db_url, 'project-outsider', 'outsider')}"
+    }
+    for request, path in (
+        (test_client.get, f"{base}/PVT_1/issues"),
+        (test_client.post, f"{base}/PVT_1/issues/sync"),
+    ):
+        assert request(path).status_code == 401
+        assert request(path, headers=stranger).status_code == 403
+
+
+async def test_sync_project_releases_reads_before_http(monkeypatch):
+    pages = []
+    async with AsyncSession(expire_on_commit=False) as db:
+        await db.begin()
+        monkeypatch.setattr(db, "exec", AsyncMock())
+
+        async def fetch(self, url, headers, json):
+            assert not db.in_transaction()
+            pages.append(json["variables"]["after"])
+            page = {"hasNextPage": len(pages) == 1, "endCursor": "next"}
+            body = {"data": {"node": {"items": {"nodes": [], "pageInfo": page}}}}
+            return httpx.Response(200, json=body, request=httpx.Request("POST", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "post", fetch)
+        assert await github_projects.sync_project(db, "PVT_1", "tok") == 0
+        assert pages == [None, "next"]
+        assert not db.in_transaction()
+
+
+@pytest.mark.parametrize("cache_miss", [False, True])
+async def test_project_routes_release_reads_before_credentials(monkeypatch, cache_miss):
+    from routes import guilds
+
+    async with AsyncSession(expire_on_commit=False) as db:
+
+        async def read(statement):
+            if not db.in_transaction():
+                await db.begin()
+            return Mock(one_or_none=Mock(return_value=Mock(browse_projects=[V2])))
+
+        async def cached_issues(db, project_id):
+            if not db.in_transaction():
+                await db.begin()
+            return []
+
+        async def credentials(guild_id, user_id):
+            assert not db.in_transaction()
+            return ("tok", "viewer")
+
+        async def fetch(project_id, token):
+            assert not db.in_transaction()
+            return []
+
+        monkeypatch.setattr(db, "exec", read)
+        monkeypatch.setattr("foreman.tools._guild_github_token", credentials)
+        monkeypatch.setattr(github_projects, "list_project_issues", cached_issues)
+        monkeypatch.setattr(github_projects, "_fetch_items", fetch)
+        route = guilds.get_project_issues if cache_miss else guilds.sync_project_issues
+        assert await route("guild", "PVT_1", "viewer", db) == {"issues": []}
 
 
 async def test_fetch_items_keeps_issues_and_pages(monkeypatch):

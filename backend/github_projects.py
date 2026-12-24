@@ -135,6 +135,8 @@ async def _fetch_items(project_id: str, token: str) -> list[tuple[str, dict, str
 
 async def sync_project(db: AsyncSession, project_id: str, token: str) -> int:
     """Refresh one Projects v2 board into the cache. Returns the issue count."""
+    # Callers only read setup data; release that transaction before GitHub pagination.
+    await db.commit()
     items = await _fetch_items(project_id, token)
     now = datetime.now(UTC)
     for position, (repo, payload, status) in enumerate(items):

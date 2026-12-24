@@ -385,6 +385,8 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
                 )
             )
             pending_tasks = result.all()
+            # Prompt lookup opens a separate session; release the replay query's connection.
+            await ctx.db.commit()
             for pt, pt_conversation_id in pending_tasks:
                 logger.info(
                     "join: replaying task-assigned for pending task %s to worker %s",

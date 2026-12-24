@@ -813,6 +813,8 @@ async def _sync_linked_project(db: AsyncSession, guild_id: str, project_id: str,
     from foreman.tools import _guild_github_token  # noqa: PLC0415
     from github_projects import ProjectSyncError, sync_project  # noqa: PLC0415
 
+    # Credential lookup uses its own session; release the route's read transaction first.
+    await db.commit()
     creds = await _guild_github_token(guild_id, user_id)
     if not creds:
         raise HTTPException(status_code=401, detail="No GitHub token on file — please log in")
