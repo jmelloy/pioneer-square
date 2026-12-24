@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import httpx
 import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -40,6 +42,14 @@ from foreman.providers.bedrock import (
         "moonshot.kimi-k2-instruct",
         "moonshotai.kimi-k2-instruct",
         "ap.moonshotai.kimi-k2-instruct",
+        "zai.glm-5.3",
+        "us.zai.glm-5.3",
+        "openai.gpt-6.1-terra",
+        "us.openai.gpt-6.1-terra",
+        "global.openai.gpt-6.1-terra",
+        "openai.gpt-6-luna",
+        "us.openai.gpt-6-luna",
+        "global.openai.gpt-6-luna",
     ],
 )
 def test_is_native_bedrock_model_true(model):
@@ -310,7 +320,21 @@ def _clear_client_cache():
     bedrock_mod._clients.clear()
 
 
-async def test_bedrock_native_client_create_success(monkeypatch):
+@pytest.mark.parametrize(
+    ("model", "expected_model"),
+    [
+        ("amazon.nova-pro-v1:0", "amazon.nova-pro-v1:0"),
+        ("zai.glm-5.3", "zai.glm-5.3"),
+        ("us.zai.glm-5.3", "us.zai.glm-5.3"),
+        ("openai.gpt-6.1-terra", "us.openai.gpt-6.1-terra"),
+        ("us.openai.gpt-6.1-terra", "us.openai.gpt-6.1-terra"),
+        ("global.openai.gpt-6.1-terra", "global.openai.gpt-6.1-terra"),
+        ("openai.gpt-6-luna", "us.openai.gpt-6-luna"),
+        ("us.openai.gpt-6-luna", "us.openai.gpt-6-luna"),
+        ("global.openai.gpt-6-luna", "global.openai.gpt-6-luna"),
+    ],
+)
+async def test_bedrock_native_client_create_success(monkeypatch, model, expected_model):
     fake_boto_client = MagicMock()
     fake_boto_client.converse.return_value = {
         "output": {"message": {"content": [{"text": "hello from nova"}]}},
@@ -326,7 +350,7 @@ async def test_bedrock_native_client_create_success(monkeypatch):
         fake_boto3.Session.return_value = fake_session
         client = BedrockNativeClient(region="us-east-1", extra_env={})
         raw = await client.messages.with_raw_response.create(
-            model="amazon.nova-pro-v1:0",
+            model=model,
             max_tokens=100,
             system=[{"type": "text", "text": "be helpful"}],
             messages=[{"role": "user", "content": "hi"}],
@@ -341,8 +365,12 @@ async def test_bedrock_native_client_create_success(monkeypatch):
 
     fake_boto_client.converse.assert_called_once()
     call_kwargs = fake_boto_client.converse.call_args.kwargs
-    assert call_kwargs["modelId"] == "amazon.nova-pro-v1:0"
+    assert call_kwargs["modelId"] == expected_model
     assert call_kwargs["inferenceConfig"] == {"maxTokens": 100}
+    if model in {"zai.glm-5.3", "us.zai.glm-5.3"}:
+        assert call_kwargs["additionalModelRequestFields"] == {"reasoning_effort": "high"}
+    else:
+        assert "additionalModelRequestFields" not in call_kwargs
 
 
 async def test_bedrock_native_client_uses_bearer_token(monkeypatch):
@@ -418,6 +446,10 @@ def test_is_responses_api_model_true(model):
         "anthropic.claude-sonnet-4-6-20251001-v1:0",
         "openai.gpt-oss-safeguard-120b",
         "openai.gpt-oss-safeguard-20b",
+        "openai.gpt-6.1-terra",
+        "us.openai.gpt-6.1-terra",
+        "openai.gpt-6-luna",
+        "us.openai.gpt-6-luna",
         "claude-sonnet-4-6",
     ],
 )
@@ -606,7 +638,7 @@ async def test_bedrock_responses_client_create_success_bearer_token():
     fake_http_client.post.assert_called_once()
     call_args = fake_http_client.post.call_args
     assert call_args.args[0] == "https://bedrock-mantle.us-east-1.api.aws/v1/responses"
-    body = call_args.kwargs["json"]
+    body = json.loads(call_args.kwargs["content"])
     assert body["model"] == "openai.gpt-oss-120b"
     assert body["max_output_tokens"] == 100
     assert body["store"] is False
@@ -644,7 +676,7 @@ async def test_bedrock_responses_client_includes_tools():
             tool_choice={"type": "auto"},
         )
 
-    body = fake_http_client.post.call_args.kwargs["json"]
+    body = json.loads(fake_http_client.post.call_args.kwargs["content"])
     assert body["tools"] == [
         {"type": "function", "name": "search", "description": "search", "parameters": {}}
     ]
@@ -696,6 +728,11 @@ async def test_bedrock_responses_client_sigv4_when_no_bearer_token():
     headers = fake_http_client.post.call_args.kwargs["headers"]
     assert headers["Authorization"].startswith("AWS4-HMAC-SHA256")
     fake_add_auth.assert_called_once()
+    signed_request = fake_add_auth.call_args.args[0]
+    sent_request = httpx.Request(
+        "POST", *fake_http_client.post.call_args.args, **fake_http_client.post.call_args.kwargs
+    )
+    assert signed_request.body == sent_request.content
 
 
 async def test_bedrock_responses_client_no_credentials_raises():

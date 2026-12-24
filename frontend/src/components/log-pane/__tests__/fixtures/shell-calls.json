@@ -1,0 +1,14 @@
+[
+  {
+    "runner": "pi",
+    "name": "bash",
+    "command": "python3 - <<'PY'\nimport json\nfor item in ['development', 'staging', 'partners']:\n    print(json.dumps({'environment': item}))\nPY",
+    "legacyPreview": "▶ bash: python3 - <<'PY'\nimport json\nfor item in"
+  },
+  {
+    "runner": "claude",
+    "name": "Bash",
+    "command": "git commit -m \"Update the notice\n\nInclude the dependency license.\"",
+    "legacyPreview": "▶ bash: git commit -m \"Update the notice\n         Include the dependency license."
+  }
+]

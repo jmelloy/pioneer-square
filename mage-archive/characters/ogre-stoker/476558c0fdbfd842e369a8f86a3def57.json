@@ -1,0 +1,37 @@
+{
+  "id": "d70cf143-80dc-42b6-aacf-08468b685afd",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/476558c0fdbfd842e369a8f86a3def57.jpg",
+  "hash": "476558c0fdbfd842e369a8f86a3def57",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "2304a7dc2f7204bc73b45b245983d900",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Hulking green-grey brute in a scorched leather smock, hauling a coal shovel twice the size of any human's. Tusks chipped; one ear pierced with a brass bolt. A pair of safety goggles sits absurdly small on a forehead the size of a manhole cover. Sweat-shine animates on his bald crown.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 118.14993476867676,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T07:01:56.601Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

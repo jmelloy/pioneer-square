@@ -122,6 +122,7 @@ def _task_dict(t: Task) -> dict[str, Any]:
         "name": t.name,
         "description": t.description,
         "state": t.state,
+        "completion_reason": t.completion_reason,
         "phase": t.phase,
         "branch": t.branch,
         "pr_url": t.pr_url,

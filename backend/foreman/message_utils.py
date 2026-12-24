@@ -193,8 +193,8 @@ def strip_orphaned_tool_results(messages: list[dict]) -> list[dict]:
 def _inject_state_preamble(messages: list[dict], state_preamble: str) -> None:
     """Prepend the live-state block to the last user turn (in place).
 
-    Called after history is loaded so the current human turn carries the latest
-    workers/tasks snapshot without persisting that snapshot to the DB.
+    Called before journaling the incoming turn so its workers/tasks snapshot
+    survives history reloads without changing the previously sent prefix.
     """
     if not messages or messages[-1]["role"] != "user":
         return

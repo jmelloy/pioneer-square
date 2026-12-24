@@ -1,15 +1,12 @@
-# ECS cluster, task definitions mirroring each docker-compose service, and the
-# long-running services (backend, foreman). ECS tasks are placed on the EC2 Auto
-# Scaling Group capacity provider in ecs_capacity.tf rather than Fargate. The
-# worker task definition is registered but not run as a service: backend-spawned
-# workers use ecs:RunTask against the same ASG-backed capacity provider.
+# ECS cluster and Fargate task definitions for backend, migrations, and workers.
+# The foreman runs inside the backend; workers are launched on demand.
 
 resource "aws_ecs_cluster" "main" {
   name = "${local.name_prefix}-cluster"
 
   setting {
     name  = "containerInsights"
-    value = "enabled"
+    value = "enhanced"
   }
 
   tags = {
@@ -35,7 +32,7 @@ resource "aws_cloudwatch_log_group" "service" {
 
 resource "aws_ecs_task_definition" "backend" {
   family                   = "${local.name_prefix}-backend"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = var.backend_cpu
   memory                   = var.backend_memory
@@ -65,7 +62,7 @@ resource "aws_ecs_task_definition" "backend" {
       # a new task can come up alongside the old one during a deploy.
       command = ["pioneer", "serve"]
 
-      environment = [
+      environment = concat([
         { name = "GITHUB_REDIRECT_URI", value = var.frontend_url != "" ? "${var.frontend_url}/auth/github/callback" : "" },
         { name = "FRONTEND_URL", value = var.frontend_url },
         # GitHub App identity — the backend mints per-guild installation tokens so
@@ -78,6 +75,9 @@ resource "aws_ecs_task_definition" "backend" {
         # reach the backend — they connect back through the ALB.
         { name = "WORKER_BACKEND_URL", value = "${local.has_certificate ? "https" : "http"}://${var.domain_name != "" ? var.domain_name : aws_lb.main.dns_name}" },
         { name = "LOG_LEVEL", value = var.log_level },
+        { name = "SENTRY_DSN", value = var.sentry_dsn },
+        { name = "SENTRY_ENVIRONMENT", value = var.environment },
+        { name = "SENTRY_RELEASE", value = var.container_image_tag },
         { name = "PIONEER_S3_BUCKET", value = aws_s3_bucket.assets.bucket },
         { name = "PIONEER_S3_PREFIX", value = "worker-sessions" },
         { name = "PIONEER_ARTIFACT_BUCKET", value = aws_s3_bucket.artifacts.bucket },
@@ -86,17 +86,20 @@ resource "aws_ecs_task_definition" "backend" {
         { name = "AWS_DEFAULT_REGION", value = local.region },
         # Worker dispatch via ECS RunTask (backend/worker_runtime.py): the
         # first two select ECS mode; the capacity provider keeps spawned
-        # workers on the same ASG-backed ECS cluster as every other task; the
+        # workers on Fargate Spot, retrying on On-Demand Fargate when Spot is
+        # unavailable; the
         # subnet/SG pair is the awsvpc network configuration each spawned
         # worker task launches with.
         { name = "ECS_CLUSTER_NAME", value = aws_ecs_cluster.main.name },
         { name = "ECS_WORKER_TASK_DEFINITION", value = "${local.name_prefix}-worker" },
-        { name = "ECS_WORKER_CAPACITY_PROVIDER", value = aws_ecs_capacity_provider.asg.name },
-        { name = "ECS_WORKER_SUBNETS", value = join(",", aws_subnet.private[*].id) },
+        { name = "ECS_WORKER_CAPACITY_PROVIDER", value = "FARGATE_SPOT" },
+        { name = "ECS_WORKER_FALLBACK_CAPACITY_PROVIDER", value = "FARGATE" },
+        { name = "ECS_WORKER_SUBNETS", value = join(",", aws_subnet.public[*].id) },
+        { name = "ECS_WORKER_ASSIGN_PUBLIC_IP", value = "true" },
         { name = "ECS_WORKER_SECURITY_GROUPS", value = aws_security_group.ecs_tasks.id },
         # The embedded foreman (backend/foreman/runner.py) makes LLM calls from
         # this process whenever no standalone foreman proxy is connected for a
-        # guild — it needs the same provider config as the foreman task below.
+        # guild.
         { name = "FOREMAN_MODEL", value = var.foreman_model },
         { name = "FOREMAN_PROVIDER", value = var.foreman_provider },
         { name = "FOREMAN_BEDROCK_MODEL", value = var.foreman_bedrock_model },
@@ -116,14 +119,15 @@ resource "aws_ecs_task_definition" "backend" {
         # especially) before each batch triggers a foreman run — a major foreman
         # token-cost lever. Default 30s in code; raised here to cut CI-driven runs.
         { name = "WEBHOOK_DEBOUNCE_SECONDS", value = var.webhook_debounce_seconds },
-      ]
+        ], var.apns_enabled ? [
+        { name = "APNS_USE_SANDBOX", value = var.apns_use_sandbox ? "1" : "0" }
+      ] : [])
 
-      secrets = [
+      secrets = concat([
         for key, param in {
           DATABASE_URL              = aws_ssm_parameter.database_url
           GITHUB_CLIENT_ID          = aws_ssm_parameter.secret["github_client_id"]
           GITHUB_CLIENT_SECRET      = aws_ssm_parameter.secret["github_client_secret"]
-          GITHUB_TOKEN              = aws_ssm_parameter.secret["github_token"]
           GITHUB_APP_PRIVATE_KEY    = aws_ssm_parameter.secret["github_app_private_key"]
           GITHUB_APP_WEBHOOK_SECRET = aws_ssm_parameter.secret["github_app_webhook_secret"]
           ANTHROPIC_API_KEY         = aws_ssm_parameter.secret["anthropic_api_key"]
@@ -131,7 +135,7 @@ resource "aws_ecs_task_definition" "backend" {
           DISCORD_BOT_TOKEN         = aws_ssm_parameter.secret["discord_bot_token"]
           DEBUG_TOKEN               = aws_ssm_parameter.secret["debug_token"]
         } : { name = key, valueFrom = param.arn }
-      ]
+      ], local.apns_secrets)
 
       logConfiguration = {
         logDriver = "awslogs"
@@ -155,21 +159,13 @@ resource "aws_ecs_service" "backend" {
   cluster         = aws_ecs_cluster.main.id
   task_definition = aws_ecs_task_definition.backend.arn
   desired_count   = var.backend_desired_count
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.asg.name
-    weight            = 1
-  }
-
-  ordered_placement_strategy {
-    type  = "binpack"
-    field = "memory"
-  }
+  # Changing launch_type replaces the service: ECS cannot switch ASG -> Fargate in place.
+  launch_type = "FARGATE"
 
   network_configuration {
-    subnets          = aws_subnet.private[*].id
+    subnets          = aws_subnet.public[*].id
     security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false
+    assign_public_ip = true
   }
 
   load_balancer {
@@ -206,10 +202,10 @@ resource "aws_cloudwatch_log_group" "migrate" {
 
 resource "aws_ecs_task_definition" "migrate" {
   family                   = "${local.name_prefix}-migrate"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
-  cpu                      = 128
-  memory                   = 256
+  cpu                      = 256
+  memory                   = 512
   execution_role_arn       = aws_iam_role.ecs_task_execution.arn
   task_role_arn            = aws_iam_role.ecs_task.arn
 
@@ -248,119 +244,15 @@ resource "aws_ecs_task_definition" "migrate" {
 }
 
 # -----------------------------------------------------------------------------
-# Foreman — background AI loop (WebSocket client to the backend), no
-# inbound networking. Matches the `profiles: ["foreman"]` compose service:
-# desired_count defaults to 0 until var.guild_id is configured.
-# -----------------------------------------------------------------------------
-
-resource "aws_ecs_task_definition" "foreman" {
-  family                   = "${local.name_prefix}-foreman"
-  requires_compatibilities = ["EC2"]
-  network_mode             = "awsvpc"
-  cpu                      = var.foreman_cpu
-  memory                   = var.foreman_memory
-  execution_role_arn       = aws_iam_role.ecs_task_execution.arn
-  task_role_arn            = aws_iam_role.ecs_task.arn
-
-  runtime_platform {
-    operating_system_family = "LINUX"
-    cpu_architecture        = "ARM64"
-  }
-
-  container_definitions = jsonencode([
-    {
-      name      = "foreman"
-      image     = "${aws_ecr_repository.service["foreman"].repository_url}:${var.container_image_tag}"
-      essential = true
-      command   = ["pioneer", "foreman"]
-
-      environment = [
-        # wss:// when an HTTPS listener exists: the HTTP listener 301-redirects
-        # everything to HTTPS in that case (see alb.tf), and a plain ws://
-        # upgrade request cannot follow an HTTP redirect.
-        { name = "BACKEND_WS_URL", value = "${local.has_certificate ? "wss" : "ws"}://${aws_lb.main.dns_name}" },
-        { name = "GUILD_ID", value = var.guild_id },
-        { name = "LOG_LEVEL", value = var.log_level },
-        { name = "FOREMAN_MODEL", value = var.foreman_model },
-        { name = "FOREMAN_PROVIDER", value = var.foreman_provider },
-        { name = "FOREMAN_BEDROCK_MODEL", value = var.foreman_bedrock_model },
-        { name = "BEDROCK_ROLE_ARN", value = var.bedrock_role_arn },
-        { name = "AWS_DEFAULT_REGION", value = local.region },
-      ]
-
-      # With bedrock_role_arn set the Bedrock API key is not injected at all: a
-      # bearer token outranks the role, and the SSM parameter is seeded with a
-      # placeholder when unset, so leaving it in would shadow the role.
-      secrets = [
-        for key, param in merge(
-          {
-            ANTHROPIC_API_KEY = aws_ssm_parameter.secret["anthropic_api_key"]
-            OPENAI_API_KEY    = aws_ssm_parameter.secret["openai_api_key"]
-          },
-          var.bedrock_role_arn == "" ? {
-            AWS_BEARER_TOKEN_BEDROCK = aws_ssm_parameter.secret["aws_bearer_token_bedrock"]
-          } : {},
-        ) : { name = key, valueFrom = param.arn }
-      ]
-
-      logConfiguration = {
-        logDriver = "awslogs"
-        options = {
-          "awslogs-group"         = aws_cloudwatch_log_group.service["foreman"].name
-          "awslogs-region"        = local.region
-          "awslogs-stream-prefix" = "foreman"
-        }
-      }
-    }
-  ])
-
-  tags = {
-    Name    = "${local.name_prefix}-foreman"
-    Service = "foreman"
-  }
-}
-
-resource "aws_ecs_service" "foreman" {
-  name            = "${local.name_prefix}-foreman"
-  cluster         = aws_ecs_cluster.main.id
-  task_definition = aws_ecs_task_definition.foreman.arn
-  desired_count   = var.foreman_desired_count
-
-  capacity_provider_strategy {
-    capacity_provider = aws_ecs_capacity_provider.asg.name
-    weight            = 1
-  }
-
-  ordered_placement_strategy {
-    type  = "binpack"
-    field = "memory"
-  }
-
-  network_configuration {
-    subnets          = aws_subnet.private[*].id
-    security_groups  = [aws_security_group.ecs_tasks.id]
-    assign_public_ip = false
-  }
-
-  depends_on = [aws_ecs_cluster_capacity_providers.main]
-
-  tags = {
-    Name    = "${local.name_prefix}-foreman"
-    Service = "foreman"
-  }
-}
-
-# -----------------------------------------------------------------------------
 # Worker — registered task definition only (no aws_ecs_service). Launched
 # on demand by the backend via ecs:RunTask against this family, replacing
 # the docker.from_env()/containers.run() calls in backend/foreman/tools.py and
-# backend/routes/workers.py. RunTask uses the same ASG-backed ECS capacity
-# provider as backend/foreman/metabase/migrate.
+# backend/routes/workers.py. RunTask selects Fargate capacity providers.
 # -----------------------------------------------------------------------------
 
 resource "aws_ecs_task_definition" "worker" {
   family                   = "${local.name_prefix}-worker"
-  requires_compatibilities = ["EC2"]
+  requires_compatibilities = ["FARGATE"]
   network_mode             = "awsvpc"
   cpu                      = var.worker_cpu
   memory                   = var.worker_memory
@@ -372,9 +264,10 @@ resource "aws_ecs_task_definition" "worker" {
     cpu_architecture        = "ARM64"
   }
 
-  # Cloned repos + git worktrees live on the ECS capacity instance's root EBS
-  # volume (var.ecs_capacity_root_volume_gib). Fargate-only ephemeral_storage
-  # is intentionally not set for this EC2 task definition.
+  # Cloned repos + git worktrees live on Fargate task ephemeral storage.
+  ephemeral_storage {
+    size_in_gib = var.worker_ephemeral_storage_gib
+  }
 
   container_definitions = jsonencode([
     {

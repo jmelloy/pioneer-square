@@ -1,25 +1,37 @@
 # Pioneer Square — Terraform (AWS)
 
 Migrates the `docker-compose.yml` stack to AWS: VPC/ALB/ECS/ECR/RDS/S3/SSM, with ECS
-services and one-off tasks placed on an EC2 Auto Scaling Group capacity provider. IAM
-policies grant the runtime roles S3 and Amazon Bedrock access.
+services and one-off tasks on Fargate or an EC2 Auto Scaling Group capacity provider.
+IAM policies grant the runtime roles S3 and Amazon Bedrock access.
 
 ## Architecture at a glance
 
 | docker-compose service | ECS equivalent |
 | --- | --- |
 | `postgres` | RDS Postgres (`rds.tf`) — the DB stays managed and outside ECS capacity |
-| `backend` | ECS service `*-backend`, fronted by the ALB (`ecs.tf`, `alb.tf`), placed on the ASG capacity provider |
-| `foreman` | ECS service `*-foreman`, `desired_count = 0` by default (compose's `profiles: [foreman]`), placed on the ASG capacity provider |
-| `worker` | ECS task definition for on-demand workers placed on the ASG capacity provider |
-| `pgweb` (Metabase, `profiles: [tools]`) | Metabase ECS service (`metabase.tf`), fronted by the ALB and placed on the ASG capacity provider |
+| `backend` | Fargate ECS service `*-backend`, fronted by the ALB (`ecs.tf`, `alb.tf`) |
+| `foreman` | Runs inside the backend; no standalone ECS service or task definition |
+| `worker` | On-demand Fargate tasks (Spot with On-Demand fallback) |
+| `pgweb` (Metabase, `profiles: [tools]`) | Fargate Metabase ECS service (`metabase.tf`), fronted by the ALB; off by default and shut down nightly |
 | `postgres-test` (`profiles: [test]`) | Not migrated; test-only |
-| (backend's inline `alembic upgrade head`) | One-off `*-migrate` task definition, run at deploy time — see "Database migrations" below |
+| (backend's inline `alembic upgrade head`) | One-off Fargate `*-migrate` task definition, run at deploy time — see "Database migrations" below |
 
 ### ECS capacity provider
 
-All ECS services and one-off ECS tasks now run on an EC2 Auto Scaling Group capacity
-provider (`ecs_capacity.tf`) instead of Fargate:
+Backend and Metabase use On-Demand Fargate in public subnets with public IPs.
+Their security groups accept inbound application traffic only from the ALB; the
+public IPs provide outbound access, not direct public application access. Backend defaults to 256 CPU units / 512 MiB; Metabase uses 1024 CPU
+units / 2048 MiB. Custom backend sizing must use a supported Fargate CPU/memory pair.
+
+Deployment migrations use On-Demand Fargate (256 CPU units / 512 MiB, Linux ARM64)
+with the same public subnets and task security group as backend. Public IPs support
+image pulls and AWS API access without NAT; the task security group permits RDS
+access over private VPC addresses. RDS stays in private subnets with no internet
+default route and `publicly_accessible = false`.
+The existing deploy role allows `ecs:RunTask` and passing both task roles to ECS;
+Fargate needs no additional IAM grants.
+
+The unused EC2 Auto Scaling Group capacity provider is retained (`ecs_capacity.tf`):
 
 | Piece | Resource | Notes |
 | --- | --- | --- |
@@ -27,28 +39,119 @@ provider (`ecs_capacity.tf`) instead of Fargate:
 | Capacity | `aws_autoscaling_group.ecs_capacity` + `aws_ecs_capacity_provider.asg` | ECS managed scaling adjusts the ASG between `ecs_capacity_min_size` and `ecs_capacity_max_size` as tasks are placed. |
 | Bootstrap | `templates/ecs_capacity_user_data.sh.tpl` | Points the ECS agent at `aws_ecs_cluster.main`; no application container is started directly by user data. |
 | Identity | `aws_iam_role.ecs_capacity` | EC2 trust policy with `AmazonEC2ContainerServiceforEC2Role` for ECS agent registration and `AmazonSSMManagedInstanceCore` for Session Manager access. |
-| Networking | `aws_security_group.ecs_capacity` | Egress-only host SG. Service traffic uses each task ENI's existing service/task security group (`ecs_tasks`, plus Metabase's ALB SG). |
+| Networking | `aws_security_group.ecs_capacity` | Public-subnet hosts receive public IPs and have no inbound rules. |
 
-The ECS cluster's default capacity provider strategy points at this ASG, and the
-backend/foreman/metabase services also set it explicitly. The deploy migration task and
-backend-spawned worker tasks use the same capacity provider with `ecs:RunTask`
-`capacityProviderStrategy`.
+The ECS cluster's default capacity provider strategy still points at this ASG, but no
+deployed workload uses it. Deployment migrations use `ecs:RunTask --launch-type FARGATE`.
+Backend and Metabase explicitly set `launch_type = "FARGATE"`, bypassing that default.
+Workers explicitly select Fargate capacity providers (see below).
 
 Sizing is controlled by `ecs_capacity_instance_type`, `ecs_capacity_min_size`,
 `ecs_capacity_desired_capacity`, `ecs_capacity_max_size`, `ecs_capacity_target_capacity`,
-and `ecs_capacity_root_volume_gib`. Keep `ecs_capacity_min_size >= 1` for the backend; ECS
-managed scaling can add instances for extra service tasks, migrations, Metabase, and
-on-demand workers.
+and `ecs_capacity_root_volume_gib`. Minimum and initial desired capacity default to
+zero, so unused EC2 capacity can scale to zero. Deployment migrations do not depend
+on EC2 capacity. Existing foreman ECR images and CloudWatch logs are retained, but
+CI no longer builds the standalone image. The next full apply removes the old
+standalone service and deregisters its managed task definition. If it is running,
+stop it before the NAT-removal checks; the embedded foreman handles subsequent turns.
 
-### On-demand worker dispatch (ECS on ASG capacity)
+**First Fargate rollout:** changing `launch_type` forces Terraform to replace the existing
+backend and Metabase services. ECS cannot switch an ASG capacity provider to Fargate in
+place. Review the plan for these replacements and expect a one-time backend interruption
+while the same-named service is recreated. Later task-definition updates use normal rolling
+deployments. Metabase is recreated with `metabase_desired_count` (off by default); its RDS
+metadata is not deleted.
+
+### NAT-free networking rollout
+
+The ALB remains the public HTTPS/WebSocket entry point. Compute uses public IPs for
+outbound internet access; RDS remains private. No NAT gateway or NAT Elastic IP is
+provisioned. Each running public task/host has a public IPv4 charge.
+
+For an existing deployment, use the two-phase apply in `deploy.yml`: move compute
+first, wait for stable services, and let private-subnet one-off tasks finish before
+full apply removes NAT. If existing EC2 hosts remain, drain them and replace them in
+the public subnets before removal; changing ASG subnets does not move existing hosts.
+Do not run a single full apply as the initial migration: NAT deletion could race
+workload replacement. Validate backend health, worker dispatch, and a migration task
+before deleting the gateway. Keep the old gateway until checks pass; after deletion,
+rollback to private compute requires recreating NAT and its default routes first.
+
+### IPv4 + IPv6 dual stack
+
+The VPC receives an Amazon-provided IPv6 CIDR; public ALB/compute subnets get /64s,
+automatic IPv6 assignment, and an IPv6 internet gateway route alongside IPv4. The
+ALB serves both families; target groups stay IPv4, task ingress stays ALB-only,
+and private RDS subnets are unchanged. This adds IPv6 reachability, not IPv4 cost
+savings: public IPv4 addresses and their charges remain.
+
+ECS requires the regional account setting `dualStackIPv6` enabled for the task
+launching identity; it is already enabled in the live account and is not managed
+here. Existing tasks need replacement (for example, a normal rolling deployment)
+to receive IPv6 addresses; subnet changes do not retrofit running task ENIs.
+
+External DNS (currently Linode) must CNAME the application hostname to the
+`alb_dns_name` output, not pin ALB IP addresses. The CNAME lets DNS resolve both A
+and AAAA records; Terraform does not manage this external record. After deployment
+and DNS propagation, check the application hostname from a client with IPv6 access:
+
+```bash
+dig AAAA <application-hostname>
+curl -4 -I https://<application-hostname>/
+curl -6 -I -w '\nRemote IP: %{remote_ip}\n' https://<application-hostname>/
+```
+
+Confirm the remote IP is native IPv6, not an IPv4-mapped `::ffff:` address; a
+mapped address does not prove IPv6 connectivity.
+
+### Metabase manual start and nightly shutdown
+
+Start or stop Metabase on demand (service names are also in `ecs_service_names`):
+
+```bash
+aws ecs update-service --cluster <cluster_name> --service <name_prefix>-metabase --desired-count 1
+aws ecs update-service --cluster <cluster_name> --service <name_prefix>-metabase --desired-count 0
+```
+
+EventBridge Scheduler runs `ecs:UpdateService` with `DesiredCount = 0` every day at
+**00:00 America/Los_Angeles** (`cron(0 0 * * ? *)`, no flexible window). The IANA timezone
+tracks PST/PDT automatically: midnight is 08:00 UTC in winter and 07:00 UTC in summer.
+Scheduler has minute-level precision; ECS then drains/stops the tasks. Setting the desired
+count to zero is harmless if already off and prevents ECS from restarting stopped tasks.
+The scheduler role can update only this Metabase service. Failed calls get up to three
+retries within one hour, not the next daytime session.
+
+Startup stays manual: this is a nightly cutoff, not an overnight lockout. A service started
+after the cutoff stays up until the next midnight (or a manual stop). Terraform ignores
+`desired_count` changes so subsequent deploys do not undo manual or scheduled toggles.
+The ALB, RDS, and EC2 capacity are not stopped by this schedule.
+
+### Infrastructure checks
+
+These checks need no AWS credentials or live state. Mocked tests require Terraform >= 1.7:
+
+```bash
+terraform init -backend=false
+terraform fmt -check -recursive
+terraform validate
+terraform test
+```
+
+The mocked test checks Fargate compatibility, default task sizes, migration launch/network
+settings and role wiring, the DST-aware schedule, the scale-to-zero target, and the
+scheduler's service-scoped permissions.
+
+### On-demand worker dispatch (Fargate Spot)
 
 In docker-compose, the `backend` container spawns one `worker` container per spawn request
 via the Docker socket. In AWS, the backend dispatches workers with `ecs:RunTask` instead:
 `backend/worker_runtime.py` switches to ECS mode when `ECS_CLUSTER_NAME` and
 `ECS_WORKER_TASK_DEFINITION` are set. Terraform also injects
-`ECS_WORKER_CAPACITY_PROVIDER`, `ECS_WORKER_SUBNETS`, and `ECS_WORKER_SECURITY_GROUPS`, so
-spawned worker tasks run on the shared ASG-backed ECS capacity provider with their own
-awsvpc task ENI.
+`ECS_WORKER_CAPACITY_PROVIDER` (`FARGATE_SPOT`), `ECS_WORKER_FALLBACK_CAPACITY_PROVIDER`
+(`FARGATE`), `ECS_WORKER_SUBNETS` (public subnets), `ECS_WORKER_ASSIGN_PUBLIC_IP=true`, and
+`ECS_WORKER_SECURITY_GROUPS`. Spawned workers run as
+Fargate tasks (2 vCPU / 8 GB by default) on Spot; if RunTask places no task on Spot the
+backend retries on On-Demand Fargate.
 
 Spawned worker tasks connect back to the backend through the ALB (`WORKER_BACKEND_URL`) and
 carry per-spawn configuration as container env overrides. Credentials are fetched per guild
@@ -66,8 +169,8 @@ dedicated `*-migrate` task definition (backend image, `alembic upgrade head` onl
 a plain `pioneer serve`.
 
 At deploy time, `deploy.yml`'s `migrate` job registers the migrate task definition at the
-new image tag (a `-target`ed apply that also ensures the ECS capacity provider exists but
-leaves the services untouched), runs it via `ecs:RunTask`, streams its CloudWatch output into
+new image tag (a `-target`ed apply that leaves the services and EC2 capacity untouched),
+runs it via `ecs:RunTask` on Fargate platform 1.4.0 (ARM64 support), streams its CloudWatch output into
 the job log, and fails the deploy if the
 task exits non-zero — the services only roll after the schema is at `head`. Because the
 backend no longer migrates at startup, ECS's default rolling deployment (min healthy 100% /
@@ -79,8 +182,8 @@ Running a migration out-of-band (without deploying) is the same call the workflo
 ```bash
 aws ecs run-task --cluster <cluster_name> \
   --task-definition <name_prefix>-migrate \
-  --capacity-provider-strategy "capacityProvider=<ecs_capacity_provider_name>,weight=1" \
-  --network-configuration "awsvpcConfiguration={subnets=[<private_subnet_ids>],securityGroups=[<ecs_tasks_security_group_id>],assignPublicIp=DISABLED}"
+  --launch-type FARGATE --platform-version 1.4.0 \
+  --network-configuration "awsvpcConfiguration={subnets=[<public_subnet_ids>],securityGroups=[<ecs_tasks_security_group_id>],assignPublicIp=ENABLED}"
 ```
 
 (all values available as Terraform outputs).
@@ -96,7 +199,7 @@ aws ecs run-task --cluster <cluster_name> \
   per-model-family console setting (Bedrock console → **Model access**) and is **not**
   something Terraform/IAM can enable. The IAM policy in `iam.tf` only grants the API
   permissions; it does not grant model access itself.
-- Docker, for building the three service images (`backend`, `foreman`, `worker`) — see the
+- Docker, for building the two deployed images (`backend`, `worker`) — see the
   repo's root `Dockerfile` and its `--target` build args.
 
 ## Backend setup
@@ -171,7 +274,7 @@ aws dynamodb create-table \
    aws ecr get-login-password --region <region> | \
      docker login --username AWS --password-stdin <account-id>.dkr.ecr.<region>.amazonaws.com
 
-   for target in backend foreman worker; do
+   for target in backend worker; do
      docker build --target "$target" -t "<account-id>.dkr.ecr.<region>.amazonaws.com/pioneer-square-staging/$target:latest" .
      docker push "<account-id>.dkr.ecr.<region>.amazonaws.com/pioneer-square-staging/$target:latest"
    done
@@ -222,6 +325,28 @@ aws ssm put-parameter --name /pioneer-square/staging/anthropic_api_key \
   --type SecureString --value "sk-ant-..." --overwrite
 ```
 
+### Apple push notifications
+
+Before enabling `apns_enabled`, create these `SecureString` parameters under
+`/<project_name>/<environment>/` in the deployment region. The checked-in `terraform.tfvars`
+enables them for the hosted backend. Set `apns_enabled = false` for deployments without keys.
+
+| Parameter | Value |
+| --- | --- |
+| `apns_key_p8` | Full Apple signing key PEM, preserving newlines |
+| `apns_key_id` | Apple key ID |
+| `apns_team_id` | Signing team ID |
+| `apns_bundle_id` | Installed app's bundle identifier (APNs topic) |
+
+`terraform.tfvars` sets `apns_use_sandbox = false` for TestFlight and App Store builds.
+ECS sets `APNS_USE_SANDBOX=0` directly, ignoring the old SSM parameter. For development
+builds, set the variable to `true` and use a sandbox-compatible key.
+
+The four credentials are managed outside Terraform. ECS resolves the ARNs at backend startup;
+missing parameters prevent the new task from starting. After rotation, redeploy the backend.
+The backend supports one APNs environment and topic at a time. Keep the original `.p8` secure
+and never paste it into Terraform variables, command arguments, or Git.
+
 ## Bedrock
 
 `iam.tf` grants the ECS task role `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`,
@@ -237,11 +362,11 @@ Nova, etc.) also requires access to be enabled per-account in the Bedrock consol
 Set `bedrock_role_arn` to an IAM role in the account that owns the Bedrock models. Its trust
 policy must allow this deployment's ECS task role (`terraform output ecs_task_role_arn`) to
 `sts:AssumeRole`. Terraform then grants the task role `sts:AssumeRole` on it and passes
-`BEDROCK_ROLE_ARN` to the backend, foreman and worker. Bedrock calls only (S3 and ECS keep
+`BEDROCK_ROLE_ARN` to the backend and worker. Bedrock calls only (S3 and ECS keep
 the task role) then sign with the role's temporary credentials, refreshed before they expire,
 so there is no key to rotate:
 
-- **Backend and foreman** (`backend/foreman/bedrock_role.py`): assumed in memory, nothing
+- **Backend's embedded foreman** (`backend/foreman/bedrock_role.py`): assumed in memory, nothing
   written to disk, one session per role and region. Covers the foreman's Converse, Messages
   and Responses paths and the model catalog.
 - **Worker CLIs** (`worker/pioneer_worker/bedrock_role.py`): `claude` and `pi` only speak the
@@ -253,14 +378,15 @@ so there is no key to rotate:
 two roles never share credentials. The task role can only assume what its IAM policy names:
 `bedrock_role_arn` here, so add any other guild's role to that policy too.
 
-**Standalone foreman proxy.** It reads `BEDROCK_ROLE_ARN` from its own process environment,
-and needs base AWS credentials the SDK can find (an instance or task role) to assume it from.
+**Standalone foreman proxy (outside Terraform).** If run separately, it reads
+`BEDROCK_ROLE_ARN` from its own process environment and needs base AWS credentials
+the SDK can find to assume it from.
 
 Switching from an API key:
 
 1. Set `bedrock_role_arn`, and point `foreman_bedrock_model` at a model or inference profile
    in the role's account.
-2. `terraform apply`. The foreman task stops receiving `AWS_BEARER_TOKEN_BEDROCK`.
+2. `terraform apply`. The backend task stops receiving `AWS_BEARER_TOKEN_BEDROCK`.
 3. Remove any `AWS_BEARER_TOKEN_BEDROCK` or `AWS_PROFILE` from the guild's env vars and
    per-tool env vars: an explicit token, keys or profile still outrank the role.
 
@@ -270,14 +396,18 @@ Switching from an API key:
 
 Triggered on push to `main` (or manually via `workflow_dispatch`). Three stages:
 
-1. **build** (one job per service, backend/foreman/worker): assumes the
+1. **build** (one job per deployed image, backend/worker): assumes the
    `github_actions_deploy_role_arn` role via OIDC, logs in to ECR, and builds/pushes
    the image tagged with the commit SHA (also stamped into the image as `PIONEER_VERSION`).
 2. **migrate**: registers the `*-migrate` task definition at the new image tag
    (`terraform apply -target=aws_ecs_task_definition.migrate`, services untouched), runs it
-   as a one-off ECS task on the ASG capacity provider, and fails the deploy if `alembic upgrade head` exits non-zero
+   as a one-off Fargate task in public subnets with the task security group and a public IP,
+   and fails the deploy if `alembic upgrade head` exits non-zero
    — see "Database migrations" above.
-3. **apply**: `terraform init` + `terraform apply -auto-approve -var container_image_tag=<sha>`.
+3. **apply**: `terraform init`, targeted compute rollout, wait for stable services and
+   check that no private-subnet tasks remain, then full
+   `terraform apply -auto-approve -var container_image_tag=<sha>`. This keeps the old
+   NAT gateway available during the public-subnet transition.
    Terraform is the single source of truth for the running task definitions — it renders
    env (subnets, security groups, config) **and** the image tag into one revision and rolls
    the services. There is no separate `amazon-ecs-deploy-task-definition` step and the

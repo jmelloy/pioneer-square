@@ -6,6 +6,7 @@ import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore } from '../../stores/conversations'
 import { useUiStore } from '../../stores/ui'
 import { useTasksStore } from '../../stores/tasks'
+import { useGitHubStore } from '../../stores/github'
 import { api, ApiError } from '../../utils/api'
 
 vi.mock('../../utils/api', async () => {
@@ -15,12 +16,23 @@ vi.mock('../../utils/api', async () => {
 
 const apiMock = vi.mocked(api)
 
+function resetApiMock() {
+  apiMock.mockReset()
+  apiMock.mockImplementation(async (path) => {
+    await Promise.resolve()
+    return useConversationsStore().conversations.find(
+      (conversation) => path === `/api/guilds/g1/conversations/${conversation.id}`,
+    )
+  })
+}
+
 const CONVERSATION = {
   id: 42,
   user_id: 'u-1',
   discord_thread_id: null,
   name: 'Deploy pipeline',
   status: 'active' as const,
+  linked_issues: [],
   created_at: '2026-01-01T00:00:00Z',
   updated_at: '2026-01-01T00:00:00Z',
 }
@@ -41,10 +53,197 @@ function mountPanel() {
 describe('ConversationDetailPanel reply', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    resetApiMock()
   })
   afterEach(() => {
     vi.restoreAllMocks()
   })
+
+  it('shows explicit issue bindings as GitHub links even without tasks', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    conversationsStore.conversations = [
+      {
+        ...CONVERSATION,
+        linked_issues: [
+          { repo: 'Identity-Digital/dnsid', issue_number: 4164 },
+          { repo: 'Identity-Digital/dnsid-infra', issue_number: 3182 },
+        ],
+      },
+    ]
+    await flushPromises()
+
+    const links = wrapper.findAll('.issue-link')
+    expect(links.map((link) => link.attributes('href'))).toEqual([
+      'https://github.com/Identity-Digital/dnsid/issues/4164',
+      'https://github.com/Identity-Digital/dnsid-infra/issues/3182',
+    ])
+    expect(links.map((link) => link.text())).toEqual(['dnsid#4164 ↗', 'dnsid-infra#3182 ↗'])
+    for (const link of links) {
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toBe('noopener noreferrer')
+    }
+    expect(wrapper.find('.linked-task').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it.each([
+    {
+      repos: ['alice/app', 'bob/app', 'alice/tools'],
+      labels: ['alice/app#1 ↗', 'bob/app#2 ↗', 'tools#3 ↗'],
+    },
+    {
+      repos: ['alice/app', 'alice/app'],
+      labels: ['app#1 ↗', 'app#2 ↗'],
+    },
+    {
+      repos: ['alice/app', 'alice/app', 'bob/app'],
+      labels: ['alice/app#1 ↗', 'alice/app#2 ↗', 'bob/app#3 ↗'],
+    },
+  ])('disambiguates distinct repositories in $repos', async ({ repos, labels }) => {
+    const { wrapper, conversationsStore } = mountPanel()
+    conversationsStore.conversations[0]!.linked_issues = repos.map((repo, index) => ({
+      repo,
+      issue_number: index + 1,
+    }))
+    await flushPromises()
+
+    const links = wrapper.findAll('.issue-link')
+    expect(links.map((link) => link.text())).toEqual(labels)
+    expect(links.map((link) => link.attributes('href'))).toEqual(
+      repos.map((repo, index) => `https://github.com/${repo}/issues/${index + 1}`),
+    )
+    wrapper.unmount()
+  })
+
+  it('updates ambiguity as bindings change and ignores other conversations', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    const current = conversationsStore.conversations[0]!
+    current.linked_issues = [{ repo: 'alice/app', issue_number: 7 }]
+    conversationsStore.conversations.push({
+      ...CONVERSATION,
+      id: 43,
+      linked_issues: [{ repo: 'bob/app', issue_number: 7 }],
+    })
+    await flushPromises()
+    expect(wrapper.get('.issue-link').text()).toBe('app#7 ↗')
+
+    current.linked_issues.push({ repo: 'bob/app', issue_number: 7 })
+    await flushPromises()
+    expect(wrapper.findAll('.issue-link').map((link) => link.text())).toEqual([
+      'alice/app#7 ↗',
+      'bob/app#7 ↗',
+    ])
+    expect(wrapper.findAll('.issue-link').map((link) => link.attributes('href'))).toEqual([
+      'https://github.com/alice/app/issues/7',
+      'https://github.com/bob/app/issues/7',
+    ])
+
+    current.linked_issues.pop()
+    await flushPromises()
+    expect(wrapper.get('.issue-link').text()).toBe('app#7 ↗')
+    wrapper.unmount()
+  })
+
+  it.each([
+    { state: 'open', label: 'Open issue', icon: '○' },
+    { state: 'closed', label: 'Closed issue', icon: '✓' },
+  ])(
+    'shows an accessible $state indicator from cached issue data',
+    async ({ state, label, icon }) => {
+      const { wrapper, conversationsStore } = mountPanel()
+      conversationsStore.conversations[0]!.linked_issues = [
+        { repo: 'alice/app', issue_number: 7 },
+        { repo: 'bob/app', issue_number: 7 },
+        { repo: 'alice/app', issue_number: 8 },
+      ]
+      await flushPromises()
+      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
+      const callsBeforeStatus = apiMock.mock.calls.length
+
+      useGitHubStore().issues = [
+        {
+          id: 1,
+          repo: 'alice/app',
+          number: 7,
+          title: 'Linked issue',
+          state,
+          labels: [],
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ]
+      await flushPromises()
+
+      const heads = wrapper.findAll('.issue-head')
+      const status = heads[0]!.get('.chip')
+      expect(status.attributes('title')).toBe(label)
+      expect(status.text()).toBe(`${icon} ${state}`)
+      expect(heads[0]!.get('.issue-title').text()).toBe('Linked issue')
+      const link = heads[0]!.get('.issue-link')
+      expect(link.text()).toBe('alice/app#7 ↗')
+      expect(link.attributes('href')).toBe('https://github.com/alice/app/issues/7')
+      expect(link.attributes('target')).toBe('_blank')
+      expect(link.attributes('rel')).toBe('noopener noreferrer')
+      expect(heads[1]!.find('.chip').exists()).toBe(false)
+      expect(heads[2]!.find('.chip').exists()).toBe(false)
+      expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
+
+      useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
+      await flushPromises()
+      expect(heads[0]!.get('.chip').attributes('title')).toBe(
+        state === 'open' ? 'Closed issue' : 'Open issue',
+      )
+      useGitHubStore().issues[0]!.state = 'unknown'
+      await flushPromises()
+      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
+      wrapper.unmount()
+    },
+  )
+
+  it.each([{ linked_issues: undefined }, { linked_issues: [] }])(
+    'refreshes cached issue bindings $linked_issues on opening',
+    async ({ linked_issues }) => {
+      const guild = useGuildStore()
+      guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+      useConversationsStore().conversations = [{ ...CONVERSATION, linked_issues }]
+      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce({
+        ...CONVERSATION,
+        linked_issues: [{ repo: 'test/repo', issue_number: 188 }],
+      })
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
+      expect(wrapper.get('.issue-link').attributes('href')).toBe(
+        'https://github.com/test/repo/issues/188',
+      )
+      wrapper.unmount()
+    },
+  )
+
+  it.each([true, false])(
+    'loads an uncached open conversation when guild readiness is %s on mount',
+    async (readyOnMount) => {
+      const guild = useGuildStore()
+      if (readyOnMount) guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+      apiMock.mockImplementation(async (path) =>
+        path === '/api/guilds/g1/conversations/42' ? { ...CONVERSATION } : [],
+      )
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      if (!readyOnMount) {
+        expect(apiMock).not.toHaveBeenCalled()
+        guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+        await flushPromises()
+      }
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42/messages')
+      expect(apiMock).not.toHaveBeenCalledWith('/api/guilds/g1/conversations')
+      expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
+      expect(useConversationsStore().conversations).toEqual([CONVERSATION])
+      wrapper.unmount()
+    },
+  )
 
   it('does not show the discord thread in the conversation view', async () => {
     const { wrapper, conversationsStore } = mountPanel()
@@ -72,6 +271,93 @@ describe('ConversationDetailPanel reply', () => {
     await wrapper.setProps({ id: 43 })
     await flushPromises()
     expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
+    wrapper.unmount()
+  })
+
+  it('edits a title and updates the shared conversation on save', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    const input = wrapper.get<HTMLInputElement>('[aria-label="Conversation title"]')
+    expect(input.element.value).toBe(CONVERSATION.name)
+    expect(input.attributes('maxlength')).toBe('48')
+    await input.setValue('  Release   planning  ')
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION, name: 'Release planning' })
+    await wrapper.get('.title-editor').trigger('submit')
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42', {
+      method: 'PATCH',
+      json: { name: 'Release planning' },
+    })
+    expect(wrapper.get('.title-text').text()).toBe('Release planning')
+    expect(conversationsStore.conversations[0]?.name).toBe('Release planning')
+    wrapper.unmount()
+  })
+
+  it.each(['', '   ', 'x'.repeat(49)])('rejects an invalid title %j', async (name) => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue(name)
+    const calls = apiMock.mock.calls.length
+    await wrapper.get('.title-editor').trigger('submit')
+    expect(apiMock.mock.calls).toHaveLength(calls)
+    expect(wrapper.get('.title-editor [type="submit"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('#conversation-title-error').text()).toContain('1–48')
+    wrapper.unmount()
+  })
+
+  it('accepts a 48-character title and blocks duplicate submissions', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue('x'.repeat(48))
+    let resolveRename!: (value: unknown) => void
+    apiMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRename = resolve
+      }),
+    )
+    const calls = apiMock.mock.calls.length
+    await wrapper.get('.title-editor').trigger('submit')
+    await wrapper.get('.title-editor').trigger('submit')
+    expect(apiMock.mock.calls).toHaveLength(calls + 1)
+    expect(wrapper.get('.title-editor input').attributes('disabled')).toBeDefined()
+    resolveRename({ ...CONVERSATION, name: 'x'.repeat(48) })
+    await flushPromises()
+    expect(wrapper.get('.title-text').text()).toBe('x'.repeat(48))
+    wrapper.unmount()
+  })
+
+  it('keeps the draft and shows an error when renaming fails', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('[aria-label="Conversation title"]').setValue('New title')
+    apiMock.mockRejectedValueOnce(new Error('Network error'))
+    await wrapper.get('.title-editor').trigger('submit')
+    await flushPromises()
+    expect(wrapper.get('#conversation-title-error').text()).toBe('Failed to rename conversation')
+    expect(wrapper.get<HTMLInputElement>('.title-editor input').element.value).toBe('New title')
+    expect(conversationsStore.conversations[0]?.name).toBe(CONVERSATION.name)
+    await wrapper.get('.title-editor [type="button"]').trigger('click')
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
+    expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
+    wrapper.unmount()
+  })
+
+  it('cancels title editing with Escape and when switching conversations', async () => {
+    const { wrapper, conversationsStore } = mountPanel()
+    await flushPromises()
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    await wrapper.get('.title-editor input').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
+    await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
+    conversationsStore.conversations.push({ ...CONVERSATION, id: 43 })
+    apiMock.mockResolvedValue([])
+    await wrapper.setProps({ id: 43 })
+    expect(wrapper.find('.title-editor').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -103,6 +389,108 @@ describe('ConversationDetailPanel reply', () => {
     )
     expect(wrapper.text()).toContain('sounds good')
     expect((wrapper.find('.reply-input').element as HTMLTextAreaElement).value).toBe('')
+  })
+
+  it.each(['live', 'history'])('preserves human attribution across %s cells', async (delivery) => {
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const messages = [
+      {
+        from: 'user',
+        source: 'web',
+        content: 'Web reply',
+        authorName: 'Alice',
+        authorAvatar: 'https://example.com/alice.png',
+      },
+      {
+        from: 'user',
+        source: 'discord',
+        content: 'Discord reply',
+        authorName: 'Bob',
+        authorAvatar: 'https://example.com/bob.png',
+      },
+      { from: 'user', source: 'api', content: 'API reply', authorName: 'Carol' },
+      { from: 'user', content: 'Unknown author' },
+      { from: 'system', content: 'System event' },
+    ].map((message) => ({ type: 'chat' as const, conversationId: 42, ...message }))
+    apiMock.mockResolvedValueOnce(
+      delivery === 'history'
+        ? messages.map(({ from, ...message }) => ({ ...message, from_agent: from }))
+        : [],
+    )
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    if (delivery === 'live') {
+      for (const message of messages) useGuildStore().handleWebSocketMessage(message)
+      await flushPromises()
+    }
+    const cells = wrapper.findAll('.chat-message')
+    expect(cells.map((cell) => cell.get('.msg-from').text())).toEqual([
+      'Alice',
+      'Bob',
+      'Carol',
+      'USER',
+      'SYS',
+    ])
+    expect(cells[0]!.get('img.msg-avatar').attributes('src')).toBe(messages[0]!.authorAvatar)
+    expect(cells[1]!.get('img.msg-avatar').attributes('src')).toBe(messages[1]!.authorAvatar)
+    expect(cells[1]!.get('.msg-source').text()).toBe('via Discord')
+    expect(cells[2]!.get('.msg-avatar--placeholder').text()).toBe('C')
+    expect(cells[3]!.get('.msg-avatar--placeholder').text()).toBe('?')
+    expect(cells[4]!.find('.msg-avatar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps tool-cell sender and task attribution separate', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    guildStore.messages.push(
+      {
+        type: 'chat',
+        from: 'foreman',
+        role: 'tool_use',
+        toolName: 'first',
+        toolId: 'tu-1',
+        content: '',
+        conversationId: 42,
+        taskId: 't-1',
+      },
+      {
+        type: 'chat',
+        from: 'a-2',
+        role: 'tool_use',
+        toolName: 'second',
+        toolId: 'tu-2',
+        content: '',
+        conversationId: 42,
+        taskId: 't-2',
+      },
+    )
+    await flushPromises()
+    const cells = wrapper.findAll('.chat-message')
+    expect(cells).toHaveLength(2)
+    expect(cells.map((cell) => cell.get('.msg-from').text())).toEqual(['FOREMAN', 'A-2'])
+    expect(cells.map((cell) => cell.get('.msg-task-badge').text())).toEqual(['⛬ t-1', '⛬ t-2'])
+    expect(cells[0]!.find('.foreman-avatar').exists()).toBe(true)
+    expect(cells[1]!.classes()).not.toContain('from-foreman')
+    expect(cells[1]!.find('.foreman-avatar').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows the Foreman portrait for a live conversation reply', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    guildStore.messages.push({
+      type: 'chat',
+      from: 'foreman',
+      conversationId: 42,
+      content: 'Ready',
+    })
+    await flushPromises()
+    expect(wrapper.get('.from-foreman img.msg-avatar').attributes('src')).toContain('foreman.jpg')
+    expect(wrapper.get('.msg-from--foreman').text()).toBe('FOREMAN')
+    wrapper.unmount()
   })
 
   it.each(['before', 'after'])(
@@ -269,7 +657,7 @@ describe('ConversationDetailPanel reply', () => {
 describe('ConversationDetailPanel linked task', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    apiMock.mockReset()
+    resetApiMock()
   })
 
   it('shows name, status and PR link for tasks linked to the conversation', async () => {
@@ -289,11 +677,100 @@ describe('ConversationDetailPanel linked task', () => {
     ])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
-    const text = wrapper.find('.pane-tasks').text()
+    const text = wrapper.find('.pane-links').text()
     expect(text).toContain('Fix bug')
     expect(text).toContain('working')
     expect(text).not.toContain('Other')
-    expect(wrapper.find('.linked-task-pr').attributes('href')).toBe('https://x/pr/1')
+    const pr = wrapper.get('.linked-task-pr')
+    expect(pr.attributes('href')).toBe('https://x/pr/1')
+    expect(pr.text()).toBe('PR ↗')
+  })
+
+  it('groups tasks under their issue and labels PR outcomes', async () => {
+    const guildStore = useGuildStore()
+    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [
+      { ...CONVERSATION, linked_issues: [{ repo: 'o/app', issue_number: 1 }] },
+    ]
+    const mergedTask = {
+      id: 'merged',
+      state: 'done' as const,
+      pr_url: 'https://github.com/o/app/pull/11',
+      issue_repo: 'o/app',
+      issue_number: 1,
+      conversation_id: 42,
+    }
+    useTasksStore().tasks = [mergedTask]
+    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce([
+      { ...mergedTask, pr_state: 'merged' },
+      {
+        id: 'open',
+        state: 'done',
+        pr_state: 'open',
+        pr_url: 'https://github.com/o/app/pull/12',
+        issue_repo: 'o/app',
+        issue_number: 2,
+        conversation_id: 42,
+      },
+      {
+        id: 'closed',
+        state: 'done',
+        completion_reason: 'pr_closed_unmerged',
+        pr_url: 'https://github.com/o/app/pull/13',
+        conversation_id: 42,
+      },
+    ])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+
+    const groups = wrapper.findAll('.issue-group')
+    const summary = groups.map((g) => [
+      g.find('.issue-link').exists() ? g.get('.issue-link').text() : g.get('.issue-head').text(),
+      g.findAll('.linked-task-pr').map((pr) => pr.text()),
+    ])
+    expect(summary).toEqual([
+      ['app#1 ↗', ['PR #11 merged ↗']],
+      ['app#2 ↗', ['PR #12 open ↗']],
+      ['No linked issue', ['PR #13 closed ↗']],
+    ])
+    wrapper.unmount()
+  })
+
+  it('summarizes issue states in the collapsed header using task issue_state', async () => {
+    localStorage.setItem('conversationHeaderCollapsed', 'true')
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [
+      {
+        ...CONVERSATION,
+        linked_issues: [1, 2, 3].map((n) => ({ repo: 'o/app', issue_number: n })),
+      },
+    ]
+    const issueTask = (n: number, issue_state: string) => ({
+      id: `t${n}`,
+      state: 'done',
+      issue_repo: 'o/app',
+      issue_number: n,
+      issue_state,
+      conversation_id: 42,
+    })
+    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce([
+      issueTask(1, 'open'),
+      issueTask(2, 'open'),
+      issueTask(3, 'closed'),
+    ])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+
+    expect(wrapper.find('.issue-chip').exists()).toBe(false)
+    const summary = wrapper.get('.issue-summary')
+    expect(summary.findAll('span').map((s) => s.text())).toEqual(['○ 2 open', '✓ 1 closed'])
+    expect(summary.attributes('title')).toContain('app#3 closed')
+    await summary.trigger('click')
+    expect(wrapper.find('.pane-links').exists()).toBe(true)
+    localStorage.removeItem('conversationHeaderCollapsed')
+    wrapper.unmount()
   })
 
   it('loads finalized tasks even when the active task store is populated', async () => {
@@ -316,10 +793,10 @@ describe('ConversationDetailPanel linked task', () => {
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     expect(apiMock).toHaveBeenCalledWith('/guilds/g1/tasks?conversation_id=42')
-    expect(wrapper.find('.pane-tasks').text()).toContain('Finalized work')
+    expect(wrapper.find('.pane-links').text()).toContain('Finalized work')
     expect(wrapper.find('.linked-task-name').attributes('href')).toBe('/task/finished/log')
-    expect(wrapper.find('.pane-tasks').text()).toContain('done')
-    expect(wrapper.find('.pane-tasks').text()).toContain('Active work')
+    expect(wrapper.find('.pane-links').text()).toContain('done')
+    expect(wrapper.find('.pane-links').text()).toContain('Active work')
     expect(tasks.tasks).toHaveLength(1)
   })
 
@@ -329,7 +806,7 @@ describe('ConversationDetailPanel linked task', () => {
     const tasks = useTasksStore()
     tasks.tasks = [{ id: 't-live', name: 'Live task', state: 'working', conversation_id: 42 }]
     await flushPromises()
-    expect(wrapper.find('.pane-tasks').text()).toContain('Live task')
+    expect(wrapper.find('.pane-links').text()).toContain('Live task')
     apiMock.mockResolvedValueOnce([
       {
         id: 't-live',
@@ -347,8 +824,8 @@ describe('ConversationDetailPanel linked task', () => {
     })
     await flushPromises()
     expect(tasks.tasks).toHaveLength(0)
-    expect(wrapper.find('.pane-tasks').text()).toContain('Live task')
-    expect(wrapper.find('.pane-tasks').text()).toContain('done')
+    expect(wrapper.find('.pane-links').text()).toContain('Live task')
+    expect(wrapper.find('.pane-links').text()).toContain('done')
   })
 
   it('interleaves task output, PR checks and replies without crossing conversations', async () => {
@@ -411,6 +888,8 @@ describe('ConversationDetailPanel linked task', () => {
     }
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(1)
+    expect(wrapper.get('.from-worker .msg-from').text()).toBe('WORKER · a-1')
+    expect(wrapper.find('.from-worker .msg-avatar').exists()).toBe(false)
     expect(wrapper.findAll('.worker-continuation')).toHaveLength(1)
     await wrapper.find('.log-line--expandable').trigger('click')
     expect(wrapper.find('.log-detail-body').text()).toBe('npm test')
@@ -429,15 +908,29 @@ describe('ConversationDetailPanel linked task', () => {
     })
     await flushPromises()
     expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(2)
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'a-2',
+      source: 'worker',
+      taskId: 't2',
+      conversationId: 42,
+      content: 'Other worker',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.from-worker .msg-from').map((label) => label.text())).toEqual([
+      'WORKER · a-1',
+      'WORKER · a-1',
+      'WORKER · a-2',
+    ])
   })
 
-  it('loads earlier activity before the current page', async () => {
+  it.each([2, -2])('loads earlier activity with numeric cursor %i', async (beforeId) => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce(
       Array.from({ length: 100 }, (_, i) => ({
-        id: i + 2,
+        id: i === 0 ? beforeId : i + 2,
         from_agent: 'worker',
         content: `Output ${i}`,
         conversationId: 42,
@@ -460,7 +953,9 @@ describe('ConversationDetailPanel linked task', () => {
     expect(button.text()).toBe('Load earlier activity')
     await button.trigger('click')
     await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages?before_id=2')
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?before_id=${beforeId}`,
+    )
     expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
     expect(wrapper.find('.body button').exists()).toBe(false)
   })

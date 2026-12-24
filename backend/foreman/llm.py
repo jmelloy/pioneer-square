@@ -30,14 +30,19 @@ from uuid import uuid4
 import httpx
 
 try:
-    # Absolute import works when backend/ itself is on sys.path (embedded
-    # backend, worker). The standalone foreman proxy only prepends the repo
-    # root (see foreman-proxy/pioneer_foreman/config.py), under which this
-    # module is reachable as backend.foreman.llm and util/ has no top-level
-    # name of its own — fall back to the fully-qualified path there.
-    from util.api_latency import track_api_call
-except ImportError:  # pragma: no cover - exercised under the proxy's import layout
-    from backend.util.api_latency import track_api_call
+    from foreman.provider_audit import (
+        record_http_exchange,
+        record_http_request,
+        record_provider_request,
+        track_provider_call,
+    )
+except ImportError:  # pragma: no cover - standalone proxy import layout
+    from backend.foreman.provider_audit import (
+        record_http_exchange,
+        record_http_request,
+        record_provider_request,
+        track_provider_call,
+    )
 
 try:
     import anthropic as _anthropic_mod
@@ -512,8 +517,22 @@ async def call_anthropic(
         kwargs["tool_choice"] = tool_choice
 
     provider = "bedrock" if "Bedrock" in type(client).__name__ else "anthropic"
-    with track_api_call(provider, model, method="messages.create") as call:
-        raw = await client.messages.with_raw_response.create(**kwargs)
+    api_method = "InvokeModel" if provider == "bedrock" else "messages.create"
+    region = getattr(client, "aws_region", None)
+    with track_provider_call(
+        provider, model, method=api_method, region=region if isinstance(region, str) else None
+    ) as call:
+        try:
+            raw = await client.messages.with_raw_response.create(**kwargs)
+        except Exception as exc:
+            if isinstance(getattr(exc, "request", None), httpx.Request):
+                record_http_request(exc.request)
+            if isinstance(getattr(exc, "response", None), httpx.Response):
+                record_http_exchange(exc.response)
+            raise
+        http_response = getattr(raw, "http_response", None)
+        if isinstance(http_response, httpx.Response):
+            record_http_exchange(http_response)
         parsed = raw.parse()
         call.status_code = 200
         usage = getattr(parsed, "usage", None)
@@ -686,9 +705,13 @@ def openai_response_to_anthropic(raw: dict[str, Any], model: str) -> dict[str, A
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
-            "input_tokens": usage.get("prompt_tokens", 0) or 0,
+            "input_tokens": (usage.get("prompt_tokens", 0) or 0)
+            - ((usage.get("prompt_tokens_details") or {}).get("cached_tokens", 0) or 0),
             "output_tokens": usage.get("completion_tokens", 0) or 0,
-            "cache_read_input_tokens": 0,
+            "cache_read_input_tokens": (usage.get("prompt_tokens_details") or {}).get(
+                "cached_tokens", 0
+            )
+            or 0,
             "cache_creation_input_tokens": 0,
         },
     }
@@ -736,9 +759,11 @@ async def call_openai_compatible(
         headers["Authorization"] = f"Bearer {api_key}"
 
     url = f"{base_url.rstrip('/')}/chat/completions"
-    with track_api_call(provider, url, method="POST") as call:
+    record_provider_request(body)
+    with track_provider_call(provider, url, method="chat.completions") as call:
         response = await client.post(url, json=body, headers=headers)
         call.status_code = response.status_code
+        record_http_exchange(response)
         response.raise_for_status()
         response_json = response.json()
         usage = response_json.get("usage") or {}

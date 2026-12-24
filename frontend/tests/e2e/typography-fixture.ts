@@ -99,6 +99,8 @@ export async function installTypographyFixture(page: Page) {
     if (url.pathname === '/guilds') data = [guild]
     else if (url.pathname === `/guilds/${guild.id}`) data = guild
     else if (url.pathname === `/api/task/${task.id}/log`) data = { task, logs }
+    else if (url.pathname === `/guilds/${guild.id}/tasks/${task.id}/actions`)
+      data = { state: task.state, actions: ['followup', 'finalize', 'cancel'] }
     else if (url.pathname.endsWith('/tasks/tree'))
       data = {
         conversations: [],
@@ -107,7 +109,7 @@ export async function installTypographyFixture(page: Page) {
         ],
       }
     else if (url.pathname.endsWith('/tasks')) data = [task]
-    else if (url.pathname.endsWith('/logs')) data = logs
+    else if (url.pathname.endsWith('/logs')) data = { logs, next_cursor: null }
     else if (url.pathname.endsWith('/usage'))
       data = [
         {

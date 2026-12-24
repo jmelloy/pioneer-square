@@ -576,6 +576,23 @@ describe('ProjectsView', () => {
     expect(rows()).toEqual(['6'])
   })
 
+  it.each([
+    ['pr_merged', 'done · PR merged'],
+    ['pr_closed_unmerged', 'done · PR closed unmerged'],
+  ] as const)('shows the %s outcome for a completed issue task', (reason, label) => {
+    useGitHubStore().issues = [issue(1)]
+    useTasksStore().tasks = [
+      {
+        id: 't-closed',
+        state: 'done',
+        completion_reason: reason,
+        issue_repo: 'team/factory',
+        issue_number: 1,
+      },
+    ]
+    expect(render().find('.task-state').text()).toContain(label)
+  })
+
   it("shows each issue's newest task and counts closed sub-issues the Open filter hides", () => {
     useGitHubStore().issues = [
       { ...issue(1), sub_issues_summary: { total: 3, completed: 2, percent_completed: 67 } },

@@ -657,10 +657,19 @@ class TestExecToolsDispatching:
         assert "task not assigned" in content
         mock_broadcast.assert_not_awaited()
 
-    async def test_assign_task_with_existing_task_id(self, db_session):
+    @pytest.mark.parametrize("state", ["pending", "failed"])
+    async def test_assign_task_with_existing_task_id(self, db_session, state):
         insert_guild(db_session, "g-assign-existing")
         _insert_worker(db_session, "g-assign-existing", "w-wkr2")
-        _insert_task(db_session, "t-exist1", "g-assign-existing", "w-wkr2", state="pending")
+        _insert_task(
+            db_session, "t-exist1", "g-assign-existing", "w-wkr2", state=state, branch=None
+        )
+        if state == "failed":
+            with _sync_session(db_session) as session:
+                task = session.get(Task, "t-exist1")
+                task.finished_at = datetime.now(UTC)
+                task.completion_reason = "pr_closed_unmerged"
+                session.commit()
         with patch("foreman.tools.broadcast", new_callable=AsyncMock):
             results = await exec_tools(
                 "g-assign-existing",
@@ -677,6 +686,10 @@ class TestExecToolsDispatching:
             )
         assert "assigned" in results[0]["content"].lower()
         assert "t-exist1" in results[0]["content"]
+        with _sync_session(db_session) as session:
+            task = session.get(Task, "t-exist1")
+            assert task.state == "pending"
+            assert task.finished_at is None and task.completion_reason is None
 
     @pytest.mark.parametrize("created_phase", ["review", "plan", "execute"])
     @pytest.mark.parametrize("override_phase", [None, "review", "plan", "execute"])
@@ -941,7 +954,7 @@ class TestExecToolsDispatching:
 
     async def test_mixed_tool_types_in_one_batch(self, db_session):
         """A single foreman turn mixing create_task, assign_task, and
-        message_worker must dispatch all of them concurrently and return
+        get_task_status must dispatch all of them concurrently and return
         correctly matched, correctly ordered results for each."""
         insert_guild(db_session, "g-mixed-batch")
         _insert_worker(db_session, "g-mixed-batch", "w-mixed1")
@@ -964,21 +977,21 @@ class TestExecToolsDispatching:
                         tool_id="tid-assign",
                     ),
                     _fake_tool_use(
-                        "message_worker",
-                        {"worker_id": "w-mixed1", "message": "hello"},
-                        tool_id="tid-message",
+                        "get_task_status",
+                        {"task_id": "t-missing"},
+                        tool_id="tid-status",
                     ),
                 ],
             )
 
-        assert [r["tool_use_id"] for r in results] == ["tid-create", "tid-assign", "tid-message"]
+        assert [r["tool_use_id"] for r in results] == ["tid-create", "tid-assign", "tid-status"]
         assert not any(r.get("is_error") for r in results)
         # Match the full "t-<6 lowercase alnum>" task id format (see the id
         # generator in foreman/tools.py) rather than a bare "t-" substring,
         # which would also match unrelated error text.
         assert re.search(r"\bt-[a-z0-9]{6}\b", results[0]["content"])
         assert "queued" in results[1]["content"].lower()
-        assert "sent" in results[2]["content"].lower()
+        assert "not found" in results[2]["content"].lower()
 
     async def test_send_followup_defaults_to_first_worker_tool(self, db_session):
         insert_guild(db_session, "g-followup-tooldefault")
@@ -1641,66 +1654,6 @@ class TestExecToolsDispatching:
         assert "pull/1" in payload["body"]
         assert "pull/2" in payload["body"]
 
-    async def test_message_worker_dispatches(self, db_session):
-        insert_guild(db_session, "g-msgwkr")
-        _insert_worker(db_session, "g-msgwkr", "w-msgwkr")
-        broadcast_calls = []
-
-        async def capture(gid, msg):
-            broadcast_calls.append(msg)
-
-        with (
-            patch("foreman.tools.broadcast_msg", side_effect=capture),
-            patch("foreman.tools.emit_terminal_line", new_callable=AsyncMock),
-        ):
-            results = await exec_tools(
-                "g-msgwkr",
-                [
-                    _fake_tool_use(
-                        "message_worker", {"worker_id": "w-msgwkr", "message": "Hello worker"}
-                    )
-                ],
-            )
-        # "sent", not "delivered": whether it lands is the worker's call — it
-        # only injects when it can identify the agent the message is meant for.
-        assert "sent" in results[0]["content"].lower()
-        worker_msgs = [m for m in broadcast_calls if m.type == "worker-message"]
-        assert len(worker_msgs) == 1
-        assert worker_msgs[0].message == "Hello worker"
-        assert worker_msgs[0].taskId is None
-
-    async def test_message_worker_forwards_the_target_task_id(self, db_session):
-        """A worker runs several agents at once, so the task id has to travel with
-        the message or the worker cannot tell which agent it is for."""
-        insert_guild(db_session, "g-msgwkr-task")
-        broadcast_calls: list = []
-
-        async def fake_broadcast_msg(guild_id, msg):
-            broadcast_calls.append(msg)
-
-        with (
-            patch("foreman.tools.broadcast_msg", new=fake_broadcast_msg),
-            patch("foreman.tools.emit_terminal_line", new_callable=AsyncMock),
-        ):
-            results = await exec_tools(
-                "g-msgwkr-task",
-                [
-                    _fake_tool_use(
-                        "message_worker",
-                        {
-                            "worker_id": "w-msgwkr",
-                            "message": "check the migration",
-                            "task_id": "t-abc123",
-                        },
-                    )
-                ],
-            )
-        assert not results[0].get("is_error")
-        assert "t-abc123" in results[0]["content"]
-        worker_msgs = [m for m in broadcast_calls if m.type == "worker-message"]
-        assert len(worker_msgs) == 1
-        assert worker_msgs[0].taskId == "t-abc123"
-
     async def test_redirect_task_not_found(self, db_session):
         insert_guild(db_session, "g-redirect-missing")
         with patch("foreman.tools.broadcast", new_callable=AsyncMock):
@@ -2243,6 +2196,11 @@ class TestExecToolsDispatching:
         _insert_worker(db_session, "g-err-fu", "w-err1")
         _insert_agent(db_session, "g-err-fu", "w-err1", "a-err1")
         _insert_task(db_session, "t-err1", "g-err-fu", "w-err1", state="error")
+        with _sync_session(db_session) as session:
+            task = session.get(Task, "t-err1")
+            task.finished_at = datetime.now(UTC)
+            task.completion_reason = "pr_closed_unmerged"
+            session.commit()
 
         # No lock row — mirrors what happens after handle_task_update releases
         # the lock on the error transition (the fix we're testing).
@@ -2270,6 +2228,9 @@ class TestExecToolsDispatching:
         assert "t-err1" in results[0]["content"]
 
         with _sync_session(db_session) as session:
+            task = session.get(Task, "t-err1")
+            assert task.state == "working"
+            assert task.finished_at is None and task.completion_reason is None
             ev = session.execute(
                 select(TaskEvent).where(TaskEvent.task_id == "t-err1")
             ).scalar_one_or_none()

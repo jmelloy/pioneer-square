@@ -34,6 +34,7 @@ from . import (  # noqa: F401 - test patch compatibility
 from . import config as config_mod
 from .bedrock_role import apply_bedrock_role
 from .control_api import ControlServer
+from .github_log import describe_token, redact_secrets
 from .pre_agents import apply_pre_agents
 from .registration_state import load_registration, save_registration
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
@@ -101,11 +102,11 @@ REPO_REFRESH_INTERVAL_SECONDS = 20 * 60
 # backend prefers minting GitHub App installation tokens, which GitHub expires
 # after an hour; a worker process is designed to run for days (see
 # WORKTREE_TTL_SECONDS), so without a periodic re-fetch the cached token goes
-# stale partway through the worker's life and every `gh` CLI call, idle repo
-# pull, and repo-list refresh relying on it starts failing. Well under an
-# hour to leave margin. Task-scoped push/PR tokens are unaffected — those are
+# stale partway through the worker's life and every `gh` CLI call and idle repo
+# pull relying on it starts failing. The backend re-mints App tokens every 15
+# minutes, so this also bounds how long new App permissions take to reach us. Task-scoped push/PR tokens are unaffected — those are
 # already re-fetched fresh per task by _task_github_token.
-GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 45 * 60
+GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 15 * 60
 
 # Cancelled ids linger only until the cancellation is honoured (see
 # _clear_cancelled); this caps the residual entries for cancels that never
@@ -451,8 +452,8 @@ class Worker:
         long-lived worker keeps a valid token — see
         GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS. Unlike the startup path, this
         unconditionally overwrites both self.cfg.github_token and the
-        GITHUB_TOKEN env var so `gh` CLI calls, idle repo pulls, and repo-list
-        refreshes all pick up the new token immediately.
+        GITHUB_TOKEN env var so `gh` CLI calls and idle repo pulls
+        pick up the new token immediately.
         """
         self._last_github_token_refresh = asyncio.get_event_loop().time()
         try:
@@ -470,7 +471,11 @@ class Worker:
                 return
             self.cfg.github_token = token
             os.environ["GITHUB_TOKEN"] = token
-            logger.info("Refreshed GitHub token for user %s", data.get("username"))
+            logger.info(
+                "Refreshed GitHub token for user %s (token %s)",
+                data.get("username"),
+                describe_token(token),
+            )
             # When the backend is App-authenticated it also returns the
             # bot's git author identity; set it so commits attribute to
             # the App rather than the push token's default identity.
@@ -647,7 +652,8 @@ class Worker:
                 await proc.wait()
             return
 
-        output = stdout.decode(errors="replace").strip()
+        # gh masks most of the token; drop whatever token-shaped prefix remains.
+        output = redact_secrets(stdout.decode(errors="replace").strip())
         if proc.returncode == 0:
             logger.info("gh auth status: authenticated\n%s", output)
         else:
@@ -985,7 +991,7 @@ class Worker:
         """
         if task_id and task_id in self._interactive_queues:
             await self._interactive_queues[task_id].put(text)
-            await self._emit(f"Queued for {task_id}: {text[:80]}")
+            await self._emit(f"Message queued for {task_id}")
             return
 
         running = [s for s in self.agents if s.current_claude]
@@ -1021,7 +1027,7 @@ class Worker:
             return
         delivered = await handle.send_message(text)
         if delivered:
-            await self._emit(f"Injected into {target.current_task_id}: {text[:80]}")
+            await self._emit(f"Message delivered to {target.current_task_id}")
         else:
             logger.warning(
                 "Failed to inject message into %s (stdin closed?)", target.current_task_id
@@ -1083,6 +1089,9 @@ class Worker:
                     "workerId": self.cfg.worker_id,
                 }
             )
+
+    async def _emit_welcome(self) -> None:
+        await self._emit("Online. Watching for tasks.")
 
     async def _send_worker_register(self) -> None:
         """Announce the worker; the backend fires the Foreman's worker-online
@@ -1170,6 +1179,10 @@ class Worker:
         # Wake idle agents waiting on task_queue.get()
         for _ in self.agents:
             self.task_queue.put_nowait(_SHUTDOWN_SENTINEL)
+        # Wake interactive sessions waiting for the next human message so they
+        # pause (task stays open) instead of blocking shutdown forever (#1686).
+        for iq in self._interactive_queues.values():
+            iq.put_nowait(_SHUTDOWN_SENTINEL)
 
     def _install_signal_handlers(self) -> None:
         """Wire SIGINT/SIGTERM to graceful shutdown. Second signal force-exits."""
@@ -1308,7 +1321,7 @@ class Worker:
         except TimeoutError:
             logger.warning("Worktree startup sweep timed out after 30s — skipping")
 
-        await self._emit("Online. Watching for tasks.")
+        await self._emit_welcome()
         for slot in self.agents:
             await self._set_state("idle", slot)
 
@@ -1345,11 +1358,20 @@ class Worker:
                 reason = "task crashed" if first_exc else "task exited"
                 await self._initiate_shutdown(reason)
 
-            # Stop the auxiliary tasks; the agent loops drain themselves.
+            # The agent loops drain themselves: idle ones exit on the shutdown
+            # sentinel, busy ones finish their current task first. Keep the
+            # listener alive until they are done — it answers the backend's
+            # liveness worker-ping (an unanswered probe marks the worker and
+            # its working agents offline) and delivers task-cancel/redirect
+            # messages for the tasks still running. Other aux loops exit on
+            # their own via the shutdown event, so cancel only those.
             for t in aux_tasks:
-                t.cancel()
+                if t is not listener:
+                    t.cancel()
 
-            await asyncio.gather(*aux_tasks, *runners, return_exceptions=True)
+            await asyncio.gather(*runners, return_exceptions=True)
+            listener.cancel()
+            await asyncio.gather(*aux_tasks, return_exceptions=True)
 
             if first_exc is not None:
                 raise first_exc
@@ -1674,7 +1696,7 @@ class Worker:
         self.worktrees.touch(task_id)
 
     async def _refresh_github_repos(self) -> None:
-        """Fetch repos accessible to the GitHub token and update the registered list.
+        """Fetch the guild's repository catalog and update the registered list.
 
         Static config repos are always included. If cfg.org is set, org repos
         from the API are appended (case-insensitive prefix match on owner).
@@ -1682,15 +1704,16 @@ class Worker:
         the static config. If the merged set differs from the current broadcast
         list the backend is notified via worker-register.
         """
-        if not self.cfg.github_token:
-            return
         orgs = self.cfg.orgs
         if not orgs:
             # No org configured — nothing to expand; static repos are already broadcast.
             self._last_repo_refresh = asyncio.get_event_loop().time()
             return
         try:
-            api_repos = await github_pr.fetch_accessible_repos(self.cfg.github_token)
+            async with await self._http(authed=True) as client:
+                response = await client.get(f"/api/guilds/{self.cfg.guild_id}/repositories")
+                response.raise_for_status()
+                api_repos = [repo["full_name"] for repo in response.json()]
         except Exception as exc:
             logger.warning("GitHub repo refresh failed for org(s) %s: %s", ",".join(orgs), exc)
             if self._joined:
@@ -1720,23 +1743,7 @@ class Worker:
             with contextlib.suppress(Exception):
                 await self._emit(f"GitHub repos refreshed: {len(merged)} total (was {prev_count})")
         if self.cfg.worker_id:
-            primary_tool = self.cfg.tool or (
-                self._available_tools[0] if self._available_tools else None
-            )
-            refresh_msg: dict = {
-                "type": "worker-register",
-                "workerId": self.cfg.worker_id,
-                "repos": self._broadcast_repos,
-                "tools": self._available_tools,
-                "hostname": self._hostname(),
-            }
-            if self.cfg.user:
-                refresh_msg["user"] = self.cfg.user
-            if self.cfg.provider:
-                refresh_msg["provider"] = self.cfg.provider
-            if primary_tool:
-                refresh_msg["tool"] = primary_tool
-            await self._send(refresh_msg)
+            await self._send_worker_register()
 
     def _known_repos(self) -> list[str]:
         """All repos this worker may have cloned: static list + org repos already on disk."""
@@ -1850,10 +1857,7 @@ class Worker:
                 and now - self._last_github_token_refresh > GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS
             ):
                 await self._refresh_github_token()
-            if (
-                self.cfg.github_token
-                and now - self._last_repo_refresh > REPO_REFRESH_INTERVAL_SECONDS
-            ):
+            if now - self._last_repo_refresh > REPO_REFRESH_INTERVAL_SECONDS:
                 await self._refresh_github_repos()
             all_idle = all(s.current_claude is None for s in self.agents)
             if self.task_queue.empty() and all_idle:
@@ -2467,8 +2471,26 @@ class Worker:
                         if task_id in self._cancelled_tasks:
                             self._clear_cancelled(task_id)
                             break
-                        await emit(f"[{tool}] Waiting for your next message…", level=LEVEL_WORKER)
-                        next_msg = await interactive_q.get()
+                        if self._shutdown_event.is_set():
+                            next_msg = _SHUTDOWN_SENTINEL
+                        else:
+                            await emit(
+                                f"[{tool}] Waiting for your next message…", level=LEVEL_WORKER
+                            )
+                            next_msg = await interactive_q.get()
+                        if next_msg is _SHUTDOWN_SENTINEL:
+                            # Worker exit is not the human closing the session:
+                            # leave the task open (no terminal state, no
+                            # finishedAt) so it stays listed with its history.
+                            # The idle transition in ``finally`` lets the
+                            # backend park it as awaiting-review and release
+                            # its lock; a redirect can resume it later (#1686).
+                            await emit(
+                                "Worker shutting down — interactive session paused. "
+                                "History is preserved.",
+                                level=LEVEL_WORKER,
+                            )
+                            return
                         if next_msg is _CANCEL_SENTINEL:
                             self._clear_cancelled(task_id)
                             break

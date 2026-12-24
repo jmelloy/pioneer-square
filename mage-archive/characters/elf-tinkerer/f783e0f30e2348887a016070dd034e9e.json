@@ -1,0 +1,37 @@
+{
+  "id": "8c315406-f54a-4b06-96a7-c473b8870295",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/f783e0f30e2348887a016070dd034e9e.jpg",
+  "hash": "f783e0f30e2348887a016070dd034e9e",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "9d4653914f91d769ee56a289bd656b79",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A slender, pointy-eared figure in a leather apron stuffed with screwdrivers, calipers, and tiny gears. Wears half-moon goggles pushed up onto a mop of moss-green hair. Soft boots, fingerless gloves. Sprite animates with a quick, twitchy hand-fidget — perpetually adjusting something invisible.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 119.35838556289673,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T06:58:30.550Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

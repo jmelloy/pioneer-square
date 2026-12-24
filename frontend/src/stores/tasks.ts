@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useGuildStore } from './guild'
 import { useUiStore } from './ui'
 import { api } from '../utils/api'
+import { logPages } from '../utils/logPages'
 import { isVisibleLogEntry } from '../utils/logs'
 import type { LogEntry, Task, TaskState, WSInbound } from '../types'
 
@@ -49,7 +50,13 @@ export const useTasksStore = defineStore('tasks', () => {
     try {
       const result = await api<Task[]>(`/guilds/${guildId}/tasks`)
       if (generation !== guildGeneration) return false
-      tasks.value = result
+      // GET /tasks omits finished tasks; keep finished rows whose viewer tab is
+      // still open so a refetch doesn't close it (#1686).
+      const ids = new Set(result.map((t) => t.id))
+      const keep = tasks.value.filter(
+        (t) => t.finished_at && !ids.has(t.id) && uiStore.openedTaskIds.includes(t.id),
+      )
+      tasks.value = [...result, ...keep]
       return true
     } catch (e) {
       console.error('Failed to fetch tasks', e)
@@ -60,20 +67,15 @@ export const useTasksStore = defineStore('tasks', () => {
   async function fetchTaskLogs(guildId: string, taskId: string) {
     const generation = guildGeneration
     try {
-      const raw = await api<
-        Array<{ line: string; timestamp: string; detail?: unknown; level?: unknown }>
-      >(`/guilds/${guildId}/tasks/${taskId}/logs`)
-      const logs: LogEntry[] = raw
-        .map((r) => ({
-          line: r.line,
-          timestamp: r.timestamp,
-          detail: (r.detail as LogEntry['detail']) || null,
-          level: (r.level as LogEntry['level']) || null,
-        }))
-        .filter(isVisibleLogEntry)
-      if (generation !== guildGeneration) return []
-      taskLogs.value[taskId] = logs
-      return logs
+      let firstPage = true
+      for await (const raw of logPages<LogEntry>(`/guilds/${guildId}/tasks/${taskId}/logs`)) {
+        if (generation !== guildGeneration) return []
+        const logs = raw.filter(isVisibleLogEntry)
+        if (firstPage) taskLogs.value[taskId] = logs
+        else taskLogs.value[taskId].push(...logs)
+        firstPage = false
+      }
+      return taskLogs.value[taskId]
     } catch (e) {
       console.error('Failed to fetch task logs', e)
       return []
@@ -166,6 +168,7 @@ export const useTasksStore = defineStore('tasks', () => {
       const task = tasks.value.find((t) => t.id === data.taskId)
       if (task) {
         if (data.state) task.state = data.state
+        if (data.completionReason != null) task.completion_reason = data.completionReason
         // A rejected/unassigned task returns to pending with workerId=null
         // (see handle_task_rejected in backend/ws_handlers.py) — without this
         // branch the row kept showing the worker that just gave it back.
@@ -173,8 +176,14 @@ export const useTasksStore = defineStore('tasks', () => {
         if (data.branch) task.branch = data.branch
         if (data.prUrl) task.pr_url = data.prUrl
         if (data.worktreePath) task.worktree_path = data.worktreePath
-        // Finished tasks leave the active list, matching GET /tasks.
-        if (data.finishedAt) _removeTask(task.id)
+        // Finished tasks leave the active list, matching GET /tasks. A task
+        // whose viewer tab is open stays in the store (stamped finished_at, so
+        // liveTasks still hides it) and keeps its tab and logs: finishing
+        // updates the state, it doesn't force-close the viewer (#1686).
+        if (data.finishedAt) {
+          if (uiStore.openedTaskIds.includes(task.id)) task.finished_at = data.finishedAt
+          else _removeTask(task.id)
+        }
       }
     } else if (data.type === 'task-complete') {
       const task = tasks.value.find((t) => t.id === data.taskId)
@@ -216,7 +225,9 @@ export const useTasksStore = defineStore('tasks', () => {
   // Tasks not yet finished (hides an optimistically cancelled row).
   const liveTasks = computed(() => tasks.value.filter((t) => !t.finished_at))
 
-  function stateLabel(state: TaskState | string) {
+  function stateLabel(state: TaskState | string, reason?: Task['completion_reason']) {
+    if (state === 'done' && reason === 'pr_merged') return 'done · PR merged'
+    if (state === 'done' && reason === 'pr_closed_unmerged') return 'done · PR closed unmerged'
     return STATE_LABELS[state] || state
   }
   function stateColor(state: TaskState | string) {

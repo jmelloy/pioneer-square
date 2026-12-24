@@ -3,7 +3,8 @@
 Lists and counts require guild_id, membership, and a repository in the guild's
 shared list (or its primary repo). kind=issues|pulls selects independent cached
 pages; totals come only from /counts. Webhooks/reconciliation populate the cache.
-Details, comments, and updates use the backend's stored user OAuth token.
+Details prefer a guild-bound App token and fall back to the user's OAuth token.
+Comments and updates use the backend's stored user OAuth token.
 
 Routes:
   GET  /api/issues/{owner}/{repo}?guild_id=...&kind=issues|pulls
@@ -15,18 +16,26 @@ Routes:
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from typing import Annotated, Literal
 
 import httpx
-from auth_deps import require_member, require_user
+from auth_deps import ensure_membership, require_member, require_user
 from database import get_db_dep
+from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException, Query
+from github_app_auth import get_app_installation_token
+from github_errors import github_http_error
+from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS, register_token
 from models import GithubIssue, GithubPullRequest, GithubToken, Guild
 from pydantic import BaseModel
 from sqlalchemy import func, or_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 GH_API = "https://api.github.com"
@@ -40,8 +49,43 @@ async def _get_github_token(github_user_id: str, db: AsyncSession) -> str:
     )
     token = result.one_or_none()
     if not token:
-        raise HTTPException(status_code=401, detail="No GitHub token on file — please log in")
+        raise HTTPException(
+            status_code=401,
+            detail={
+                "code": "github_reconnect_required",
+                "message": "No GitHub token on file. Reconnect GitHub.",
+            },
+        )
+    register_token(token, f"oauth-user:{github_user_id}")
     return token
+
+
+async def _get_issue_app_token(
+    github_user_id: str, guild_id: str | None, repo: str, db: AsyncSession
+) -> str | None:
+    if guild_id is None:
+        return None
+    await ensure_membership(db, guild_id, github_user_id)
+    guild = (
+        await db.exec(select(Guild).where(Guild.slug == guild_id, col(Guild.deleted_at).is_(None)))
+    ).one()
+    if repo not in {guild.primary_repo, *(guild.browse_repos or [])}:
+        return None
+    installation_ids = await list_installation_ids(db, guild.id)
+    if not installation_ids:
+        return None
+    try:
+        installation_id = await resolve_repo_installation(db, repo, installation_ids)
+        await db.commit()
+        return await asyncio.to_thread(get_app_installation_token, installation_id)
+    except (httpx.HTTPError, ValueError) as exc:
+        logger.warning(
+            "Issue read App token lookup failed guild=%s repo=%s error=%s; trying user OAuth",
+            guild_id,
+            repo,
+            type(exc).__name__,
+        )
+        return None
 
 
 def _gh_headers(token: str) -> dict[str, str]:
@@ -220,31 +264,33 @@ async def get_issue(
     owner: str,
     repo: str,
     issue_number: int,
+    guild_id: str | None = Query(default=None),
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Fetch issue details and all comments from GitHub."""
-    token = await _get_github_token(github_user_id, db)
-    headers = _gh_headers(token)
-    async with httpx.AsyncClient(timeout=15) as client:
-        issue_res = await client.get(
-            f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}", headers=headers
-        )
-        if not issue_res.is_success:
-            raise HTTPException(
-                status_code=issue_res.status_code,
-                detail=f"GitHub error: {issue_res.text[:200]}",
+    """Fetch issue details and comments, preferring authorized guild App access."""
+    app_token = await _get_issue_app_token(github_user_id, guild_id, f"{owner}/{repo}", db)
+    token = app_token or await _get_github_token(github_user_id, db)
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
+        while True:
+            headers = _gh_headers(token)
+            issue_res = await client.get(
+                f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}", headers=headers
             )
-        comments_res = await client.get(
-            f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=100",
-            headers=headers,
-        )
-        if not comments_res.is_success:
-            raise HTTPException(
-                status_code=comments_res.status_code,
-                detail=f"GitHub error: {comments_res.text[:200]}",
-            )
-    return {"issue": issue_res.json(), "comments": comments_res.json()}
+            failed = issue_res
+            if issue_res.is_success:
+                comments_res = await client.get(
+                    f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=100",
+                    headers=headers,
+                )
+                if comments_res.is_success:
+                    return {"issue": issue_res.json(), "comments": comments_res.json()}
+                failed = comments_res
+            if app_token and failed.status_code in {401, 403, 404}:
+                app_token = None
+                token = await _get_github_token(github_user_id, db)
+                continue
+            raise github_http_error(failed)
 
 
 @router.post("/api/issues/{owner}/{repo}/{issue_number}/comments")
@@ -258,14 +304,14 @@ async def post_comment(
 ):
     """Post a new comment on the issue."""
     token = await _get_github_token(github_user_id, db)
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
         res = await client.post(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments",
             headers=_gh_headers(token),
             json={"body": body.body},
         )
     if not res.is_success:
-        raise HTTPException(status_code=res.status_code, detail=f"GitHub error: {res.text[:200]}")
+        raise github_http_error(res)
     return res.json()
 
 
@@ -283,12 +329,12 @@ async def update_issue(
     payload = {k: v for k, v in update.model_dump().items() if v is not None}
     if not payload:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    async with httpx.AsyncClient(timeout=15) as client:
+    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
         res = await client.patch(
             f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}",
             headers=_gh_headers(token),
             json=payload,
         )
     if not res.is_success:
-        raise HTTPException(status_code=res.status_code, detail=f"GitHub error: {res.text[:200]}")
+        raise github_http_error(res)
     return res.json()

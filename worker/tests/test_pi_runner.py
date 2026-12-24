@@ -226,14 +226,15 @@ def test_parse_tool_execution_end_error():
     assert text == "  ✗ command failed"
 
 
-def test_parse_tool_execution_end_empty_returns_none():
+def test_parse_tool_execution_end_empty_preserves_completion():
     event = {
         "type": "tool_execution_end",
         "result": {"content": []},
         "isError": False,
     }
-    text, _, _ = parse_pi_event(event, "")
-    assert text is None
+    text, detail, _ = parse_pi_event(event, "")
+    assert text == "  → (no output)"
+    assert detail["is_error"] is False
 
 
 def test_parse_tool_execution_end_multiline_shows_count():
@@ -257,7 +258,7 @@ def test_parse_tool_execution_end_preserves_full_output_in_detail():
     }
     text, detail, _ = parse_pi_event(event, "")
     assert text == "  → line0 (+99 lines)"
-    assert detail == {"toolType": "tool_result", "output": long_output}
+    assert detail == {"toolType": "tool_result", "output": long_output, "is_error": False}
 
 
 def test_parse_tool_execution_start_preserves_full_input_in_detail():
@@ -397,7 +398,10 @@ async def test_run_pi_auto_emits_thinking_and_progress_details(tmp_path) -> None
     thinking_index = next(
         i for i, (_, d) in enumerate(emitted) if d and d.get("toolType") == "thinking"
     )
-    assert emitted[thinking_index - 1] == ("Answer", None)
+    answer, detail = emitted[thinking_index - 1]
+    assert answer == "Answer"
+    assert detail["toolType"] == "assistant_message"
+    assert detail["text"] == "Answer"
     assert emitted[thinking_index][1]["fullText"] == "Check edge cases"
     assert any(d and d.get("output") == "Tests running" for _, d in emitted)
     assert any(d and d.get("event", {}).get("type") == "auto_retry_start" for _, d in emitted)

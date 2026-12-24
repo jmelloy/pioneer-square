@@ -1,7 +1,7 @@
 """A conversation consumes output from all its tasks, live and after reload."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import database
@@ -9,7 +9,7 @@ import discord_notifier
 import pytest
 from conversation_activity import github_activity, github_activity_author
 from helpers import insert_conversation, insert_guild, insert_task, make_auth_token
-from models import Guild, Message
+from models import Conversation, ConversationTask, Guild, Message, TaskLog, link_conversation_task
 from sqlmodel import select
 from test_github_webhooks import _insert_task_with_worker, _set_webhook_secret, _signed_headers
 from ws_handlers import WSContext, handle_terminal_output
@@ -55,6 +55,33 @@ async def test_history_paginates_with_tied_timestamps_and_rejects_foreign_cursor
     assert (
         test_client.get(url, params={"before_id": foreign_id}, headers=headers).status_code == 404
     )
+
+
+@pytest.mark.parametrize(
+    ("action", "state", "merged", "heading"),
+    [
+        ("closed", "closed", True, "PR merged"),
+        ("edited", "closed", True, "PR edited"),
+        ("closed", "closed", False, "PR closed"),
+        ("opened", "open", False, "PR opened"),
+        ("reopened", "open", False, "PR reopened"),
+    ],
+)
+def test_pr_activity_heading_describes_the_event(action, state, merged, heading):
+    url = "https://github.com/org/repo/pull/1766"
+    content = github_activity(
+        "pull_request",
+        action,
+        {
+            "pull_request": {
+                "state": state,
+                "merged": merged,
+                "title": "Render Markdown",
+                "html_url": url,
+            }
+        },
+    )
+    assert content == f"**{heading}**\nRender Markdown\n\n[View on GitHub](<{url}>)"
 
 
 @pytest.mark.parametrize("conclusion", ["success", "failure", "cancelled"])
@@ -191,6 +218,20 @@ async def test_worker_output_from_multiple_tasks_is_live_and_durable(client):
         assert stream.call_args_list[0].kwargs["conversation_id"] == conversation_id
         assert broadcast.call_args_list[0].args[1].detail["input"] == {"command": "pytest"}
         assert broadcast.call_args_list[0].args[1].level == "info"
+        async with database.AsyncSessionLocal() as db:
+            assert not (await db.exec(select(Message).where(Message.guild_id == guild_pk))).all()
+            assert (
+                len(
+                    (
+                        await db.exec(
+                            select(TaskLog).where(
+                                TaskLog.task_id.in_(["t-feed-1", "t-feed-2", "t-feed-3"])
+                            )
+                        )
+                    ).all()
+                )
+                == 3
+            )
     token = make_auth_token(db_url)
     response = test_client.get(
         f"/api/guilds/{slug}/conversations/{conversation_id}/messages",
@@ -201,6 +242,13 @@ async def test_worker_output_from_multiple_tasks_is_live_and_durable(client):
     assert all(m["source"] == "worker" for m in response.json())
     assert all(m["detail"]["input"] == {"command": "pytest"} for m in response.json())
     assert all(m["level"] == "info" for m in response.json())
+    for payload, live_call in zip(response.json(), broadcast.call_args_list, strict=False):
+        live = live_call.args[1]
+        assert payload["id"] < 0
+        assert payload["content"] == live.content
+        assert payload["from_agent"] == live.from_
+        assert payload["created_at"].replace("Z", "+00:00") == live.createdAt
+        assert payload["detail"] == live.detail
 
 
 @pytest.mark.parametrize("event_type", ["check_run", "check_suite"])
@@ -464,3 +512,284 @@ async def test_discord_activity_sender_avatar(monkeypatch, avatar):
             assert message["embeds"] == [{"author": {"name": "octocat", "icon_url": avatar}}]
         else:
             assert "embeds" not in message
+
+
+async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client):
+    test_client, db_url = client
+    slug = "g-mixed-pages"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    insert_task(db_url, slug, "t-mixed-pages", conversation_id=conv_id, state="done")
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    expected = []
+    async with database.AsyncSessionLocal() as db:
+        guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+        # Both sources cross page boundaries, including one boundary inside a timestamp tie.
+        for i in range(120):
+            created_at = timestamp + timedelta(seconds=i // 60)
+            log = TaskLog(task_id="t-mixed-pages", timestamp=created_at, line=f"Log {i}")
+            message = Message(
+                guild_id=guild_pk,
+                conversation_id=conv_id,
+                from_agent="user",
+                content=f"Message {i}",
+                message_type="chat",
+                created_at=created_at,
+            )
+            db.add_all([log, message])
+            await db.flush()
+            expected.extend(
+                [(created_at, 0, log.id, -log.id), (created_at, 1, message.id, message.id)]
+            )
+        await db.commit()
+    expected_ids = [entry[3] for entry in sorted(expected)]
+    url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    pages = []
+    before_id = None
+    for _ in range(4):
+        response = test_client.get(
+            url, headers=headers, params={} if before_id is None else {"before_id": before_id}
+        )
+        assert response.status_code == 200
+        page = response.json()
+        if not page:
+            break
+        pages.insert(0, page)
+        before_id = page[0]["id"]
+    assert [len(page) for page in pages] == [40, 100, 100]
+    ids = [row["id"] for page in pages for row in page]
+    assert ids == expected_ids
+    assert len(set(ids)) == 240
+    assert any(page[0]["id"] < 0 for page in pages)
+    positive_cursor = expected_ids[-20]
+    assert positive_cursor > 0
+    positive_page = test_client.get(
+        url, headers=headers, params={"before_id": positive_cursor}
+    ).json()
+    assert [row["id"] for row in positive_page] == expected_ids[-120:-20]
+
+
+async def test_legacy_worker_messages_represent_logs_without_deleting_either(client):
+    test_client, db_url = client
+    slug = "g-legacy-worker"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    insert_task(db_url, slug, "t-legacy-worker", conversation_id=conv_id)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    async with database.AsyncSessionLocal() as db:
+        guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+        log = TaskLog(
+            task_id="t-legacy-worker",
+            timestamp=timestamp,
+            line="Raw log",
+            agent_id="a-legacy",
+            data='{"output":"raw"}',
+            level="info",
+        )
+        legacy = Message(
+            guild_id=guild_pk,
+            conversation_id=conv_id,
+            task_id="t-legacy-worker",
+            from_agent="a-legacy",
+            to_agent="user",
+            content="Externalized legacy content",
+            message_type="activity",
+            source="worker",
+            created_at=timestamp,
+            meta=json.dumps({"detail": {"output": "legacy"}, "level": "info"}),
+        )
+        orphan = Message(
+            guild_id=guild_pk,
+            conversation_id=conv_id,
+            from_agent="worker",
+            content="Legacy without task",
+            message_type="activity",
+            source="worker",
+            created_at=timestamp + timedelta(seconds=1),
+        )
+        unmatched = Message(
+            guild_id=guild_pk,
+            conversation_id=conv_id,
+            task_id="t-legacy-worker",
+            from_agent="a-legacy",
+            content="Legacy without log",
+            message_type="activity",
+            source="worker",
+            created_at=timestamp + timedelta(seconds=2),
+        )
+        # Same text at a different timestamp is a real repeated line, not a duplicate.
+        repeated = TaskLog(
+            task_id="t-legacy-worker",
+            timestamp=timestamp + timedelta(seconds=3),
+            line="Externalized legacy content",
+            agent_id="a-legacy",
+            level="info",
+        )
+        db.add_all([log, legacy, orphan, unmatched, repeated])
+        await db.commit()
+        expected_ids = [legacy.id, orphan.id, unmatched.id, -repeated.id]
+    url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    rows = test_client.get(url, headers=headers).json()
+    assert [row["id"] for row in rows] == expected_ids
+    assert rows[0]["detail"] == {"output": "legacy"}
+    assert test_client.get(url, headers=headers, params={"before_id": legacy.id}).json() == []
+    async with database.AsyncSessionLocal() as db:
+        assert await db.get(TaskLog, log.id) is not None
+        assert await db.get(Message, legacy.id) is not None
+
+
+async def test_log_history_uses_primary_binding_and_filters_unsafe_or_orphan_logs(client):
+    test_client, db_url = client
+    slug, foreign_slug = "g-log-scope", "g-log-foreign"
+    insert_guild(db_url, slug)
+    insert_guild(db_url, foreign_slug)
+    conv_id = insert_conversation(db_url, slug)
+    secondary_id = insert_conversation(db_url, slug)
+    other_id = insert_conversation(db_url, slug)
+    foreign_id = insert_conversation(db_url, foreign_slug)
+    insert_task(db_url, slug, "t-log-primary", conversation_id=conv_id, state="done")
+    insert_task(db_url, slug, "t-log-other", conversation_id=other_id)
+    insert_task(db_url, slug, "t-log-unlinked")
+    insert_task(db_url, foreign_slug, "t-log-foreign", conversation_id=foreign_id)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    async with database.AsyncSessionLocal() as db:
+        await db.execute(link_conversation_task(secondary_id, "t-log-primary"))
+        # A malformed cross-guild binding must not expose the foreign task.
+        await db.execute(link_conversation_task(conv_id, "t-log-foreign"))
+        levels = [None, "info", "thinking", "worker", "claude", "error", "warning"]
+        for i, level in enumerate(levels):
+            db.add(
+                TaskLog(
+                    task_id="t-log-primary",
+                    timestamp=timestamp + timedelta(seconds=i),
+                    line=f"Visible {level}",
+                    worker_id="w-primary",
+                    level=level,
+                )
+            )
+        hidden = []
+        for level in ["auth", "debug", "internal", ""]:
+            hidden.append(
+                TaskLog(
+                    task_id="t-log-primary",
+                    timestamp=timestamp,
+                    line=f"Hidden {level}",
+                    level=level,
+                )
+            )
+        for task_id in ["t-log-other", "t-log-unlinked", "t-log-foreign", None]:
+            hidden.append(TaskLog(task_id=task_id, timestamp=timestamp, line="Hidden"))
+        hidden.append(TaskLog(task_id="t-log-primary", timestamp=timestamp, line=" \n\t"))
+        db.add_all(hidden)
+        await db.commit()
+    url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    response = test_client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert [row["level"] for row in response.json()] == levels
+    assert all(row["from_agent"] == "w-primary" for row in response.json())
+    assert (
+        test_client.get(
+            f"/api/guilds/{slug}/conversations/{secondary_id}/messages", headers=headers
+        ).json()
+        == []
+    )
+    for log in hidden:
+        assert (
+            test_client.get(url, headers=headers, params={"before_id": -log.id}).status_code == 404
+        )
+    assert test_client.get(url, headers=headers, params={"before_id": -999999}).status_code == 404
+    assert (
+        test_client.get(
+            f"/api/guilds/{slug}/conversations/{foreign_id}/messages", headers=headers
+        ).status_code
+        == 404
+    )
+
+
+@pytest.mark.parametrize("task_id", ["t-ingest-foreign", "t-ingest-missing"])
+async def test_terminal_output_rejects_foreign_or_unknown_tasks_before_storage(client, task_id):
+    _, db_url = client
+    slug = f"g-ingest-{task_id}"
+    insert_guild(db_url, slug)
+    if task_id == "t-ingest-foreign":
+        insert_guild(db_url, "g-ingest-foreign-owner")
+        insert_task(db_url, "g-ingest-foreign-owner", task_id)
+    with (
+        patch("ws_handlers.externalize_images", new_callable=AsyncMock) as externalize,
+        patch("ws_handlers.broadcast_msg", new_callable=AsyncMock) as terminal,
+        patch("conversation_activity.broadcast_msg", new_callable=AsyncMock) as chat,
+        patch.object(discord_notifier, "notify_task_stream", new_callable=AsyncMock) as stream,
+    ):
+        async with database.AsyncSessionLocal() as db:
+            guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+            ctx = WSContext(websocket=AsyncMock(), db=db, guild_id=slug, guild_pk=guild_pk)
+            await handle_terminal_output(ctx, TerminalOutputMsg(taskId=task_id, line="Injected"))
+            assert not (await db.exec(select(TaskLog).where(TaskLog.task_id == task_id))).all()
+        externalize.assert_not_awaited()
+        terminal.assert_not_awaited()
+        chat.assert_not_awaited()
+        stream.assert_not_awaited()
+
+
+async def test_worker_logs_remain_searchable_and_preserve_participants_without_touching_activity(
+    client,
+):
+    test_client, db_url = client
+    slug = "g-log-discovery"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    secondary_id = insert_conversation(db_url, slug)
+    insert_task(db_url, slug, "t-log-discovery", conversation_id=conv_id)
+    with (
+        patch("conversation_activity.broadcast_msg", new_callable=AsyncMock),
+        patch.object(discord_notifier, "notify_task_stream", new_callable=AsyncMock),
+    ):
+        async with database.AsyncSessionLocal() as db:
+            guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+            await db.execute(link_conversation_task(secondary_id, "t-log-discovery"))
+            before = (await db.get(Conversation, conv_id)).updated_at
+            binding_before = (
+                (
+                    await db.exec(
+                        select(ConversationTask).where(ConversationTask.conversation_id == conv_id)
+                    )
+                )
+                .one()
+                .last_message_at
+            )
+            ctx = WSContext(websocket=AsyncMock(), db=db, guild_id=slug, guild_pk=guild_pk)
+            await handle_terminal_output(
+                ctx,
+                TerminalOutputMsg(
+                    taskId="t-log-discovery",
+                    workerId="w-search",
+                    line="Deployments failing",
+                    level="info",
+                ),
+            )
+            await handle_terminal_output(
+                ctx,
+                TerminalOutputMsg(
+                    taskId="t-log-discovery",
+                    workerId="w-secret",
+                    line="Confidential password",
+                    level="auth",
+                ),
+            )
+            assert (await db.get(Conversation, conv_id)).updated_at == before
+            assert (
+                await db.exec(
+                    select(ConversationTask).where(ConversationTask.conversation_id == conv_id)
+                )
+            ).one().last_message_at == binding_before
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    url = f"/api/guilds/{slug}/conversations"
+    response = test_client.get(url, params={"q": "deployment fail"}, headers=headers)
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == [conv_id]
+    assert response.json()[0]["participants"] == ["w-search"]
+    for query in ["confidential", "deploym", "the"]:
+        assert test_client.get(url, params={"q": query}, headers=headers).json() == []

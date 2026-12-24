@@ -1,0 +1,37 @@
+{
+  "id": "0b4097c7-3b59-40a5-9910-d4fbdffd40d8",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c354b150667dfecb1b3c02bed4baeca5.jpg",
+  "hash": "c354b150667dfecb1b3c02bed4baeca5",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "be981cfab9bc7653ee592d721ba085aa",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of an empty steampunk workbench, clean pine surface with brass corner fittings, a wooden stool tucked neatly underneath, a single unlit brass lantern overhead, copper pipe running along the brick wall behind, no tools out, calm and tidy, warm neutral tones",
+    "model_id": "mango-v2",
+    "fast_mode": true,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 13.512557983398438,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T18:19:53.954Z",
+  "updated_at": "$D2026-12-24T01:17:02.888Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

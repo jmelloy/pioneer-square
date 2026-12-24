@@ -39,12 +39,6 @@ variable "az_count" {
   default     = 2
 }
 
-variable "single_nat_gateway" {
-  description = "Use a single shared NAT Gateway instead of one per AZ, to cut cost in non-prod environments."
-  type        = bool
-  default     = true
-}
-
 # -----------------------------------------------------------------------------
 # ALB / TLS
 # -----------------------------------------------------------------------------
@@ -94,19 +88,19 @@ variable "log_retention_days" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS EC2 capacity provider — Auto Scaling Group backing all ECS tasks
+# Retained ECS EC2 capacity provider — no deployed workloads use it
 # -----------------------------------------------------------------------------
 
 variable "ecs_capacity_instance_type" {
-  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group. All ECS services and one-off tasks are placed here instead of Fargate."
+  description = "EC2 instance type for the ECS capacity provider Auto Scaling Group (currently unused)."
   type        = string
   default     = "t4g.medium"
 }
 
 variable "ecs_capacity_min_size" {
-  description = "Minimum ECS capacity provider instance count. Keep at least 1 so the backend service has somewhere to run."
+  description = "Minimum ECS capacity provider instance count. Zero allows unused capacity to scale down completely."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "ecs_capacity_max_size" {
@@ -118,7 +112,7 @@ variable "ecs_capacity_max_size" {
 variable "ecs_capacity_desired_capacity" {
   description = "Initial desired ECS capacity provider instance count. ECS managed scaling may adjust it within min/max."
   type        = number
-  default     = 1
+  default     = 0
 }
 
 variable "ecs_capacity_target_capacity" {
@@ -150,9 +144,9 @@ variable "backend_cpu" {
 }
 
 variable "backend_memory" {
-  description = "ECS task memory (MiB) for the backend service."
+  description = "ECS task memory (MiB) for the backend service; must match a supported Fargate CPU/memory pair."
   type        = number
-  default     = 384
+  default     = 512
 }
 
 variable "backend_desired_count" {
@@ -162,26 +156,8 @@ variable "backend_desired_count" {
 }
 
 # -----------------------------------------------------------------------------
-# ECS — foreman service (background AI loop, no inbound HTTP; profiles:[foreman] in compose)
+# Embedded foreman provider configuration
 # -----------------------------------------------------------------------------
-
-variable "foreman_cpu" {
-  description = "ECS task CPU units for the foreman service."
-  type        = number
-  default     = 256
-}
-
-variable "foreman_memory" {
-  description = "ECS task memory (MiB) for the foreman service."
-  type        = number
-  default     = 512
-}
-
-variable "foreman_desired_count" {
-  description = "Desired task count for the foreman ECS service. Set to 0 to disable (no GUILD_ID configured)."
-  type        = number
-  default     = 0
-}
 
 variable "foreman_model" {
   description = "Claude model ID used by the foreman when FOREMAN_PROVIDER=anthropic."
@@ -207,7 +183,7 @@ variable "bedrock_role_arn" {
     task role assumes it (credential_source = EcsContainer) for Bedrock calls only, and the
     session refreshes on its own, so nothing needs rotating. The role's trust policy must allow
     this deployment's ECS task role (output ecs_task_role_arn). When set, the
-    aws_bearer_token_bedrock secret is no longer passed to the foreman, and
+    aws_bearer_token_bedrock secret is no longer passed to the backend, and
     foreman_bedrock_model must be a model or inference profile in the role's account.
   DESC
   type        = string
@@ -237,22 +213,22 @@ variable "bedrock_assume_role_arns" {
 # the backend spawns one worker container per task via the Docker socket
 # (backend/foreman/tools.py, backend/routes/workers.py). In AWS, this task
 # definition is launched on demand via the ECS RunTask API (ecs:RunTask — see
-# iam.tf) and placed on the ASG-backed ECS capacity provider.
+# iam.tf) and placed on Fargate Spot (falling back to On-Demand Fargate).
 
 variable "worker_cpu" {
-  description = "ECS task CPU units for on-demand worker tasks."
+  description = "Fargate task CPU units for on-demand worker tasks (2048 = 2 vCPU)."
   type        = number
-  default     = 768
+  default     = 2048
 }
 
 variable "worker_memory" {
-  description = "ECS task memory (MiB) for on-demand worker tasks."
+  description = "Fargate task memory (MiB) for on-demand worker tasks (8192 = 8 GB)."
   type        = number
-  default     = 3072
+  default     = 8192
 }
 
 variable "worker_ephemeral_storage_gib" {
-  description = "Deprecated for EC2-backed ECS worker tasks. Worker repos and worktrees now live on the ECS capacity instance root volume."
+  description = "Fargate ephemeral storage (GiB) for worker repos and worktrees."
   type        = number
   default     = 40
 }
@@ -517,14 +493,20 @@ variable "aws_bearer_token_bedrock" {
 # Non-secret application configuration
 # -----------------------------------------------------------------------------
 
-variable "frontend_url" {
-  description = "Externally-reachable base URL of the app (GitHub OAuth redirect + webhook base). E.g. https://pioneer-square.example.com."
-  type        = string
-  default     = ""
+variable "apns_use_sandbox" {
+  description = "Use sandbox APNs for development builds instead of production for TestFlight and App Store."
+  type        = bool
+  default     = false
 }
 
-variable "guild_id" {
-  description = "6-char guild ID the foreman instance manages. Required for the foreman service to do anything useful."
+variable "apns_enabled" {
+  description = "Inject externally managed APNs credentials into the backend. Populate SSM before enabling."
+  type        = bool
+  default     = false
+}
+
+variable "frontend_url" {
+  description = "Externally-reachable base URL of the app (GitHub OAuth redirect + webhook base). E.g. https://pioneer-square.example.com."
   type        = string
   default     = ""
 }
@@ -533,6 +515,12 @@ variable "log_level" {
   description = "Backend/foreman log level."
   type        = string
   default     = "INFO"
+}
+
+variable "sentry_dsn" {
+  description = "Optional backend Sentry DSN. Empty disables monitoring."
+  type        = string
+  default     = ""
 }
 
 # Discord integration (see docs/discord.md). All optional — empty disables the

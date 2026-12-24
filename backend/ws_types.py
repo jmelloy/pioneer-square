@@ -30,7 +30,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Annotated, Any, Literal, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from foreman.provider_audit import ProviderCallMetadata
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field, TypeAdapter
 
 if TYPE_CHECKING:
     from models import Task
@@ -178,6 +179,7 @@ class TaskUpdateMsg(_WS):
     worktreePath: str | None = None
     prUrl: str | None = None
     finishedAt: str | None = None
+    completionReason: Literal["pr_merged", "pr_closed_unmerged"] | None = None
     phase: str | None = None
     # Present on the worker's state="error" report — a plain task-update, not
     # a task-complete/task-followup-done, so these ride along here instead.
@@ -323,7 +325,9 @@ class NeedsInputMsg(_WS):
     taskId: str | None = None
     description: str | None = None
     stopReason: str | None = None
-    lastMessage: str | None = None
+    lastMessage: str | None = Field(
+        default=None, validation_alias=AliasChoices("lastMessage", "lastText")
+    )
 
 
 class WorkerStateMsg(_WS):
@@ -548,6 +552,9 @@ class ForemanApiResponseMsg(_WS):
     apiRequestId: str | None = None
     provider: str | None = None
     model: str | None = None
+    rawRequest: dict[str, Any] | None = None
+    rawResponse: dict[str, Any] | None = None
+    providerMetadata: ProviderCallMetadata | None = None
 
 
 # ---------------------------------------------------------------------------

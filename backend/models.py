@@ -1,5 +1,6 @@
 import json as _json
 from datetime import UTC, datetime
+from uuid import UUID
 
 from sqlalchemy import (
     JSON,
@@ -7,13 +8,17 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     DateTime,
+    ForeignKey,
     Index,
     Text,
     UniqueConstraint,
+    event,
     text,
+    true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import ORMExecuteState, Session, with_loader_criteria
 from sqlmodel import Field, Relationship, SQLModel, col, select
 
 # Coding agent runners a worker can be configured with. Single source of
@@ -76,25 +81,6 @@ def link_conversation_entity(
     )
 
 
-def should_keep_until_issue_closed(
-    outcome: str, issue_number: int | None, issue_state: str | None, phase: str | None = None
-) -> bool:
-    """Whether a task entering a terminal state stays active (``finished_at`` NULL).
-
-    Successful *sub-tasks* tied to a still-open issue stay active until the
-    issue closes — the issue-close webhook/sweep stamps ``finished_at`` then. A
-    ``phase='issue'`` root task IS the issue proxy, so finalizing it means the
-    issue tracking is done. Everything else (failures, cancellations, done tasks
-    with no open issue) is stamped immediately.
-    """
-    return (
-        outcome == "done"
-        and phase != "issue"
-        and issue_number is not None
-        and issue_state != "closed"
-    )
-
-
 class SoftDeleteMixin(SQLModel):
     """Adds a nullable ``deleted_at`` timestamp for soft-delete semantics.
 
@@ -105,12 +91,36 @@ class SoftDeleteMixin(SQLModel):
     unique index scoped to ``deleted_at IS NULL`` (see ``Guild.__table_args__``
     for the pattern). Mix this in ahead of ``SQLModel`` in the base list, e.g.
     ``class Foo(SoftDeleteMixin, SQLModel, table=True)``.
+
+    ORM SELECTs (sync or async) exclude deleted rows, including aliases and
+    relationship loads. Use ``.execution_options(include_deleted=True)`` to
+    opt out. Raw SQL/Core queries and UPDATE/DELETE statements are unchanged.
+    ``Session.get`` can return an already-loaded object without querying, so
+    this filter is not an identity-map or authorization boundary.
     """
 
     # NOTE: sa_type (not sa_column) is required here — sa_column would hand every
     # subclass the *same* Column instance, and SQLAlchemy refuses to attach one
     # Column object to more than one Table.
     deleted_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _filter_soft_deleted(execute_state: ORMExecuteState) -> None:
+    if (
+        execute_state.is_select
+        and not execute_state.is_column_load
+        and not execute_state.is_relationship_load
+        and not execute_state.execution_options.get("include_deleted", False)
+    ):
+        execute_state.statement = execute_state.statement.options(
+            with_loader_criteria(
+                SoftDeleteMixin,
+                # SQLModel exposes deleted_at only on mapped subclasses, not the mixin.
+                lambda model: model.deleted_at.is_(None) if hasattr(model, "deleted_at") else True,
+                include_aliases=True,
+            )
+        )
 
 
 class Guild(SoftDeleteMixin, SQLModel, table=True):
@@ -139,14 +149,6 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     # this guild. NULL until an owner first requests one via the
     # webhook-secret endpoint.
     webhook_secret: str | None = None
-    # GitHub App installation id for this guild's account/org. One App serves
-    # every guild; only the installation id varies. NULL = fall back to the
-    # process-wide GITHUB_APP_INSTALLATION_ID env var (single-tenant deploys).
-    github_app_installation_id: str | None = None
-    # Explicit bindings; the singular field remains the default for repo-less clients.
-    github_app_installation_ids: list[str] | None = Field(
-        default=None, sa_column=Column(JSON, nullable=True)
-    )
     # A2A AgentCard fields — used to populate /.well-known/agent.json
     description: str | None = None
     url: str | None = None
@@ -159,15 +161,6 @@ class Guild(SoftDeleteMixin, SQLModel, table=True):
     pre_agents_prompt_updated_at: datetime | None = Field(
         default=None, sa_column=Column(DateTime(timezone=True), nullable=True)
     )
-
-    @property
-    def app_installation_ids(self) -> list[str]:
-        return list(
-            dict.fromkeys(
-                ([self.github_app_installation_id] if self.github_app_installation_id else [])
-                + (self.github_app_installation_ids or [])
-            )
-        )
 
 
 class ForemanPollSchedule(SQLModel, table=True):
@@ -320,6 +313,12 @@ class Conversation(SQLModel, table=True):
         Index("ix_conversations_guild_id_user_id", "guild_id", "user_id"),
         Index("ix_conversations_status", "status"),
         Index(
+            "ix_conversations_next_check_at",
+            "next_check_at",
+            "id",
+            postgresql_where=text("next_check_at IS NOT NULL"),
+        ),
+        Index(
             "ix_conversations_name_fts",
             text("to_tsvector('english'::regconfig, coalesce(name, ''))"),
             postgresql_using="gin",
@@ -344,6 +343,7 @@ class Conversation(SQLModel, table=True):
     name: str | None = None
     status: str = Field(default="active", sa_column_kwargs={"server_default": "'active'"})
     discord_thread_id: str | None = None
+    next_check_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
     tasks: list["Task"] = Relationship(back_populates="conversations", link_model=ConversationTask)
 
@@ -461,10 +461,11 @@ class Worker(SQLModel, table=True):
     # predate the auth requirement — those workers must re-register to get a
     # token before they can fetch credentials.
     auth_token: str | None = None
-    # Human-readable label: ``hostname[:3]/worker_id`` (e.g. ``tok/w-g2otus``).
-    # NULL on rows created before this column was added; the API falls back to
-    # worker_id for those legacy rows.
+    # Chosen display name, custom label, or ID-derived fallback for legacy workers.
     name: str | None = None
+    # A non-NULL description also records that one-time identity initialization
+    # was attempted, including when generation failed or was interrupted.
+    avatar_description: str | None = None
     # Docker container id for this worker process (full 64-char hex or short 12-char).
     # NULL for workers started outside of Docker (compose, manual CLI).
     # Used by the lifecycle module to force-kill stale containers on version change.
@@ -605,6 +606,8 @@ class Task(SQLModel, table=True):
     issue_state: str | None = None
     issue_title: str | None = None
     state: str = Field(default="pending", sa_column_kwargs={"server_default": "'pending'"})
+    # Why lifecycle completion occurred, separate from task success/failure.
+    completion_reason: str | None = None  # pr_merged | pr_closed_unmerged
     branch: str | None = None
     worktree_path: str | None = None
     pr_url: str | None = None
@@ -614,8 +617,7 @@ class Task(SQLModel, table=True):
     pr_number: int | None = None
     pr_repo: str | None = None
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
-    # When the task left the active list (NULL = active). Stamped at finalize/cancel,
-    # or at issue close for done sub-tasks of a still-open issue.
+    # When the task left the active list (NULL = active), independent of issue state.
     finished_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     name: str | None = None
     parent_task_id: str | None = None
@@ -641,6 +643,36 @@ class Task(SQLModel, table=True):
     conversations: list[Conversation] = Relationship(
         back_populates="tasks", link_model=ConversationTask
     )
+
+
+class TaskActionRequest(SQLModel, table=True):
+    """Per-user replay guard. Never store the submitted message or instructions."""
+
+    __tablename__ = "task_action_requests"  # type: ignore[assignment]
+
+    user_id: str = Field(primary_key=True)
+    request_id: UUID = Field(primary_key=True)
+    task_id: str = Field(
+        sa_column=Column(
+            Text,
+            ForeignKey("tasks.id", ondelete="CASCADE", deferrable=True, initially="DEFERRED"),
+            nullable=False,
+        )
+    )
+    payload_hash: str
+    pending: bool = False
+
+
+class TaskNotification(SQLModel, table=True):
+    """The initiating user's latest result, replaced on each new terminal transition."""
+
+    __tablename__ = "task_notifications"  # type: ignore[assignment]
+
+    id: int | None = Field(default=None, primary_key=True)
+    task_id: str = Field(foreign_key="tasks.id", ondelete="CASCADE", unique=True)
+    user_id: str
+    created_at: datetime = Field(sa_type=DateTime(timezone=True))
+    read_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
 
 
 class GithubToken(SQLModel, table=True):
@@ -742,6 +774,17 @@ class GuildInvite(SQLModel, table=True):
 
 class TaskLog(SQLModel, table=True):
     __tablename__ = "task_logs"  # type: ignore[assignment]
+    __table_args__ = (
+        Index("ix_task_logs_task_id_id", "task_id", "id"),
+        Index("ix_task_logs_worker_id_id", "worker_id", "id"),
+        Index("ix_task_logs_agent_id_id", "agent_id", "id"),
+        Index(
+            "ix_task_logs_task_line_fts",
+            text("to_tsvector('english'::regconfig, line)"),
+            postgresql_using="gin",
+            postgresql_where=text("task_id IS NOT NULL"),
+        ),
+    )
 
     id: int | None = Field(default=None, primary_key=True)
     task_id: str | None = Field(default=None, foreign_key="tasks.id", index=True)
@@ -794,7 +837,7 @@ class ApiRequestLog(SQLModel, table=True):
     # Payloads live in private S3 (see api_audit_store.py); the *_object_* columns are the
     # references. The inline JSON columns below are LEGACY: populated only for rows written
     # before archival, or when S3 is unconfigured / an upload failed. Readers fall back to them.
-    request_object_key: str | None = None  # gzip JSON {system, messages, extra}
+    request_object_key: str | None = None  # gzip JSON {system, messages, extra, conversation_id}
     request_object_bytes: int | None = None
     request_sha256: str | None = None
     response_object_key: str | None = None  # gzip JSON of the response body
@@ -806,11 +849,34 @@ class ApiRequestLog(SQLModel, table=True):
     messages: list | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     # LEGACY inline: response body from Anthropic (model_dump() of the SDK Message object).
     response: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    # One run can make several API calls; historical runs remain unassigned.
+    foreman_run_id: str | None = Field(default=None, index=True)
+    provider: str | None = None
+    api_method: str | None = None
+    region: str | None = None
+    provider_latency_ms: float | None = None
+    elapsed_ms: float | None = None
+    elapsed_ms_source: str | None = None
+    http_status: int | None = None
+    outcome: str | None = None
+    error_code: str | None = None
+    # Provider JSON before normalization; bulky bodies use S3 with inline fallback.
+    raw_usage: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_request: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_request_object_key: str | None = None
+    raw_request_object_bytes: int | None = None
+    raw_request_sha256: str | None = None
+    raw_response: dict | None = Field(default=None, sa_column=Column(JSON, nullable=True))
+    raw_response_object_key: str | None = None
+    raw_response_object_bytes: int | None = None
+    raw_response_sha256: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
     cache_read_tokens: int | None = None
     cache_write_tokens: int | None = None
     stop_reason: str | None = None
+    # Conversation whose context was sent in this API call; absent for maintenance runs.
+    conversation_id: int | None = Field(default=None, foreign_key="conversations.id")
     # Task this API call was made on behalf of (nullable; foreman may handle multiple tasks).
     task_id: str | None = Field(default=None, foreign_key="tasks.id")
     # Guild this call was made for (int FK to guilds.id; nullable — pre-existing
@@ -868,6 +934,30 @@ class ForemanTurn(SQLModel, table=True):
     )
 
 
+class ForemanCheckpoint(SQLModel, table=True):
+    """Immutable derived memory; source ForemanTurn rows remain authoritative."""
+
+    __tablename__ = "foreman_checkpoints"
+    __table_args__ = (
+        UniqueConstraint("conversation_id", "generation", name="uq_foreman_checkpoint_generation"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    guild_id: int = Field(foreign_key="guilds.id")
+    conversation_id: int = Field(foreign_key="conversations.id")
+    generation: int
+    predecessor_id: int | None = Field(default=None, foreign_key="foreman_checkpoints.id")
+    renderer_version: int
+    source_start_id: int
+    source_end_id: int
+    source_count: int
+    source_digest: str
+    summary_json: str
+    model: str
+    prompt_version: str
+    created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
+
+
 class GithubAppLifecycleDelivery(SQLModel, table=True):
     __tablename__ = "github_app_lifecycle_deliveries"
 
@@ -900,10 +990,34 @@ class GithubAppInstallation(SQLModel, table=True):
     __tablename__ = "github_app_installations"
 
     installation_id: str = Field(primary_key=True)
-    account: str
-    repository_selection: str
-    repositories: list = Field(default_factory=list, sa_column=Column(JSONB, nullable=False))
-    active: bool = True
+    account: str = Field(default="", sa_column_kwargs={"server_default": ""})
+    repository_selection: str = Field(default="all", sa_column_kwargs={"server_default": "all"})
+    permissions: dict = Field(
+        default_factory=dict,
+        sa_column=Column(JSONB, nullable=False, server_default=text("'{}'::jsonb")),
+    )
+    repositories_synced_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    active: bool = Field(default=True, sa_column_kwargs={"server_default": "true"})
+
+
+class GuildGithubAppInstallation(SQLModel, table=True):
+    __tablename__ = "guild_github_app_installations"
+
+    guild_id: int = Field(foreign_key="guilds.id", primary_key=True, ondelete="CASCADE")
+    installation_id: str = Field(
+        foreign_key="github_app_installations.installation_id", primary_key=True, ondelete="CASCADE"
+    )
+    position: int
+
+
+class GithubInstallationRepository(SQLModel, table=True):
+    __tablename__ = "github_installation_repositories"
+
+    installation_id: str = Field(
+        foreign_key="github_app_installations.installation_id", primary_key=True, ondelete="CASCADE"
+    )
+    full_name: str = Field(primary_key=True)
+    payload: dict = Field(sa_column=Column(JSONB, nullable=False))
 
 
 class GithubEvent(SQLModel, table=True):
@@ -1089,7 +1203,10 @@ class Lock(SQLModel, table=True):
 
 
 class TaskEvent(SQLModel, table=True):
-    """Queued follow-up triggers that arrived while a task was locked.
+    """Queued follow-ups and worker questions for a task.
+
+    ``needs-input`` stores the latest question until a task-scoped owner reply,
+    worker progress or finalization.
 
     When send_followup is called on a task that already holds a follow-up lock,
     the call is serialised here instead of spawning a second worker. On lock
@@ -1101,9 +1218,8 @@ class TaskEvent(SQLModel, table=True):
 
     id: int | None = Field(default=None, primary_key=True)
     task_id: str = Field(foreign_key="tasks.id")
-    # "pending-followup" is the only event_type currently; reserved for future use.
-    event_type: str
-    payload_json: str  # JSON: instructions, preferred_worker_id
+    event_type: str  # "pending-followup" or "needs-input"
+    payload_json: str  # JSON: follow-up instructions and options, or a question
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 
 
@@ -1319,6 +1435,9 @@ class PushToken(SQLModel, table=True):
     platform: str = Field(
         default="ios", sa_column_kwargs={"server_default": "'ios'"}
     )  # ios | (future: android)
+    # Per-device alert choices, applied at delivery. Inbox items are unaffected.
+    notify_questions: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
+    notify_results: bool = Field(default=True, sa_column_kwargs={"server_default": true()})
     created_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     last_seen_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
 

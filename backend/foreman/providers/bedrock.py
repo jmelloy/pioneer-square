@@ -43,14 +43,19 @@ from typing import Any
 import httpx
 
 try:
-    # Absolute import works when backend/ itself is on sys.path (embedded
-    # backend, worker); the standalone foreman proxy prepends the repo root
-    # instead, under which this module has no top-level name of its own — fall
-    # back to the fully-qualified path there. See the matching fallback in
-    # backend/foreman/llm.py.
-    from util.api_latency import track_api_call
-except ImportError:  # pragma: no cover - exercised under the proxy's import layout
-    from backend.util.api_latency import track_api_call
+    from foreman.provider_audit import (
+        record_http_exchange,
+        record_provider_request,
+        record_provider_response,
+        track_provider_call,
+    )
+except ImportError:  # pragma: no cover - standalone proxy import layout
+    from backend.foreman.provider_audit import (
+        record_http_exchange,
+        record_provider_request,
+        record_provider_response,
+        track_provider_call,
+    )
 
 try:
     import boto3
@@ -72,9 +77,12 @@ _NATIVE_MODEL_PREFIXES = (
     "amazon.titan",
     "moonshot.kimi",
     "moonshotai.kimi",
+    "zai.glm-5.3",
+    "openai.gpt-6.1-terra",
+    "openai.gpt-6-luna",
 )
 
-_REGION_PREFIX_RE = re.compile(r"^(?:us|eu|ap)\.")
+_REGION_PREFIX_RE = re.compile(r"^(?:us|eu|ap|global)\.")
 
 
 def is_native_bedrock_model(model: str) -> bool:
@@ -344,8 +352,8 @@ def converse_response_to_anthropic(response: dict[str, Any], model: str) -> dict
         "usage": {
             "input_tokens": usage.get("inputTokens", 0) or 0,
             "output_tokens": usage.get("outputTokens", 0) or 0,
-            "cache_read_input_tokens": 0,
-            "cache_creation_input_tokens": 0,
+            "cache_read_input_tokens": usage.get("cacheReadInputTokens", 0) or 0,
+            "cache_creation_input_tokens": usage.get("cacheWriteInputTokens", 0) or 0,
         },
     }
 
@@ -423,12 +431,19 @@ class BedrockNativeClient:
         tools: list[dict[str, Any]] | None = None,
         tool_choice: dict[str, Any] | None = None,
     ) -> _RawConverseResponse:
+        # These models require inference profiles rather than on-demand foundation IDs.
+        model = {
+            "openai.gpt-6.1-terra": "us.openai.gpt-6.1-terra",
+            "openai.gpt-6-luna": "us.openai.gpt-6-luna",
+        }.get(model, model)
         system_blocks, converse_messages = anthropic_messages_to_converse(system, messages)
         request: dict[str, Any] = {
             "modelId": model,
             "messages": converse_messages,
             "inferenceConfig": {"maxTokens": max_tokens},
         }
+        if _REGION_PREFIX_RE.sub("", model.lower()) == "zai.glm-5.3":
+            request["additionalModelRequestFields"] = {"reasoning_effort": "high"}
         if system_blocks:
             request["system"] = system_blocks
         if tools:
@@ -440,8 +455,15 @@ class BedrockNativeClient:
 
         client = _get_client(self._region, self._profile, self._extra_env)
 
-        with track_api_call("bedrock", model, method="Converse") as call:
-            response = await asyncio.to_thread(client.converse, **request)
+        record_provider_request(request)
+        with track_provider_call("bedrock", model, method="Converse", region=self._region) as call:
+            try:
+                response = await asyncio.to_thread(client.converse, **request)
+            except Exception as exc:
+                if isinstance(getattr(exc, "response", None), dict):
+                    record_provider_response(exc.response)
+                raise
+            record_provider_response(response)
             usage = response.get("usage") or {}
             call.status_code = (response.get("ResponseMetadata") or {}).get("HTTPStatusCode", 200)
             call.input_tokens = usage.get("inputTokens")
@@ -614,9 +636,13 @@ def responses_output_to_anthropic(response: dict[str, Any], model: str) -> dict[
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
-            "input_tokens": usage.get("input_tokens", 0) or 0,
+            "input_tokens": (usage.get("input_tokens", 0) or 0)
+            - ((usage.get("input_tokens_details") or {}).get("cached_tokens", 0) or 0),
             "output_tokens": usage.get("output_tokens", 0) or 0,
-            "cache_read_input_tokens": 0,
+            "cache_read_input_tokens": (usage.get("input_tokens_details") or {}).get(
+                "cached_tokens", 0
+            )
+            or 0,
             "cache_creation_input_tokens": 0,
         },
     }
@@ -633,7 +659,7 @@ def _responses_api_auth_headers(
     aws_profile: str | None,
     method: str,
     url: str,
-    body: dict[str, Any],
+    body: bytes,
 ) -> dict[str, str]:
     """Build auth headers for a bedrock-mantle request.
 
@@ -683,7 +709,7 @@ def _responses_api_auth_headers(
             "bedrock-mantle Responses API endpoint."
         )
 
-    aws_request = AWSRequest(method=method, url=url, data=json.dumps(body), headers=headers)
+    aws_request = AWSRequest(method=method, url=url, data=body, headers=headers)
     SigV4Auth(credentials, "bedrock", region).add_auth(aws_request)
     headers.update(dict(aws_request.headers.items()))
     return headers
@@ -746,19 +772,25 @@ class BedrockResponsesClient:
                 body["tool_choice"] = responses_choice
 
         url = f"{_mantle_base_url(self._region)}/responses"
+        # Sign and send the same bytes; re-encoding JSON invalidates the SigV4 payload hash.
+        payload = json.dumps(body).encode("utf-8")
         headers = _responses_api_auth_headers(
             region=self._region,
             extra_env=self._extra_env,
             aws_profile=self._aws_profile,
             method="POST",
             url=url,
-            body=body,
+            body=payload,
         )
 
-        with track_api_call("bedrock-mantle", model, method="POST /v1/responses") as call:
+        record_provider_request(body)
+        with track_provider_call(
+            "bedrock-mantle", model, method="Responses", region=self._region
+        ) as call:
             async with httpx.AsyncClient(timeout=120.0) as http_client:
-                http_response = await http_client.post(url, json=body, headers=headers)
+                http_response = await http_client.post(url, content=payload, headers=headers)
                 call.status_code = http_response.status_code
+                record_http_exchange(http_response)
                 http_response.raise_for_status()
                 response_json = http_response.json()
             usage = response_json.get("usage") or {}

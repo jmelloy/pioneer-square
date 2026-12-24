@@ -34,6 +34,9 @@
       "model",
       "ok",
       "provider",
+      "providerMetadata",
+      "rawRequest",
+      "rawResponse",
       "requestId",
       "response"
     ],
@@ -85,6 +88,7 @@
     "task-update": [
       "agentId",
       "branch",
+      "completionReason",
       "finishedAt",
       "lastText",
       "phase",
@@ -343,6 +347,7 @@
     "task-update": [
       "agentId",
       "branch",
+      "completionReason",
       "finishedAt",
       "lastText",
       "phase",

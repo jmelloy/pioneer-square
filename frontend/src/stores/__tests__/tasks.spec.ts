@@ -87,6 +87,34 @@ describe('useTasksStore', () => {
       expect(store.tasks[0].name).toBe('a'.repeat(60))
     })
 
+    it.each(['pr_merged', 'pr_closed_unmerged'] as const)(
+      'keeps completion reason %s on task-update',
+      (reason) => {
+        const store = useTasksStore()
+        store.tasks.push({ id: 't-reason', state: 'working' })
+        store.handleWebSocketMessage({
+          type: 'task-update',
+          taskId: 't-reason',
+          state: 'done',
+          completionReason: reason,
+          finishedAt: null,
+        })
+        expect(store.tasks[0]).toMatchObject({ state: 'done', completion_reason: reason })
+      },
+    )
+
+    it('does not erase the PR outcome when an ordinary patch carries default null metadata', () => {
+      const store = useTasksStore()
+      store.tasks.push({ id: 't-reason', state: 'done', completion_reason: 'pr_closed_unmerged' })
+      store.handleWebSocketMessage({
+        type: 'task-update',
+        taskId: 't-reason',
+        branch: 'late-branch',
+        completionReason: null,
+      })
+      expect(store.tasks[0].completion_reason).toBe('pr_closed_unmerged')
+    })
+
     it('updates state, branch, prUrl, worktreePath on task-update', () => {
       const store = useTasksStore()
       store.tasks.push({ id: 't-1', state: 'pending' })
@@ -224,6 +252,52 @@ describe('useTasksStore', () => {
       expect(store.tasks[0].state).toBe('done')
     })
 
+    it('keeps an open task viewer (tab, row, logs) when the task finishes (#1686)', () => {
+      const store = useTasksStore()
+      const uiStore = useUiStore()
+      store.tasks.push({ id: 't-1', state: 'working', task_type: 'interactive' })
+      store.taskLogs['t-1'] = [{ line: 'hello', timestamp: '', detail: null }]
+      uiStore.selectTask('t-1')
+      uiStore.openTaskTab('t-1')
+      const finishedAt = new Date().toISOString()
+
+      store.handleWebSocketMessage({
+        type: 'task-update',
+        taskId: 't-1',
+        state: 'done',
+        finishedAt,
+      })
+
+      expect(store.tasks[0]).toMatchObject({ id: 't-1', state: 'done', finished_at: finishedAt })
+      expect(store.taskLogs['t-1']).toHaveLength(1)
+      expect(uiStore.openedTaskIds).toEqual(['t-1'])
+      expect(uiStore.selectedTaskId).toBe('t-1')
+      expect(uiStore.activeTab).toBe('task-t-1')
+      expect(store.liveTasks).toHaveLength(0)
+    })
+
+    it('fetchTasks keeps a finished task whose viewer is open (#1686)', async () => {
+      const store = useTasksStore()
+      const uiStore = useUiStore()
+      store.tasks.push({ id: 't-open', state: 'done', finished_at: '2025-01-01T00:00:00Z' })
+      store.tasks.push({ id: 't-closed', state: 'done', finished_at: '2025-01-01T00:00:00Z' })
+      uiStore.selectTask('t-open')
+      vi.stubGlobal(
+        'fetch',
+        vi
+          .fn()
+          .mockResolvedValue(
+            new Response(JSON.stringify([{ id: 't-live', state: 'working' }]), { status: 200 }),
+          ),
+      )
+      try {
+        expect(await store.fetchTasks('g-1')).toBe(true)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+      expect(store.tasks.map((t) => t.id)).toEqual(['t-live', 't-open'])
+    })
+
     it('liveTasks excludes rows with finished_at', () => {
       const store = useTasksStore()
       store.tasks.push({ id: 't-live', state: 'done' })
@@ -252,6 +326,15 @@ describe('useTasksStore', () => {
   })
 
   describe('stateLabel / stateColor', () => {
+    it('distinguishes completion outcomes from genuine failure or cancellation', () => {
+      const store = useTasksStore()
+      expect(store.stateLabel('done', 'pr_merged')).toBe('done · PR merged')
+      expect(store.stateLabel('done', 'pr_closed_unmerged')).toBe('done · PR closed unmerged')
+      expect(store.stateLabel('done')).toBe('done')
+      expect(store.stateLabel('failed')).toBe('failed')
+      expect(store.stateLabel('cancelled')).toBe('cancelled')
+    })
+
     it('returns mapped labels and colors for known states', () => {
       const store = useTasksStore()
       expect(store.stateLabel('awaiting-review')).toBe('review')

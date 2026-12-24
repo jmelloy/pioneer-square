@@ -154,7 +154,7 @@ const taskPhase = computed(() =>
   props.kind === 'task' ? task.value.phase || 'execute' : undefined,
 )
 const taskStateLabel = computed(() =>
-  task.value.state ? tasksStore.stateLabel(task.value.state) : '',
+  task.value.state ? tasksStore.stateLabel(task.value.state, task.value.completion_reason) : '',
 )
 const stateBadgeClass = computed(
   () => `state-${(task.value.state || 'pending').replace(/[^a-z]/g, '-')}`,

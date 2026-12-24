@@ -39,3 +39,19 @@ in historical messages. Inline images externalized from messages also use the
 public origin, falling back to `http://localhost:5173` when `FRONTEND_URL` is unset. The same response applies with or without `task_id` and for all
 supported artifact types. The worker folder watcher uploads automatically but
 does not currently expose the JSON response to the running coding agent.
+
+## Markdown reports
+
+When a `.md` file in the watched task artifact folder settles, the worker creates
+an HTML document with the same basename next to it (for example, `report.md` and
+`report.html`). Both files use the existing upload endpoint and receive separate
+artifact links in the task log. Editing the Markdown refreshes the generated HTML;
+unchanged content is not uploaded again, including after a worker restart.
+
+The HTML is self-contained, with UTF-8 metadata and basic report styling. Markdown
+headings, lists, fenced code blocks, and tables are rendered by Mistune. Raw HTML
+is escaped and unsafe link protocols are blocked. Generated HTML siblings do not
+consume the ten-source-file allowance, but each file still has the 10 MiB limit.
+If a same-named HTML file was independently authored, it is preserved and uploaded
+as-is instead of being overwritten. Conversion errors are logged without blocking
+the original Markdown upload or other artifacts.

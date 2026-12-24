@@ -285,6 +285,175 @@ describeIfBrowser('browser smoke', () => {
     }
   }, 30_000)
 
+  it('keeps conversation details usable with avatar identities on desktop and phones', async () => {
+    const detailPage = await browser.newPage()
+    try {
+      const now = new Date().toISOString()
+      const conversation = {
+        id: 1,
+        name: 'Many linked tasks and issues',
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+        linked_issues: [{ repo: 'test/factory', issue_number: 188 }],
+      }
+      const tasks = Array.from({ length: 50 }, (_, i) => ({
+        id: `t-detail-${i}`,
+        name: `Task ${i}: ${'a long task name '.repeat(4)}`,
+        state: 'done',
+        conversation_id: 1,
+        finished_at: now,
+        branch: `feature/${'long-branch-'.repeat(10)}`,
+      }))
+      const guild = { id: 'details', name: 'Details scroll', agents: [] }
+      await detailPage.addInitScript(() => {
+        localStorage.setItem('auth_token', 'test-token')
+        localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
+        localStorage.setItem('conversationHeaderCollapsed', 'false')
+      })
+      await detailPage.routeWebSocket('**/ws/**', () => {})
+      await detailPage.route('**/*', async (route) => {
+        const url = new URL(route.request().url())
+        let data: unknown
+        if (url.pathname === '/guilds') data = [guild]
+        else if (url.pathname === '/guilds/details') data = guild
+        else if (url.pathname.endsWith('/conversations')) data = [conversation]
+        else if (url.pathname.endsWith('/conversations/1')) data = conversation
+        else if (url.pathname.endsWith('/conversations/1/messages'))
+          data = [
+            { id: 1, from: 'foreman', conversationId: 1, content: 'Chat stays visible' },
+            {
+              id: 2,
+              from: 'github',
+              source: 'github',
+              conversationId: 1,
+              content: 'Pull request opened',
+              authorName: 'pioneer-square[bot]',
+              authorAvatar: '/test-bot-avatar.svg',
+            },
+            {
+              id: 3,
+              from: 'github',
+              source: 'github',
+              conversationId: 1,
+              content: 'Check completed',
+              authorName: 'checks[bot]',
+              authorAvatar: '/broken-avatar.png',
+            },
+            { id: 4, from: 'user', conversationId: 1, content: 'Thanks', authorName: 'Tester' },
+          ]
+        else if (url.pathname === '/test-bot-avatar.svg') {
+          await route.fulfill({
+            contentType: 'image/svg+xml',
+            body: '<svg xmlns="http://www.w3.org/2000/svg" width="36" height="36"><rect width="36" height="36" fill="teal"/></svg>',
+          })
+          return
+        } else if (url.pathname === '/broken-avatar.png') {
+          await route.fulfill({ status: 404, body: '' })
+          return
+        } else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
+        else if (url.pathname.endsWith('/tasks'))
+          data = url.searchParams.has('conversation_id') ? tasks : []
+        else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
+          data = []
+        if (data === undefined) await route.continue()
+        else await route.fulfill({ json: data })
+      })
+      for (const viewport of [
+        { width: 1440, height: 900 },
+        { width: 390, height: 844 },
+      ]) {
+        await detailPage.setViewportSize(viewport)
+        await detailPage.goto(`${baseUrl}/details`)
+        if (viewport.width < 1024)
+          await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
+        await detailPage.locator('.conversation-row .open-btn').click()
+        await detailPage.locator('.conversation-tab').click()
+        await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
+        expect(await detailPage.locator('.issue-link').getAttribute('href')).toBe(
+          'https://github.com/test/factory/issues/188',
+        )
+        const metrics = await detailPage.locator('.conversation-detail').evaluate((pane) => {
+          const heading = pane.querySelector<HTMLElement>('.conversation-heading')!
+          heading.scrollTop = heading.scrollHeight
+          const chat = pane.querySelector('.chat-messages')!.getBoundingClientRect()
+          const reply = pane.querySelector('.reply-input')!.getBoundingClientRect()
+          const lastTask = pane.querySelector('.linked-task:last-child')!.getBoundingClientRect()
+          return {
+            scrolled: heading.scrollTop,
+            lastTaskBottom: lastTask.bottom,
+            headingBottom: heading.getBoundingClientRect().bottom,
+            chatHeight: chat.height,
+            chatBottom: chat.bottom,
+            replyTop: reply.top,
+            replyBottom: reply.bottom,
+            paneBottom: pane.getBoundingClientRect().bottom,
+            overflow: pane.scrollWidth - pane.clientWidth,
+          }
+        })
+        expect(metrics.scrolled).toBeGreaterThan(0)
+        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.headingBottom)
+        expect(metrics.chatHeight).toBeGreaterThan(100)
+        expect(metrics.chatBottom).toBeLessThanOrEqual(metrics.replyTop)
+        expect(metrics.replyBottom).toBeLessThanOrEqual(metrics.paneBottom)
+        expect(metrics.overflow).toBeLessThanOrEqual(1)
+        // Collapse remains reachable after scrolling through the full task list.
+        await detailPage.locator('.conversation-heading').evaluate((el) => {
+          el.scrollTop = 0
+        })
+        await detailPage.getByTitle('Collapse header').click()
+        const messages = detailPage.locator('.conversation-detail .chat-message')
+        await expect.poll(() => messages.locator('.msg-avatar--placeholder').count()).toBe(2)
+        expect(await messages.locator('.foreman-avatar').getAttribute('src')).toContain(
+          'foreman.jpg',
+        )
+        expect(await messages.nth(1).locator('img.msg-avatar').getAttribute('src')).toBe(
+          '/test-bot-avatar.svg',
+        )
+        expect(await messages.nth(2).locator('.msg-avatar--placeholder').textContent()).toBe('C')
+        expect(await messages.nth(3).locator('.msg-avatar--placeholder').textContent()).toBe('T')
+        for (const message of await messages.all()) {
+          const avatar = await message.evaluate((el) => {
+            const image = el.querySelector<HTMLElement>('.msg-header > .msg-avatar')!
+            const header = el.querySelector('.msg-header')!.getBoundingClientRect()
+            const bounds = image.getBoundingClientRect()
+            return {
+              marker: getComputedStyle(el, '::before').display,
+              position: getComputedStyle(image).position,
+              width: bounds.width,
+              left: bounds.left,
+              messageLeft: el.getBoundingClientRect().left,
+              top: bounds.top,
+              headerTop: header.top,
+              headerBottom: header.bottom,
+            }
+          })
+          expect(avatar.marker).toBe('none')
+          expect(avatar.position).toBe(viewport.width > 700 ? 'absolute' : 'static')
+          expect(avatar.width).toBe(viewport.width > 700 ? 36 : 16)
+          if (viewport.width > 700) expect(avatar.left).toBe(avatar.messageLeft)
+          else {
+            expect(avatar.top).toBeGreaterThanOrEqual(avatar.headerTop)
+            expect(avatar.top + avatar.width).toBeLessThanOrEqual(avatar.headerBottom)
+          }
+        }
+        if (process.env.TYPOGRAPHY_SCREENSHOT_DIR) {
+          await detailPage.locator('.conversation-detail').screenshot({
+            path: path.join(
+              process.env.TYPOGRAPHY_SCREENSHOT_DIR,
+              `conversation-avatars-${viewport.width}.png`,
+            ),
+          })
+        }
+        expect(await detailPage.locator('.linked-task').count()).toBe(0)
+        expect(await detailPage.locator('.issue-link').count()).toBe(0)
+        await detailPage.getByTitle('Expand header').click()
+      }
+    } finally {
+      await detailPage.close()
+    }
+  }, 30_000)
+
   it('keeps active conversation scrollback and reply controls usable on phones', async () => {
     const conversationPage = await browser.newPage()
     try {
@@ -782,7 +951,7 @@ describeIfBrowser('browser smoke', () => {
     await installTypographyFixture(page)
     await page.setViewportSize({ width: 1440, height: 900 })
     await page.goto(`${baseUrl}/${task.guild_id}`)
-    await page.getByRole('button', { name: 'All', exact: true }).click()
+    await page.getByRole('checkbox', { name: 'Include archived' }).check()
     await page.locator('.task-row').first().waitFor()
     for (const width of [1440, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
@@ -859,7 +1028,7 @@ describeIfBrowser('browser smoke', () => {
     expect(
       await page.locator('.log-pane .pane-body').evaluate((el) => el.clientHeight),
     ).toBeGreaterThan(0)
-    const actionBounds = await page.locator('.actions-panel').boundingBox()
+    const actionBounds = await page.locator('.actions-panel:has(.cancel-btn)').boundingBox()
     const cancelBounds = await page.locator('.cancel-btn').boundingBox()
     expect(cancelBounds!.y + cancelBounds!.height).toBeLessThanOrEqual(
       actionBounds!.y + actionBounds!.height + 1,

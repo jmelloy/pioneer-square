@@ -2,10 +2,11 @@
 
 import logging
 from datetime import UTC, datetime
-from unittest.mock import Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import pytest
 from helpers import _sync_session, insert_guild, make_auth_token
+from installation_helpers import set_bindings
 from models import Guild, Task
 from routes import auth
 from sqlmodel import select
@@ -26,8 +27,7 @@ def review_task(client, monkeypatch, caplog):
     ).json()
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
-        guild.github_app_installation_id = "123"
-        db.add(guild)
+        set_bindings(db, guild, ["123"])
         db.merge(
             Task(
                 id="t-review-token",
@@ -108,6 +108,54 @@ def test_guild_token_logs_app_source(review_task, caplog):
     assert "source=app-guild username=pioneer-square[bot]" in caplog.text
 
 
+@pytest.mark.parametrize("repo_field", ["pr_repo", "issue_repo"])
+def test_review_selects_repository_installation(review_task, monkeypatch, repo_field):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+        set_bindings(db, guild, ["123", "456"])
+        task = db.get(Task, "t-review-token")
+        setattr(task, repo_field, "known-systems/dnsid")
+        if repo_field == "pr_repo":
+            task.issue_repo = "owner/other"
+        db.add(task)
+        db.commit()
+    resolver = AsyncMock(return_value="456")
+    monkeypatch.setattr(auth, "resolve_repo_installation", resolver)
+
+    response = token_request(review_task)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["access_token"] == "app-token"
+    resolver.assert_awaited_once_with(ANY, "known-systems/dnsid", ["123", "456"])
+    app.assert_called_once_with("456")
+
+
+@pytest.mark.parametrize("has_bindings", [True, False])
+def test_review_repository_lookup_failure_uses_human_not_default_installation(
+    review_task, monkeypatch, has_bindings, caplog
+):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        task = db.get(Task, "t-review-token")
+        task.pr_repo = "known-systems/dnsid"
+        db.add(task)
+        if not has_bindings:
+            guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+            set_bindings(db, guild, [])
+        db.commit()
+    resolver = AsyncMock(side_effect=ValueError("secret must not leak"))
+    monkeypatch.setattr(auth, "resolve_repo_installation", resolver)
+
+    response = token_request(review_task)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"access_token": "gh_tok_fake", "username": "triggerer"}
+    resolver.assert_awaited_once_with(ANY, "known-systems/dnsid", ["123"] if has_bindings else [])
+    app.assert_not_called()
+    assert "secret must not leak" not in caplog.text
+
+
 def test_review_without_triggering_human_uses_owner_fallback(review_task, caplog):
     _, db_url, _, app = review_task
     app.return_value = None
@@ -120,3 +168,28 @@ def test_review_without_triggering_human_uses_owner_fallback(review_task, caplog
     assert response.status_code == 200, response.text
     assert response.json()["username"] == "owner"
     assert "source=guild-owner username=owner" in caplog.text
+
+
+@pytest.mark.parametrize("installation_ids,expected", [(["456", "123"], "456"), ([], None)])
+@pytest.mark.parametrize("task_scoped", [True, False])
+def test_repo_less_tokens_use_first_binding_or_legacy_default(
+    review_task, monkeypatch, installation_ids, expected, task_scoped
+):
+    http, db_url, worker, app = review_task
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+        set_bindings(db, guild, installation_ids)
+        db.commit()
+    resolver = AsyncMock()
+    monkeypatch.setattr(auth, "resolve_repo_installation", resolver)
+    params = {"guild_id": "g-review-token"}
+    if task_scoped:
+        params["task_id"] = "t-review-token"
+    response = http.get(
+        "/auth/github/token",
+        params=params,
+        headers={"Authorization": f"Bearer {worker['auth_token']}"},
+    )
+    assert response.status_code == 200, response.text
+    app.assert_called_once_with(expected)
+    resolver.assert_not_awaited()

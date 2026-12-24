@@ -47,6 +47,57 @@ function pane() {
   })
 }
 
+describe('LogPane stream isolation', () => {
+  it('keeps live slot output in its agent/task panes and worker output in its worker pane', async () => {
+    const agents = useAgentsStore()
+    const tasks = useTasksStore()
+    vi.spyOn(agents, 'fetchWorkerLogs').mockResolvedValue()
+    vi.spyOn(agents, 'fetchAgentLogs').mockResolvedValue()
+    tasks.taskLogs['t-ui'] = []
+    const panes = (['worker', 'agent', 'task'] as const).map((kind) =>
+      mount(LogPane, {
+        props: { kind, id: { worker: 'w-ui', agent: 'a-ui', task: 't-ui' }[kind] },
+        global: {
+          stubs: { PaneHeader: true, TaskHeader: true, UsagePanel: true, EntityActions: true },
+        },
+      }),
+    )
+
+    const slotOutput = {
+      type: 'terminal-output' as const,
+      workerId: 'w-ui',
+      agentId: 'a-ui',
+      taskId: 't-ui',
+      line: 'Active slot output',
+    }
+    agents.handleWebSocketMessage(slotOutput)
+    tasks.handleWebSocketMessage(slotOutput)
+    agents.handleWebSocketMessage({
+      type: 'terminal-output',
+      workerId: 'w-ui',
+      line: 'Worker maintenance output',
+    })
+    agents.handleWebSocketMessage({
+      type: 'terminal-output',
+      workerId: 'w-other',
+      line: 'Unrelated worker output',
+    })
+    await nextTick()
+
+    expect(agents.fetchWorkerLogs).toHaveBeenCalledWith('g-ui', 'w-ui')
+    expect(panes[0]!.text()).toContain('Worker maintenance output')
+    expect(panes[0]!.text()).not.toContain('Active slot output')
+    for (const pane of panes.slice(1)) {
+      expect(pane.text()).toContain('Active slot output')
+      expect(pane.text()).not.toContain('Worker maintenance output')
+    }
+    for (const pane of panes) {
+      expect(pane.text()).not.toContain('Unrelated worker output')
+      pane.unmount()
+    }
+  })
+})
+
 describe('LogPane Pi dialog routing', () => {
   it('posts an explicit answer to the displayed running task', async () => {
     const wrapper = pane()

@@ -1,0 +1,38 @@
+{
+  "id": "7e96c7cd-ce5a-4f6c-9470-30140cf0c340",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/6114502f5cfb336f365b7da9ef726539.jpg",
+  "hash": "6114502f5cfb336f365b7da9ef726539",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "9438a206ebb87de4b6f1edd31e655266",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of an empty steampunk break corner, large brass and glass water dispenser with condensation droplets, wooden stools neatly tucked in, Edison string lights glowing softly, exposed brick wall, a forgotten mug on a shelf, late afternoon amber light through a small porthole window, quiet and still",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "cinema",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 6972054623527198,
+    "width": 1344,
+    "height": 768,
+    "duration": 42.906068325042725,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:29:58.046Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

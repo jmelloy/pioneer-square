@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import discord_notifier
-from conversation_activity import publish_activity
+from conversation_activity import CONVERSATION_ACTIVITY_LEVELS, publish_activity
 from db.github_events import link_task_context
 from events import (
     agent_owner_lock,
@@ -42,6 +42,7 @@ from lock_service import LockService
 from message_artifacts import externalize_images
 from message_authors import user_authors
 from models import Agent, Message, Task, TaskEvent, TaskLog, User, Worker, task_conversation_id
+from push import send_task_alert
 from pydantic import ValidationError
 from sqlalchemy import delete, func, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -80,13 +81,6 @@ from ws_types import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-# Task-scoped progress and runner output belong in the conversation. Auth
-# diagnostics remain in the terminal log, not chat or Discord.
-_CONVERSATION_ACTIVITY_LEVELS = frozenset(
-    {None, "info", "thinking", "worker", "claude", "error", "warning"}
-)
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +399,7 @@ async def handle_join(ctx: WSContext, msg: JoinMsg) -> None:
                         name=pt.name or "",
                         description=pt.description or "",
                         tool=pt.tool or "pi",
+                        taskType=pt.task_type,
                         model=pt.model,
                         modelTier=pt.model_tier,
                         provider=pt.provider,
@@ -472,6 +467,7 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
     # current_task_id from the DB *before* the update clears it.
     task_id_to_release: str | None = None
     agent_worker_id_for_release: str | None = None
+    parked_task_id: str | None = None
     if state in _LOCK_RELEASE_AGENT_STATES and agent_id:
         row = await ctx.db.exec(
             select(col(Agent.current_task_id), col(Agent.worker_id)).where(
@@ -504,6 +500,7 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
         )
         if getattr(res, "rowcount", 0):
             await LockService(ctx.db).release(f"task:{task_id_to_release}")
+            parked_task_id = task_id_to_release
 
     await ctx.db.commit()
     await broadcast_msg(
@@ -516,6 +513,13 @@ async def handle_agent_state(ctx: WSContext, msg: AgentStateMsg) -> None:
             taskId=update_vals.get("current_task_id"),
         ),
     )
+    if parked_task_id:
+        # Tell clients the task is parked (still open, no finishedAt) so its row
+        # and log stay visible with the right state — e.g. an interactive
+        # session whose worker shut down (#1686).
+        await broadcast_msg(
+            ctx.guild_id, TaskUpdateMsg(taskId=parked_task_id, state="awaiting-review")
+        )
     # Agent state update is automated churn — ensure the loop, don't reset backoff.
     ensure_poll_loop(ctx.guild_id)
 
@@ -617,6 +621,15 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
     msg_worker_id = msg.workerId
     line = msg.line
     task_id = msg.taskId
+    if task_id:
+        task = (
+            await ctx.db.exec(
+                select(Task.id).where(col(Task.id) == task_id, col(Task.guild_id) == ctx.guild_pk)
+            )
+        ).one_or_none()
+        if task is None:
+            logger.warning("terminal-output: task %s not in guild %s", task_id, ctx.guild_id)
+            return
     detail = msg.detail
     level = msg.level
     payload, images_stored = await externalize_images(
@@ -657,7 +670,7 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
             level=level if level else None,
         ),
     )
-    if task_id and line and level in _CONVERSATION_ACTIVITY_LEVELS:
+    if task_id and line and level in CONVERSATION_ACTIVITY_LEVELS:
         conversation_id = (
             await ctx.db.exec(
                 select(task_conversation_id()).where(
@@ -676,6 +689,7 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
             source="worker",
             created_at=created_at,
             mirror=False,
+            persist=False,
             detail=detail,
             level=level,
         )
@@ -740,6 +754,12 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
         )
     )
     agent_count = count_res.one()
+    from worker_identity import initialize_worker_identity
+
+    spawn(
+        initialize_worker_identity(ctx.guild_id, ctx.guild_pk, worker_id),
+        name=f"worker-identity:{worker_id}",
+    )
     await triggers.trigger_foreman(
         ctx.guild_id,
         "worker-online",
@@ -864,6 +884,21 @@ async def handle_task_rejected(ctx: WSContext, msg: TaskRejectedMsg) -> None:
     reset_foreman_poll(ctx.guild_id)
 
 
+async def _clear_needs_input(ctx: WSContext, task_id: str) -> str | None:
+    result = await ctx.db.exec(
+        delete(TaskEvent)
+        .where(
+            col(TaskEvent.task_id) == task_id,
+            col(TaskEvent.event_type) == "needs-input",
+            col(Task.id) == col(TaskEvent.task_id),
+            col(Task.guild_id) == ctx.guild_pk,
+            col(Task.worker_id).in_(ctx.registered_worker_ids),
+        )
+        .returning(TaskEvent.payload_json)
+    )
+    return result.scalar()
+
+
 async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
     task_id = msg.taskId
     if not task_id:
@@ -919,6 +954,8 @@ async def handle_task_update(ctx: WSContext, msg: TaskUpdateMsg) -> None:
                 msg.state = saved.state
                 msg.finishedAt = saved.finished_at.isoformat() if saved.finished_at else None
                 update_values.pop("state")
+        if update_values.get("state") == "working":
+            await _clear_needs_input(ctx, task_id)
         if "prUrl" in fields_set:
             await link_task_context(ctx.db, task_id)
         if terminal_state:
@@ -1060,6 +1097,7 @@ async def handle_task_complete(ctx: WSContext, msg: TaskCompleteMsg) -> None:
             .where(col(Task.id) == task_id, col(Task.state) == "working")
             .values(state=next_state)
         )
+        await _clear_needs_input(ctx, task_id)
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_url:
             await link_task_context(ctx.db, task_id)
@@ -1145,6 +1183,7 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
                 .where(col(Task.id) == task_id, col(Task.state).in_(list(TERMINAL_STATES)))
                 .values(**pr_update)
             )
+        await _clear_needs_input(ctx, task_id)
         await LockService(ctx.db).release(f"task:{task_id}")
         if pr_update:
             await link_task_context(ctx.db, task_id)
@@ -1198,16 +1237,61 @@ async def handle_task_followup_done(ctx: WSContext, msg: TaskFollowupDoneMsg) ->
 
 
 async def handle_needs_input(ctx: WSContext, msg: NeedsInputMsg) -> None:
-    await broadcast_msg(ctx.guild_id, msg, exclude=ctx.websocket)
-    wid = msg.workerId or "a worker"
     task_id = msg.taskId or ""
-    description = msg.description or ""
-    stop_reason = msg.stopReason or ""
-    last_msg = msg.lastMessage or ""
+    task_uid = None
+    description = msg.description
+    last_msg = (msg.lastMessage or "").strip()
+    if task_id:
+        if msg.workerId not in ctx.registered_worker_ids:
+            return
+        # Serialize replacement with other questions and finalization, which purges events.
+        task = (
+            await ctx.db.exec(
+                select(Task.user_id, Task.description, Task.state, Task.finished_at)
+                .where(
+                    col(Task.id) == task_id,
+                    col(Task.guild_id) == ctx.guild_pk,
+                    col(Task.worker_id) == msg.workerId,
+                )
+                .with_for_update()
+            )
+        ).one_or_none()
+        if task is None:
+            return
+        task_uid = task.user_id
+        description = task.description
+        # Some workers report failure before escalating. Still notify the Foreman.
+        new_question = False
+        if task.finished_at is None and task.state not in TERMINAL_STATES:
+            question = last_msg or msg.description or description
+            previous = await _clear_needs_input(ctx, task_id)
+            new_question = bool(question) and question != _load_event_payload(previous).get(
+                "question"
+            )
+            ctx.db.add(
+                TaskEvent(
+                    task_id=task_id,
+                    event_type="needs-input",
+                    payload_json=json.dumps({"question": question}),
+                    created_at=datetime.now(UTC),
+                )
+            )
+        await ctx.db.commit()
+        if task_uid and new_question:
+            spawn(
+                send_task_alert(ctx.guild_id, task_id, task_uid, "needs-input"),
+                name=f"push.needs-input:{task_id}",
+            )
+    # Guild-wide notifications should prompt a refresh, not carry the private question.
+    notice = msg.model_copy(update={"lastMessage": None, "description": description})
+    await broadcast_msg(ctx.guild_id, notice, exclude=ctx.websocket)
     escalation = triggers.format_needs_input_message(
-        wid, task_id, description, stop_reason, last_msg
+        msg.workerId or "a worker",
+        task_id,
+        msg.description or description or "",
+        msg.stopReason or "",
+        last_msg,
     )
-    task_uid = await _task_user_id(ctx.db, task_id) if task_id else None
     await triggers.trigger_foreman(
         ctx.guild_id,
         "needs-input",

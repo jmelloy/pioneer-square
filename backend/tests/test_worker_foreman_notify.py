@@ -30,7 +30,7 @@ import discord_notifier  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
 from foreman import triggers  # noqa: E402
-from helpers import insert_guild, insert_task, insert_worker  # noqa: E402
+from helpers import insert_guild, insert_task, insert_worker, raw_conn  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -103,7 +103,8 @@ def test_worker_online_notifies_foreman(client):
                     "type": "worker-register",
                     "workerId": worker_id,
                     "repos": ["org/repo1", "org/repo2"],
-                    "tools": ["claude", "codex"],
+                    "tools": ["claude", "codex", "pi"],
+                    "models": {"pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]},
                 }
             )
             # Sync: ping/pong ensures the server has fully processed
@@ -121,7 +122,15 @@ def test_worker_online_notifies_foreman(client):
     assert f"worker_id={worker_id}" in msg, msg
     assert "repos=org/repo1,org/repo2" in msg, msg
     assert "agent_count=1" in msg, msg
-    assert "tools=claude,codex" in msg, msg
+    assert "tools=claude,codex,pi" in msg, msg
+    assert "models=pi:1" in msg, msg
+    assert "gpt-5.5" not in msg, msg
+    assert "\n" not in msg, msg
+    with raw_conn(db_url) as (_conn, cur):
+        cur.execute("SELECT available_models FROM workers WHERE id = %s", (worker_id,))
+        assert cur.fetchone()["available_models"] == {
+            "pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]
+        }
 
 
 def test_worker_graceful_offline_notifies_foreman(client):

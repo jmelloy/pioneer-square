@@ -15,6 +15,11 @@ from typing import TYPE_CHECKING
 
 import websockets
 
+try:
+    from foreman.provider_audit import capture_provider_payloads, record_provider_error
+except ImportError:  # pragma: no cover - standalone proxy import layout
+    from backend.foreman.provider_audit import capture_provider_payloads, record_provider_error
+
 from .runner import close_clients, run_api_request
 
 if TYPE_CHECKING:
@@ -104,28 +109,28 @@ class Foreman:
                 if not request_id:
                     logger.warning("Ignoring malformed foreman-api-request: %s", data)
                     return
-                try:
-                    result = await run_api_request(data, self._config)
-                    await _send(
+                with capture_provider_payloads() as payloads:
+                    try:
+                        result = await run_api_request(data, self._config)
+                        message = {"ok": True, **result}
+                    except Exception as exc:
+                        record_provider_error(exc)
+                        logger.exception("foreman-api-request failed requestId=%s", request_id)
+                        message = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
+                    message.update(
                         {
                             "type": "foreman-api-response",
                             "requestId": request_id,
                             "guildId": self._config.guild_id,
-                            "ok": True,
-                            **result,
                         }
                     )
-                except Exception as exc:
-                    logger.exception("foreman-api-request failed requestId=%s", request_id)
-                    await _send(
-                        {
-                            "type": "foreman-api-response",
-                            "requestId": request_id,
-                            "guildId": self._config.guild_id,
-                            "ok": False,
-                            "error": f"{type(exc).__name__}: {exc}",
-                        }
-                    )
+                    if "raw_request" in payloads:
+                        message["rawRequest"] = payloads["raw_request"]
+                    if "raw_response" in payloads:
+                        message["rawResponse"] = payloads["raw_response"]
+                    if payloads.get("metadata"):
+                        message["providerMetadata"] = payloads["metadata"]
+                    await _send(message)
 
             def _spawn_api_request(data: dict) -> None:
                 task = asyncio.create_task(

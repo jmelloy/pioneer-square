@@ -82,7 +82,8 @@ def test_same_guild_history_payload_and_order(logs, kind):
     http, _, url, headers, (own, _) = logs
     response = http.get(url, params={f"{kind}_id": own[kind]}, headers=headers)
     assert response.status_code == 200
-    rows = response.json()
+    rows = response.json()["logs"]
+    assert response.json()["next_cursor"] is None
     expected = {
         "task": ["task output"],
         "worker": ["worker output", "later inserted output"],
@@ -130,7 +131,7 @@ def test_owned_object_without_logs_returns_empty_list(logs, kind):
         session.commit()
     response = http.get(url, params={f"{kind}_id": own[kind]}, headers=headers)
     assert response.status_code == 200
-    assert response.json() == []
+    assert response.json() == {"logs": [], "next_cursor": None}
 
 
 @pytest.mark.parametrize("kind", ["task", "worker", "agent"])
@@ -158,7 +159,7 @@ def test_lower_priority_filters_are_ignored(logs, selected, lower, lower_id):
     )
     response = http.get(url, params=params, headers=headers)
     assert response.status_code == 200
-    assert [row["line"] for row in response.json()] == (
+    assert [row["line"] for row in response.json()["logs"]] == (
         ["task output"] if selected == "task" else ["worker output", "later inserted output"]
     )
 
@@ -181,3 +182,127 @@ def test_missing_filter_and_guild(logs):
         ).status_code
         == 404
     )
+
+
+@pytest.fixture(params=["task", "worker", "agent", "guild-task", "viewer"])
+def paged_logs(logs, request):
+    http, db_url, guild_url, headers, (own, foreign) = logs
+    kind = request.param
+    if kind == "viewer":
+        url = f"/api/task/{own['task']}/log"
+        foreign_url = f"/api/task/{foreign['task']}/log"
+        params = {}
+    elif kind == "guild-task":
+        url = f"{guild_url[:-5]}/tasks/{own['task']}/logs"
+        foreign_url = f"{guild_url[:-5]}/tasks/{foreign['task']}/logs"
+        params = {}
+    else:
+        url = foreign_url = guild_url
+        params = {f"{kind}_id": own[kind]}
+    with _sync_session(db_url) as session:
+        session.execute(delete(TaskLog).where(TaskLog.worker_id == own["worker"]))
+        for i in range(5):
+            session.add(
+                TaskLog(
+                    task_id=None if kind == "worker" else own["task"],
+                    worker_id=own["worker"],
+                    agent_id=own["agent"],
+                    timestamp=datetime(2026, 1, 1, tzinfo=UTC),
+                    line=str(i),
+                )
+            )
+        session.commit()
+    return http, db_url, url, foreign_url, headers, params, own, foreign, kind
+
+
+def test_page_boundaries_stable_order_and_complete_history(paged_logs):
+    http, _, url, _, headers, params, *_ = paged_logs
+    cursor = 0
+    lines = []
+    sizes = []
+    while True:
+        query = {**params, "limit": 2, "cursor": cursor}
+        response = http.get(url, params=query, headers=headers)
+        assert response.status_code == 200, response.text
+        page = response.json()
+        assert http.get(url, params=query, headers=headers).json() == page
+        sizes.append(len(page["logs"]))
+        lines.extend(row["line"] for row in page["logs"])
+        if page["next_cursor"] is None:
+            break
+        assert page["next_cursor"] > cursor
+        cursor = page["next_cursor"]
+    assert sizes == [2, 2, 1]
+    assert lines == [str(i) for i in range(5)]
+    # Exactly-full pages must terminate without an extra request.
+    page = http.get(url, params={**params, "limit": 5}, headers=headers).json()
+    assert len(page["logs"]) == 5
+    assert page["next_cursor"] is None
+
+
+def test_appends_between_pages_are_not_skipped(paged_logs):
+    http, db_url, url, _, headers, params, own, _, kind = paged_logs
+    page = http.get(url, params={**params, "limit": 2}, headers=headers).json()
+    lines = [row["line"] for row in page["logs"]]
+    with _sync_session(db_url) as session:
+        session.add(
+            TaskLog(
+                task_id=None if kind == "worker" else own["task"],
+                worker_id=own["worker"],
+                agent_id=own["agent"],
+                # A delayed timestamp must not put new output behind the cursor.
+                timestamp=datetime(2025, 1, 1, tzinfo=UTC),
+                line="appended",
+            )
+        )
+        session.commit()
+    while page["next_cursor"] is not None:
+        page = http.get(
+            url, params={**params, "limit": 2, "cursor": page["next_cursor"]}, headers=headers
+        ).json()
+        lines.extend(row["line"] for row in page["logs"])
+    assert lines == ["0", "1", "2", "3", "4", "appended"]
+
+
+def test_pagination_does_not_bypass_authorization(paged_logs):
+    http, db_url, url, foreign_url, headers, params, _, foreign, kind = paged_logs
+    page = http.get(url, params={**params, "limit": 1}, headers=headers).json()
+    query = {**params, "cursor": page["next_cursor"], "limit": 1}
+    assert http.get(url, params=query).status_code == 401
+    outsider = make_auth_token(db_url, user_id=f"outsider-{uuid4().hex}")
+    assert (
+        http.get(url, params=query, headers={"Authorization": f"Bearer {outsider}"}).status_code
+        == 403
+    )
+    if kind not in ("viewer", "guild-task"):
+        query[f"{kind}_id"] = foreign[kind]
+    assert http.get(foreign_url, params=query, headers=headers).status_code == (
+        403 if kind == "viewer" else 404
+    )
+
+
+@pytest.mark.parametrize(
+    "query",
+    [{"limit": 0}, {"limit": 1001}, {"cursor": -1}, {"cursor": "invalid"}, {"cursor": 2**63}],
+)
+def test_invalid_page_parameters(paged_logs, query):
+    http, _, url, _, headers, params, *_ = paged_logs
+    assert http.get(url, params={**params, **query}, headers=headers).status_code == 422
+
+
+def test_default_page_is_bounded(logs):
+    http, db_url, url, headers, (own, _) = logs
+    with _sync_session(db_url) as session:
+        session.add_all(
+            TaskLog(task_id=own["task"], timestamp=datetime.now(UTC), line=str(i))
+            for i in range(1001)
+        )
+        session.commit()
+    page = http.get(url, params={"task_id": own["task"]}, headers=headers).json()
+    assert len(page["logs"]) == 1000
+    assert page["next_cursor"] is not None
+    last = http.get(
+        url, params={"task_id": own["task"], "cursor": page["next_cursor"]}, headers=headers
+    ).json()
+    assert len(last["logs"]) == 2
+    assert last["next_cursor"] is None

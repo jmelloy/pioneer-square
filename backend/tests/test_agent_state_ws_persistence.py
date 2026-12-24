@@ -470,3 +470,72 @@ def test_error_state_releases_lock_and_drains_followups(client):
     assert lock_key is None, "lock must be released when task transitions to error"
     assert task_state == "error"
     assert remaining_event is None, "pending-followup events must be drained on error transition"
+
+
+def test_worker_shutdown_parks_interactive_task_without_finishing(client):
+    """#1686: an interactive session whose worker exits stays open and visible.
+
+    The worker's slot goes idle on shutdown; the backend parks the task as
+    awaiting-review (never a terminal state / finished_at) and tells clients,
+    so the task list and the open log viewer keep showing it.
+    """
+    test_client, db_url = client
+    guild_id, worker_id, task_id, agent_id = "gas-7", "w-gas7", "t-gas7", "a-gas7"
+    _insert_guild_worker_task(db_url, guild_id=guild_id, worker_id=worker_id, task_id=task_id)
+    with _sync_session(db_url) as session:
+        session.execute(
+            update(Task)
+            .where(col(Task.id) == task_id)
+            .values(state="working", task_type="interactive")
+        )
+        session.commit()
+
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+        _join_ws(ws_obs, "a-obs7")
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
+            ws_worker.send_json(
+                {
+                    "type": "join",
+                    "agentId": agent_id,
+                    "agentName": "Test Slot",
+                    "agentType": "worker",
+                    "workerId": worker_id,
+                }
+            )
+            # The still-working interactive task is replayed with its type, so
+            # a reconnecting worker doesn't re-run it as a standard task.
+            replay = ws_worker.receive_json()
+            assert replay["type"] == "task-assigned"
+            assert replay["taskType"] == "interactive"
+            while ws_worker.receive_json()["type"] != "agent-joined":
+                pass
+            assert ws_obs.receive_json()["type"] == "agent-joined"
+
+            for state in ("working", "idle"):
+                payload = {
+                    "type": "agent-state",
+                    "workerId": worker_id,
+                    "agentId": agent_id,
+                    "state": state,
+                }
+                if state == "working":
+                    payload["taskId"] = task_id
+                ws_worker.send_json(payload)
+                assert ws_obs.receive_json()["state"] == state
+            ws_worker.send_json(
+                {"type": "worker-disconnect", "workerId": worker_id, "reason": "shutdown"}
+            )
+
+            update_msg = ws_obs.receive_json()
+            assert update_msg["type"] == "task-update"
+            assert update_msg["taskId"] == task_id
+            assert update_msg["state"] == "awaiting-review"
+            assert not update_msg.get("finishedAt")
+
+    with _sync_session(db_url) as session:
+        row = session.execute(
+            select(col(Task.state), col(Task.finished_at)).where(col(Task.id) == task_id)
+        ).one()
+    assert row.state == "awaiting-review"
+    # finished_at IS NULL is exactly what GET /tasks and the sidebar list on.
+    assert row.finished_at is None, "worker shutdown must not finish the task"

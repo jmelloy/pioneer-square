@@ -28,6 +28,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from lock_service import LockService
 from models import Agent, Guild, Lock, Task, Worker
+from sentry_config import init_sentry
 from sqlalchemy import literal, update
 from sqlmodel import col, select
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -54,6 +55,8 @@ except ImportError:
 # behaviour) to ensure consistent formatting after uvicorn starts.
 from logging_config import default_log_format as _default_log_format
 from logging_config import get_logging_config as _get_logging_config
+
+init_sentry()
 
 _early_log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
 _early_log_format = os.environ.get("LOG_FORMAT", _default_log_format())
@@ -398,15 +401,20 @@ async def lifespan(app: FastAPI):
 
     graphql_syncer = spawn(graphql_reconciliation_sweeper(), name="github-graphql-reconciliation")
 
+    from github_app_refresh import installation_refresh_sweeper  # noqa: PLC0415
+
+    app_refresher = spawn(installation_refresh_sweeper(), name="github-app-token-refresh")
+
     from foreman.conversation_maintenance import conversation_maintenance_sweeper  # noqa: PLC0415
 
     conversation_sweeper = spawn(
         conversation_maintenance_sweeper(), name="conversation-maintenance-sweeper"
     )
 
-    from foreman.runner import _poll_loop  # noqa: PLC0415
+    from foreman.runner import _check_in_loop, _poll_loop  # noqa: PLC0415
 
     poll_dispatcher = spawn(_poll_loop(), name="foreman.poll-dispatcher")
+    check_in_dispatcher = spawn(_check_in_loop(), name="foreman.check-in-dispatcher")
 
     # Discord Gateway (Phase 4): persistent websocket for inbound messages.
     # No-op unless DISCORD_GATEWAY_ENABLED=true and DISCORD_BOT_TOKEN are set.
@@ -425,12 +433,11 @@ async def lifespan(app: FastAPI):
         project_syncer.cancel()
         repository_syncer.cancel()
         graphql_syncer.cancel()
+        app_refresher.cancel()
         conversation_sweeper.cancel()
         poll_dispatcher.cancel()
-        try:
-            await poll_dispatcher
-        except (asyncio.CancelledError, Exception):
-            pass
+        check_in_dispatcher.cancel()
+        await asyncio.gather(poll_dispatcher, check_in_dispatcher, return_exceptions=True)
         if discord_gw_task is not None:
             discord_gw_task.cancel()
         try:
@@ -451,6 +458,10 @@ async def lifespan(app: FastAPI):
             pass
         try:
             await graphql_syncer
+        except (asyncio.CancelledError, Exception):
+            pass
+        try:
+            await app_refresher
         except (asyncio.CancelledError, Exception):
             pass
         try:
@@ -524,6 +535,7 @@ from routes import guilds as _guilds_routes  # noqa: E402
 from routes import issues as _issues_routes  # noqa: E402
 from routes import mcp as _mcp_routes  # noqa: E402
 from routes import models as _models_routes  # noqa: E402
+from routes import pull_requests as _pull_requests_routes  # noqa: E402
 from routes import push as _push_routes  # noqa: E402
 from routes import repo_setup as _repo_setup_routes  # noqa: E402
 from routes import tasks as _tasks_routes  # noqa: E402
@@ -544,6 +556,7 @@ app.include_router(_workers_routes.router)
 app.include_router(_repo_setup_routes.router)
 app.include_router(_artifacts_routes.router)
 app.include_router(_tasks_routes.router)
+app.include_router(_pull_requests_routes.router)
 app.include_router(_conversations_routes.router)
 app.include_router(_usage_routes.router)
 app.include_router(_foreman_routes.router)

@@ -24,7 +24,24 @@ describe('Pi extension UI payloads', () => {
 
 describe('piEventSummary', () => {
   it.each([
-    [{ type: 'tool_execution_update', toolName: 'bash' }, 'bash running'],
+    [{ type: 'tool_execution_update', toolName: 'bash' }, 'bash output'],
+    [
+      { type: 'extension_ui_request', method: 'setWidget', widgetKey: 'test' },
+      'Widget (test) · cleared',
+    ],
+    [
+      { type: 'extension_ui_request', method: 'setWidget', widgetKey: 'test', widgetLines: [] },
+      'Widget (test) · cleared',
+    ],
+    [
+      {
+        type: 'extension_ui_request',
+        method: 'setWidget',
+        widgetKey: 'test',
+        widgetLines: ['line'],
+      },
+      'Widget (test) · updated',
+    ],
     [
       { type: 'auto_retry_start', attempt: 1, maxAttempts: 3, errorMessage: 'overloaded' },
       'Retrying · attempt 1/3 · overloaded',
@@ -55,6 +72,20 @@ describe('piEventSummary', () => {
     [{ type: 'future_event' }, undefined],
   ])('formats %j', (event, expected) => {
     expect(piEventSummary({ toolType: 'pi_json', event })).toBe(expected)
+  })
+
+  it.each([
+    ['\x1b[32mfirst\x1b[0m\nsecond', 'bash output · first second'],
+    ['x'.repeat(200), `bash output · ${'x'.repeat(160)}…`],
+    ['   ', 'bash output'],
+  ])('includes a bounded output preview for %j', (output, expected) => {
+    expect(
+      piEventSummary({
+        toolType: 'pi_json',
+        event: { type: 'tool_execution_update', toolName: 'bash' },
+        output,
+      }),
+    ).toBe(expected)
   })
 
   it('leaves non-Pi entries unchanged', () => {

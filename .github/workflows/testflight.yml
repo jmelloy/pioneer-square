@@ -1,0 +1,96 @@
+name: iOS TestFlight
+
+on:
+  pull_request:
+    paths: ['ios/**', '.github/workflows/testflight.yml']
+  push:
+    branches: [main]
+    paths: ['ios/**', '.github/workflows/testflight.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-testflight-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: iOS unit, fixture and UI tests
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CACHE_PATHS: |
+        ios/PioneerSquare/build/Build
+        ios/PioneerSquare/build/ModuleCache.noindex
+        ios/PioneerSquare/build/CompilationCache.noindex
+    defaults:
+      run:
+        working-directory: ios/PioneerSquare
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Start iPhone 17 on iOS 27.2
+        timeout-minutes: 4
+        run: |
+          xcode_version=$(xcodebuild -version)
+          echo "$xcode_version"
+          udid=$(xcrun simctl list devices 'iOS 27.2' available | awk -F '[()]' '/iPhone 17 \(/ {print $2}')
+          : "${udid:?No iPhone 17 simulator installed for iOS 27.2}"
+          xcrun simctl boot "$udid"
+          echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
+          echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
+          echo "CACHE_PREFIX=ios-sim-${RUNNER_ARCH}-${xcode_version##* }-" >> "$GITHUB_ENV"
+      - name: Restore simulator build cache
+        id: derived-data
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: ${{ env.CACHE_PREFIX }}${{ hashFiles('ios/PioneerSquare/**') }}
+          restore-keys: ${{ env.CACHE_PREFIX }}
+      - name: Swift unit and fixture checks
+        run: bash ../test.sh --checks-only
+      - name: Wait for simulator readiness
+        timeout-minutes: 4
+        run: xcrun simctl bootstatus "$SIMULATOR_ID"
+      - name: Build app and UI tests
+        timeout-minutes: 10
+        run: xcodebuild build-for-testing -scheme PioneerSquare -destination "$DESTINATION" -derivedDataPath build
+      - name: Run UI tests
+        timeout-minutes: 5
+        run: |
+          xcodebuild test-without-building -scheme PioneerSquare -destination "$DESTINATION" \
+            -derivedDataPath build -parallel-testing-enabled NO
+      - name: Save simulator build cache
+        if: github.ref == 'refs/heads/main' && steps.derived-data.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ env.CACHE_PATHS }}
+          key: ${{ steps.derived-data.outputs.cache-primary-key }}
+
+  upload:
+    needs: test
+    if: github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    environment: testflight
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: ios/PioneerSquare
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Sign and upload for internal testing
+        env:
+          DISTRIBUTION_P12: ${{ secrets.DISTRIBUTION_P12 }}
+          DISTRIBUTION_PASSWORD: ${{ secrets.DISTRIBUTION_PASSWORD }}
+          APP_STORE_PROFILE: ${{ secrets.APP_STORE_PROFILE }}
+          ASC_PRIVATE_KEY: ${{ secrets.ASC_PRIVATE_KEY }}
+          ASC_KEY_ID: ${{ vars.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ vars.ASC_ISSUER_ID }}
+          EXPORT_COMPLIANCE: ${{ vars.EXPORT_COMPLIANCE }}
+        run: bash ../testflight.sh

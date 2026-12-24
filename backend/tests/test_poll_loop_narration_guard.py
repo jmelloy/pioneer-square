@@ -35,7 +35,7 @@ import foreman.runner as runner
 from _test_config import TEST_DATABASE_URL
 from auth_deps import get_guild_pk
 from helpers import create_db, insert_guild, insert_task, truncate_all
-from models import Conversation
+from models import Conversation, Task
 
 
 @pytest.fixture()
@@ -149,7 +149,7 @@ class TestPollLoopNarrationGuard:
         await _run_one_poll_cycle("g-poll-names", spawned)
         assert spawned == []
 
-    async def test_fires_narration_when_a_task_is_active(self, db_session):
+    async def test_active_task_alone_does_not_trigger_guild_llm_poll(self, db_session):
         insert_guild(db_session, "g-poll-busy")
         await _insert_active_conversation("g-poll-busy", "user-1")
         insert_task(db_session, "g-poll-busy", "t-busy1", state="working")
@@ -157,6 +157,34 @@ class TestPollLoopNarrationGuard:
         spawned: list = []
         await _run_one_poll_cycle("g-poll-busy", spawned)
 
-        assert len(spawned) == 1
-        name, _coro = spawned[0]
-        assert name == "foreman.poll:g-poll-busy"
+        assert spawned == []
+
+    @pytest.mark.parametrize("merged", [True, False])
+    async def test_recovers_closed_pr_without_foreman_call(self, db_session, merged):
+        guild = "g-poll-pr"
+        insert_guild(db_session, guild)
+        insert_task(
+            db_session,
+            guild,
+            "t-poll-pr",
+            state="awaiting-review",
+            pr_url="https://github.com/acme/widgets/pull/42",
+        )
+        spawned: list = []
+        with (
+            patch("foreman.tools._guild_github_token", AsyncMock(return_value=("stub", "tester"))),
+            patch(
+                "foreman.tools.fetch_pr_status",
+                AsyncMock(return_value={"state": "closed", "merged": merged}),
+            ),
+            patch("task_lifecycle.sync_task_links", AsyncMock()),
+            patch("task_lifecycle.broadcast_msg", AsyncMock()),
+        ):
+            await _run_one_poll_cycle(guild, spawned)
+
+        assert spawned == []
+        async with database_module.AsyncSessionLocal() as db:
+            task = await db.get(Task, "t-poll-pr")
+            assert task.state == "done"
+            assert task.finished_at is not None
+            assert task.completion_reason == ("pr_merged" if merged else "pr_closed_unmerged")

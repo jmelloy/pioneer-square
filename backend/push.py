@@ -19,17 +19,19 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from database import get_db
-from models import PushToken
-from sqlalchemy import delete, select
+from models import Guild, GuildMember, PushToken, Task
+from sqlalchemy import ColumnElement, delete, select
+from sqlmodel import col
 
 logger = logging.getLogger(__name__)
 
@@ -118,14 +120,105 @@ async def _delete_tokens(tokens: list[str]) -> None:
         await db.close()
 
 
+_SUMMARY_MAX_CHARS = 120
+_RESULT_STATUS = {
+    "done": "Task completed",
+    "failed": "Task failed",
+    "error": "Task failed",
+    "cancelled": "Task cancelled",
+}
+_PR_OUTCOME_STATUS = {"pr_merged": "PR merged", "pr_closed_unmerged": "PR closed without merge"}
+
+
+def _task_summary(task: Task) -> str:
+    """One short line naming the task: its name, issue title or first description line."""
+    name = (task.name or "").strip()
+    # Unnamed tasks are stored with a copy of the description's start (description[:60]).
+    if (task.description or "").lstrip().startswith(name):
+        name = ""
+    for text in (name, task.issue_title, task.description):
+        for line in (text or "").splitlines():
+            line = " ".join(line.split())
+            # Skip markdown headings such as "## Goal"; "#12 crashes" is not one.
+            if re.match(r"#{1,6}( |$)", line):
+                continue
+            if len(line) > _SUMMARY_MAX_CHARS:
+                return line[: _SUMMARY_MAX_CHARS - 1].rstrip() + "…"
+            if line:
+                return line
+    return "Open the task for details."
+
+
+def _task_context(task: Task) -> str | None:
+    """Short "repo · PR #n" (or issue) label, when the task is linked to one."""
+    for label, repo, number in (
+        ("PR", task.pr_repo, task.pr_number),
+        ("Issue", task.issue_repo, task.issue_number),
+    ):
+        if repo and number:
+            return f"{repo.rsplit('/', 1)[-1]} · {label} #{number}"
+    return None
+
+
+async def send_task_alert(
+    guild_id: str, task_id: str, user_id: str, kind: Literal["needs-input", "task-result"]
+) -> None:
+    """Recheck the initiating user's access in the background, after the event commits."""
+    db = await get_db()
+    try:
+        result = await db.exec(
+            select(Task)
+            .join(Guild, Guild.id == Task.guild_id)
+            .join(GuildMember, GuildMember.guild_id == Guild.id)
+            .where(
+                Task.id == task_id,
+                Task.user_id == user_id,
+                Guild.slug == guild_id,
+                col(Guild.deleted_at).is_(None),
+                GuildMember.user_id == user_id,
+                col(GuildMember.deleted_at).is_(None),
+            )
+        )
+        task = result.scalar_one_or_none()
+        if task is None:
+            return
+        if kind == "needs-input":
+            status = "Needs input"
+        else:
+            # A follow-up may have reopened the task before this background send ran.
+            status = _PR_OUTCOME_STATUS.get(task.completion_reason or "") or _RESULT_STATUS.get(
+                task.state, "Task finished"
+            )
+        summary = _task_summary(task)
+        context = _task_context(task)
+    finally:
+        await db.close()
+
+    # #1708 routes this v1 shape; keep ios/Fixtures/task-alert.apns and its Swift tests in sync.
+    # The lock screen shows status, a short summary and the linked PR/issue (#1793). Questions,
+    # worker output and full descriptions stay behind sign-in.
+    await send_to_user(
+        user_id,
+        title=status,
+        subtitle=context,
+        body=summary,
+        data={"version": 1, "kind": kind, "guild_id": guild_id, "task_id": task_id},
+        only=col(PushToken.notify_questions if kind == "needs-input" else PushToken.notify_results),
+    )
+
+
 async def send_to_user(
     user_id: str,
     *,
     title: str,
     body: str,
+    subtitle: str | None = None,
     data: dict[str, Any] | None = None,
+    only: ColumnElement[bool] | None = None,
 ) -> int:
     """Send a push to every device registered by ``user_id``.
+
+    ``only`` is a ``PushToken`` flag that skips devices which turned that alert off.
 
     Returns the count of pushes Apple accepted (``200 OK``). When APNs creds
     aren't configured, logs the intended push and returns ``0``. ``410 Gone``
@@ -135,7 +228,10 @@ async def send_to_user(
 
     db = await get_db()
     try:
-        result = await db.exec(select(PushToken.token).where(PushToken.user_id == user_id))
+        stmt = select(PushToken.token).where(PushToken.user_id == user_id)
+        if only is not None:
+            stmt = stmt.where(only)
+        result = await db.exec(stmt)
         tokens = [row[0] for row in result.all()]
     finally:
         await db.close()
@@ -152,9 +248,10 @@ async def send_to_user(
         return 0
 
     jwt = _make_jwt(config)
-    apns_payload: dict[str, Any] = {
-        "aps": {"alert": {"title": title, "body": body}, "sound": "default"}
-    }
+    alert = {"title": title, "body": body}
+    if subtitle:
+        alert["subtitle"] = subtitle
+    apns_payload: dict[str, Any] = {"aps": {"alert": alert, "sound": "default"}}
     if data:
         # Custom keys live alongside ``aps`` (Apple convention).
         apns_payload.update({k: v for k, v in data.items() if k != "aps"})

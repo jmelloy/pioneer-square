@@ -3,19 +3,104 @@
     <div v-if="!conversation" class="empty-state">Loading conversation…</div>
     <template v-else>
       <div class="conversation-heading">
-        <div class="pane-header">
+        <div class="conversation-header">
           <div class="pane-title">
-            <span class="title-icon">💬</span>
-            <span class="title-text">{{ conversation.name || conversation.id }}</span>
+            <form
+              v-if="editingTitle"
+              class="title-editor"
+              @submit.prevent="saveTitle"
+              @keydown.esc.prevent="cancelTitleEdit"
+            >
+              <input
+                ref="titleInput"
+                v-model="titleDraft"
+                aria-label="Conversation title"
+                :aria-invalid="!!titleValidationError"
+                aria-describedby="conversation-title-error"
+                maxlength="48"
+                :disabled="savingTitle"
+              />
+              <button
+                class="pixel-btn"
+                type="submit"
+                :disabled="savingTitle || !!titleValidationError"
+              >
+                Save
+              </button>
+              <button
+                class="pixel-btn"
+                type="button"
+                :disabled="savingTitle"
+                @click="cancelTitleEdit"
+              >
+                Cancel
+              </button>
+              <span id="conversation-title-error" role="alert">{{
+                titleError || titleValidationError
+              }}</span>
+            </form>
+            <template v-else>
+              <span class="title-text">{{ conversation.name || conversation.id }}</span>
+              <button
+                class="header-btn icon-btn"
+                aria-label="Edit conversation title"
+                title="Edit title"
+                :disabled="savingTitle"
+                @click="editTitle"
+              >
+                ✎
+              </button>
+            </template>
           </div>
-          <div v-show="!headerCollapsed" class="pane-meta">
-            <code class="entity-id-chip">{{ conversation.id }}</code>
-            <span class="status-pill" :class="'status-' + conversation.status">
-              {{ conversationsStore.statusLabel(conversation.status) }}
-            </span>
+          <div class="conversation-meta">
+            <span
+              class="status-dot"
+              :class="'status-' + conversation.status"
+              role="img"
+              :aria-label="conversationsStore.statusLabel(conversation.status)"
+              >●</span
+            >
+            <span v-if="conversation.status !== 'active'" class="meta-status">{{
+              conversationsStore.statusLabel(conversation.status)
+            }}</span>
+            <template v-if="headerCollapsed">
+              <button
+                v-if="issueSummary"
+                class="chip issue-summary"
+                :title="issueSummary.title"
+                @click="toggleHeader"
+              >
+                <span
+                  v-for="part in issueSummary.parts"
+                  :key="part.state"
+                  :class="'chip-' + part.state"
+                >
+                  {{ part.label }}
+                </span>
+              </button>
+              <a
+                v-for="group in issueSummary ? [] : boundIssues"
+                :key="group.key"
+                :href="group.issue!.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="chip issue-chip"
+                :class="'chip-' + (group.issue!.state ?? 'unknown')"
+                >{{ group.issue!.glyph }} #{{ group.issue!.number }}</a
+              >
+              <span v-if="linkedTasks.length" class="meta-text">{{
+                pluralTasks(linkedTasks.length)
+              }}</span>
+            </template>
+            <span
+              v-else
+              class="meta-text"
+              :title="`#${conversation.id} · created ${formatRelative(conversation.created_at)}`"
+              >updated {{ formatRelative(conversation.updated_at) }}</span
+            >
             <button
               v-if="conversation.status !== 'closed'"
-              class="pixel-btn close-btn"
+              class="header-btn close-btn"
               :disabled="acting"
               @click="onClose"
             >
@@ -23,59 +108,80 @@
             </button>
           </div>
           <button
-            class="header-toggle"
+            class="header-btn header-toggle"
             :aria-expanded="!headerCollapsed"
+            :aria-label="headerCollapsed ? 'Expand header' : 'Collapse header'"
             :title="headerCollapsed ? 'Expand header' : 'Collapse header'"
             @click="toggleHeader"
           >
-            <span class="header-toggle-chevron" :class="{ 'chevron-expanded': !headerCollapsed }"
-              >▼</span
-            >
+            {{ headerCollapsed ? '▸' : '▾' }}
           </button>
         </div>
 
-        <div class="pane-subheader">
-          <span class="sub-time-group">
-            <span class="sub-time">created {{ formatRelative(conversation.created_at) }}</span>
-            <span class="sub-time">updated {{ formatRelative(conversation.updated_at) }}</span>
-          </span>
+        <div v-if="!headerCollapsed && issueGroups.length" class="pane-links">
+          <section v-for="group in issueGroups" :key="group.key" class="issue-group">
+            <div v-if="group.issue" class="issue-head">
+              <span
+                v-if="group.issue.state"
+                class="chip"
+                :class="'chip-' + group.issue.state"
+                :title="group.issue.state === 'open' ? 'Open issue' : 'Closed issue'"
+                >{{ group.issue.glyph }} {{ group.issue.state }}</span
+              >
+              <a
+                class="issue-link"
+                :href="group.issue.url"
+                target="_blank"
+                rel="noopener noreferrer"
+                >{{ group.issue.label }} ↗</a
+              >
+              <span v-if="group.issue.title" class="issue-title">{{ group.issue.title }}</span>
+              <span v-if="group.tasks.length" class="issue-count">{{
+                pluralTasks(group.tasks.length)
+              }}</span>
+            </div>
+            <div v-else-if="issueGroups.length > 1" class="issue-head issue-head-none">
+              No linked issue
+            </div>
+            <div v-for="task in group.tasks" :key="task.id" class="linked-task">
+              <a
+                v-if="task.finished_at"
+                :href="`/task/${task.id}/log`"
+                class="linked-task-name"
+                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
+                >{{ task.name || task.id }}</a
+              >
+              <a
+                v-else
+                href="#"
+                class="linked-task-name"
+                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
+                @click.prevent="openTask(task.id)"
+                >{{ task.name || task.id }}</a
+              >
+              <span class="linked-task-chips">
+                <span
+                  class="chip linked-task-state"
+                  :class="'task-color-' + tasksStore.stateColor(task.state)"
+                  >{{ tasksStore.stateLabel(task.state) }}</span
+                >
+                <a
+                  v-if="task.pr_url"
+                  :href="task.pr_url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="chip linked-task-pr"
+                  :class="'chip-pr-' + (prState(task) || 'unknown')"
+                  >{{ prLabel(task) }} ↗</a
+                >
+              </span>
+            </div>
+          </section>
         </div>
-
-        <div v-if="linkedTasks.length" class="pane-tasks">
-          <div v-for="task in linkedTasks" :key="task.id" class="linked-task">
-            <span class="linked-task-label">TASK</span>
-            <a
-              v-if="task.finished_at"
-              :href="`/task/${task.id}/log`"
-              class="linked-task-name"
-              :title="'View task log ' + task.id"
-              >{{ task.name || task.id }}</a
-            >
-            <a
-              v-else
-              href="#"
-              class="linked-task-name"
-              :title="'Open task ' + task.id"
-              @click.prevent="openTask(task.id)"
-              >{{ task.name || task.id }}</a
-            >
-            <span
-              class="linked-task-state"
-              :class="'task-color-' + tasksStore.stateColor(task.state)"
-              >{{ tasksStore.stateLabel(task.state) }}</span
-            >
-            <code v-if="task.branch" class="linked-task-branch">{{ task.branch }}</code>
-            <a
-              v-if="task.pr_url"
-              :href="task.pr_url"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="linked-task-pr"
-              >PR ↗</a
-            >
-          </div>
-        </div>
-        <div v-else-if="tasksError" class="pane-tasks pane-tasks-error">
+        <div
+          v-if="!headerCollapsed && tasksError && !linkedTasks.length"
+          class="pane-links pane-tasks-error"
+        >
           Task details unavailable
         </div>
       </div>
@@ -93,25 +199,21 @@
           :key="i"
           class="chat-message"
           :class="[
-            isToolUseGroup(msg) ? 'from-foreman msg-tool' : messageClasses(msg as ChatMessage),
+            messageClasses(msg),
+            { 'msg-tool': isToolUseGroup(msg) },
             { 'worker-continuation': isWorkerContinuation(msg, i) },
           ]"
         >
           <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
+            <ForemanAvatar v-if="msgSender(msg) === 'foreman'" />
             <MessageAvatar
-              v-if="
-                !isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg as ChatMessage))
-              "
+              v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
               :src="(msg as ChatMessage).authorAvatar"
               :name="(msg as ChatMessage).authorName"
             />
-            <span
-              class="msg-from"
-              :class="
-                'msg-from--' + (isToolUseGroup(msg) ? msg.from : msgSender(msg as ChatMessage))
-              "
-              >{{ isToolUseGroup(msg) ? '⚙ FOREMAN' : senderLabel(msg as ChatMessage) }}</span
-            >
+            <span class="msg-from" :class="'msg-from--' + msgSender(msg)">{{
+              isToolUseGroup(msg) ? msg.from.toUpperCase() : senderLabel(msg)
+            }}</span>
             <button
               v-if="taskBadge(msg)"
               class="msg-task-badge"
@@ -211,6 +313,7 @@
 <script setup lang="ts">
 import AttachmentTray from './AttachmentTray.vue'
 import AttachButton from './AttachButton.vue'
+import ForemanAvatar from './ForemanAvatar.vue'
 import MessageAvatar from './MessageAvatar.vue'
 import GithubCheckGroup from './GithubCheckGroup.vue'
 import { groupGithubChecks, isGithubCheckGroup } from '../utils/githubChecks'
@@ -219,12 +322,13 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useConversationsStore } from '../stores/conversations'
 import { useTasksStore } from '../stores/tasks'
+import { useGitHubStore } from '../stores/github'
 import { useUiStore } from '../stores/ui'
 import { formatClock, formatRelative } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
 import { vArtifacts } from '../utils/artifacts'
 import { api, ApiError } from '../utils/api'
-import { useChatGrouping, isToolUseGroup } from '../composables/useChatGrouping'
+import { useChatGrouping, isToolUseGroup, msgSender } from '../composables/useChatGrouping'
 import type { GroupedMessage } from '../composables/useChatGrouping'
 import LogLine from './log-pane/LogLine.vue'
 import type { ChatMessage, LogEntry, Task } from '../types'
@@ -236,6 +340,7 @@ const props = defineProps<{
 const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
 const tasksStore = useTasksStore()
+const githubStore = useGitHubStore()
 const uiStore = useUiStore()
 
 const HEADER_STORAGE_KEY = 'conversationHeaderCollapsed'
@@ -254,17 +359,164 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
+interface IssueGroup {
+  key: string
+  issue?: {
+    url: string
+    number: number
+    label: string
+    title?: string
+    state?: 'open' | 'closed'
+    glyph: string
+  }
+  tasks: Task[]
+}
+
+// Bound issues first, then issues only tasks reference, then tasks with no issue.
+const issueGroups = computed<IssueGroup[]>(() => {
+  const refs = new Map<string, { repo: string; number: number }>()
+  for (const i of conversation.value?.linked_issues ?? [])
+    refs.set(`${i.repo}#${i.issue_number}`, { repo: i.repo, number: i.issue_number })
+  for (const t of linkedTasks.value)
+    if (t.issue_repo && t.issue_number != null)
+      refs.set(`${t.issue_repo}#${t.issue_number}`, { repo: t.issue_repo, number: t.issue_number })
+
+  const repoNameCounts = new Map<string, number>()
+  for (const repo of new Set([...refs.values()].map((r) => r.repo))) {
+    const name = repo.split('/').pop()!
+    repoNameCounts.set(name, (repoNameCounts.get(name) ?? 0) + 1)
+  }
+
+  const groups: IssueGroup[] = [...refs].map(([key, { repo, number }]) => {
+    const name = repo.split('/').pop()!
+    const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
+    const tasks = linkedTasks.value.filter(
+      (t) => t.issue_repo === repo && t.issue_number === number,
+    )
+    // The GitHub cache can be empty (fetch failed, not loaded); tasks carry webhook-fed state.
+    const known = cached?.state ?? tasks.find((t) => t.issue_state)?.issue_state
+    const state = known === 'open' || known === 'closed' ? known : undefined
+    return {
+      key,
+      issue: {
+        url: `https://github.com/${repo}/issues/${number}`,
+        number,
+        label: `${repoNameCounts.get(name)! > 1 ? repo : name}#${number}`,
+        title: cached?.title,
+        state,
+        glyph: state === 'closed' ? '✓' : '○',
+      },
+      tasks,
+    }
+  })
+  const unlinked = linkedTasks.value.filter((t) => !refs.has(`${t.issue_repo}#${t.issue_number}`))
+  if (unlinked.length) groups.push({ key: 'none', tasks: unlinked })
+  return groups
+})
+
+const boundIssues = computed(() => issueGroups.value.filter((g) => g.issue))
+
+// Collapsed header: past two issues, chips would crowd out the title, so count by state.
+const issueSummary = computed(() => {
+  const issues = boundIssues.value.map((g) => g.issue!)
+  if (issues.length <= 2) return null
+  const parts = (['open', 'closed', 'unknown'] as const)
+    .map((state) => ({
+      state,
+      count: issues.filter((i) => (i.state ?? 'unknown') === state).length,
+    }))
+    .filter((p) => p.count)
+    .map(({ state, count }) => ({
+      state,
+      label: `${{ open: '○', closed: '✓', unknown: '?' }[state]} ${count} ${state}`,
+    }))
+  const title = issues.map((i) => `${i.label} ${i.state ?? 'state unknown'}`).join('\n')
+  return { parts, title }
+})
+
+function prState(task: Task): Task['pr_state'] {
+  if (task.pr_state === 'merged' || task.completion_reason === 'pr_merged') return 'merged'
+  if (task.completion_reason === 'pr_closed_unmerged') return 'closed'
+  return task.pr_state
+}
+
+function prLabel(task: Task): string {
+  const number = task.pr_url?.match(/\/pull\/(\d+)/)?.[1]
+  return [number ? `PR #${number}` : 'PR', prState(task)].filter(Boolean).join(' ')
+}
+
+function pluralTasks(count: number): string {
+  return `${count} task${count === 1 ? '' : 's'}`
+}
+
+const editingTitle = ref(false)
+const titleDraft = ref('')
+const titleInput = ref<HTMLInputElement | null>(null)
+const savingTitle = ref(false)
+const titleError = ref<string | null>(null)
+const normalizedTitle = computed(() => titleDraft.value.replace(/\s+/gu, ' ').trim())
+const titleValidationError = computed(() =>
+  !normalizedTitle.value || normalizedTitle.value.length > 48
+    ? 'Use 1–48 characters for the title.'
+    : null,
+)
+
+async function editTitle() {
+  titleDraft.value = conversation.value?.name || ''
+  titleError.value = null
+  editingTitle.value = true
+  await nextTick()
+  titleInput.value?.focus()
+  titleInput.value?.select()
+}
+
+function cancelTitleEdit() {
+  if (savingTitle.value) return
+  editingTitle.value = false
+  titleError.value = null
+}
+
+async function saveTitle() {
+  const guildId = guildStore.currentGuild?.id
+  if (!guildId || savingTitle.value || titleValidationError.value) return
+  const conversationId = props.id
+  savingTitle.value = true
+  titleError.value = null
+  try {
+    await conversationsStore.renameConversation(guildId, conversationId, normalizedTitle.value)
+    if (props.id === conversationId && guildStore.currentGuild?.id === guildId)
+      editingTitle.value = false
+  } catch (e) {
+    if (props.id === conversationId && guildStore.currentGuild?.id === guildId)
+      titleError.value = e instanceof ApiError ? e.message : 'Failed to rename conversation'
+  } finally {
+    savingTitle.value = false
+  }
+}
+
+watch([() => props.id, () => guildStore.currentGuild?.id], () => {
+  editingTitle.value = false
+  titleError.value = null
+})
 
 const tasksError = ref(false)
 const conversationTasks = ref<Task[]>([])
 let tasksRequest = 0
 
 // Keep history separate from the active-work store, while using its live updates.
-const linkedTasks = computed(() =>
-  [
-    ...new Map([...conversationTasks.value, ...tasksStore.tasks].map((t) => [t.id, t])).values(),
-  ].filter((t) => t.conversation_id === props.id || t.conversation_ids?.includes(props.id)),
-)
+const linkedTasks = computed(() => {
+  const tasks = new Map(conversationTasks.value.map((task) => [task.id, task]))
+  for (const task of tasksStore.tasks) {
+    const cached = tasks.get(task.id)
+    tasks.set(task.id, {
+      ...task,
+      pr_state: task.pr_state ?? (cached?.pr_url === task.pr_url ? cached?.pr_state : undefined),
+    })
+  }
+  return [...tasks.values()].filter(
+    (task) => task.conversation_id === props.id || task.conversation_ids?.includes(props.id),
+  )
+})
 
 async function loadConversationTasks() {
   const guildId = guildStore.currentGuild?.id
@@ -396,16 +648,12 @@ function isWorkerContinuation(msg: GroupedMessage, index: number): boolean {
   )
 }
 
-function msgSender(msg: ChatMessage): string {
-  return (msg.from || msg.from_agent || 'unknown') as string
-}
-
-function messageClasses(msg: ChatMessage) {
+function messageClasses(msg: GroupedMessage) {
   const sender = msgSender(msg)
   return {
     'from-user': sender === 'user',
     'from-system': sender === 'system',
-    'from-worker': msg.source === 'worker',
+    'from-worker': !isToolUseGroup(msg) && msg.source === 'worker',
     'from-github': sender === 'github',
     'from-foreman': sender === 'foreman',
     'from-agent': sender !== 'user' && sender !== 'system',
@@ -414,10 +662,10 @@ function messageClasses(msg: ChatMessage) {
 
 function senderLabel(msg: ChatMessage): string {
   const sender = msgSender(msg)
-  if (sender === 'user') return msg.authorName || 'YOU'
+  if (sender === 'user') return msg.authorName || 'USER'
   if (sender === 'github') return msg.authorName || 'GITHUB'
   if (sender === 'system') return 'SYS'
-  if (sender === 'foreman') return '⚙ FOREMAN'
+  if (sender === 'foreman') return 'FOREMAN'
   if (msg.source === 'worker') return `WORKER · ${sender}`
   return sender.toUpperCase()
 }
@@ -452,17 +700,14 @@ async function load() {
   tasksError.value = false
   hasOlder.value = false
   oldestId.value = undefined
-  if (!conversation.value) {
-    try {
-      await conversationsStore.fetchConversation(guildId, props.id)
-    } catch (e) {
-      console.error('Failed to fetch conversation', e)
-    }
-  }
   loadingMessages.value = true
   const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
   // Load linked tasks independently so a slow or failing message fetch can't hide them.
   const tasksLoad = loadConversationTasks()
+  // Bindings can change after the list was fetched, without a conversation update event.
+  const metadataLoad = conversationsStore.fetchConversation(guildId, conversationId).catch((e) => {
+    console.error('Failed to fetch conversation', e)
+  })
   try {
     const page = await messagesLoad
     if (props.id !== conversationId) return
@@ -471,7 +716,7 @@ async function load() {
     oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
   } finally {
     loadingMessages.value = false
-    await tasksLoad
+    await Promise.all([tasksLoad, metadataLoad])
   }
 }
 
@@ -509,7 +754,7 @@ async function onClose() {
 
 onMounted(load)
 
-watch(() => props.id, load)
+watch([() => props.id, () => guildStore.currentGuild?.id], load)
 
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48
@@ -548,10 +793,17 @@ watch(
   flex-direction: column;
   overflow: hidden;
   background: #080500;
+  container: conversation / inline-size;
 }
 
 .conversation-heading {
-  display: contents;
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  min-height: 0;
+  max-height: 40%;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
 }
 
 .empty-state {
@@ -563,64 +815,135 @@ watch(
   font-style: italic;
 }
 
-.pane-header {
-  /* ponytail: grid pins the toggle top-right; meta sits under the title */
+.conversation-header {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
+  grid-template-columns: minmax(min(10rem, 100%), 1fr) auto auto;
+  grid-template-areas: 'title meta toggle';
+  align-items: center;
   gap: 4px 8px;
-  padding: 8px 16px;
+  padding: 12px 16px 10px;
   background: #0f0a02;
-  border-bottom: 2px solid #2a1a05;
+  border-bottom: 1px solid var(--color-brass-dark);
   flex-shrink: 0;
 }
 
 .pane-title {
-  display: flex;
-  align-items: flex-start;
-  min-width: 0;
-  gap: 8px;
-}
-
-.pane-meta {
-  grid-column: 1;
+  grid-area: title;
   display: flex;
   align-items: center;
-  gap: 8px;
+  min-width: 0;
+  gap: 4px;
 }
 
-.header-collapsed .pane-subheader,
-.header-collapsed .pane-tasks {
-  display: none;
+.conversation-meta {
+  grid-area: meta;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 8px;
+  font-size: var(--text-caption);
+  color: var(--color-text-dim);
+}
+
+/* ponytail: the pane, not the viewport, decides when meta drops under the title */
+@container conversation (max-width: 560px) {
+  .conversation-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: 'title toggle' 'meta meta';
+  }
+
+  .conversation-meta {
+    justify-content: flex-start;
+  }
+
+  .conversation-meta .close-btn {
+    margin-left: auto;
+  }
+
+  .issue-count {
+    display: none;
+  }
+}
+
+.header-btn {
+  height: 28px;
+  min-width: 28px;
+  padding: 0 10px;
+  background: none;
+  border: 1px solid var(--color-brass-dark);
+  border-radius: 3px;
+  color: var(--color-text);
+  font: 500 var(--text-small) / 1 var(--font-ui);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.header-btn:hover:not(:disabled) {
+  background: rgba(232, 170, 0, 0.06);
+  border-color: var(--color-brass);
+}
+
+.header-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.icon-btn,
+.header-toggle {
+  padding: 0;
+  border-color: transparent;
+  color: var(--color-text-dim);
 }
 
 .header-toggle {
-  grid-column: 2;
-  grid-row: 1;
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 2px 4px;
+  grid-area: toggle;
 }
 
-.header-toggle-chevron {
-  font-size: 8px;
-  color: var(--color-brass-dark);
-  transition: transform 0.2s ease;
-  display: inline-block;
-  transform: rotate(-90deg);
+.status-dot {
+  font-size: 10px;
+}
+.status-active {
+  color: var(--color-green);
+}
+.status-archived {
+  color: var(--color-amber);
+}
+.status-closed {
+  color: var(--color-text-dim);
 }
 
-.header-toggle:hover .header-toggle-chevron {
-  color: var(--color-brass);
+.meta-text,
+.meta-status {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
-.header-toggle-chevron.chevron-expanded {
-  transform: rotate(0deg);
+.title-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
 }
 
-.title-icon {
-  color: var(--color-brass);
+.title-editor input {
+  min-width: 0;
+  max-width: 100%;
+  background: var(--color-bg);
+  border: 2px solid var(--color-brass-dark);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  padding: 8px 10px;
+}
+
+.title-editor input:focus {
+  border-color: var(--color-brass);
+}
+
+.title-editor [role='alert'] {
+  flex-basis: 100%;
+  color: var(--color-red);
 }
 
 .title-text {
@@ -631,63 +954,55 @@ watch(
   color: var(--color-brass-light);
 }
 
-.entity-id-chip {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--color-text-dim);
-  background: rgba(255, 255, 255, 0.05);
+.header-collapsed .title-text {
+  min-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
   border: 1px solid var(--color-brass-dark);
-  padding: 1px 5px;
   border-radius: 2px;
-  letter-spacing: 0.5px;
+  font: 600 var(--text-caption) / 1.4 var(--font-ui);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+  color: var(--color-text-dim);
   flex-shrink: 0;
 }
-
-.status-pill {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 2px;
+.chip-open,
+.chip-pr-open {
+  color: var(--color-green);
+  border-color: rgba(51, 221, 136, 0.45);
 }
-
-.status-active {
-  background: rgba(80, 200, 120, 0.2);
+.chip-pr-merged {
+  color: var(--color-gem);
+  border-color: rgba(185, 124, 231, 0.5);
+}
+.issue-summary {
+  gap: 8px;
+  background: none;
+  cursor: pointer;
+}
+.issue-summary .chip-open {
   color: var(--color-green);
 }
-.status-archived {
-  background: rgba(232, 170, 0, 0.2);
-  color: var(--color-amber);
-}
-.status-closed {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-dim);
+a.chip:hover,
+.issue-summary:hover {
+  border-color: currentColor;
 }
 
-.pane-subheader {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 6px 16px;
-  background: var(--color-bg-secondary);
-  border-bottom: 1px solid var(--color-brass-dark);
-  flex-shrink: 0;
-}
-
-.sub-time-group {
-  display: flex;
-  gap: 10px;
-  margin-left: auto;
-}
-
-.pane-tasks {
+.pane-links {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 16px;
-  background: var(--color-bg-tertiary);
-  border-bottom: 1px solid var(--color-brass-dark);
+  gap: 10px;
+  padding: 10px 16px 12px;
+  border-bottom: 2px solid #2a1a05;
   flex-shrink: 0;
   font-size: var(--text-small);
 }
@@ -697,37 +1012,84 @@ watch(
   font-style: italic;
 }
 
-.linked-task {
+.issue-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.issue-head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 6px 10px;
+  background: var(--surface-table-head, #241506);
+  border-radius: 2px;
+}
+
+.issue-head-none {
+  color: var(--color-text-dim);
+  font-weight: 600;
+}
+
+.issue-link {
+  color: var(--color-teal);
+  font-weight: 600;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.issue-title {
+  flex: 1 1 12em;
   min-width: 0;
-}
-
-.linked-task-label {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
-  color: var(--color-amber);
-}
-
-.linked-task-name {
-  font-size: var(--text-small);
-  color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--color-text);
+}
+
+.issue-count {
+  margin-left: auto;
+  color: var(--color-text-dim);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.linked-task {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-height: 32px;
+  padding: 2px 0 2px 20px;
+  border-bottom: 1px solid var(--divider-row, #49301480);
+}
+
+.linked-task:last-child {
+  border-bottom: none;
+}
+
+.linked-task-name {
+  flex: 1 1 14em;
   min-width: 0;
+  color: var(--color-text);
+  text-decoration-color: var(--color-brass-dark);
+  text-underline-offset: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.linked-task-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 
 .linked-task-state {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  letter-spacing: 0.03em;
   text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--color-text-dim);
-  flex-shrink: 0;
+  letter-spacing: 0.03em;
 }
 .task-color-green {
   color: var(--color-green);
@@ -746,28 +1108,6 @@ watch(
 }
 .task-color-orange {
   color: var(--color-orange, var(--color-amber));
-}
-
-.linked-task-branch {
-  font-family: var(--font-mono);
-  font-size: var(--text-caption);
-  color: var(--color-text-dim);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.linked-task-pr {
-  color: var(--color-teal);
-  font-size: var(--text-small);
-  flex-shrink: 0;
-}
-
-.sub-time {
-  font-size: var(--text-caption);
-  font-variant-numeric: tabular-nums;
-  color: var(--color-text-dim);
 }
 
 .body.chat-messages {
@@ -1043,17 +1383,6 @@ watch(
   color: var(--color-red);
 }
 
-.close-btn {
-  background: transparent;
-  border-color: var(--color-red);
-  color: var(--color-red);
-}
-
-.close-btn:hover {
-  background: rgba(255, 80, 80, 0.12);
-  box-shadow: none;
-}
-
 @media (max-width: 1024px) {
   .conversation-detail {
     padding-left: env(safe-area-inset-left);
@@ -1065,12 +1394,17 @@ watch(
     display: flex;
     flex-direction: column;
     flex-shrink: 0;
-    max-height: 35%;
+    max-height: 55%;
     overflow: auto;
   }
 
-  .conversation-heading .pane-header {
-    padding: 8px 10px;
+  .conversation-heading .conversation-header {
+    padding: 8px 4px 8px 12px;
+  }
+
+  .header-btn {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .conversation-detail .reply-row {
@@ -1094,8 +1428,7 @@ watch(
     font-size: max(16px, var(--text-input));
   }
 
-  .send-btn,
-  .header-toggle {
+  .send-btn {
     min-width: 44px;
     min-height: 44px;
   }

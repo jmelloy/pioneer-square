@@ -40,9 +40,11 @@ import { useRoute, useRouter } from 'vue-router'
 import PaneHeader from '../components/log-pane/PaneHeader.vue'
 import LogList from '../components/log-pane/LogList.vue'
 import { useAuthStore } from '../stores/auth'
+import { useTasksStore } from '../stores/tasks'
 import { useGitHubStore } from '../stores/github'
 import { api, ApiError } from '../utils/api'
-import type { LogEntry } from '../types'
+import type { LogPage } from '../utils/logPages'
+import type { LogEntry, Task } from '../types'
 
 interface TaskMeta {
   id: string
@@ -51,6 +53,7 @@ interface TaskMeta {
   guild_id: string
   worker_id: string | null
   state: string
+  completion_reason?: Task['completion_reason']
   phase: string | null
   tool: string | null
   model: string | null
@@ -66,6 +69,7 @@ interface TaskMeta {
 const route = useRoute()
 const router = useRouter()
 const authStore = useAuthStore()
+const tasksStore = useTasksStore()
 const ghStore = useGitHubStore()
 
 const task = ref<TaskMeta | null>(null)
@@ -88,7 +92,7 @@ const metaFields = computed(() => {
     { label: 'ID', value: t.id },
     { label: 'GUILD', value: t.guild_id },
     { label: 'WORKER', value: t.worker_id || '—' },
-    { label: 'STATE', value: t.state },
+    { label: 'STATE', value: tasksStore.stateLabel(t.state, t.completion_reason) },
     { label: 'PHASE', value: t.phase || '—' },
     { label: 'CREATED', value: formatDateTime(t.created_at) },
     { label: 'UPDATED', value: formatDateTime(t.updated_at) },
@@ -118,9 +122,16 @@ function signIn() {
 
 async function load() {
   try {
-    const data = await api<{ task: TaskMeta; logs: LogEntry[] }>(`/api/task/${taskId.value}/log`)
-    task.value = data.task
-    logs.value = data.logs
+    let cursor: number | null = null
+    do {
+      const data: LogPage<LogEntry> & { task: TaskMeta } = await api(
+        `/api/task/${taskId.value}/log${cursor === null ? '' : `?cursor=${cursor}`}`,
+      )
+      task.value = data.task
+      logs.value.push(...data.logs)
+      loading.value = false
+      cursor = data.next_cursor
+    } while (cursor !== null)
   } catch (e: unknown) {
     const status = e instanceof ApiError ? e.status : 0
     needsLogin.value = status === 401

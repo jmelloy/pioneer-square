@@ -36,12 +36,14 @@ import { computed, inject, ref, watch } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useUiStore } from '../stores/ui'
 import { useConversationsStore } from '../stores/conversations'
+import { useTasksStore } from '../stores/tasks'
 import ConversationList from './sidebar/ConversationList.vue'
 import CostSummary from './sidebar/CostSummary.vue'
 
 const guildStore = useGuildStore()
 const uiStore = useUiStore()
 const conversationsStore = useConversationsStore()
+const tasksStore = useTasksStore()
 
 const switchMobileTab = inject<(tab: string) => void>('switchMobileTab', () => {})
 
@@ -60,7 +62,9 @@ function toggleFilters() {
 
 const isConnected = computed(() => guildStore.isConnected)
 const activeConversationCount = computed(
-  () => conversationsStore.conversations.filter((c) => c.status === 'active').length,
+  () =>
+    conversationsStore.conversations.filter((c) => c.status === 'active').length +
+    tasksStore.liveTasks.filter((task) => task.task_type === 'interactive').length,
 )
 
 watch(

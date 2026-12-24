@@ -17,13 +17,15 @@ from email.utils import parsedate_to_datetime
 import database
 import httpx
 from db import github_cache
+from db.github_installations import list_installation_ids
 from foreman.tools import _PR_URL_RE
 from github_app_auth import (
     get_app_installation_token,
-    get_repo_installation_id,
     invalidate_installation_tokens,
 )
 from github_graphql import GraphQLRateLimited, cache_payload, fetch_observation
+from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS
 from lock_service import LockService
 from models import GithubAppInstallation, GithubAppPollState, GithubReconciliation, Guild, Task
 from sqlalchemy import func, update
@@ -107,7 +109,7 @@ async def apply_observation(db, repo: str, kind: str, node: dict, targets: list[
                     guild_pk=guild_pk,
                     guild_id=slug,
                     task_id=task_id,
-                    outcome="done" if payload["merged"] else "failed",
+                    completion_reason=("pr_merged" if payload["merged"] else "pr_closed_unmerged"),
                 )
 
 
@@ -128,7 +130,7 @@ async def reconcile_watched_once() -> None:
         watched: dict[tuple, set] = {}
         resolved: dict[tuple, str | None] = {}
         for task, guild in rows:
-            installation_ids = guild.app_installation_ids
+            installation_ids = await list_installation_ids(db, guild.id)
             if not installation_ids:
                 continue
             pr_repo, pr_number = task.pr_repo, task.pr_number
@@ -144,16 +146,19 @@ async def reconcile_watched_once() -> None:
                     resolution_key = (tuple(installation_ids), repo)
                     if resolution_key not in resolved:
                         try:
-                            resolved[resolution_key] = await asyncio.to_thread(
-                                get_repo_installation_id, repo, installation_ids
+                            resolved[resolution_key] = await resolve_repo_installation(
+                                db, repo, installation_ids
                             )
                         except (ValueError, httpx.HTTPError):
                             logger.warning("Cannot resolve bound installation for %s", repo)
                             resolved[resolution_key] = None
+                        # Release installation locks before resolving another guild's grants.
+                        await db.commit()
                     installation_id = resolved[resolution_key]
                     if installation_id:
                         key = (installation_id, repo, kind, number)
                         watched.setdefault(key, set()).add((guild.id, guild.slug))
+        await db.commit()
         # Sequential calls bound concurrency; one installation credential per pass.
         blocked = set()
         tokens = {}
@@ -167,13 +172,7 @@ async def reconcile_watched_once() -> None:
                 blocked.add(installation_id)
                 continue
             inventory = await db.get(GithubAppInstallation, installation_id)
-            if inventory and (
-                not inventory.active
-                or (
-                    inventory.repository_selection == "selected"
-                    and repo not in inventory.repositories
-                )
-            ):
+            if inventory and not inventory.active:
                 continue
             previous = await db.get(GithubReconciliation, key)
             if previous and previous.last_synced_at > due_before:
@@ -199,6 +198,7 @@ async def reconcile_watched_once() -> None:
                         "Accept": "application/vnd.github+json",
                     },
                     timeout=30,
+                    event_hooks=EVENT_HOOKS,
                 ) as client:
                     async with asyncio.timeout(10 * 60):
                         node = await fetch_observation(client, repo, number, kind)

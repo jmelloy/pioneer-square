@@ -1,11 +1,9 @@
 import { piEventSummary } from './piEventSummary'
+import { shellToolSummary } from './shellToolSummary'
 import type { ClaudeLogGroup, IndexedLog } from './compactClaudeLogs'
 
-// Collapses pi `tool_execution_update` entries into one group per toolCallId, showing the latest
-// output in the summary while keeping every update available on expand. Groups stay at the
-// position of their first update, so interleaved concurrent executions each get their own group.
-// The worker emits start/end as tool_use/tool_result lines without a toolCallId, so only the
-// updates can be correlated. A "[pi] Starting:" line begins a new subprocess and resets ids.
+// Keep every raw entry, but show one command/state summary per tool call. Legacy logs
+// only carry IDs on progress events; never guess which old call/result they belong to.
 export function compactPiToolUpdates(
   items: (IndexedLog | ClaudeLogGroup)[],
 ): (IndexedLog | ClaudeLogGroup)[] {
@@ -23,29 +21,42 @@ export function compactPiToolUpdates(
       groups = new Map()
       run += 1
     }
+    const detail = log.detail
     const event =
-      log.detail?.toolType === 'pi_json' ? (log.detail.event as Record<string, unknown>) : undefined
-    const id = event?.type === 'tool_execution_update' ? event.toolCallId : undefined
-    const summary = typeof id === 'string' && id ? piEventSummary(log.detail) : undefined
-    if (typeof id !== 'string' || summary === undefined) {
+      detail?.toolType === 'pi_json' ? (detail.event as Record<string, unknown>) : undefined
+    const isUpdate = event?.type === 'tool_execution_update'
+    const isCall = detail?.toolType === 'tool_use'
+    const isResult = detail?.toolType === 'tool_result'
+    const id = isUpdate ? event.toolCallId : isCall || isResult ? detail.toolCallId : undefined
+    if (typeof id !== 'string' || !id) {
       result.push(item)
       continue
     }
-    const group = groups.get(id)
-    if (group) {
-      group.entries.push(item)
-      group.summary = summary
-    } else {
-      const created: ClaudeLogGroup = {
+    let group = groups.get(id)
+    if (!group) {
+      group = {
         type: 'event',
         key: JSON.stringify(['pi-tool', run, id]),
-        summary,
-        entries: [item],
-        priority: 0,
+        summary: '',
+        entries: [],
+        priority: -1,
       }
-      groups.set(id, created)
-      result.push(created)
+      groups.set(id, group)
+      result.push(group)
     }
+    group.entries.push(item)
+    const priority = isResult ? (detail?.is_error === true ? 3 : 2) : isCall ? 1 : 0
+    if (priority < group.priority) continue
+    const call = group.entries.find((entry) => entry.log.detail?.toolType === 'tool_use')
+    const title = call
+      ? (shellToolSummary(call.log.detail) ?? call.log.line)
+      : typeof detail?.name === 'string'
+        ? detail.name
+        : 'Tool'
+    if (isResult) group.summary = `${title} · ${detail?.is_error === true ? 'failed' : 'completed'}`
+    else if (isCall) group.summary = `${title} · running`
+    else group.summary = piEventSummary(detail) ?? 'Tool output'
+    group.priority = priority
   }
   return result
 }

@@ -1,0 +1,38 @@
+{
+  "id": "2010458d-9f5d-4829-a35a-31dfa3801abf",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/e3feaf50175dff3cdf95b04d084a6c16.jpg",
+  "hash": "e3feaf50175dff3cdf95b04d084a6c16",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "e8a80f0b50352a730b576b7cdd17627e",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. A finned figure in a brass-and-glass aquatic harness — a water-filled torso tank that lets her work topside. Long copper hair floats inside the tank. Operates a lathe with webbed, ring-bedecked hands. Trail of condensation drips from the tank rim.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 6088157561787237,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.260735273361206,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T10:12:05.495Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

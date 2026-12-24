@@ -7,6 +7,8 @@ message injection just like regular tasks.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from pydantic import BaseModel
 
 
@@ -15,3 +17,5 @@ class RunAgentRequest(BaseModel):
     prompt: str
     model: str | None = None
     provider: str | None = None
+    conversation_id: int | None = None
+    request_id: UUID | None = None

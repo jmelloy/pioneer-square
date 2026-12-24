@@ -36,6 +36,8 @@ class FakeS3:
         if self.fail_puts > 0:
             self.fail_puts -= 1
             raise ClientError("InternalError")
+        if kw.get("IfNoneMatch") == "*" and kw["Key"] in self.objects:
+            raise ClientError("PreconditionFailed")
         self.objects[kw["Key"]] = kw["Body"]
 
     def get_object(self, *, Bucket, Key):
@@ -67,10 +69,11 @@ def _session(first_value=None):
     added: list = []
     session.add.side_effect = added.append
 
-    async def _refresh(obj):
-        obj.id = 7
+    async def _commit():
+        for obj in added:
+            obj.id = 7
 
-    session.refresh = AsyncMock(side_effect=_refresh)
+    session.commit = AsyncMock(side_effect=_commit)
     session.exec = AsyncMock(return_value=MagicMock(first=MagicMock(return_value=first_value)))
     session.added = added
     return session
@@ -87,11 +90,70 @@ async def _create(session):
         patch.object(runner, "get_guild_pk", AsyncMock(return_value=3)),
     ):
         return await runner._create_api_request_log(
-            "m", SYSTEM, MESSAGES, EXTRA, task_id=None, guild_id="g1", user_id="u", trigger="chat"
+            "m",
+            SYSTEM,
+            MESSAGES,
+            EXTRA,
+            task_id=None,
+            guild_id="g1",
+            user_id="u",
+            trigger="chat",
+            conversation_id=42,
         )
 
 
 # --- archival -------------------------------------------------------------------------
+
+
+async def test_request_key_uses_visible_database_id(client, s3, monkeypatch):
+    from helpers import _sync_session, insert_guild
+
+    _, db_url = client
+    insert_guild(db_url, "audit-log-key")
+    original_put = store.put_payload
+
+    async def check_committed_id(cfg, key, payload):
+        log_id = int(key.split("/")[-2])
+        with _sync_session(db_url) as db:
+            row = db.get(ApiRequestLog, log_id)
+            assert row is not None
+            assert row.request_object_key is None
+            assert row.outcome == "pending"
+            assert row.foreman_run_id == "fr-key-test"
+        return await original_put(cfg, key, payload)
+
+    monkeypatch.setattr(store, "put_payload", check_committed_id)
+    log_id = await runner._create_api_request_log(
+        "model", SYSTEM, MESSAGES, EXTRA, guild_id="audit-log-key", foreman_run_id="fr-key-test"
+    )
+    with _sync_session(db_url) as db:
+        row = db.get(ApiRequestLog, log_id)
+        assert row.request_object_key.split("/")[-2] == str(log_id)
+        assert row.request_object_key in s3.objects
+
+
+async def test_request_reuses_resolved_guild_pk(client, no_s3, monkeypatch):
+    from auth_deps import get_guild_pk
+    from database import get_db
+    from helpers import _sync_session, insert_guild
+
+    _, db_url = client
+    insert_guild(db_url, "audit-resolved-guild")
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, "audit-resolved-guild")
+    finally:
+        await db.close()
+    lookup = AsyncMock(side_effect=AssertionError("Guild ID already resolved"))
+    monkeypatch.setattr(runner, "get_guild_pk", lookup)
+
+    for _ in range(2):
+        log_id = await runner._create_api_request_log(
+            "model", SYSTEM, MESSAGES, EXTRA, guild_id="audit-resolved-guild", guild_pk=guild_pk
+        )
+        with _sync_session(db_url) as db:
+            assert db.get(ApiRequestLog, log_id).guild_id == guild_pk
+    lookup.assert_not_awaited()
 
 
 async def test_request_archived_to_s3_not_inline(s3):
@@ -106,7 +168,9 @@ async def test_request_archived_to_s3_not_inline(s3):
         "system": SYSTEM,
         "messages": MESSAGES,
         "extra": EXTRA,
+        "conversation_id": 42,
     }
+    assert row.conversation_id == 42
     assert row.request_object_bytes == len(body)
     assert len(row.request_sha256) == 64
     assert s3.put_calls[0]["ServerSideEncryption"] == "AES256"
@@ -115,7 +179,10 @@ async def test_request_archived_to_s3_not_inline(s3):
 
 
 async def test_response_archived_and_metadata_updated(s3):
-    session = _session(first_value=3)
+    request_session = _session()
+    await _create(request_session)
+    row = request_session.added[0]
+    session = _session(first_value=row)
     with patch.object(runner, "get_db", AsyncMock(return_value=session)):
         await runner._complete_api_request_log(
             7,
@@ -129,10 +196,40 @@ async def test_response_archived_and_metadata_updated(s3):
         )
     stmt = session.exec.await_args_list[-1].args[0]
     params = stmt.compile().params
-    assert params["response_object_key"].endswith("/response.json.gz")
+    assert params["response_object_key"] == row.request_object_key.replace(
+        "/request.json.gz", "/response.json.gz"
+    )
+    assert row.request_object_key.split("/")[-2] == str(row.id)
     assert params["input_tokens"] == 5 and params["stop_reason"] == "end_turn"
     assert "response" not in params
     assert json.loads(gzip.decompress(s3.objects[params["response_object_key"]]))["content"]
+
+
+async def test_response_reuses_request_directory_after_date_and_prefix_change(s3, monkeypatch):
+    request_key = "old-prefix/3/2026/01/01/12345678123456781234567812345678/request.json.gz"
+    monkeypatch.setenv("PIONEER_AUDIT_PREFIX", "new-prefix")
+    cols = await store.archive_response(
+        guild_pk=3, api_log_id=7, response={"ok": True}, request_object_key=request_key
+    )
+    assert cols["response_object_key"] == request_key.replace(
+        "/request.json.gz", "/response.json.gz"
+    )
+
+
+async def test_response_archived_when_request_upload_failed(s3):
+    s3.fail_puts = 3
+    request_session = _session()
+    await _create(request_session)
+    row = request_session.added[0]
+    assert row.request_object_key is None
+    cols = await store.archive_response(
+        guild_pk=row.guild_id,
+        api_log_id=row.id,
+        response={"ok": True},
+        request_object_key=row.request_object_key,
+    )
+    assert store.decode_payload(s3.objects[cols["response_object_key"]]) == {"ok": True}
+    assert row.messages == MESSAGES
 
 
 async def test_archival_disabled_stores_inline(no_s3):
@@ -141,9 +238,19 @@ async def test_archival_disabled_stores_inline(no_s3):
     row = session.added[0]
     assert row.system == SYSTEM and row.messages == MESSAGES and row.extra == EXTRA
     assert row.request_object_key is None
+    assert row.conversation_id == 42
 
 
 # --- failure / retry ------------------------------------------------------------------
+
+
+async def test_same_key_retries_are_idempotent_but_cannot_overwrite(s3):
+    cfg = store.load_config()
+    first = await store.put_payload(cfg, "audit-key", {"original": True})
+    assert await store.put_payload(cfg, "audit-key", {"original": True}) == first
+    with pytest.raises(store.AuditUploadError, match="refusing to overwrite"):
+        await store.put_payload(cfg, "audit-key", {"different": True})
+    assert store.decode_payload(s3.objects["audit-key"]) == {"original": True}
 
 
 async def test_upload_retries_then_succeeds(s3):
@@ -167,7 +274,7 @@ async def test_upload_failure_falls_back_inline_without_raising(s3):
 
 async def test_response_upload_failure_falls_back_inline(s3):
     s3.fail_puts = 99
-    cols = await store.archive_response(guild_pk=1, response={"a": 1})
+    cols = await store.archive_response(guild_pk=1, api_log_id=7, response={"a": 1})
     assert cols == {"response": {"a": 1}}
 
 
@@ -178,7 +285,12 @@ async def _archived_row(s3, guild_id=3):
     session = _session()
     await _create(session)
     row = session.added[0]
-    resp = await store.archive_response(guild_pk=3, response={"ok": True})
+    resp = await store.archive_response(
+        guild_pk=3,
+        api_log_id=row.id,
+        response={"ok": True},
+        request_object_key=row.request_object_key,
+    )
     for k, v in resp.items():
         setattr(row, k, v)
     row.guild_id = guild_id
@@ -287,6 +399,7 @@ async def test_backfill_is_idempotent(s3):
         SimpleNamespace(
             id=i,
             guild_id=3,
+            conversation_id=42,
             created_at=datetime(2026, 1, 1, tzinfo=UTC),
             system=SYSTEM,
             messages=MESSAGES,
@@ -301,6 +414,12 @@ async def test_backfill_is_idempotent(s3):
     assert await store.backfill_legacy_rows(db) == 2
     assert all(r.system is None and r.response is None for r in rows)
     assert all(r.request_object_key in s3.objects for r in rows)
+    for row in rows:
+        assert row.response_object_key == row.request_object_key.replace(
+            "/request.json.gz", "/response.json.gz"
+        )
+        assert store.decode_payload(s3.objects[row.request_object_key])["conversation_id"] == 42
+    assert rows[0].request_object_key != rows[1].request_object_key
     puts = len(s3.put_calls)
     assert await store.backfill_legacy_rows(db) == 0
     assert len(s3.put_calls) == puts
@@ -314,6 +433,7 @@ async def test_backfill_upload_failure_keeps_inline_data(s3):
     row = SimpleNamespace(
         id=1,
         guild_id=3,
+        conversation_id=None,
         created_at=datetime(2026, 1, 1, tzinfo=UTC),
         system=SYSTEM,
         messages=MESSAGES,
@@ -331,3 +451,140 @@ async def test_backfill_upload_failure_keeps_inline_data(s3):
 def test_model_has_reference_columns():
     for c in ("request_object_key", "response_object_key", "request_sha256", "response_sha256"):
         assert c in ApiRequestLog.model_fields
+
+
+PROVIDER_PAYLOADS = {
+    "raw_request": {"modelId": "kimi", "messages": [], "inferenceConfig": {"maxTokens": 10}},
+    "raw_response": {"usage": {"cacheReadInputTokens": 80}, "provider_extension": True},
+}
+
+
+async def test_provider_payloads_round_trip_separately_from_normalized(s3):
+    row = await _archived_row(s3)
+    values = await store.archive_provider_payloads(
+        guild_pk=3,
+        api_log_id=row.id,
+        payloads=PROVIDER_PAYLOADS,
+        request_object_key=row.request_object_key,
+    )
+    for key, value in values.items():
+        setattr(row, key, value)
+    assert values["raw_usage"] == {"cacheReadInputTokens": 80}
+    for kind in ("raw_request", "raw_response"):
+        assert kind not in values
+        key = values[f"{kind}_object_key"]
+        assert key == row.request_object_key.replace("/request.json.gz", f"/{kind}.json.gz")
+        assert store.decode_payload(s3.objects[key]) == PROVIDER_PAYLOADS[kind]
+        assert len(values[f"{kind}_sha256"]) == 64
+    out = await store.read_payloads(row, guild_pk=3)
+    assert out["response"] == {"ok": True}
+    assert out["raw_response"] == PROVIDER_PAYLOADS["raw_response"]
+    assert out["raw_request"] == PROVIDER_PAYLOADS["raw_request"]
+    s3.get_calls.clear()
+    out = await store.read_payloads(row, guild_pk=3, include_response=False)
+    assert out["raw_response"] is None
+    assert row.raw_response_object_key not in s3.get_calls
+
+
+async def test_provider_payloads_fall_back_inline(no_s3):
+    values = await store.archive_provider_payloads(
+        guild_pk=3, api_log_id=7, payloads=PROVIDER_PAYLOADS
+    )
+    assert values == {**PROVIDER_PAYLOADS, "raw_usage": {"cacheReadInputTokens": 80}}
+
+
+async def test_provider_upload_failure_preserves_payloads_inline(s3):
+    s3.fail_puts = 99
+    values = await store.archive_provider_payloads(
+        guild_pk=3, api_log_id=7, payloads=PROVIDER_PAYLOADS
+    )
+    assert values == {**PROVIDER_PAYLOADS, "raw_usage": {"cacheReadInputTokens": 80}}
+
+
+async def test_runner_saves_provider_usage_and_references(s3):
+    row = ApiRequestLog(id=7, model="kimi", guild_id=3)
+    session = _session(first_value=row)
+    with patch.object(runner, "get_db", AsyncMock(return_value=session)):
+        await runner._save_provider_payloads(7, PROVIDER_PAYLOADS)
+    params = session.exec.await_args_list[-1].args[0].compile().params
+    assert params["raw_usage"] == {"cacheReadInputTokens": 80}
+    assert params["raw_request_object_key"] in s3.objects
+    assert params["raw_response_object_key"] in s3.objects
+
+
+async def test_native_cache_usage_reaches_log_and_raw_archive(s3, monkeypatch):
+    from foreman.providers.bedrock import BedrockNativeClient
+
+    response = {
+        "output": {"message": {"content": [{"text": "<think>reasoning</think>answer"}]}},
+        "usage": {
+            "inputTokens": 2,
+            "outputTokens": 5,
+            "cacheReadInputTokens": 80,
+            "cacheWriteInputTokens": 20,
+            "cacheDetails": [{"ttl": "5m", "cacheReadInputTokens": 80}],
+        },
+        "metrics": {"latencyMs": 37},
+        "ResponseMetadata": {"RequestId": "req-cached", "HTTPStatusCode": 200},
+    }
+    client = MagicMock()
+    client.converse.return_value = response
+    monkeypatch.setattr("foreman.providers.bedrock._get_client", lambda *args: client)
+    monkeypatch.setattr(runner, "has_foreman_proxy", lambda guild: False)
+    row = ApiRequestLog(id=7, model="kimi", guild_id=3)
+    session = _session(first_value=row)
+    monkeypatch.setattr(runner, "get_db", AsyncMock(return_value=session))
+    monkeypatch.setattr(runner, "_create_api_request_log", AsyncMock(return_value=7))
+    llm = runner.RealLLM(
+        "guild",
+        None,
+        None,
+        "chat",
+        BedrockNativeClient("us-east-1"),
+        "bedrock",
+        "moonshotai.kimi-k2.5",
+    )
+    result = await llm.call(system_blocks=[], messages=[], tools=[])
+    assert result.content[0].text == "answer"
+    updates = [call.args[0].compile().params for call in session.exec.await_args_list]
+    raw = next(params for params in updates if "raw_usage" in params)
+    normalized = next(params for params in updates if "cache_read_tokens" in params)
+    assert raw["raw_usage"] == response["usage"]
+    assert raw["provider_latency_ms"] == 37
+    assert raw["elapsed_ms"] >= 0
+    assert raw["provider"] == "bedrock"
+    assert raw["api_method"] == "Converse"
+    assert raw["region"] == "us-east-1"
+    assert raw["outcome"] == "success"
+    assert raw["request_id"] == "req-cached"
+    assert raw["http_status"] == 200
+    assert normalized["cache_read_tokens"] == 80
+    assert normalized["cache_write_tokens"] == 20
+    assert store.decode_payload(s3.objects[raw["raw_response_object_key"]]) == response
+    assert (
+        store.decode_payload(s3.objects[raw["raw_request_object_key"]])
+        == client.converse.call_args.kwargs
+    )
+
+
+async def test_runner_preserves_provider_request_when_call_fails(monkeypatch):
+    from foreman.provider_audit import record_provider_request
+
+    async def fail(*args, **kwargs):
+        record_provider_request(PROVIDER_PAYLOADS["raw_request"])
+        raise RuntimeError("provider unavailable")
+
+    save = AsyncMock()
+    monkeypatch.setattr(runner, "_create_api_request_log", AsyncMock(return_value=7))
+    monkeypatch.setattr(runner, "_call_llm", fail)
+    monkeypatch.setattr(runner, "_save_provider_payloads", save)
+    llm = runner.RealLLM("guild", None, None, "chat", None, "bedrock", "kimi")
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        await llm.call(system_blocks=[], messages=[], tools=[])
+    save.assert_awaited_once_with(
+        7,
+        {
+            "raw_request": PROVIDER_PAYLOADS["raw_request"],
+            "metadata": {"outcome": "error", "error_code": "RuntimeError"},
+        },
+    )

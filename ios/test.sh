@@ -1,0 +1,35 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/PioneerSquare"
+
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+sources=()
+for file in PioneerSquare/*.swift; do
+    if [[ $file != PioneerSquare/PioneerSquareApp.swift ]]; then
+        sources+=("$file")
+    fi
+done
+
+# Exercise both the shipping HTTPS policy and the debug loopback exception.
+swiftc -swift-version 6 "${sources[@]}" Tests/*.swift -o "$scratch/checks"
+"$scratch/checks"
+swiftc -swift-version 6 -D DEBUG "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
+PIONEER_BACKEND_URL=http://localhost:8000 "$scratch/debug-checks"
+
+# CI runs simulator boot, build and execution as separately timed steps.
+if [[ ${1:-} == --checks-only ]]; then exit 0; fi
+
+destination=$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+for runtime, devices in json.load(sys.stdin)["devices"].items():
+    if ".iOS-" in runtime:
+        for device in devices:
+            if "iPhone" in device["deviceTypeIdentifier"]:
+                print(device["udid"])
+                sys.exit(0)
+sys.exit("Install an iPhone simulator in Xcode Settings > Components")
+')
+xcrun simctl bootstatus "$destination" -b
+xcodebuild test -scheme PioneerSquare -destination "platform=iOS Simulator,id=$destination" \
+    -parallel-testing-enabled NO -derivedDataPath "$scratch/build"

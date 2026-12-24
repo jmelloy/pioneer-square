@@ -251,6 +251,8 @@ async def set_conversation_status(
     Commits *db* and releases its connection before network calls. Used by the idle sweep.
     """
     conversation.status = status
+    if status != "active":
+        conversation.next_check_at = None
     conversation.updated_at = datetime.now(UTC)
     db.add(conversation)
     await db.commit()
@@ -396,6 +398,7 @@ async def close_conversation(db: AsyncSession, conversation: Conversation) -> No
     """
     now = datetime.now(UTC)
     conversation.status = "closed"
+    conversation.next_check_at = None
     conversation.updated_at = now
     db.add(conversation)
 

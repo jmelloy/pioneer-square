@@ -103,6 +103,13 @@ def client(monkeypatch, _setup_schema):
     # The dispatcher scans all guilds and writes schedules at startup. Keep it
     # out of unrelated tests that patch sessions or truncate tables while serving.
     monkeypatch.setattr("foreman.runner._poll_loop", _stubbed_repository_sync_sweeper)
+    monkeypatch.setattr("foreman.runner._check_in_loop", _stubbed_repository_sync_sweeper)
+
+    # Worker registration must not make live model calls in lifecycle tests.
+    async def _stubbed_worker_identity(*args):
+        raise RuntimeError("Identity generation is not configured in tests")
+
+    monkeypatch.setattr("worker_identity._generate_identity", _stubbed_worker_identity)
 
     with TestClient(main_module.app) as c:
         yield c, db_url

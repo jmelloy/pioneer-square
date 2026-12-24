@@ -1,0 +1,38 @@
+{
+  "id": "f4501389-1cce-422d-9d3c-382d951da9cd",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/331bd6d23e75251d712aebfe7a9fe352.jpg",
+  "hash": "331bd6d23e75251d712aebfe7a9fe352",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "aac7a39c4b888ecbfd5e523bb749f9e6",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art character portrait of a steampunk craftsman coder, wearing a worn leather apron over a collarless shirt, brass goggles pushed up on forehead, typing intently at a mechanical brass keyboard, warm Edison bulb overhead casting amber light, pegboard of tools blurred in the background, skilled tradesperson energy",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "tablet",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 185712499530122,
+    "width": 832,
+    "height": 1216,
+    "duration": 41.92944574356079,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:32:00.947Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

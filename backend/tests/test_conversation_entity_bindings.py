@@ -56,7 +56,8 @@ def test_bindings_are_idempotent_and_repo_scoped(client):
         assert len(db.scalars(select(ConversationTask)).all()) == 3
 
 
-def test_messages_refresh_and_reactivate_all_bindings(client):
+@pytest.mark.parametrize("sender", ["user", "foreman"])
+def test_messages_refresh_and_reactivate_all_bindings(client, sender):
     _, url = client
     insert_guild(url, "g-bind")
     conv = insert_conversation(url, "g-bind")
@@ -74,7 +75,7 @@ def test_messages_refresh_and_reactivate_all_bindings(client):
             Message(
                 guild_id=guild_pk,
                 conversation_id=conv,
-                from_agent="user",
+                from_agent=sender,
                 to_agent="foreman",
                 content="More work",
                 message_type="chat",
@@ -85,6 +86,53 @@ def test_messages_refresh_and_reactivate_all_bindings(client):
         rows = db.scalars(select(ConversationTask)).all()
         assert len(rows) == 2
         assert all(row.last_message_at == now and row.archived_at is None for row in rows)
+
+
+@pytest.mark.parametrize(
+    "sender,message_type,role,source",
+    [
+        ("worker", "activity", None, "web"),
+        ("github", "activity", None, "github"),
+        ("system", "chat", None, "web"),
+        ("foreman", "chat", "tool_use", "web"),
+        ("foreman", "chat", "tool_result", "web"),
+        ("foreman", "chat", None, "foreman-automated"),
+    ],
+)
+def test_system_messages_do_not_refresh_or_reactivate_bindings(
+    client, sender, message_type, role, source
+):
+    _, url = client
+    insert_guild(url, "g-bind")
+    conv = insert_conversation(url, "g-bind")
+    old = datetime.now(UTC) - timedelta(days=40)
+    with _sync_session(url) as db:
+        db.execute(link_conversation_entity(conv, pr_number=1, repo="acme/widgets"))
+        db.execute(link_conversation_entity(conv, issue_number=1, repo="acme/widgets"))
+        db.execute(text("UPDATE conversation_tasks SET last_message_at=:old"), {"old": old})
+        db.execute(
+            text("UPDATE conversation_tasks SET archived_at=:old WHERE pr_number IS NOT NULL"),
+            {"old": old},
+        )
+        guild_pk = db.scalar(text("SELECT guild_id FROM conversations WHERE id=:id"), {"id": conv})
+        db.add(
+            Message(
+                guild_id=guild_pk,
+                conversation_id=conv,
+                from_agent=sender,
+                to_agent="user",
+                content="Background update",
+                message_type=message_type,
+                role=role,
+                source=source,
+                created_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+        rows = db.scalars(select(ConversationTask)).all()
+        assert len(rows) == 2
+        assert all(row.last_message_at == old for row in rows)
+        assert all(row.archived_at == (old if row.pr_number else None) for row in rows)
 
 
 @pytest.mark.parametrize(
@@ -157,6 +205,62 @@ def test_issue_conversations_use_only_exact_bindings(client):
     assert {c["id"] for c in response.json()} == set(expected)
 
 
+@pytest.mark.parametrize("endpoint", ["detail", "list"])
+def test_conversations_expose_only_explicit_issue_links_including_archived(client, endpoint):
+    http, url = client
+    insert_guild(url, "g-bind")
+    insert_guild(url, "g-other")
+    token = make_auth_token(url)
+    headers = {"Authorization": f"Bearer {token}"}
+    conv = insert_conversation(url, "g-bind")
+    unlinked = insert_conversation(url, "g-bind")
+    other = insert_conversation(url, "g-other")
+    insert_task(
+        url,
+        "g-bind",
+        "t-bind",
+        conversation_id=unlinked,
+        issue_number=99,
+        issue_repo="acme/widgets",
+    )
+    archived_at = datetime.now(UTC) - timedelta(days=40)
+    with _sync_session(url) as db:
+        db.execute(link_conversation_entity(conv, issue_number=15, repo="acme/widgets"))
+        db.add(
+            ConversationTask(
+                conversation_id=conv,
+                issue_number=15,
+                repo="acme/other",
+                archived_at=archived_at,
+            )
+        )
+        db.execute(link_conversation_entity(unlinked, pr_number=15, repo="acme/widgets"))
+        db.execute(link_conversation_entity(other, issue_number=999, repo="private/repo"))
+        db.commit()
+    path = "/api/guilds/g-bind/conversations"
+    if endpoint == "detail":
+        responses = [http.get(f"{path}/{id}", headers=headers) for id in (conv, unlinked)]
+        assert all(response.status_code == 200 for response in responses)
+        conversations = [response.json() for response in responses]
+    else:
+        response = http.get(path, headers=headers)
+        assert response.status_code == 200, response.text
+        conversations = response.json()
+    by_id = {conversation["id"]: conversation for conversation in conversations}
+    assert set(by_id) == {conv, unlinked}
+    assert by_id[conv]["linked_issues"] == [
+        {"repo": "acme/other", "issue_number": 15},
+        {"repo": "acme/widgets", "issue_number": 15},
+    ]
+    assert by_id[unlinked]["linked_issues"] == []
+    assert http.get(f"{path}/{other}", headers=headers).status_code == 404
+    with _sync_session(url) as db:
+        archived = db.scalars(
+            select(ConversationTask).where(ConversationTask.archived_at.is_not(None))
+        ).one()
+        assert archived.archived_at == archived_at
+
+
 def test_issue_conversations_create_missing_binding_once(client):
     http, url = client
     insert_guild(url, "g-bind")
@@ -174,6 +278,7 @@ def test_issue_conversations_create_missing_binding_once(client):
     assert len(responses[0].json()) == 1
     assert responses[0].json() == responses[1].json()
     assert responses[0].json()[0]["user_id"] is None
+    assert responses[0].json()[0]["linked_issues"] == [{"repo": "acme/widgets", "issue_number": 15}]
     with _sync_session(url) as db:
         binding = db.scalars(select(ConversationTask)).one()
         assert binding.issue_number == 15

@@ -1,73 +1,311 @@
-# Pioneer Square — iOS Shell
+# Pioneer Square for iPhone, iPad and Mac
 
-A thin SwiftUI + `WKWebView` host for the existing Vue frontend at
-[`frontend/`](../frontend). The web app does all the rendering; the native
-shell exists to add the things a browser can't:
+Open `PioneerSquare/PioneerSquare.xcodeproj` in Xcode 16 or newer. Choose the shared
+**PioneerSquare** scheme and **My Mac** or an installed iPhone or iPad simulator, then
+press **⌘R**. One SwiftUI target supports iOS/iPadOS 18+ and native macOS 15+.
+No Vue server, signing team or third-party packages are needed for local development.
+Install simulator runtimes in Xcode → Settings → Components if the device list is empty.
 
-- **Push notifications.** Wake the app for `task-complete`, `needs-input`,
-  and `@foreman` mentions while the user is away from the desk.
-- **Persistent auth.** Store the GitHub OAuth token in the iOS Keychain
-  via `WKWebsiteDataStore` cookies that survive backgrounding.
-- **Safe-area aware viewport.** Render edge-to-edge under the iPhone
-  home indicator and notch, using the frontend's existing mobile breakpoint
-  (`AppView.vue`) for layout.
-- **Deep links.** Tap an APNs notification → land directly on the task.
+## Connect and sign in
 
-## Layout
+The app opens in Inbox. Each section has its own navigation stack. Open
+**More → Server details**, switch sections, then return to check that navigation is preserved.
+Choose **Check connection** to read the public agent card and display the server name
+and version. This checks reachability, not authentication.
 
+### Choose a backend
+
+The shared scheme defaults to the hosted server. For a local server on your Mac:
+
+1. In Xcode open **Product → Scheme → Edit Scheme → Run → Arguments**.
+2. Under **Environment Variables**, enable `PIONEER_BACKEND_URL`. Use
+   `http://localhost:8000` for `pioneer serve` or `http://localhost:8056` for Docker Compose.
+3. Run again and check **More → Server details**. Uncheck the variable to switch back.
+
+The override applies only to Debug launches from Xcode. It takes precedence over the
+`PIONEER_BACKEND_URL` build setting in `App.xcconfig`. For a different deployment,
+pass `PIONEER_BACKEND_URL=https://your-server.example` to `xcodebuild`. Use an origin
+without credentials, path, query or fragment. Release accepts only HTTPS and uses WSS.
+Debug also allows HTTP/WS on `localhost`, `127.0.0.1` or `[::1]`. In Simulator these
+reach the Mac; on a physical device loopback means the device itself. Sessions are
+separate per server. No certificate trust settings are changed.
+
+### GitHub login
+
+Changing the server address does not configure OAuth. Choose **More → Sign in with GitHub**.
+The deployment must serve the native routes
+below and configure GitHub OAuth with `GITHUB_REDIRECT_URI` pointing at the backend’s
+HTTPS `/auth/github/callback`, not the SPA. The browser returns a one-time code via
+`pioneersquare://oauth/callback`. The app trades it and its PKCE verifier for a
+session. The five-minute login and 60-second handoff are process-local: all three
+requests must reach the same backend process. Restart sign-in after a deploy.
+
+On iPhone and iPad the system browser can reuse a GitHub login. If two-factor
+verification lands on GitHub’s home page, close the sheet and tap **Sign in with
+GitHub** again. If necessary, sign in to GitHub in Safari first on the same device.
+Signing out of Pioneer Square does not sign you out of GitHub in the browser.
+Mac sign-in still uses an ephemeral browser session.
+
+Only the app session token goes in Keychain. Under More, select a guild, relaunch
+and check that it is restored only if membership is still valid. Sign out, then
+verify that a different account cannot see the previous guild. If offline, sign-out
+clears local credentials but cannot revoke the server session.
+
+## Workspace
+
+- **Inbox** is personal to the signed-in user and selected guild. **Needs input** shows
+  unanswered task questions. **Needs review** shows pending PRs, blocked work and unread
+  failures. **Notifications** shows unread completions. Newest items come first in each
+  section. The badge counts unread results, including failures. Use **Mark as read** to
+  clear a result across devices. It does not change the task. Unanswered questions and
+  pending reviews stay until resolved. Old results are not backfilled as unread.
+  Use **Show** to list one section only; this filters the view and changes no tasks.
+  On iPhone and iPad you can also swipe a result to mark it read. Its row button and
+  context menu (touch and hold, or right-click) do the same on iPad and Mac.
+  **Mark all as read** clears only the unread results currently listed. Questions,
+  pending reviews and results that arrive afterwards stay.
+  Open a task and choose **Open conversation** to reply in context. When there is no
+  linked thread, the task owner can start one. Replies from the task include its ID:
+  an unrelated chat in the same thread must not dismiss a pending question.
+- Choose **Start conversation** above the Inbox or use compose in Conversations. Check the
+  guild, enter a first message and optionally name the thread (up to 48 characters).
+  Cancel creates nothing. Send opens the new thread. If delivery cannot be confirmed,
+  check history before resending the retained draft.
+- **Conversations** defaults to active threads. Select **All** to search archived and closed
+  conversations too. Search matches words in names and messages across server history,
+  returning up to 200 results. Use the row menu to pin a thread locally for this account
+  and guild. Pins respect the current filter. Owners can rename, archive or reopen their
+  threads, and members can manage shared threads. These actions send no chat messages.
+- **Work** lists online workers, active tasks and recent history. Open a task to see its PR,
+  latest output and available actions. **Stream output** shows the 50 newest saved and live
+  lines, newest first. Pause freezes the display, not the worker. Resume jumps to current
+  output. **Task logs** still pages through the complete saved history, 100 lines at a time.
+- **Review pull request** appears on tasks with a linked PR. It shows state, base and head
+  branches, checks for the current head and changed files. Open a file for its diff and review
+  comments. Binary, truncated and oversized diffs and unreadable checks are labelled. The
+  review is read-only; use **Open in GitHub** for review actions. It reads GitHub with your
+  own authorization, so you need access to the repository. A failed refresh hides the previous
+  content. If the head moves while you are reading a file, go back to reload the file list.
+- **Start interactive task** lets a guild owner or member pick a free agent, tool and optional
+  model (and provider for Pi). Enter a prompt and choose Start. In **Interactive session**,
+  messages go to the worker, not the Foreman. To resume a paused session, reconnect its
+  original worker and send instructions. **Close session** cancels the task.
+- **Retry task** and **Send follow-up** ask the Foreman to schedule work; acceptance is not
+  confirmation that a worker started. **Redirect** interrupts a running task. **Mark done**
+  ends review without closing the GitHub issue. Cancellation requires confirmation and
+  does not undo changes. Viewers can read output but cannot operate tasks.
+
+Foreman replies, GitHub activity, task descriptions and assistant output render Markdown:
+bold, emphasis, code, links, headings, lists, task lists, quotes, code blocks and tables,
+with line breaks preserved and text selectable within each block. Wide tables scroll sideways.
+Human/system messages, tool details and worker/auth status stay plain text, as in Vue.
+The native view does not render raw HTML (other than hiding comment blocks), inline
+images or artifact previews. The Inbox's `latest_output` snapshot has no log metadata,
+so it uses Vue's legacy prefix rules; saved and live logs use their supplied types.
+
+SwiftUI and Vue use the same action IDs. The server checks the guild role, task state and
+worker connection again on submission. After an unconfirmed send, check the output first.
+Retrying the same submission in the open form reuses its request ID. The server rejects
+ambiguous deliveries rather than sending them again. Changing the instructions or reopening
+this form creates a new request.
+
+All windows share one guild connection. The app closes it in the background, then
+rechecks membership and refreshes tasks, open conversations and log pages when it
+returns or the network changes. If live updates stop, the app retries with backoff
+(up to 30 seconds). **Retry** starts another attempt immediately when online.
+Drafts stay in memory during reconnects; the app never resends a directive for you.
+
+## Workshop artwork
+
+The Apple asset catalog uses the same Boilerplate Robot as the web favicon. The app icon
+and Foreman portrait are crops of `*1779516448.jpg` and `*1779516013.jpg` in
+`mage-output/Steampunk_Factory_Workers_—_16-bit_Pixel_Art_Reference/1 - Mango/`.
+The small worker is the first idle frame in `frontend/src/components/factory-floor/assets/robots-atlas.png`.
+Keep the iOS icon opaque and square; the Mac sizes include the rounded corners and margin.
+
+## Build and check
+
+Run `bash ios/test.sh` from the repository root on a Mac with Xcode 27 and an
+installed iPhone simulator. It runs the Swift unit and fixture checks with and
+without `DEBUG`, then runs XCUITest on an available iPhone. The UI tests use a
+separate backend origin to check signed-out navigation and invalid configuration
+without a GitHub account or a running server. To run just the UI tests in Xcode,
+select an iPhone simulator and press ⌘U.
+
+From `ios/PioneerSquare/`:
+
+```sh
+xcodebuild -project PioneerSquare.xcodeproj -scheme PioneerSquare \
+  -destination 'platform=macOS' -derivedDataPath build build
+open build/Build/Products/Debug/PioneerSquare.app
+
+xcodebuild -project PioneerSquare.xcodeproj -scheme PioneerSquare \
+  -destination 'generic/platform=iOS Simulator' -derivedDataPath build build
+
+# With an iPhone or iPad simulator already booted:
+xcrun simctl install booted build/Build/Products/Debug-iphonesimulator/PioneerSquare.app
+xcrun simctl launch booted com.jmelloy.PioneerSquare
+
+# Offline checks with a stub server and in-memory credentials (bash or zsh):
+mkdir -p build
+swiftc -swift-version 6 $(find PioneerSquare -name '*.swift' ! -name PioneerSquareApp.swift) \
+  Tests/*.swift -o build/client-checks && build/client-checks
+
+# SwiftUI notification routing check on Mac (opens a test window, then exits):
+swiftc -swift-version 6 -D NOTIFICATION_NAVIGATION_CHECKS PioneerSquare/*.swift \
+  Tests/NotificationNavigationChecks.swift -o build/notification-navigation-checks
+build/notification-navigation-checks
 ```
-ios/
-├── PioneerSquare/PioneerSquare/
-│   ├── PioneerSquareApp.swift   # SwiftUI App entry + AppDelegate
-│   ├── WebViewContainer.swift   # UIViewRepresentable around WKWebView
-│   ├── NativeBridge.swift       # WKScriptMessageHandler — JS↔native
-│   ├── PushManager.swift        # APNs registration + token upload
-│   ├── AppConfig.swift          # Backend URL (read from Info.plist)
-│   └── Info.plist               # Required plist keys (template)
-└── README.md
+
+The notification routing check uses a stub server and in-memory credentials. It covers
+initial, repeated, different-task and cross-guild completion alerts through the real
+SwiftUI stacks. It does not verify APNs delivery or the system notification callback.
+
+### Notification callback crash regression (iPhone/iPad)
+
+1. Install the Release/TestFlight build, sign in and enable task alerts.
+2. Background the app, finish a task from another client, then tap its notification.
+3. Confirm the task opens and the app remains running. Background and reopen it again
+   to exercise UIKit's snapshot/state restoration.
+4. Repeat with the app terminated, then with the app already open. Repeat a tap for
+   the same task and one for a different task.
+5. Sign out before opening a remaining notification. Confirm there is no crash and
+   no task details are shown without authentication.
+
+The notification response uses an explicit completion handler on the main queue.
+The async delegate bridge can call UIKit's snapshot completion on a background
+executor, causing the `UIApplication` assertion seen in TestFlight build 0.1 (3.1).
+The offline Mac checks cannot exercise that iOS system callback.
+
+## Backend integration map
+
+| Work | Existing backend routes | Remaining work |
+| --- | --- | --- |
+| Server details | `GET /.well-known/agent-card.json` | Available now. |
+| Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
+| Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
+| Inbox and Work | `GET /guilds/{guild}`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
+| Pull request review (#1738) | `GET /guilds/{guild}/tasks/{task}/pull-request`, `GET …/pull-request/file?path=…&head_sha=…` | Guild members only, using the caller's stored GitHub token; nothing is cached. 424 means GitHub access or authorization failed, 429 rate limited, 409 the head or file moved. |
+| Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |
+| Interactive and streaming | `POST /guilds/{guild}/agents/{agent}/run`, `GET /guilds/{guild}/tasks/{task}/logs?tail=true&limit=50` | Roster `can_start_interactive` gates launch. The client sends a UUID `request_id`. Merge recent logs with task-scoped `terminal-output` events; reload after reconnect. |
+| Read receipts | `POST /guilds/{guild}/tasks/{task}/notifications/{notification_id}/read`, `POST /guilds/{guild}/tasks/notifications/read` | Only the owner can clear a result. The bulk route takes up to 500 `notification_ids` and skips stale ones. No Apple push registration is required. |
+| Live state (#1705) | `WSS /ws/{guild}?token=…` | Subscribe before refreshing REST snapshots to catch events during recovery. Never log the URL. |
+| Alerts (#1706–1708) | `POST/DELETE /api/push/register`, `GET /guilds/{guild_id}/tasks/{task_id}/alert` | The server checks current membership and task ownership before opening a tapped task. |
+
+Use the public guild slug in paths. The backend, not the app, runs the Foreman and workers.
+
+## Worker dashboard
+
+Work groups workers by stable worker ID and slots by live agent ID, not display names.
+Occupied/total counts describe **live slots**, not configured capacity (the server does not
+report a configured maximum). Only workers with a live slot appear. After disconnect,
+assigned tasks stay in the task list and their details retain the worker name.
+Missing tool/model values show **Unknown**;
+reported values belong to the linked task, not the worker's default configuration.
+
+The connection checks cover concurrent assignments, identical worker/slot names, duplicate
+and offline agent records, idle/error/unknown workers, disconnect during an assignment,
+worker restart with a new agent ID, worker-only spawn failures, and an empty guild after switching.
+
+## Reconnect smoke test
+
+1. Open a task conversation and type a draft without sending it.
+2. Lock the device. Finish the task or send a reply from another client.
+3. Unlock. Check the conversation, draft, task result and latest output. Confirm no duplicate reply.
+4. Switch from Wi-Fi to cellular, then enable and disable airplane mode. Check that the offline notice clears and live updates resume.
+5. Switch guilds during a refresh. Confirm the previous guild's messages and logs do not appear.
+
+## Internal TestFlight builds
+
+`.github/workflows/testflight.yml` runs the tests on the `xcode-27` runner for
+PRs and pushes to `main` that change `ios/**` or the workflow, and for manual runs.
+CI starts an iPhone 17 simulator, restores the simulator build cache and runs
+`ios/test.sh --checks-only` while the phone boots. It waits for the phone before
+building and running UI tests. Only successful test jobs on `main` save cache
+entries. PRs can reuse the latest `main` build for the same Xcode build and CPU
+architecture. Keep the Xcode and simulator versions aligned when updating the image.
+Only `main` runs the distribution job. After the tests pass, it archives the
+Release app for iPhone and iPad and uploads an internal-only build.
+The archive starts with the workflow run number and attempt; Xcode can increase the
+build number during upload. This does not publish to the App Store or build for Mac.
+
+### One-time setup
+
+1. In App Store Connect, create or select the iOS app for `life.melloy.PioneerSquare`.
+   This is the TestFlight bundle ID. The local simulator default is different.
+2. In Xcode's account settings, create or select an **Apple Distribution** certificate.
+   In Keychain Access, export that identity including its private key as a password-protected
+   `.p12`. In the Apple Developer portal, download an **App Store Connect** distribution
+   profile for that certificate and app ID with Push Notifications enabled.
+3. In **App Store Connect → Users and Access → Integrations**, create a dedicated team
+   API key with the Developer role for uploads. Save the key securely; Apple allows only
+   one download. **Do not use the APNs key.**
+4. In GitHub, restrict the `testflight` environment to the `main` branch only. Configure
+   these environment values, not repository-wide secrets. Never commit signing files.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Secret | `DISTRIBUTION_P12` | Base64 of the exported `.p12` |
+| Secret | `DISTRIBUTION_PASSWORD` | Password for that export |
+| Secret | `APP_STORE_PROFILE` | Base64 of the `.mobileprovision` file |
+| Secret | `ASC_PRIVATE_KEY` | Raw App Store Connect `.p8` contents, including PEM lines |
+| Variable | `ASC_KEY_ID`, `ASC_ISSUER_ID` | Key ID and issuer UUID from App Store Connect |
+| Variable | `EXPORT_COMPLIANCE` | Set `exempt` only after verifying the app uses no non-exempt encryption. Otherwise complete compliance in App Store Connect. |
+
+5. In the app's **TestFlight → Internal Testing**, create a group with automatic
+   distribution enabled and invite your App Store Connect user. After processing,
+   accept the invite on your iPhone, install the first build in TestFlight, and turn on
+   **Automatic Updates** for Pioneer Square. Check for missing compliance information
+   if a build is not available. Apple controls processing and update timing.
+
+TestFlight replaces a local install with the same bundle ID. It uses production APNs,
+not the development sandbox. Uploading does not configure push delivery on the server.
+Renew the distribution identity and profile before expiration.
+
+## Task alerts on iPhone and iPad
+
+Enable Push Notifications on the app identifier and use a matching provisioning profile.
+`Push.entitlements` requests the development environment; distribution signing uses the
+profile’s APNs environment. Keep signing keys local. A simulator build does not prove delivery.
+
+1. Sign in and open **More → Task alerts**. Confirm there is no system prompt until you enable alerts.
+2. Deny permission, open Settings from More, allow notifications and return. Confirm **Alerts enabled**.
+3. Relaunch. Check `GET /api/push/tokens` as the same account for one matching token suffix.
+4. Disable alerts and check removal. Enable again, sign out offline and verify delivered alerts disappear.
+5. Sign in as a different user. Alerts should be off. A failed removal is retried when the original account signs back in; the backend only deletes tokens still owned by that account.
+
+**Worker questions** and **Task results** can be turned off separately once alerts are
+allowed. Each device registration keeps its own choices, and the server applies them at
+delivery. They do not hide Inbox items. A new account on the device starts with both on.
+Deploy migration `20261224_000000` and the API before this client: an older server
+ignores the choices and keeps sending both kinds.
+
+Alerts show the status, a one-line task summary (up to 120 characters) and the linked
+PR or issue. This text is visible on the lock screen unless notification previews are
+hidden in iOS Settings. Questions and worker output are not included.
+
+## Simulate an alert without an Apple Developer membership
+
+Run the app in Simulator and allow notifications under More. Simulator injection does not
+need a registered device token. In a local copy of `ios/Fixtures/task-alert.apns`, replace
+`guild_id` and `task_id` with a public guild slug and a task owned by the signed-in account.
+The server must have the alert lookup route. From the repository root:
+
+```sh
+xcrun simctl push booted com.jmelloy.PioneerSquare /tmp/task-alert.apns
 ```
 
-The frontend side of the bridge lives at
-[`frontend/src/utils/nativeBridge.ts`](../frontend/src/utils/nativeBridge.ts).
+If multiple simulators are running, replace `booted` with a device UDID. Tap the notification
+while the app is active, backgrounded and terminated. Confirm Work opens the latest task,
+not the text of the notification. Open the conversation and verify no reply was sent. Repeat
+with an unknown task or a different account: expect **Task unavailable** and Inbox. When
+signed out, sign in first; only the new account’s access counts. Simulator injection does
+not verify APNs credentials, device registration or delivery.
 
-## First-time setup
+## Signed-device smoke test after #1703–1708
 
-This repo ships **source files only** — the Xcode project file is gitignored, so
-generate it locally:
-
-1. Xcode → **File → New → Project → iOS → App**. Product Name:
-   `PioneerSquare`. Interface: **SwiftUI**. Language: **Swift**.
-2. Save the project at `ios/` (so the generated `PioneerSquare/` folder lines
-   up with the source files in this directory), then replace the generated
-   `*.swift` files with the ones already here.
-3. In the target's **Signing & Capabilities**, add **Push Notifications** and
-   **Background Modes → Remote notifications**.
-4. In `Info.plist`, set `PIONEER_BACKEND_URL` to your backend (e.g.
-   `https://pioneer-square.example.com`). For local dev see the ATS
-   exception note in [`Info.plist`](PioneerSquare/Info.plist).
-
-## JS bridge
-
-The native shell exposes a single message handler `pioneerSquare` on
-`window.webkit.messageHandlers`. The frontend should access it via the
-typed wrapper in `nativeBridge.ts`:
-
-```ts
-import { isNative, requestPushPermission, onPushToken } from '@/utils/nativeBridge'
-
-if (isNative()) {
-  onPushToken((token) => api.post('/api/push/register', { token }))
-  requestPushPermission()
-}
-```
-
-Messages sent native → web come back on `window.pioneerSquareNative.*`
-callbacks (set by `nativeBridge.ts`). See `NativeBridge.swift` for the
-full message catalog.
-
-## Out of scope
-
-- APNs cert/key setup with Apple — that's per-deployment (see `backend/push.py`
-  for the required `APNS_*` env vars).
-- `ASWebAuthenticationSession` for GitHub OAuth. The current redirect flow
-  works in-WebView; revisit if SSO/keychain sharing is needed later.
+1. Sign in, select a guild and allow task alerts.
+2. Send a directive in Conversations and inspect its run in Work.
+3. Lock the device and trigger a worker question.
+4. Tap the alert. Verify the correct guild and task appear with current state.
+5. Reply in the linked conversation and confirm one message arrives on desktop.

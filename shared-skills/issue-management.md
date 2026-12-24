@@ -19,7 +19,7 @@ description: Foreman issue-management playbook — triage, execution (claim → 
 | Dispatch | `create_task {name, description, phase, issue_number, issue_repo, pr_number, pr_repo}` → `assign_task {worker_id, task_id, description, tier, parent_task_id, ...}` | Name the job, then hand it to a worker |
 | Capacity | `spawn_worker`, `shutdown_worker` | Add / remove worker processes |
 | Monitor | `get_task_status {task_id, log_lines}`, `get_pr_status` | State, active agent, recent logs; PR reviews + checks + merged |
-| Steer | `message_worker`, `redirect_task`, `cancel_task` | Context, course-correct (resumes with full history), stop |
+| Steer | `redirect_task`, `cancel_task` | Course-correct (resumes with full history), stop |
 | Iterate | `send_followup {task_id, instructions, tier, ...}` | More work on the same branch |
 | Close | `finalize_task {task_id, outcome: done\|failed}` | End the task |
 | PRs | `create_pr`, `review_pr_internal {pr_url, action?}` | Open a PR without a worker; quick diff review |
@@ -141,7 +141,7 @@ get_task_status → state / phase / agent state / last log lines
 | Observation | Action |
 |-------------|--------|
 | Fresh logs, `working` | Wait |
-| Needs extra context | `message_worker {task_id, ...}` (forwarded to the active agent) |
+| Needs extra context | `redirect_task {task_id, instructions}` — resumes with full history |
 | Going the wrong way, but salvageable | `redirect_task {task_id, instructions}` — SIGTERM + resume with full history |
 | Wrong/obsolete task | `cancel_task {task_id, reason}` (not valid on done/failed tasks) |
 | Worker wedged or unneeded | `shutdown_worker` (idle exits now; busy finishes current task) |

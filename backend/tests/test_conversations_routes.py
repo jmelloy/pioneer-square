@@ -1,9 +1,4 @@
-"""Tests for routes/conversations.py — Conversation rename/close (#1278).
-
-Covered directly rather than through the HTTP layer — the auth/HTTP wiring
-is exercised elsewhere; this focuses on the route handlers'
-Conversation<->Discord mirroring side effect.
-"""
+"""Conversation routes, including authorization and Discord mirroring."""
 
 from __future__ import annotations
 
@@ -14,9 +9,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from fastapi import HTTPException
+from pydantic import ValidationError
 from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
+from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -32,10 +29,11 @@ from helpers import (
     create_db,
     insert_conversation,
     insert_guild,
+    insert_task,
     make_auth_token,
     truncate_all,
 )
-from models import Conversation, Message
+from models import Conversation, Message, Task, link_conversation_entity
 from routes.conversations import (
     ConversationMessageCreate,
     ConversationRename,
@@ -68,6 +66,21 @@ async def _guild_pk(guild_id: str) -> int:
         pk = await get_guild_pk(db, guild_id)
     assert pk is not None
     return pk
+
+
+class TestConversationRenameValidation:
+    @pytest.mark.parametrize("name", ["", "   \n\t", "x" * 49, "😀" * 49])
+    def test_rejects_invalid_names(self, name):
+        with pytest.raises(ValidationError, match="1–48 characters"):
+            ConversationRename(name=name)
+
+    @pytest.mark.parametrize("name", ["x", "x" * 48, "😀" * 48])
+    def test_accepts_valid_names(self, name):
+        assert ConversationRename(name=name).name == name
+
+    def test_normalizes_whitespace_before_validation(self):
+        assert ConversationRename(name="  Deploy\n pipeline \t").name == "Deploy pipeline"
+        assert ConversationRename(name="  " + "x" * 48 + "  ").name == "x" * 48
 
 
 class TestRenameConversationRoute:
@@ -106,6 +119,103 @@ class TestRenameConversationRoute:
                     "g-conv-missing", 999999, ConversationRename(name="x"), "user-1", db
                 )
         assert exc_info.value.status_code == 404
+
+
+class TestConversationStatusRoute:
+    @pytest.mark.parametrize(
+        "initial,target,owner",
+        [
+            ("active", "archived", "gh-user-test"),
+            ("archived", "active", "gh-user-test"),
+            ("closed", "active", None),
+        ],
+    )
+    def test_changes_status_without_posting(self, client, initial, target, owner):
+        api, db_url = client
+        guild = f"g-status-{initial}"
+        insert_guild(db_url, guild)
+        cid = insert_conversation(db_url, guild, user_id=owner)
+        headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+        url = f"/api/guilds/{guild}/conversations/{cid}/status"
+        with _sync_session(db_url) as db:
+            conversation = db.get(Conversation, cid)
+            before = conversation.updated_at
+            conversation.status = initial
+            conversation.discord_thread_id = f"mirror-{cid}"
+            if initial == "active":
+                conversation.next_check_at = before + timedelta(hours=1)
+            db.execute(link_conversation_entity(cid, issue_number=42, repo="acme/widgets"))
+            db.commit()
+
+        with (
+            patch("foreman.conversation_service.broadcast", new_callable=AsyncMock) as broadcast,
+            patch("discord.thread_mirror.on_thread_updated", new_callable=AsyncMock) as mirror,
+            patch.object(triggers, "trigger_foreman", new_callable=AsyncMock) as trigger,
+        ):
+            response = api.patch(url, headers=headers, json={"status": target})
+            assert response.status_code == 200, response.text
+            body = response.json()
+            assert body["id"] == cid and body["status"] == target
+            assert body["linked_issues"] == [{"repo": "acme/widgets", "issue_number": 42}]
+            assert api.patch(url, headers=headers, json={"status": target}).json() == body
+
+        with _sync_session(db_url) as db:
+            conversation = db.get(Conversation, cid)
+            assert conversation.status == target
+            assert before < conversation.updated_at == datetime.fromisoformat(body["updated_at"])
+            assert conversation.next_check_at is None
+            assert db.scalar(select(Message.id).where(Message.conversation_id == cid)) is None
+        trigger.assert_not_awaited()
+        mirror.assert_awaited_once_with(f"mirror-{cid}", status=target)
+        broadcast.assert_awaited_once_with(
+            guild,
+            {
+                "type": "conversation-updated",
+                "conversationId": cid,
+                "status": target,
+                "discordThreadId": f"mirror-{cid}",
+            },
+        )
+
+    def test_rejects_close_as_status(self, client):
+        api, db_url = client
+        guild = "g-status-invalid"
+        insert_guild(db_url, guild)
+        cid = insert_conversation(db_url, guild)
+        response = api.patch(
+            f"/api/guilds/{guild}/conversations/{cid}/status",
+            headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+            json={"status": "closed"},
+        )
+        assert response.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "path,field,value", [("", "name", "Shared"), ("/status", "status", "archived")]
+)
+def test_conversation_edit_requires_membership_and_owner_or_shared(client, path, field, value):
+    api, db_url = client
+    guild = f"g-edit-{field}"
+    payload = {field: value}
+    insert_guild(db_url, guild)
+    insert_guild(db_url, guild + "-other")
+    private = insert_conversation(db_url, guild, user_id="other-user")
+    foreign = insert_conversation(db_url, guild + "-other")
+    shared = insert_conversation(db_url, guild)
+    url = f"/api/guilds/{guild}/conversations"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    outsider = {"Authorization": f"Bearer {make_auth_token(db_url, user_id='outsider')}"}
+    assert api.patch(f"{url}/{shared}{path}", json=payload).status_code == 401
+    for cid, auth, expected in [
+        (shared, outsider, 403),
+        (foreign, headers, 404),
+        (private, headers, 403),
+    ]:
+        response = api.patch(f"{url}/{cid}{path}", headers=auth, json=payload)
+        assert response.status_code == expected, response.text
+    response = api.patch(f"{url}/{shared}{path}", headers=headers, json=payload)
+    assert response.status_code == 200
+    assert response.json()[field] == value
 
 
 class TestCloseConversationRoute:
@@ -272,7 +382,63 @@ class TestListConversationsRoute:
         assert out.preview == "message 299"
         assert out.participants == ["user-1", "foreman"]
         assert returned_rows and all(0 <= count <= 3 for count in returned_rows)
-        assert len(returned_rows) <= 2
+        # Preview, message senders, and task-log senders each return bounded summaries.
+        assert len(returned_rows) <= 3
+
+    async def test_loads_linked_issues_in_one_batch(self, db_session):
+        insert_guild(db_session, "g-links-batch")
+        conversation_ids = [insert_conversation(db_session, "g-links-batch") for _ in range(4)]
+        async with database_module.AsyncSessionLocal() as db:
+            for conversation_id in conversation_ids:
+                await db.execute(
+                    link_conversation_entity(conversation_id, issue_number=15, repo="acme/widgets")
+                )
+            await db.commit()
+            binding_queries = []
+
+            def record_queries(conn, cursor, statement, parameters, context, executemany):
+                if "conversation_tasks.issue_number IS NOT NULL" in statement:
+                    binding_queries.append(statement)
+
+            connection = await db.connection()
+            event.listen(connection.sync_connection, "after_cursor_execute", record_queries)
+            try:
+                out = await list_conversations("g-links-batch", None, "user-1", db)
+            finally:
+                event.remove(connection.sync_connection, "after_cursor_execute", record_queries)
+        assert {conversation.id for conversation in out} == set(conversation_ids)
+        assert all(
+            [issue.model_dump() for issue in conversation.linked_issues]
+            == [{"repo": "acme/widgets", "issue_number": 15}]
+            for conversation in out
+        )
+        assert len(binding_queries) == 1
+
+    async def test_includes_unfinished_task_trees(self, db_session):
+        insert_guild(db_session, "g-trees")
+        conv = insert_conversation(db_session, "g-trees")
+        empty = insert_conversation(db_session, "g-trees")
+        # Unlinked root and leaf join the conversation through parent links.
+        insert_task(db_session, "g-trees", "t-root", phase="issue")
+        insert_task(db_session, "g-trees", "t-mid", parent_task_id="t-root", conversation_id=conv)
+        insert_task(db_session, "g-trees", "t-leaf", parent_task_id="t-mid")
+        insert_task(db_session, "g-trees", "t-finished", conversation_id=conv)
+        insert_task(db_session, "g-trees", "t-loose")
+        with _sync_session(db_session) as session:
+            session.execute(
+                Task.__table__.update()
+                .where(Task.__table__.c.id == "t-finished")
+                .values(state="done", finished_at=datetime.now(UTC))
+            )
+            session.commit()
+        async with database_module.AsyncSessionLocal() as db:
+            out = await list_conversations("g-trees", None, "user-1", db)
+        by_id = {c.id: c for c in out}
+        assert by_id[empty].tasks == []
+        [root] = by_id[conv].tasks
+        assert root["id"] == "t-root"
+        [mid] = root["children"]
+        assert [t["id"] for t in mid["children"]] == ["t-leaf"]
 
     async def test_filters_by_status(self, db_session):
         insert_guild(db_session, "g-conv-list-status")
@@ -288,6 +454,207 @@ class TestListConversationsRoute:
 
         assert active_only == []
         assert [c.id for c in closed_only] == [conv_id]
+
+    @pytest.mark.parametrize("status", [None, "active"])
+    async def test_active_conversations_are_not_truncated_by_history(self, db_session, status):
+        insert_guild(db_session, "g-active-history")
+        insert_guild(db_session, "g-other-history")
+        guild_pk = await _guild_pk("g-active-history")
+        other_pk = await _guild_pk("g-other-history")
+        now = datetime.now(UTC)
+        async with database_module.AsyncSessionLocal() as db:
+            active = [
+                Conversation(
+                    guild_id=guild_pk,
+                    name="deployment",
+                    status="active",
+                    created_at=now - timedelta(days=30),
+                    updated_at=now - timedelta(days=30),
+                )
+                for _ in range(201)
+            ]
+            db.add_all(active)
+            db.add_all(
+                Conversation(
+                    guild_id=guild_pk,
+                    name="deployment",
+                    status="closed" if i % 2 else "archived",
+                    created_at=now,
+                    updated_at=now + timedelta(seconds=i),
+                )
+                for i in range(201)
+            )
+            db.add(Conversation(guild_id=other_pk, status="active", created_at=now, updated_at=now))
+            await db.commit()
+
+            out = await list_conversations("g-active-history", status, "user-1", db)
+            assert {c.id for c in out if c.status == "active"} == {c.id for c in active}
+            assert all(c.guild_id == guild_pk for c in out)
+            assert len(out) == (401 if status is None else 201)
+            assert [(c.updated_at, c.id) for c in out] == sorted(
+                [(c.updated_at, c.id) for c in out], reverse=True
+            )
+
+            search = await list_conversations(
+                "g-active-history", status, "user-1", db, q="deployment"
+            )
+            assert len(search) == 200
+
+    @pytest.mark.parametrize("status", [None, "active", "archived", "closed"])
+    async def test_filters_before_pagination_and_includes_time_boundary(self, db_session, status):
+        insert_guild(db_session, "g-filter-pages")
+        insert_guild(db_session, "g-filter-other")
+        guild_pk = await _guild_pk("g-filter-pages")
+        other_pk = await _guild_pk("g-filter-other")
+        since = datetime(2026, 1, 1, tzinfo=UTC)
+        async with database_module.AsyncSessionLocal() as db:
+            matches = [
+                Conversation(
+                    guild_id=guild_pk,
+                    name="Deployment",
+                    status=status or state,
+                    created_at=since,
+                    updated_at=since + timedelta(days=i),
+                )
+                for i, state in enumerate(["closed", "archived", "active"])
+            ]
+            db.add_all(matches)
+            # Newer nonmatches must not consume a page slot; old matches fail the cutoff.
+            nonmatches = [
+                (other_pk, status or "active", "Deployment", 10),
+                (guild_pk, status or "active", "Unrelated", 10),
+                (guild_pk, status or "active", "Deployment", -1),
+            ]
+            if status is not None:
+                other_status = "archived" if status == "active" else "active"
+                nonmatches.append((guild_pk, other_status, "Deployment", 10))
+            for owner, state, name, days in nonmatches:
+                db.add(
+                    Conversation(
+                        guild_id=owner,
+                        name=name,
+                        status=state,
+                        created_at=since,
+                        updated_at=since + timedelta(days=days),
+                    )
+                )
+            await db.commit()
+
+            first = await list_conversations(
+                "g-filter-pages",
+                status,
+                "user-1",
+                db,
+                q="deployment",
+                updated_since=since,
+                limit=2,
+            )
+            second = await list_conversations(
+                "g-filter-pages",
+                status,
+                "user-1",
+                db,
+                q="deployment",
+                updated_since=since,
+                limit=2,
+                offset=2,
+            )
+
+        assert [c.id for c in first] == [c.id for c in reversed(matches[1:])]
+        assert [c.id for c in second] == [matches[0].id]
+        assert all(c.guild_id == guild_pk for c in first + second)
+
+    @pytest.mark.parametrize(
+        ("status", "query"),
+        [
+            (None, None),
+            (None, "needle"),
+            ("active", None),
+            ("archived", None),
+            ("closed", "needle"),
+        ],
+    )
+    async def test_explicit_pages_bypass_legacy_caps_with_stable_timestamp_ties(
+        self, db_session, status, query
+    ):
+        insert_guild(db_session, "g-page-ties")
+        guild_pk = await _guild_pk("g-page-ties")
+        now = datetime.now(UTC)
+        async with database_module.AsyncSessionLocal() as db:
+            conversations = [
+                Conversation(
+                    guild_id=guild_pk,
+                    name="Needle",
+                    status=status or "archived",
+                    created_at=now,
+                    updated_at=now,
+                )
+                for _ in range(205)
+            ]
+            db.add_all(conversations)
+            await db.commit()
+            first = await list_conversations(
+                "g-page-ties", status, "user-1", db, q=query, limit=200
+            )
+            second = await list_conversations(
+                "g-page-ties", status, "user-1", db, q=query, limit=200, offset=200
+            )
+            end = await list_conversations(
+                "g-page-ties", status, "user-1", db, q=query, limit=200, offset=205
+            )
+
+        expected_ids = sorted((c.id for c in conversations), reverse=True)
+        assert [c.id for c in first] == expected_ids[:200]
+        assert [c.id for c in second] == expected_ids[200:]
+        assert len({c.id for c in first + second}) == 205
+        assert end == []
+
+    async def test_time_filter_without_limit_preserves_legacy_defaults(self, db_session):
+        insert_guild(db_session, "g-time-legacy")
+        guild_pk = await _guild_pk("g-time-legacy")
+        since = datetime(2026, 1, 1, tzinfo=UTC)
+        async with database_module.AsyncSessionLocal() as db:
+            for status in ["active", "archived", "closed"]:
+                for days in [-1, 0, 1]:
+                    db.add(
+                        Conversation(
+                            guild_id=guild_pk,
+                            status=status,
+                            created_at=since,
+                            updated_at=since + timedelta(days=days),
+                        )
+                    )
+            await db.commit()
+            out = await list_conversations("g-time-legacy", None, "user-1", db, updated_since=since)
+
+        assert len(out) == 6
+        assert all(c.updated_at >= since for c in out)
+        assert {c.status for c in out} == {"active", "archived", "closed"}
+
+    def test_pagination_and_time_query_validation_over_http(self, client):
+        test_client, db_url = client
+        insert_guild(db_url, "g-filter-http")
+        conv_id = insert_conversation(db_url, "g-filter-http")
+        token = make_auth_token(db_url)
+        headers = {"Authorization": f"Bearer {token}"}
+        url = "/api/guilds/g-filter-http/conversations"
+        for params in [
+            {"updated_since": "2026-01-01T00:00:00"},
+            {"updated_since": "not-a-date"},
+            {"limit": 0},
+            {"limit": 201},
+            {"offset": -1},
+        ]:
+            response = test_client.get(url, params=params, headers=headers)
+            assert response.status_code == 422, (params, response.text)
+        for limit in [1, 200]:
+            response = test_client.get(
+                url,
+                params={"updated_since": "2000-01-01T01:00:00+01:00", "limit": limit, "offset": 0},
+                headers=headers,
+            )
+            assert response.status_code == 200
+            assert [c["id"] for c in response.json()] == [conv_id]
 
     async def test_rejects_invalid_status(self, db_session):
         insert_guild(db_session, "g-conv-list-bad-status")
@@ -458,13 +825,20 @@ class TestSearchConversationsRoute:
             older = Conversation(
                 guild_id=guild_pk,
                 name="Old needle",
+                status="closed",
                 created_at=now - timedelta(days=1),
                 updated_at=now - timedelta(days=1),
             )
             db.add(older)
             db.add_all(
                 [
-                    Conversation(guild_id=guild_pk, name="Recent", created_at=now, updated_at=now)
+                    Conversation(
+                        guild_id=guild_pk,
+                        name="Recent",
+                        status="closed",
+                        created_at=now,
+                        updated_at=now,
+                    )
                     for _ in range(200)
                 ]
             )

@@ -1,8 +1,8 @@
 """Private-S3 archive for Foreman API audit payloads.
 
 ``api_request_log`` keeps queryable metadata (attribution, token usage, timestamps) in
-Postgres. The bulky request (system + messages + extra) and response bodies are gzip-compressed
-JSON objects in a private S3 bucket; rows hold only object references.
+Postgres, including the provider's unmodified usage JSON. Normalized and raw provider request
+and response bodies are separate gzip-compressed JSON objects in private S3, with inline fallback.
 
 Configuration (credentials from the standard boto3 chain / ECS task role):
 
@@ -23,7 +23,6 @@ import hashlib
 import json
 import logging
 import os
-import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -100,11 +99,15 @@ def decode_payload(data: bytes) -> Any:
 
 
 def build_key(
-    cfg: AuditConfig, guild_pk: int | None, kind: str, when: datetime | None = None
+    cfg: AuditConfig,
+    guild_pk: int | None,
+    kind: str,
+    api_log_id: int,
+    when: datetime | None = None,
 ) -> str:
     when = when or datetime.now(UTC)
     guild = str(guild_pk) if guild_pk is not None else "none"
-    return f"{cfg.prefix}/{guild}/{when:%Y/%m/%d}/{uuid.uuid4().hex}/{kind}.json.gz"
+    return f"{cfg.prefix}/{guild}/{when:%Y/%m/%d}/{api_log_id}/{kind}.json.gz"
 
 
 async def put_payload(
@@ -118,20 +121,33 @@ async def put_payload(
     ref = ObjectRef(key=key, size_bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
 
     def _put() -> None:
-        _s3(cfg).put_object(
-            Bucket=cfg.bucket,
-            Key=key,
-            Body=body,
-            ContentType="application/json",
-            ContentEncoding="gzip",
-            ServerSideEncryption="AES256",
-        )
+        client = _s3(cfg)
+        try:
+            client.put_object(
+                Bucket=cfg.bucket,
+                Key=key,
+                Body=body,
+                ContentType="application/json",
+                ContentEncoding="gzip",
+                ServerSideEncryption="AES256",
+                IfNoneMatch="*",
+            )
+        except Exception as exc:
+            if getattr(exc, "response", {}).get("Error", {}).get("Code") != "PreconditionFailed":
+                raise
+            existing = client.get_object(Bucket=cfg.bucket, Key=key)["Body"].read()
+            if hashlib.sha256(existing).hexdigest() != ref.sha256:
+                raise AuditUploadError(
+                    f"refusing to overwrite a different audit payload at {key}"
+                ) from exc
 
     last: Exception | None = None
     for attempt in range(cfg.attempts):
         try:
             await asyncio.to_thread(_put)
             return ref
+        except AuditUploadError:
+            raise
         except Exception as exc:  # botocore errors
             last = exc
             logger.warning(
@@ -157,7 +173,14 @@ async def get_payload(cfg: AuditConfig, key: str) -> Any:
 
 
 async def archive_request(
-    *, guild_pk: int | None, system: list, messages: list, extra: dict | None
+    *,
+    guild_pk: int | None,
+    api_log_id: int,
+    when: datetime | None = None,
+    system: list,
+    messages: list,
+    extra: dict | None,
+    conversation_id: int | None = None,
 ) -> dict[str, Any]:
     """Return ``ApiRequestLog`` column values for a request payload.
 
@@ -169,8 +192,13 @@ async def archive_request(
         try:
             ref = await put_payload(
                 cfg,
-                build_key(cfg, guild_pk, "request"),
-                {"system": system, "messages": messages, "extra": extra or None},
+                build_key(cfg, guild_pk, "request", api_log_id, when),
+                {
+                    "system": system,
+                    "messages": messages,
+                    "extra": extra or None,
+                    "conversation_id": conversation_id,
+                },
             )
             return {
                 "request_object_key": ref.key,
@@ -182,12 +210,25 @@ async def archive_request(
     return {"system": system, "messages": messages, "extra": extra or None}
 
 
-async def archive_response(*, guild_pk: int | None, response: dict) -> dict[str, Any]:
+async def archive_response(
+    *,
+    guild_pk: int | None,
+    api_log_id: int,
+    response: dict,
+    request_object_key: str | None = None,
+    when: datetime | None = None,
+) -> dict[str, Any]:
     """Return ``ApiRequestLog`` column values for a response payload (see ``archive_request``)."""
     cfg = load_config()
     if cfg is not None:
         try:
-            ref = await put_payload(cfg, build_key(cfg, guild_pk, "response"), response)
+            # Reuse the existing directory, including legacy UUID keys, across config/date changes.
+            key = (
+                request_object_key.rsplit("/", 1)[0] + "/response.json.gz"
+                if request_object_key
+                else build_key(cfg, guild_pk, "response", api_log_id, when)
+            )
+            ref = await put_payload(cfg, key, response)
             return {
                 "response_object_key": ref.key,
                 "response_object_bytes": ref.size_bytes,
@@ -198,12 +239,50 @@ async def archive_response(*, guild_pk: int | None, response: dict) -> dict[str,
     return {"response": response}
 
 
+async def archive_provider_payloads(
+    *,
+    guild_pk: int | None,
+    api_log_id: int,
+    payloads: dict,
+    request_object_key: str | None = None,
+    when: datetime | None = None,
+) -> dict[str, Any]:
+    """Archive provider JSON separately so existing normalized payload readers stay compatible."""
+    cfg = load_config()
+    values: dict[str, Any] = {}
+    directory = request_object_key.rsplit("/", 1)[0] if request_object_key else None
+    if cfg is not None and directory is None:
+        directory = build_key(cfg, guild_pk, "request", api_log_id, when).rsplit("/", 1)[0]
+    for kind in ("raw_request", "raw_response"):
+        body = payloads.get(kind)
+        if body is None:
+            continue
+        if cfg is not None:
+            try:
+                ref = await put_payload(cfg, f"{directory}/{kind}.json.gz", body)
+                values.update(
+                    {
+                        f"{kind}_object_key": ref.key,
+                        f"{kind}_object_bytes": ref.size_bytes,
+                        f"{kind}_sha256": ref.sha256,
+                    }
+                )
+                continue
+            except AuditUploadError:
+                logger.error("audit %s archival failed; storing inline", kind, exc_info=True)
+        values[kind] = body
+    response = payloads.get("raw_response")
+    if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+        values["raw_usage"] = response["usage"]
+    return values
+
+
 async def read_payloads(row: Any, *, guild_pk: int | None, include_response: bool = True) -> dict:
     """Lazily load a row's payloads (S3 first, legacy inline columns as fallback).
 
     ``guild_pk`` is the caller's guild; rows belonging to another guild (or with no guild) are
-    refused. Returns ``{"system", "messages", "extra", "response"}``; a payload whose object has
-    expired yields ``None`` plus an entry in ``"expired"``.
+    refused. Returns normalized payloads, raw provider bodies, and raw usage; an expired object
+    yields ``None`` plus an entry in ``"expired"``.
     """
     if row.guild_id is None or row.guild_id != guild_pk:
         raise AuditAccessDenied("api_request_log row belongs to a different guild")
@@ -212,12 +291,23 @@ async def read_payloads(row: Any, *, guild_pk: int | None, include_response: boo
         "messages": row.messages,
         "extra": row.extra,
         "response": row.response,
+        "raw_request": getattr(row, "raw_request", None),
+        "raw_response": getattr(row, "raw_response", None) if include_response else None,
+        "raw_usage": getattr(row, "raw_usage", None),
         "expired": [],
     }
     cfg = load_config()
-    wanted = [("request", row.request_object_key)]
+    wanted = [
+        ("request", row.request_object_key),
+        ("raw_request", getattr(row, "raw_request_object_key", None)),
+    ]
     if include_response:
-        wanted.append(("response", row.response_object_key))
+        wanted.extend(
+            [
+                ("response", row.response_object_key),
+                ("raw_response", getattr(row, "raw_response_object_key", None)),
+            ]
+        )
     for kind, key in wanted:
         if not key:
             continue  # legacy row: inline columns already populated
@@ -233,7 +323,7 @@ async def read_payloads(row: Any, *, guild_pk: int | None, include_response: boo
             out["messages"] = data.get("messages")
             out["extra"] = data.get("extra")
         else:
-            out["response"] = data
+            out[kind] = data
     return out
 
 
@@ -245,17 +335,31 @@ _METADATA_FIELDS = (
     "created_at",
     "completed_at",
     "model",
+    "foreman_run_id",
+    "provider",
+    "api_method",
+    "region",
+    "provider_latency_ms",
+    "elapsed_ms",
+    "elapsed_ms_source",
+    "http_status",
+    "outcome",
+    "error_code",
     "input_tokens",
     "output_tokens",
     "cache_read_tokens",
     "cache_write_tokens",
+    "raw_usage",
     "stop_reason",
     "task_id",
+    "conversation_id",
     "guild_id",
     "user_id",
     "trigger",
     "request_object_bytes",
     "response_object_bytes",
+    "raw_request_object_bytes",
+    "raw_response_object_bytes",
 )
 
 
@@ -311,12 +415,18 @@ async def backfill_legacy_rows(db: Any, *, batch_size: int = 100) -> int:
     done = 0
     for row in rows:
         values: dict[str, Any] = {}
+        request_key = build_key(cfg, row.guild_id, "request", row.id, row.created_at)
         try:
             if row.system is not None or row.messages is not None:
                 ref = await put_payload(
                     cfg,
-                    build_key(cfg, row.guild_id, "request", row.created_at),
-                    {"system": row.system, "messages": row.messages, "extra": row.extra},
+                    request_key,
+                    {
+                        "system": row.system,
+                        "messages": row.messages,
+                        "extra": row.extra,
+                        "conversation_id": row.conversation_id,
+                    },
                 )
                 values |= {
                     "request_object_key": ref.key,
@@ -328,7 +438,7 @@ async def backfill_legacy_rows(db: Any, *, batch_size: int = 100) -> int:
                 }
             if row.response is not None:
                 ref = await put_payload(
-                    cfg, build_key(cfg, row.guild_id, "response", row.created_at), row.response
+                    cfg, request_key.rsplit("/", 1)[0] + "/response.json.gz", row.response
                 )
                 values |= {
                     "response_object_key": ref.key,

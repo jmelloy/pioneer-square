@@ -7,6 +7,22 @@ on:
     branches: ["**"]
 
 jobs:
+  terraform:
+    name: Terraform checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: "1.17.3"
+      - run: terraform init -backend=false -input=false
+      - run: terraform fmt -check -recursive
+      - run: terraform validate
+      - run: terraform test
+
   python-lint:
     name: Python lint (ruff)
     runs-on: ubuntu-latest
@@ -34,7 +50,7 @@ jobs:
         working-directory: backend
     services:
       postgres:
-        image: postgres:16
+        image: mirror.gcr.io/library/postgres:16
         env:
           POSTGRES_DB: pioneer_test
           POSTGRES_USER: pioneer

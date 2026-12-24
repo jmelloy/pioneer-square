@@ -28,6 +28,58 @@ function thinkingLog(text: string): LogEntry {
   }
 }
 
+describe('assistant response messages', () => {
+  function chunk(text: string, messageId = 'message-1', second = 0): LogEntry {
+    return {
+      line: text.trim() || '\n',
+      timestamp: `2026-01-01T00:00:0${second}Z`,
+      detail: { toolType: 'assistant_message', messageId, text },
+    }
+  }
+
+  it('streams one Markdown response with one timestamp and a real table', async () => {
+    const logs = [chunk('**Yes—all three.**\n')]
+    const wrapper = mount(LogList, { props: { logs } })
+    expect(wrapper.findAll('.log-time')).toHaveLength(1)
+    await wrapper.setProps({
+      logs: [
+        ...logs,
+        chunk('\n', 'message-1', 1),
+        chunk('| Environment | Count |\n', 'message-1', 2),
+        chunk('|---|---:|\n', 'message-1', 3),
+        chunk('| Development | 6106 |\n', 'message-1', 4),
+        chunk('\nZero backlog.', 'message-1', 5),
+      ],
+    })
+    expect(wrapper.findAll('.log-time')).toHaveLength(1)
+    expect(wrapper.find('table').exists()).toBe(true)
+    expect(wrapper.find('td').text()).toBe('Development')
+    expect(wrapper.find('strong').text()).toBe('Yes—all three.')
+    expect(wrapper.find('.log-text p').text()).toBe('Zero backlog.')
+    expect(wrapper.find('.log-expand-icon').exists()).toBe(false)
+    expect(logs[0]!.line).toBe('**Yes—all three.**')
+  })
+
+  it('keeps separate responses and worker status entries separate', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          chunk('First'),
+          { ...textLog('[pi] Waiting for your next message…'), level: 'worker' },
+          chunk('Second', 'message-2'),
+        ],
+      },
+    })
+    expect(wrapper.findAll('.log-time')).toHaveLength(3)
+    expect(wrapper.text()).toContain('Waiting for your next message')
+  })
+
+  it('leaves historical logs without message IDs unchanged', () => {
+    const wrapper = mount(LogList, { props: { logs: [textLog('First'), textLog('Second')] } })
+    expect(wrapper.findAll('.log-time')).toHaveLength(2)
+  })
+})
+
 describe('LogList turn grouping', () => {
   it('renders plain lines normally when there are no tool calls', () => {
     const logs = [textLog('hello'), textLog('world')]
@@ -311,7 +363,7 @@ function toolUpdate(id: string, output: string): LogEntry {
 }
 
 describe('LogList Pi tool execution updates', () => {
-  it('groups updates by toolCallId, showing latest output and full history on expand', async () => {
+  it('groups updates with the latest output preview, keeping full history on expand', async () => {
     const wrapper = mount(LogList, {
       props: {
         logs: [
@@ -324,12 +376,102 @@ describe('LogList Pi tool execution updates', () => {
     })
     const groups = wrapper.findAll('.event-group')
     expect(groups).toHaveLength(2)
+    expect(groups[0].text()).toContain('bash output')
     expect(groups[0].text()).toContain('a3')
+    expect(groups[0].text()).not.toContain('a1')
     expect(groups[0].text()).toContain('(3 updates)')
     expect(groups[1].text()).toContain('b1')
     expect(wrapper.findAll('.log-line')).toHaveLength(0)
     await groups[0].find('button').trigger('click')
     expect(groups[0].findAll('.log-line')).toHaveLength(3)
+    await groups[0].findAll('.log-line')[2]!.trigger('click')
+    expect(groups[0].find('.log-detail-body').text()).toBe('a3')
+  })
+
+  it('combines call, progress and result into one completed tool summary', async () => {
+    const start: LogEntry = {
+      ...toolLog('bash'),
+      detail: {
+        toolType: 'tool_use',
+        name: 'bash',
+        toolCallId: 'a',
+        input: { command: 'echo done' },
+      },
+    }
+    const end: LogEntry = {
+      ...toolLog('bash', 'tool_result'),
+      detail: {
+        toolType: 'tool_result',
+        name: 'bash',
+        toolCallId: 'a',
+        output: 'done',
+        is_error: false,
+      },
+    }
+    const wrapper = mount(LogList, { props: { logs: [start, toolUpdate('a', 'done'), end] } })
+    expect(wrapper.findAll('.event-group')).toHaveLength(1)
+    expect(wrapper.findAll('.log-line')).toHaveLength(0)
+    expect(wrapper.find('.event-summary').text()).toContain('echo done · completed')
+    expect(wrapper.find('.event-summary').text()).not.toContain('running')
+    await wrapper.find('.event-summary').trigger('click')
+    expect(wrapper.findAll('.log-line')).toHaveLength(3)
+    const lines = wrapper.findAll('.log-line')
+    await lines[1]!.trigger('click')
+    expect(wrapper.find('.log-detail-raw').text()).toContain('tool_execution_update')
+    await wrapper.setProps({ logs: [start, toolUpdate('a', 'done'), end, toolUpdate('a', 'late')] })
+    expect(wrapper.find('.event-summary').text()).toContain('completed')
+  })
+
+  it('retains failure status and keeps concurrent calls separate', () => {
+    const wrapper = mount(LogList, {
+      props: {
+        logs: [
+          {
+            ...toolLog('bash'),
+            detail: {
+              toolType: 'tool_use',
+              name: 'bash',
+              toolCallId: 'a',
+              input: { command: 'false' },
+            },
+          },
+          {
+            ...toolLog('bash'),
+            detail: {
+              toolType: 'tool_use',
+              name: 'bash',
+              toolCallId: 'b',
+              input: { command: 'echo ok' },
+            },
+          },
+          {
+            ...toolLog('bash', 'tool_result'),
+            detail: {
+              toolType: 'tool_result',
+              name: 'bash',
+              toolCallId: 'a',
+              is_error: true,
+              output: 'failed',
+            },
+          },
+          toolUpdate('a', 'late'),
+          {
+            ...toolLog('bash', 'tool_result'),
+            detail: {
+              toolType: 'tool_result',
+              name: 'bash',
+              toolCallId: 'a',
+              is_error: false,
+              output: 'late success',
+            },
+          },
+        ],
+      },
+    })
+    const summaries = wrapper.findAll('.event-summary')
+    expect(summaries).toHaveLength(2)
+    expect(summaries[0]!.text()).toContain('false · failed')
+    expect(summaries[1]!.text()).toContain('echo ok · running')
   })
 
   it('does not merge the same toolCallId across subprocesses', () => {

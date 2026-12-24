@@ -1,0 +1,38 @@
+{
+  "id": "f70959ae-4408-447a-a9a4-848d734e06a5",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/bd91a9539091f2ab67383dc9e5a5695c.jpg",
+  "hash": "bd91a9539091f2ab67383dc9e5a5695c",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "70d9e32f52e80a874dc234786dc1f169",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art close-up texture of an aged pine workbench surface, visible wood grain with knots and tool marks, warm honey-amber tones, subtle scratches and dents, brass corner fittings at the edge, raking warm light highlighting texture, seamless tile-friendly pixel art material",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 8876766679431426,
+    "width": 1024,
+    "height": 1024,
+    "duration": 43.455360651016235,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:38:16.486Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

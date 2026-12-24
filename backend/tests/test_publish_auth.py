@@ -1,11 +1,12 @@
 """Publication credentials are App-only, guild-authorized, and repository-scoped."""
 
 from datetime import UTC, datetime
-from unittest.mock import Mock
+from unittest.mock import ANY, AsyncMock, Mock
 
 import httpx
 import pytest
 from helpers import _sync_session, insert_guild, make_auth_token
+from installation_helpers import set_bindings
 from models import Guild, Task, User
 from routes import auth
 from sqlmodel import select
@@ -23,9 +24,7 @@ def publication(client, monkeypatch):
     ).json()
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == slug))
-        guild.github_app_installation_id = "123"
-        guild.github_app_installation_ids = None
-        db.add(guild)
+        set_bindings(db, guild, ["123"])
         db.merge(
             Task(
                 id="t-publish",
@@ -45,6 +44,7 @@ def publication(client, monkeypatch):
         }
     )
     monkeypatch.setattr(auth, "get_app_publish_credentials", mint)
+    monkeypatch.setattr(auth, "resolve_repo_installation", AsyncMock(return_value="123"))
     return test_client, db_url, worker, mint
 
 
@@ -171,8 +171,7 @@ def test_publication_requires_explicit_guild_installation(publication):
     _, db_url, _, mint = publication
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "g-publish"))
-        guild.github_app_installation_id = None
-        db.add(guild)
+        set_bindings(db, guild, [])
         db.commit()
     assert request(publication).status_code == 503
     mint.assert_not_called()
@@ -182,38 +181,85 @@ def test_publication_selects_bound_repository_installation(publication, monkeypa
     _, db_url, _, mint = publication
     with _sync_session(db_url) as db:
         guild = db.scalar(select(Guild).where(Guild.slug == "g-publish"))
-        guild.github_app_installation_ids = ["123", "456"]
-        db.add(guild)
+        set_bindings(db, guild, ["123", "456"])
         db.commit()
-    resolver = Mock(return_value="456")
-    monkeypatch.setattr(auth, "get_repo_installation_id", resolver)
+    resolver = AsyncMock(return_value="456")
+    monkeypatch.setattr(auth, "resolve_repo_installation", resolver)
     assert request(publication).status_code == 200
-    resolver.assert_called_once_with("owner/repo", ["123", "456"])
+    resolver.assert_awaited_once_with(ANY, "owner/repo", ["123", "456"])
     mint.assert_called_once_with("owner/repo", "456")
 
 
-def test_publication_never_falls_back_to_personal_token(publication):
-    publication[3].side_effect = ValueError("App is not configured")
+@pytest.mark.parametrize("stage", ["lookup", "mint"])
+def test_publication_never_falls_back_to_personal_token(publication, monkeypatch, stage):
+    if stage == "lookup":
+        monkeypatch.setattr(
+            auth,
+            "resolve_repo_installation",
+            AsyncMock(side_effect=ValueError("App is not configured")),
+        )
+    else:
+        publication[3].side_effect = ValueError("App is not configured")
     response = request(publication)
     assert response.status_code == 503
     assert response.json()["detail"] == "App is not configured"
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 500])
-def test_publication_identifies_upstream_github_errors(publication, status):
+@pytest.mark.parametrize("stage", ["lookup", "mint"])
+@pytest.mark.parametrize("trace_id", [None, "trace-123"])
+def test_publication_identifies_upstream_github_errors(
+    publication, status, stage, trace_id, monkeypatch, caplog
+):
+    path = (
+        "/installation/repositories"
+        if stage == "lookup"
+        else "/app/installations/123/access_tokens"
+    )
+    method = "GET" if stage == "lookup" else "POST"
     response = httpx.Response(
         status,
         request=httpx.Request(
-            "POST", "https://api.github.com", headers={"Authorization": "secret"}
+            method,
+            f"https://api.github.com{path}?token=secret",
+            headers={"Authorization": "secret"},
         ),
+        headers={"X-GitHub-Request-Id": "github-request-123"},
+        text="secret response body",
     )
-    publication[3].side_effect = httpx.HTTPStatusError(
+    error = httpx.HTTPStatusError(
         "secret must not leak", request=response.request, response=response
+    )
+    if stage == "lookup":
+        monkeypatch.setattr(auth, "resolve_repo_installation", AsyncMock(side_effect=error))
+    else:
+        publication[3].side_effect = error
+    sentry_log = Mock()
+    monkeypatch.setattr("sentry_sdk.logger.warning", sentry_log)
+    monkeypatch.setattr(
+        "sentry_sdk.get_current_span", lambda: Mock(trace_id=trace_id) if trace_id else None
     )
     result = request(publication)
     assert result.status_code == 502
     assert result.json()["detail"] == f"GitHub rejected the App credential request (HTTP {status})"
     assert "secret" not in result.text
+    sentry_log.assert_called_once()
+    context = sentry_log.call_args.kwargs["attributes"]
+    assert context == {
+        "guild": "g-publish",
+        "repo": "owner/repo",
+        "installation_id": "unresolved" if stage == "lookup" else "123",
+        "bound_installation_ids": "123",
+        "github_method": method,
+        "github_path": path,
+        "github_status": status,
+        "github_request_id": "github-request-123",
+        "trace_id": trace_id or "none",
+    }
+    assert "GitHub App credential request failed" in caplog.text
+    assert (trace_id or "none") in caplog.text
+    assert "secret" not in caplog.text
+    assert "secret" not in str(sentry_log.call_args)
 
 
 def test_publication_identifies_github_connection_failure(publication):

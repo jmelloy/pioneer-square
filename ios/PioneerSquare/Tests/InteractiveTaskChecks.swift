@@ -1,0 +1,131 @@
+import Foundation
+import Synchronization
+
+private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
+    static let permission = Mutex<Bool?>(nil)
+    static let busy = Mutex(false)
+    static let attempts = Mutex<[[String: String]]>([])
+    static let visible = Mutex(false)
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        let url = request.url!
+        precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
+        let json: String
+        var status = 200
+        switch (request.httpMethod, url.path) {
+        case ("GET", "/guilds/shop"):
+            let state = Self.busy.withLock { $0 } ? "working" : "idle"
+            let permission =
+                Self.permission.withLock { $0 }.map { "\"can_start_interactive\":\($0)," } ?? ""
+            json = #"""
+                {\#(permission)"agents":[
+                  {"id":"a-1","name":"One","worker_name":"Mill","worker_id":"w1","state":"\#(state)"},
+                  {"id":"a-2","name":"Two","worker_name":"Mill","worker_id":"w1","state":"error"},
+                  {"id":"taken","worker_id":"w1","state":"idle","current_task_id":"t-3"},
+                  {"id":"away","worker_id":"w1","state":"offline"},
+                  {"id":"foreman","type":"foreman","worker_id":"w1","state":"idle"},
+                  {"id":"unassigned","state":"idle"},
+                  {"worker_id":"w1","state":"idle"}
+                ]}
+                """#
+        case ("GET", "/api/guilds/shop/conversations"):
+            json = "[]"
+        case ("GET", "/guilds/shop/tasks/inbox"):
+            json =
+                Self.visible.withLock { $0 }
+                ? #"[{"id":"t-new","description":"Build","state":"pending","task_type":"interactive"}]"#
+                : "[]"
+        case ("POST", "/guilds/shop/agents/a-1/run"), ("POST", "/guilds/shop/agents/a-2/run"):
+            let fields = request.testBody()
+            precondition(UUID(uuidString: fields["request_id"] ?? "") != nil)
+            Self.attempts.withLock { $0.append(fields) }
+            if fields["tool"] == "pi" {
+                status = 409
+                json = "{}"
+            } else {
+                precondition(url.path == "/guilds/shop/agents/a-2/run")
+                json = #"{"status":"started","taskId":"t-new","agentId":"a-2","tool":"codex"}"#
+            }
+        default: fatalError("Unexpected request: \(url.path)")
+        }
+        let response = HTTPURLResponse(
+            url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(json.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+@MainActor
+func checkInteractiveTask() async throws {
+    let config = URLSessionConfiguration.ephemeral
+    config.protocolClasses = [InteractiveTaskServer.self]
+    let client = PioneerClient(
+        origin: URL(string: "https://example.invalid")!, session: URLSession(configuration: config))
+    let workspace = GuildWorkspace(
+        api: WorkspaceAPI(client: client, guild: "shop", token: "session"), userID: "user"
+    ) { fatalError("Unexpected session expiry") }
+    await workspace.refresh()
+    precondition(workspace.roster.freeSlots.isEmpty && workspace.workers["w1"] == "Mill")
+    InteractiveTaskServer.permission.withLock { $0 = true }
+    await workspace.refresh()
+    let slots = workspace.roster.freeSlots
+    precondition(slots.map(\.id) == ["a-1", "a-2"] && slots[0].label == "Mill · One")
+    let draft = InteractiveTaskModel(workspace: workspace)
+    draft.prompt = " \n "
+    await draft.start()
+    precondition(!draft.canStart && draft.error == nil)
+    draft.prompt = " Build "
+    draft.tool = .pi
+    draft.model = " sonnet "
+    draft.provider = " bedrock "
+    InteractiveTaskServer.permission.withLock { $0 = false }
+    await draft.start()
+    precondition(!draft.canStart && workspace.roster.canStartInteractive == false)
+    InteractiveTaskServer.permission.withLock { $0 = true }
+    await workspace.refresh()
+    InteractiveTaskServer.busy.withLock { $0 = true }
+    await draft.start()
+    precondition(!draft.canStart && draft.error != nil && draft.slot == slots[0])
+    precondition(
+        InteractiveTaskServer.attempts.withLock { $0.isEmpty }, "Never substitute a different agent"
+    )
+    InteractiveTaskServer.busy.withLock { $0 = false }
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self,
+            from: Data(
+                #"{"type":"agent-state","agentId":"a-1","state":"idle"}"#.utf8)))
+    try await until { draft.canStart }
+    await draft.start()
+    precondition(draft.error != nil && draft.taskID == nil && draft.prompt == " Build ")
+    precondition(draft.model == " sonnet " && draft.provider == " bedrock ")
+    await draft.start()
+    draft.slot = slots[1]
+    await draft.start()
+    draft.tool = .codex
+    draft.model = " "
+    let concurrent = Task { await draft.start() }
+    await draft.start()
+    await concurrent.value
+    precondition(draft.taskID == "t-new" && draft.prompt.isEmpty && draft.error == nil)
+    precondition(draft.destination == nil, "Wait for the task before opening its detail")
+    draft.prompt = "Do not repost while waiting for Work"
+    await draft.start()
+    InteractiveTaskServer.visible.withLock { $0 = true }
+    await workspace.refresh()
+    precondition(draft.destination == "t-new")
+    let attempts = InteractiveTaskServer.attempts.withLock { $0 }
+    precondition(attempts.count == 4 && attempts[0] == attempts[1])
+    precondition(
+        attempts[0].filter { $0.key != "request_id" } == [
+            "tool": "pi", "model": "sonnet", "provider": "bedrock", "prompt": "Build",
+        ])
+    precondition(Set(attempts.compactMap { $0["request_id"] }).count == 3)
+    precondition(
+        attempts[3].filter { $0.key != "request_id" } == ["tool": "codex", "prompt": "Build"])
+}

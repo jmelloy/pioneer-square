@@ -1,6 +1,5 @@
-# ECS EC2 capacity provider — all ECS services and one-off tasks run on this
-# Auto Scaling Group instead of Fargate. This ASG is ECS cluster capacity for
-# backend/foreman/metabase/migrate and on-demand worker RunTask launches.
+# Retained ECS EC2 capacity provider — no deployed workloads use this ASG.
+# Backend, Metabase, migrations, and on-demand workers run on Fargate.
 
 # Latest ECS-optimized Amazon Linux 2023 AMI for Graviton/ARM64 instances.
 data "aws_ssm_parameter" "ecs_optimized_ami" {
@@ -48,7 +47,7 @@ resource "aws_security_group" "ecs_capacity" {
   vpc_id      = aws_vpc.main.id
 
   egress {
-    description = "All outbound (ECR, SSM, CloudWatch, RDS via task ENIs, internet via NAT)"
+    description = "All outbound (ECR, SSM, CloudWatch via host public IP)"
     from_port   = 0
     to_port     = 0
     protocol    = "-1"
@@ -120,7 +119,7 @@ resource "aws_launch_template" "ecs_capacity" {
 resource "aws_autoscaling_group" "ecs_capacity" {
   name = "${local.name_prefix}-ecs-capacity-asg"
   vpc_zone_identifier = [
-    for subnet in aws_subnet.private : subnet.id
+    for subnet in aws_subnet.public : subnet.id
   ]
 
   min_size         = var.ecs_capacity_min_size
@@ -204,7 +203,7 @@ resource "aws_ecs_capacity_provider" "asg" {
 resource "aws_ecs_cluster_capacity_providers" "main" {
   cluster_name = aws_ecs_cluster.main.name
 
-  capacity_providers = [aws_ecs_capacity_provider.asg.name]
+  capacity_providers = [aws_ecs_capacity_provider.asg.name, "FARGATE", "FARGATE_SPOT"]
 
   default_capacity_provider_strategy {
     capacity_provider = aws_ecs_capacity_provider.asg.name

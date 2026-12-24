@@ -17,6 +17,10 @@ rendered by terraform/ecs.tf). Additional ECS configuration:
 
 - ``ECS_WORKER_CAPACITY_PROVIDER`` — optional ECS capacity provider name. When
   set, RunTask uses ``capacityProviderStrategy`` instead of ``launchType=FARGATE``.
+  Terraform sets this to ``FARGATE_SPOT``.
+- ``ECS_WORKER_FALLBACK_CAPACITY_PROVIDER`` — optional capacity provider to retry
+  with when RunTask places no task on the primary provider (e.g. ``FARGATE`` when
+  Fargate Spot capacity is unavailable).
 - ``ECS_WORKER_SUBNETS`` — comma-separated subnet IDs for the worker task's
   awsvpc network interface.
 - ``ECS_WORKER_SECURITY_GROUPS`` — comma-separated security group IDs.
@@ -251,16 +255,19 @@ async def _start_worker_ecs(*, env: dict[str, str], guild_id: str) -> SpawnedWor
             ]
         },
     )
+    fallback_provider = os.environ.get("ECS_WORKER_FALLBACK_CAPACITY_PROVIDER", "").strip()
     if capacity_provider:
         run_kwargs["capacityProviderStrategy"] = [
             {"capacityProvider": capacity_provider, "weight": 1}
         ]
+    else:
+        run_kwargs["launchType"] = "FARGATE"
+    if capacity_provider and not capacity_provider.startswith("FARGATE"):
         # Prefer filling already-running ECS capacity before spreading work to
         # additional instances. This leaves whole instances empty so ECS managed
         # scaling can terminate them when demand falls.
+        # (Placement strategies are not supported on Fargate.)
         run_kwargs["placementStrategy"] = [{"type": "binpack", "field": "memory"}]
-    else:
-        run_kwargs["launchType"] = "FARGATE"
 
     subnets = _csv_env("ECS_WORKER_SUBNETS")
     if subnets:
@@ -291,8 +298,28 @@ async def _start_worker_ecs(*, env: dict[str, str], guild_id: str) -> SpawnedWor
         timeout=CONTAINER_RUN_TIMEOUT,
     )
 
-    failures = response.get("failures") or []
     tasks = response.get("tasks") or []
+    if (
+        not tasks
+        and capacity_provider
+        and fallback_provider
+        and fallback_provider != capacity_provider
+    ):
+        logger.warning(
+            "RunTask placed no task on %s (%s); retrying on %s",
+            capacity_provider,
+            response.get("failures"),
+            fallback_provider,
+        )
+        run_kwargs["capacityProviderStrategy"] = [
+            {"capacityProvider": fallback_provider, "weight": 1}
+        ]
+        response = await asyncio.wait_for(
+            asyncio.to_thread(client.run_task, **run_kwargs),
+            timeout=CONTAINER_RUN_TIMEOUT,
+        )
+        tasks = response.get("tasks") or []
+    failures = response.get("failures") or []
     if not tasks:
         detail = "; ".join(
             f"{f.get('reason', 'unknown')}" + (f" ({f['detail']})" if f.get("detail") else "")

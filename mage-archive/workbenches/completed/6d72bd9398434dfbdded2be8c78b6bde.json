@@ -1,0 +1,38 @@
+{
+  "id": "659b4592-006f-4092-8908-f45e67d9221d",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/6d72bd9398434dfbdded2be8c78b6bde.jpg",
+  "hash": "6d72bd9398434dfbdded2be8c78b6bde",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "36c9cd2074a0443350743948a87b66f7",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art of a steampunk workbench with a finished stack of documents in a brass-handled wooden inbox tray, a small desk lamp with warm light focused on the pile, pine surface otherwise clear, a small \"READY\" tag tied with twine, calm and orderly, warm neutral tones",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 4859520031167784,
+    "width": 1024,
+    "height": 1024,
+    "duration": 43.0189323425293,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-17T19:21:34.604Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

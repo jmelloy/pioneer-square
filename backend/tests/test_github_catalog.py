@@ -1,13 +1,14 @@
 """Repository discovery uses only guild-bound installations or the caller's stored OAuth token."""
 
 import json
+from datetime import UTC, datetime
 
 import httpx
 import pytest
-from helpers import _sync_session, make_auth_token
-from models import Guild
-from sqlalchemy import update
-from test_github_app_webhooks import bind
+from helpers import _sync_session, insert_guild, make_auth_token
+from installation_helpers import set_bindings
+from models import GithubAppInstallation, Guild, Worker
+from sqlalchemy import select
 
 
 def mock_github(monkeypatch, handler):
@@ -20,17 +21,16 @@ def mock_github(monkeypatch, handler):
 
 def setup(client, slug, installations):
     http, url = client
-    bind(url, slug, repo="team/primary")
+    insert_guild(url, slug)
     with _sync_session(url) as db:
-        db.execute(
-            update(Guild)
-            .where(Guild.slug == slug)
-            .values(
-                github_app_installation_id=next(iter(installations), None),
-                github_app_installation_ids=installations,
-                browse_repos=["team/a", "team/b"],
-            )
-        )
+        guild = db.scalar(select(Guild).where(Guild.slug == slug, Guild.deleted_at.is_(None)))
+        guild.primary_repo = "team/primary"
+        guild.browse_repos = ["team/a", "team/b"]
+        set_bindings(db, guild, installations)
+        for installation_id in installations:
+            inventory = db.get(GithubAppInstallation, installation_id)
+            inventory.active = True
+            inventory.repositories_synced_at = None
         db.commit()
     return http, {"Authorization": f"Bearer {make_auth_token(url)}"}
 
@@ -43,7 +43,7 @@ def test_repository_installations_pagination_and_filtering(client, monkeypatch):
         minted.append(installation_id)
         return f"installation-{installation_id}"
 
-    monkeypatch.setattr("routes.github_catalog.get_app_installation_token", token)
+    monkeypatch.setattr("github_installations.get_app_installation_token", token)
     seen = []
 
     def github(request):
@@ -54,17 +54,25 @@ def test_repository_installations_pagination_and_filtering(client, monkeypatch):
             if request.url.params["page"] == "1":
                 return httpx.Response(
                     200,
-                    json={"repositories": [{"full_name": "team/a"}]},
+                    json={"total_count": 2, "repositories": [{"full_name": "team/a"}]},
                     headers={
                         "Link": '<https://evil.example/steal>; rel="next"',
                     },
                 )
             return httpx.Response(
-                200, json={"repositories": [{"full_name": "team/old", "archived": True}]}
+                200,
+                json={
+                    "total_count": 2,
+                    "repositories": [{"full_name": "team/old", "archived": True}],
+                },
             )
         assert credential == "Bearer installation-99"
         return httpx.Response(
-            200, json={"repositories": [{"full_name": "other/b"}, {"full_name": "other/b"}]}
+            200,
+            json={
+                "total_count": 1,
+                "repositories": [{"full_name": "other/b"}, {"full_name": "other/b"}],
+            },
         )
 
     mock_github(monkeypatch, github)
@@ -74,10 +82,52 @@ def test_repository_installations_pagination_and_filtering(client, monkeypatch):
         {"full_name": "other/b", "installation_id": "99"},
         {"full_name": "team/a", "installation_id": "42"},
     ]
+    cached = http.get("/api/guilds/catalog-apps/repositories", headers=headers)
+    assert cached.status_code == 200
+    assert cached.json() == response.json()
     assert minted == ["42", "99"]
     assert len(seen) == 3
     assert all(request.url.host == "api.github.com" for request in seen)
     assert "installation-" not in response.text
+
+
+@pytest.mark.parametrize("installations", [["42"], []])
+def test_worker_catalog_uses_guild_credentials(client, monkeypatch, installations):
+    slug = "catalog-worker-app" if installations else "catalog-worker-oauth"
+    http, _ = setup(client, slug, installations)
+    setup(client, "catalog-other", ["99"])
+    token = f"worker-token-{slug}"
+    with _sync_session(client[1]) as db:
+        guild_pk = db.scalar(select(Guild.id).where(Guild.slug == slug))
+        db.add(
+            Worker(
+                id=f"w-{slug}",
+                guild_id=guild_pk,
+                auth_token=token,
+                created_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+
+    monkeypatch.setattr("github_installations.get_app_installation_token", lambda _: "app-token")
+
+    def github(request):
+        if installations:
+            assert request.url.path == "/installation/repositories"
+            assert request.headers["authorization"] == "Bearer app-token"
+            return httpx.Response(
+                200, json={"total_count": 1, "repositories": [{"full_name": "team/a"}]}
+            )
+        assert request.url.path == "/user/repos"
+        assert request.headers["authorization"] == "Bearer gh_tok_fake"
+        return httpx.Response(200, json=[{"full_name": "team/a"}])
+
+    mock_github(monkeypatch, github)
+    headers = {"Authorization": f"Bearer {token}"}
+    response = http.get(f"/api/guilds/{slug}/repositories", headers=headers)
+    assert response.status_code == 200
+    assert response.json()[0]["full_name"] == "team/a"
+    assert http.get("/api/guilds/catalog-other/repositories", headers=headers).status_code == 401
 
 
 def test_oauth_only_catalog_uses_stored_credentials(client, monkeypatch):
@@ -101,7 +151,7 @@ def test_repository_failure_does_not_fall_back_or_return_partial_catalog(
 ):
     slug = f"catalog-error-{status}"
     http, headers = setup(client, slug, ["42", "99"])
-    monkeypatch.setattr("routes.github_catalog.get_app_installation_token", lambda i: f"token-{i}")
+    monkeypatch.setattr("github_installations.get_app_installation_token", lambda i: f"token-{i}")
     mock_github(monkeypatch, lambda request: httpx.Response(status, text="secret upstream details"))
     response = http.get(f"/api/guilds/{slug}/repositories", headers=headers)
     assert response.status_code == 502
@@ -110,7 +160,7 @@ def test_repository_failure_does_not_fall_back_or_return_partial_catalog(
 
 def test_catalog_requires_membership_and_app_credentials(client, monkeypatch):
     http, headers = setup(client, "catalog-access", ["42"])
-    monkeypatch.setattr("routes.github_catalog.get_app_installation_token", lambda _: None)
+    monkeypatch.setattr("github_installations.get_app_installation_token", lambda _: None)
     endpoint = "/api/guilds/catalog-access/repositories"
     assert http.get(endpoint).status_code == 401
     other = make_auth_token(client[1], user_id="catalog-outsider")

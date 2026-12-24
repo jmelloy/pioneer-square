@@ -2,13 +2,14 @@
 
 import base64
 import json
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import artifact_service
 import pytest
 from message_artifacts import externalize_images, message_payloads
-from models import Message
+from models import Message, TaskLog
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 1000000
 DATA = base64.b64encode(PNG).decode()
@@ -150,12 +151,14 @@ async def test_conversation_route_returns_links_for_legacy_images(storage, monke
     )
     db = MagicMock()
     db.commit = AsyncMock()
-    message = Message(id=1, guild_id=1, content=json.dumps([IMAGE]))
+    message = Message(id=1, guild_id=1, content=json.dumps([IMAGE]), created_at=datetime.now(UTC))
     result = MagicMock()
     result.all.return_value = [message]
-    db.exec = AsyncMock(return_value=result)
+    logs = MagicMock()
+    logs.all.return_value = []
+    db.exec = AsyncMock(side_effect=[result, logs])
     payload = await conversations.list_conversation_messages("guild", 1, "user", db)
-    assert DATA not in json.dumps(payload)
+    assert DATA not in json.dumps(payload, default=str)
     assert "https://pioneer.example/api/artifacts/image-id/public" in payload[0]["content"]
     assert "https://pioneer.example/api/artifacts/image-id/public" in message.content
 
@@ -166,3 +169,47 @@ async def test_plain_text_is_unchanged(storage):
     assert complete
     assert payload == original
     storage.assert_not_awaited()
+
+
+@pytest.mark.parametrize("failed", [False, True])
+async def test_task_log_history_externalizes_images_without_losing_recoverable_bytes(
+    storage, failed
+):
+    if failed:
+        storage.side_effect = artifact_service.ArtifactError("Storage unavailable", 503)
+    db = MagicMock()
+    db.commit = AsyncMock()
+    original = json.dumps([IMAGE])
+    log = TaskLog(
+        id=7,
+        task_id="t-image",
+        timestamp=datetime.now(UTC),
+        line=original,
+        data=json.dumps({"output": original}),
+        agent_id="a-image",
+        level="claude",
+    )
+    payload = (await message_payloads([log], db, "guild", 1, conversation_id=42))[0]
+    assert payload["id"] == -7
+    assert payload["conversationId"] == 42
+    assert payload["taskId"] == "t-image"
+    assert payload["from_agent"] == "a-image"
+    assert DATA not in json.dumps(payload, default=str)
+    if failed:
+        assert log.line == original
+        assert DATA in log.data
+    else:
+        assert DATA not in log.line
+        assert DATA not in log.data
+        await message_payloads([log], db, "guild", 1, conversation_id=42)
+        storage.assert_awaited_once()
+
+
+async def test_task_log_history_tolerates_malformed_detail(storage):
+    db = MagicMock()
+    db.commit = AsyncMock()
+    log = TaskLog(id=8, timestamp=datetime.now(UTC), line="Output", data="{broken")
+    payload = (await message_payloads([log], db, "guild", 1, conversation_id=42))[0]
+    assert payload["detail"] is None
+    assert payload["from_agent"] == "worker"
+    assert log.data == "{broken"

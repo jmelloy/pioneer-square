@@ -1,4 +1,4 @@
-"""Conversation-level lifecycle routes: rename, close (issue #1278).
+"""Conversation-level lifecycle routes: rename, archive, reopen and close.
 
 ``Conversation.discord_thread_id`` is the source of truth for a
 conversation's Discord binding (see its docstring in ``models.py``) — these
@@ -17,18 +17,22 @@ from __future__ import annotations
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 import discord_notifier
 from auth_deps import get_guild_pk, require_member
+from conversation_activity import CONVERSATION_ACTIVITY_LEVELS
 from database import get_db_dep
 from events import broadcast_msg
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from foreman import triggers
 from foreman.conversation_service import (
     close_conversation,
     create_conversation,
+    name_from_message,
     reactivate_conversation,
     rename_conversation,
+    set_conversation_status,
     touch_conversation,
 )
 from foreman.runner import reset_foreman_poll
@@ -41,15 +45,67 @@ from models import (
     Guild,
     Message,
     Task,
+    TaskEvent,
+    TaskLog,
     link_conversation_entity,
+    link_conversation_task,
+    task_conversation_id,
 )
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import func, literal_column
+from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
+from routes.tasks import conversation_task_trees
+from sqlalchemy import delete, func, literal_column, tuple_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
 
 router = APIRouter()
+
+
+def _task_log_sender():
+    return func.coalesce(
+        func.nullif(col(TaskLog.agent_id), ""),
+        func.nullif(col(TaskLog.worker_id), ""),
+        "worker",
+    )
+
+
+def _conversation_logs(guild_pk: int):
+    """Conversation-visible logs without projections already represented by Messages."""
+    legacy_message = (
+        select(Message.id)
+        .where(
+            col(Message.conversation_id) == task_conversation_id(),
+            col(Message.guild_id) == guild_pk,
+            col(Message.message_type) == "activity",
+            col(Message.task_id) == col(TaskLog.task_id),
+            col(Message.created_at) == col(TaskLog.timestamp),
+            ((col(Message.source) == "worker") & (col(Message.from_agent) == _task_log_sender()))
+            | (
+                (col(Message.source) == "api")
+                & col(TaskLog.line).startswith("Artifact: ")
+                & (col(Message.content) == col(TaskLog.line))
+            ),
+        )
+        .correlate(TaskLog, Task)
+        .exists()
+    )
+    return (
+        select(TaskLog)
+        .join(Task, col(Task.id) == col(TaskLog.task_id))
+        .where(
+            col(Task.guild_id) == guild_pk,
+            col(TaskLog.task_id).is_not(None),
+            ~legacy_message,
+            col(TaskLog.level).is_(None)
+            | col(TaskLog.level).in_(CONVERSATION_ACTIVITY_LEVELS - {None}),
+            func.btrim(col(TaskLog.line), " \t\n\r\v\f") != "",
+        )
+    )
+
+
+class LinkedIssueOut(BaseModel):
+    repo: str
+    issue_number: int
 
 
 class ConversationOut(BaseModel):
@@ -61,9 +117,12 @@ class ConversationOut(BaseModel):
     discord_thread_id: str | None
     created_at: datetime
     updated_at: datetime
+    linked_issues: list[LinkedIssueOut] = Field(default_factory=list)
     # List endpoint only: latest plain Foreman reply and distinct plain-chat senders.
     preview: str | None = None
     participants: list[str] = []
+    # List endpoint only: unfinished task trees, as in /tasks/tree.
+    tasks: list[dict[str, Any]] = []
 
 
 def _to_out(conversation: Conversation) -> ConversationOut:
@@ -77,6 +136,27 @@ def _to_out(conversation: Conversation) -> ConversationOut:
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
     )
+
+
+async def _with_linked_issues(
+    db: AsyncSession, conversations: list[ConversationOut]
+) -> list[ConversationOut]:
+    by_id = {conversation.id: conversation for conversation in conversations}
+    if by_id:
+        # Archived bindings retain their links; only explicit issue bindings belong here.
+        rows = await db.exec(
+            select(ConversationTask)
+            .where(
+                col(ConversationTask.conversation_id).in_(by_id),
+                col(ConversationTask.issue_number).is_not(None),
+            )
+            .order_by(col(ConversationTask.repo), col(ConversationTask.issue_number))
+        )
+        for binding in rows.all():
+            by_id[binding.conversation_id].linked_issues.append(
+                LinkedIssueOut(repo=binding.repo, issue_number=binding.issue_number)
+            )
+    return conversations
 
 
 class IssueConversationsRequest(BaseModel):
@@ -120,11 +200,23 @@ async def ensure_issue_conversations(
         )
         conversations = [conversation]
     await db.commit()
-    return [_to_out(c) for c in conversations]
+    return await _with_linked_issues(db, [_to_out(c) for c in conversations])
 
 
 class ConversationRename(BaseModel):
     name: str
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name: str) -> str:
+        name = " ".join(name.split())
+        if not name or len(name) > 48:
+            raise ValueError("Conversation names must contain 1–48 characters.")
+        return name
+
+
+class ConversationStatusUpdate(BaseModel):
+    status: Literal["archived", "active"]
 
 
 class ConversationBindingCreate(BaseModel):
@@ -180,6 +272,11 @@ async def create_conversation_binding(
     await db.commit()
 
 
+def _require_owner_or_shared(conversation: Conversation, github_user_id: str) -> None:
+    if conversation.user_id is not None and conversation.user_id != github_user_id:
+        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+
+
 @router.patch(
     "/api/guilds/{guild_id}/conversations/{conversation_id}", response_model=ConversationOut
 )
@@ -192,9 +289,28 @@ async def rename_conversation_route(
 ):
     """Rename a conversation, renaming its mirrored Discord thread to match."""
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
     await rename_conversation(db, conversation, body.name)
     await db.refresh(conversation)
-    return _to_out(conversation)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
+
+
+@router.patch(
+    "/api/guilds/{guild_id}/conversations/{conversation_id}/status", response_model=ConversationOut
+)
+async def update_conversation_status(
+    guild_id: str,
+    conversation_id: int,
+    body: ConversationStatusUpdate,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Archive or reopen a conversation without posting a message."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    if conversation.status != body.status:
+        await set_conversation_status(db, conversation, body.status)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
 @router.patch(
@@ -210,7 +326,7 @@ async def close_conversation_route(
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
     await close_conversation(db, conversation)
     await db.refresh(conversation)
-    return _to_out(conversation)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
 @router.get(
@@ -222,10 +338,11 @@ async def get_conversation(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    return _to_out(await _get_conversation_in_guild(db, guild_id, conversation_id))
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    return (await _with_linked_issues(db, [_to_out(conversation)]))[0]
 
 
-# Basic per-user rate limit for reply posting (#1311): blunts accidental
+# Basic per-user rate limit for starts and replies (#1311): blunts accidental
 # double-submits and naive spam. Per-process, in-memory only — fine for the
 # single-backend-instance deployment today; move to a shared store if the
 # backend ever runs replicated.
@@ -247,6 +364,16 @@ def _check_rate_limit(user_id: str) -> None:
 
 class ConversationMessageCreate(BaseModel):
     content: str
+    task_id: str | None = Field(default=None, pattern=r"\S")
+
+
+class ConversationStart(ConversationMessageCreate):
+    name: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, name: str | None) -> str | None:
+        return ConversationRename.validate_name(name) if name and name.strip() else None
 
 
 class ConversationMessageOut(BaseModel):
@@ -256,6 +383,58 @@ class ConversationMessageOut(BaseModel):
     createdAt: str
     authorName: str | None = None
     authorAvatar: str | None = None
+
+
+def _prepare_message(content: str, github_user_id: str) -> str:
+    content = content.strip()
+    if not content:
+        raise HTTPException(status_code=400, detail="content must not be empty")
+    _check_rate_limit(github_user_id)
+    return content
+
+
+@router.post("/api/guilds/{guild_id}/conversations", response_model=ConversationMessageOut)
+async def start_conversation(
+    guild_id: str,
+    body: ConversationStart,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Start a fresh Foreman conversation, optionally for an unlinked task."""
+    content = _prepare_message(body.content, github_user_id)
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+
+    if body.task_id is not None:
+        # Serialize competing starts before checking links in a fresh statement.
+        task = (
+            await db.exec(
+                select(Task)
+                .where(col(Task.id) == body.task_id, col(Task.guild_id) == guild_pk)
+                .with_for_update()
+            )
+        ).one_or_none()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found")
+        if task.user_id is not None and task.user_id != github_user_id:
+            raise HTTPException(status_code=403, detail="Not the owner of this task")
+        links = await db.exec(
+            select(ConversationTask.id)
+            .where(col(ConversationTask.task_id) == body.task_id)
+            .limit(1)
+        )
+        if links.first() is not None:
+            raise HTTPException(status_code=409, detail="Task already has a conversation")
+
+    conversation = await create_conversation(
+        db, guild_pk, github_user_id, name=body.name or name_from_message(content)
+    )
+    if body.task_id is not None:
+        await db.exec(link_conversation_task(conversation.id, body.task_id))
+    return await _send_conversation_message(
+        db, guild_id, conversation, github_user_id, content, body.task_id
+    )
 
 
 @router.post(
@@ -281,18 +460,48 @@ async def post_conversation_message(
     call ``send_followup`` on one of them or reply directly — the "followups
     inside a conversation" pattern from Epic #1271.
     """
-    content = body.content.strip()
-    if not content:
-        raise HTTPException(status_code=400, detail="content must not be empty")
-
-    _check_rate_limit(github_user_id)
-
+    content = _prepare_message(body.content, github_user_id)
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
-    if conversation.user_id is not None and conversation.user_id != github_user_id:
-        raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+    return await _send_conversation_message(
+        db, guild_id, conversation, github_user_id, content, body.task_id
+    )
+
+
+async def _send_conversation_message(
+    db: AsyncSession,
+    guild_id: str,
+    conversation: Conversation,
+    github_user_id: str,
+    content: str,
+    task_id: str | None,
+) -> ConversationMessageOut:
+    _require_owner_or_shared(conversation, github_user_id)
+
+    if task_id is not None:
+        linked = await db.exec(
+            select(Task.id, Task.user_id)
+            .join(ConversationTask, col(ConversationTask.task_id) == col(Task.id))
+            .where(
+                col(Task.id) == task_id,
+                col(Task.guild_id) == conversation.guild_id,
+                col(ConversationTask.conversation_id) == conversation.id,
+            )
+        )
+        task = linked.one_or_none()
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not linked to this conversation")
+        # An ordinary chat message must not dismiss every question in a shared thread.
+        if task.user_id == github_user_id:
+            await db.exec(
+                delete(TaskEvent).where(
+                    col(TaskEvent.task_id) == task_id,
+                    col(TaskEvent.event_type) == "needs-input",
+                )
+            )
 
     created_at = datetime.now(UTC)
     message = Message(
+        task_id=task_id,
         guild_id=conversation.guild_id,
         from_agent="user",
         to_agent="foreman",
@@ -324,6 +533,7 @@ async def post_conversation_message(
                 "createdAt": created_at.isoformat(),
                 "userId": github_user_id,
                 "conversationId": conversation.id,
+                "taskId": task_id,
                 **author,
             }
         ),
@@ -335,7 +545,9 @@ async def post_conversation_message(
     await triggers.trigger_foreman(
         guild_id,
         "conversation-message",
-        triggers.format_conversation_message(conversation.id, content),
+        triggers.format_conversation_message(
+            conversation.id, f"[task {task_id}] {content}" if task_id else content
+        ),
         user_id=github_user_id,
         conversation_id=conversation.id,
         task_name=f"foreman.conversation-message:{conversation.id}",
@@ -358,14 +570,19 @@ async def list_conversations(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
     q: str | None = None,
+    updated_since: Annotated[AwareDatetime | None, Query()] = None,
+    limit: Annotated[int | None, Query(ge=1, le=200)] = None,
+    offset: Annotated[int, Query(ge=0)] = 0,
 ):
     """List a guild's conversations, most recently active first (#1298, #1380).
 
-    The Conversations UI/API surface's list endpoint — mirrors
-    ``routes.threads.list_threads`` (same ``status`` filter, same 200-row
-    cap) but queries :class:`models.Conversation` directly rather than
-    joining through ``Thread``, since ``name``/``status`` already live on
-    the conversation itself (see its docstring in ``models.py``).
+    ``updated_since`` inclusively filters by last activity. An explicit ``limit``
+    pages all matching rows with ``offset``, ordered by updated_at DESC, id DESC.
+    Otherwise, preserve the legacy caps below (and ignore ``offset``).
+
+    Without a search, include every active conversation and up to 200 recent
+    inactive conversations. Explicit archived/closed filters and searches retain
+    the 200-row cap. Old active work must not disappear behind newer history.
 
     ``q`` searches names and individual message bodies using English full-text
     matching (ANDed words, stemming, no substring matching). Blank queries do
@@ -393,6 +610,8 @@ async def list_conversations(
         .where(col(Conversation.guild_id) == guild_pk)
         .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
     )
+    if updated_since is not None:
+        stmt = stmt.where(col(Conversation.updated_at) >= updated_since)
     if status is not None:
         if status not in THREAD_STATUSES:
             raise HTTPException(status_code=400, detail=f"Invalid status: {status!r}")
@@ -412,9 +631,34 @@ async def list_conversations(
                 config, func.coalesce(col(Conversation.name), literal_column("''"))
             ).bool_op("@@")(terms),
         )
-        stmt = stmt.where(col(Conversation.id).in_(matching_names.union(matching_conversations)))
+        matching_logs = (
+            _conversation_logs(guild_pk)
+            .with_only_columns(task_conversation_id(), maintain_column_froms=True)
+            .where(func.to_tsvector(config, col(TaskLog.line)).bool_op("@@")(terms))
+        )
+        stmt = stmt.where(
+            col(Conversation.id).in_(matching_names.union(matching_conversations, matching_logs))
+        )
+    if limit is not None:
+        # shortcut: live updates can shift offset pages; use cursors if stable paging is needed.
+        stmt = stmt.offset(offset).limit(limit)
+    elif (q and q.strip()) or status in {"archived", "closed"}:
+        stmt = stmt.limit(200)
+    elif status is None:
+        recent_history = (
+            select(Conversation.id)
+            .where(
+                col(Conversation.guild_id) == guild_pk,
+                col(Conversation.status) != "active",
+            )
+            .order_by(col(Conversation.updated_at).desc(), col(Conversation.id).desc())
+            .limit(200)
+        )
+        stmt = stmt.where(
+            (col(Conversation.status) == "active") | col(Conversation.id).in_(recent_history)
+        )
     out = []
-    for conversation, preview in (await db.exec(stmt.limit(200))).all():
+    for conversation, preview in (await db.exec(stmt)).all():
         item = _to_out(conversation)
         item.preview = preview
         out.append(item)
@@ -449,14 +693,58 @@ async def list_conversations(
                 first_senders.c.conversation_id,
                 first_senders.c.from_agent,
                 first_senders.c.user_id,
-            ).order_by(first_senders.c.created_at, first_senders.c.id)
+                first_senders.c.created_at,
+                first_senders.c.id,
+            )
         )
-        for conversation_id, from_agent, user_id in rows.all():
+        log_senders = (
+            _conversation_logs(guild_pk)
+            .with_only_columns(
+                task_conversation_id().label("conversation_id"),
+                _task_log_sender().label("sender"),
+                TaskLog.timestamp,
+                TaskLog.id,
+                maintain_column_froms=True,
+            )
+            .where(task_conversation_id().in_(by_id))
+            .subquery()
+        )
+        first_log_senders = (
+            await db.exec(
+                select(
+                    log_senders.c.conversation_id,
+                    log_senders.c.sender,
+                    log_senders.c.timestamp,
+                    log_senders.c.id,
+                )
+                .distinct(log_senders.c.conversation_id, log_senders.c.sender)
+                .order_by(
+                    log_senders.c.conversation_id,
+                    log_senders.c.sender,
+                    log_senders.c.timestamp,
+                    log_senders.c.id,
+                )
+            )
+        ).all()
+        senders = [
+            *rows.all(),
+            *(
+                (cid, sender, None, timestamp, id_)
+                for cid, sender, timestamp, id_ in first_log_senders
+            ),
+        ]
+        for conversation_id, from_agent, user_id, _, _ in sorted(
+            senders, key=lambda row: (row[3], row[4])
+        ):
             conv = by_id[conversation_id]
             sender = from_agent or user_id
             if sender and sender not in conv.participants:
                 conv.participants.append(sender)
-    return out
+        for conversation_id, tasks in (
+            await conversation_task_trees(db, guild_pk, list(by_id))
+        ).items():
+            by_id[conversation_id].tasks = tasks
+    return await _with_linked_issues(db, out)
 
 
 @router.get("/api/guilds/{guild_id}/conversations/{conversation_id}/messages")
@@ -468,23 +756,59 @@ async def list_conversation_messages(
     *,
     before_id: int | None = None,
 ):
-    """Return this conversation's message history, oldest first (#1298).
+    """Return up to 100 timeline entries, oldest first.
 
-    Pages contain up to 100 rows, scoped directly by conversation. Pass the
-    oldest row's id as ``before_id`` to read earlier activity.
+    Pass the oldest row's numeric id as ``before_id``: positive ids identify
+    Messages, negative ids identify TaskLogs. Equal timestamps sort logs before
+    messages, then by the source's native id. Legacy worker Messages keep their
+    original ids/payloads and suppress matching log projections, without deletion.
     """
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
-    query = select(Message).where(col(Message.conversation_id) == conversation.id)
+    message_query = select(Message).where(
+        col(Message.conversation_id) == conversation.id,
+        col(Message.guild_id) == conversation.guild_id,
+    )
+    log_query = _conversation_logs(conversation.guild_id).where(
+        task_conversation_id() == conversation.id
+    )
     if before_id is not None:
-        cursor = (await db.exec(query.where(col(Message.id) == before_id))).one_or_none()
+        if before_id < 0:
+            cursor = (await db.exec(log_query.where(col(TaskLog.id) == -before_id))).one_or_none()
+            cursor_time = cursor.timestamp if cursor else None
+            cursor_source = 0
+        else:
+            cursor = (
+                await db.exec(message_query.where(col(Message.id) == before_id))
+            ).one_or_none()
+            cursor_time = cursor.created_at if cursor else None
+            cursor_source = 1
         if cursor is None:
             raise HTTPException(status_code=404, detail="Message not found in conversation")
-        query = query.where(
-            (col(Message.created_at) < cursor.created_at)
-            | ((col(Message.created_at) == cursor.created_at) & (col(Message.id) < cursor.id))
+        boundary = (cursor_time, cursor_source, cursor.id)
+        message_query = message_query.where(tuple_(Message.created_at, 1, Message.id) < boundary)
+        log_query = log_query.where(tuple_(TaskLog.timestamp, 0, TaskLog.id) < boundary)
+    messages = (
+        await db.exec(
+            message_query.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(
+                100
+            )
         )
-    result = await db.exec(
-        query.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(100)
+    ).all()
+    logs = (
+        await db.exec(
+            log_query.order_by(col(TaskLog.timestamp).desc(), col(TaskLog.id).desc()).limit(100)
+        )
+    ).all()
+    # Each source is bounded before the merge; no full task logs enter application memory.
+    entries = sorted(
+        [*messages, *logs],
+        key=lambda row: (
+            row.timestamp if isinstance(row, TaskLog) else row.created_at,
+            0 if isinstance(row, TaskLog) else 1,
+            row.id,
+        ),
+        reverse=True,
+    )[:100]
+    return await message_payloads(
+        reversed(entries), db, guild_id, conversation.guild_id, conversation_id=conversation.id
     )
-    messages = result.all()
-    return await message_payloads(reversed(messages), db, guild_id, conversation.guild_id)

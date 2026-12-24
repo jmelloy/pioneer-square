@@ -1,0 +1,38 @@
+{
+  "id": "78eebb06-4e8a-40fb-873b-36aa514d9170",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/1dedd1efb167c58f5ac69c594a5a4163.jpg",
+  "hash": "1dedd1efb167c58f5ac69c594a5a4163",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "f2b128764e2e5373dd1896e7a308b9cb",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Half-human, half-draft-horse, with a steam-powered cart fused to the equine half — pistons drive the rear legs. Human torso wears a teamster's vest and a flat cap; holds reins to himself. Hauls crates of supplies across the factory floor in a clopping eight-frame cycle.",
+    "model_id": "flux2-dev",
+    "resolution": "1k",
+    "architecture": "flux2",
+    "aspect_ratio": "square",
+    "guidance_scale": 4,
+    "additional_images": [],
+    "num_inference_steps": 28
+  },
+  "metadata": {
+    "seed": 4943488784254261,
+    "width": 1024,
+    "height": 1024,
+    "duration": 42.69910788536072,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T10:22:56.228Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

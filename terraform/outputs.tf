@@ -19,12 +19,12 @@ output "s3_bucket_name" {
 }
 
 output "ecs_cluster_name" {
-  description = "Name of the ECS cluster. Tasks run on the ASG-backed capacity provider."
+  description = "Name of the ECS cluster for application workloads."
   value       = aws_ecs_cluster.main.name
 }
 
 output "ecs_capacity_provider_name" {
-  description = "ASG-backed ECS capacity provider used by services and one-off RunTask launches."
+  description = "Retained ASG-backed ECS capacity provider (currently unused)."
   value       = aws_ecs_capacity_provider.asg.name
 }
 
@@ -32,7 +32,6 @@ output "ecs_service_names" {
   description = "Names of the long-running ECS services."
   value = {
     backend  = aws_ecs_service.backend.name
-    foreman  = aws_ecs_service.foreman.name
     metabase = aws_ecs_service.metabase.name
   }
 }
@@ -52,8 +51,13 @@ output "ecs_migrate_log_group" {
   value       = aws_cloudwatch_log_group.migrate.name
 }
 
+output "public_subnet_ids" {
+  description = "Public subnet IDs for ECS tasks; use assignPublicIp=ENABLED for Fargate egress."
+  value       = aws_subnet.public[*].id
+}
+
 output "private_subnet_ids" {
-  description = "Private subnet IDs, the awsvpc network configuration for one-off ECS tasks (migrate)."
+  description = "Private RDS subnet IDs, without internet egress."
   value       = aws_subnet.private[*].id
 }
 

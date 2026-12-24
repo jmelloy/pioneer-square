@@ -11,6 +11,7 @@ import urllib.request
 from collections.abc import Awaitable, Callable
 
 from . import git_ops, publish
+from .github_log import urlopen_logged
 
 # emit(line, detail=None, level=...) — the worker's task/worker emit closures
 # accept an optional ``level`` kwarg that types the line for the frontend.
@@ -42,40 +43,6 @@ _WEBHOOK_EVENTS = [
     "issues",
     "status",
 ]
-
-
-async def fetch_accessible_repos(token: str) -> list[str]:
-    """Return repos accessible to the GitHub token via the API.
-
-    Queries /user/repos with pagination (up to 200 repos). Returns
-    ``["owner/repo", ...]``. Network errors are logged; an empty list is
-    returned so callers can treat a failed fetch as a no-op.
-    """
-
-    def _fetch_page(page: int) -> list:
-        req = urllib.request.Request(
-            f"https://api.github.com/user/repos?per_page=100&page={page}&sort=pushed",
-            headers={
-                "Authorization": f"Bearer {token}",
-                "Accept": "application/vnd.github.v3+json",
-            },
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            return _read_json(resp)
-
-    all_repos: list[str] = []
-    for page in range(1, 3):  # cap at 200 repos (2 pages × 100)
-        try:
-            repos = await asyncio.to_thread(_fetch_page, page)
-        except Exception as exc:
-            logger.warning("GitHub repo list fetch failed (page %d): %s", page, exc)
-            break
-        if not repos:
-            break
-        all_repos.extend(r["full_name"] for r in repos if r.get("full_name"))
-        if len(repos) < 100:
-            break
-    return all_repos
 
 
 async def push_branch(
@@ -133,7 +100,7 @@ async def find_existing_pr(
                 "Accept": "application/vnd.github.v3+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:
@@ -197,7 +164,7 @@ async def open_pr(
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:
@@ -304,7 +271,7 @@ async def ensure_webhook(
                 "Accept": "application/vnd.github.v3+json",
             },
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     def _create_hook() -> dict:
@@ -331,7 +298,7 @@ async def ensure_webhook(
             },
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     def _patch_hook(hook_id: int) -> dict:
@@ -357,7 +324,7 @@ async def ensure_webhook(
             },
             method="PATCH",
         )
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
     try:

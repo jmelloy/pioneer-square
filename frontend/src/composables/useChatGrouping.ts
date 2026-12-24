@@ -19,6 +19,10 @@ export function isToolUseGroup(msg: GroupedMessage): msg is ToolUseGroup {
   return (msg as ToolUseGroup)._isToolUseGroup === true
 }
 
+export function msgSender(msg: GroupedMessage): string {
+  return isToolUseGroup(msg) ? msg.from : msg.from || msg.from_agent || 'unknown'
+}
+
 export function useChatGrouping(
   messages: Ref<ChatMessage[]> | ComputedRef<ChatMessage[]>,
 ): ComputedRef<GroupedMessage[]> {
@@ -43,7 +47,13 @@ export function useChatGrouping(
         const tools: string[] = []
         const toolIds: string[] = []
         const first = msg
-        while (i < raw.length && raw[i].role === 'tool_use') {
+        while (
+          i < raw.length &&
+          raw[i].role === 'tool_use' &&
+          msgSender(raw[i]) === msgSender(first) &&
+          (raw[i].taskId ?? null) === (first.taskId ?? null) &&
+          (raw[i].conversationId ?? null) === (first.conversationId ?? null)
+        ) {
           tools.push((raw[i].toolName as string | undefined) || 'unknown')
           toolIds.push((raw[i].toolId as string | undefined) || '')
           i++

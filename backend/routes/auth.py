@@ -14,12 +14,14 @@ import urllib.parse
 from datetime import UTC, datetime
 
 import httpx
+import sentry_sdk
 from auth_deps import (
     http_bearer,
     require_user,
     require_worker_or_member,
 )
 from database import get_db_dep
+from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials
@@ -28,8 +30,9 @@ from github_app_auth import (
     get_app_installation_token,
     get_app_publish_credentials,
     get_app_slug,
-    get_repo_installation_id,
 )
+from github_installations import resolve_repo_installation
+from github_log import describe_token, register_token
 from models import (
     GithubToken,
     Guild,
@@ -38,9 +41,19 @@ from models import (
     User,
     UserSession,
 )
-from oauth import FRONTEND_URL, GITHUB_CLIENT_ID, create_session, get_return_to, make_authorize_url
-from pydantic import BaseModel
-from sqlalchemy import delete, or_
+from oauth import (
+    FRONTEND_URL,
+    GITHUB_CLIENT_ID,
+    create_session,
+    exchange_native_login,
+    get_return_to,
+    make_authorize_url,
+    native_callback,
+    start_native_login,
+)
+from pydantic import BaseModel, Field
+from sentry_sdk import logger as sentry_logger
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -53,6 +66,28 @@ router = APIRouter()
 class CodeExchangeRequest(BaseModel):
     code: str
     state: str
+
+
+class NativeCodeExchangeRequest(CodeExchangeRequest):
+    code_verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
+
+
+@router.get("/auth/github/native/login")
+async def github_native_login(
+    response: Response, code_challenge: str = Query(pattern=r"^[A-Za-z0-9_-]{43}$")
+):
+    if not GITHUB_CLIENT_ID:
+        raise HTTPException(
+            status_code=500, detail="GitHub OAuth not configured (missing GITHUB_CLIENT_ID)"
+        )
+    response.headers["Cache-Control"] = "no-store"
+    return start_native_login(code_challenge)
+
+
+@router.post("/auth/github/native/exchange")
+async def github_native_exchange(body: NativeCodeExchangeRequest, response: Response):
+    response.headers["Cache-Control"] = "no-store"
+    return await exchange_native_login(body.code, body.state, body.code_verifier)
 
 
 @router.get("/auth/github/login")
@@ -76,8 +111,13 @@ async def github_exchange(body: CodeExchangeRequest):
 
 
 @router.get("/auth/github/callback")
-async def github_callback(code: str = Query(...), state: str = Query(...)):
-    """Legacy backend OAuth callback — redirects to the frontend with session params in the query string."""
+async def github_callback(state: str, code: str | None = None, error: str | None = None):
+    """Route native handoffs separately from the legacy frontend redirect."""
+    redirect = native_callback(state, code, error)
+    if redirect:
+        return RedirectResponse(url=redirect, headers={"Cache-Control": "no-store"})
+    if code is None:
+        raise HTTPException(status_code=422, detail="Missing OAuth code")
     return_to = get_return_to(state)  # peek before create_session pops the state
     payload = await create_session(code, state)
     qs = urllib.parse.urlencode(payload)
@@ -94,7 +134,7 @@ async def get_github_token(
 ):
     """Return a GitHub token for the guild, for workers to use.
 
-    Review tasks prefer the App installation token, falling back to the
+    Review tasks prefer the repository's guild-bound App installation token, falling back to the
     triggering human's OAuth token (then the guild owner's) if the App is
     unavailable. Other task-scoped requests (push / PR creation) prefer the
     triggering human so branches and PRs remain attributed to them.
@@ -106,19 +146,23 @@ async def get_github_token(
     Without auth, anyone knowing a guild_id could exfiltrate the GitHub token."""
     guild_res = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
     guild = guild_res.one_or_none()
-    installation_id = guild.github_app_installation_id if guild else None
+    installation_ids = await list_installation_ids(db, guild.id) if guild else []
+    installation_id = next(iter(installation_ids), None)
 
     is_review = False
+    review_repo = None
     user_token = None
     if task_id and guild is not None:
         task = (
             await db.exec(
-                select(col(Task.user_id), col(Task.phase)).where(
-                    col(Task.id) == task_id, col(Task.guild_id) == guild.id
-                )
+                select(
+                    col(Task.user_id), col(Task.phase), col(Task.pr_repo), col(Task.issue_repo)
+                ).where(col(Task.id) == task_id, col(Task.guild_id) == guild.id)
             )
         ).one_or_none()
         is_review = task is not None and task.phase == "review"
+        if is_review:
+            review_repo = task.pr_repo or task.issue_repo
         logger.info(
             "GitHub credential selection guild=%s task=%s phase=%s review=%s",
             guild_id,
@@ -135,6 +179,7 @@ async def get_github_token(
                 )
             ).first()
             if row:
+                register_token(row.access_token, f"oauth-user:{row.github_username}")
                 user_token = {"access_token": row.access_token, "username": row.github_username}
                 if not is_review:
                     logger.info(
@@ -146,6 +191,9 @@ async def get_github_token(
                     return user_token
 
     try:
+        if review_repo:
+            installation_id = await resolve_repo_installation(db, review_repo, installation_ids)
+            await db.commit()
         app_token = await asyncio.to_thread(get_app_installation_token, installation_id)
     except Exception as exc:
         if not is_review:
@@ -164,6 +212,7 @@ async def get_github_token(
             "app-review" if is_review else "app-guild",
             get_app_slug(),
         )
+        logger.info("GitHub App credential handed out token=%s", describe_token(app_token))
         resp = {"access_token": app_token, "username": get_app_slug()}
         # Author name/email so the worker can `git config` commits as the bot.
         identity = get_app_bot_identity()
@@ -201,11 +250,13 @@ async def get_github_token(
     token_row = result.first()
     if not token_row:
         raise HTTPException(status_code=404, detail="GitHub token not found")
+    register_token(token_row.access_token, f"oauth-guild-owner:{token_row.github_username}")
     logger.info(
-        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s",
+        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s token=%s",
         guild_id,
         task_id,
         token_row.github_username,
+        describe_token(token_row.access_token),
     )
     return {"access_token": token_row.access_token, "username": token_row.github_username}
 
@@ -229,18 +280,33 @@ async def get_publish_token(
         raise HTTPException(status_code=404, detail="Guild not found")
     if repo.split("/")[1] in (".", ".."):
         raise HTTPException(status_code=422, detail="Invalid repository")
-    if not guild.app_installation_ids:
+    installation_ids = await list_installation_ids(db, guild.id)
+    if not installation_ids:
         raise HTTPException(
             status_code=503, detail="Configure this guild's GitHub App installation"
         )
+    installation_id = None
     try:
-        installation_id = await asyncio.to_thread(
-            get_repo_installation_id, repo, guild.app_installation_ids
-        )
+        installation_id = await resolve_repo_installation(db, repo, installation_ids)
+        await db.commit()
         return await asyncio.to_thread(get_app_publish_credentials, repo, installation_id)
     except ValueError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except httpx.HTTPStatusError as exc:
+        span = sentry_sdk.get_current_span()
+        context = {
+            "guild": guild_id,
+            "repo": repo,
+            "installation_id": installation_id or "unresolved",
+            "bound_installation_ids": ",".join(installation_ids),
+            "github_method": exc.request.method,
+            "github_path": exc.request.url.path,
+            "github_status": exc.response.status_code,
+            "github_request_id": exc.response.headers.get("X-GitHub-Request-Id", "unknown"),
+            "trace_id": span.trace_id if span else "none",
+        }
+        logger.warning("GitHub App credential request failed %s", context)
+        sentry_logger.warning("GitHub App credential request failed", attributes=context)
         raise HTTPException(
             status_code=502,
             detail=f"GitHub rejected the App credential request (HTTP {exc.response.status_code})",
@@ -419,7 +485,7 @@ async def guest_login(db: AsyncSession = Depends(get_db_dep)):
     db.add(UserSession(token=login_token, github_user_id=guest_user_id, created_at=now))
 
     # Find or create the persistent dev guild
-    _not_deleted = or_(col(Guild.deleted_at).is_(None), col(Guild.deleted_at) == "")
+    _not_deleted = col(Guild.deleted_at).is_(None)
     guild_res = await db.exec(
         select(col(Guild.slug))
         .where(col(Guild.github_user_id) == guest_user_id, _not_deleted)

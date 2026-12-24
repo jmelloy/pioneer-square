@@ -25,6 +25,19 @@ FOREMAN_TOOLS = [
         },
     },
     {
+        "name": "schedule_check_in",
+        "description": (
+            "Replace the current conversation's one-time Foreman check-in. "
+            "Choose 5, 15, or 60 minutes only when there is something specific to check. "
+            "Use 0 for no need (cancel any pending check-in). Events still arrive normally."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"minutes": {"type": "integer", "enum": [0, 5, 15, 60]}},
+            "required": ["minutes"],
+        },
+    },
+    {
         "name": "create_task",
         "description": (
             "Create a named foreman task. Call this before assigning worker tasks — it gives the "
@@ -119,8 +132,8 @@ FOREMAN_TOOLS = [
                 },
                 "tool": {
                     "type": "string",
-                    "enum": ["claude", "codex", "pi"],
-                    "description": "Coding agent to use. Default: claude.",
+                    "enum": ["pi", "claude", "codex"],
+                    "description": "Coding agent to use. Default: pi.",
                 },
                 "tier": {
                     "type": "string",
@@ -291,13 +304,30 @@ FOREMAN_TOOLS = [
         },
     },
     {
+        "name": "request_input",
+        "description": (
+            "When an active task is blocked on a human decision, ask its initiator one private "
+            "question in their Inbox from the task's primary conversation. Do not repeat the "
+            "question in chat or re-ask a pending worker question. Wait for the owner's task reply."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "task_id": {"type": "string", "minLength": 1},
+                "question": {"type": "string", "minLength": 1},
+            },
+            "required": ["task_id", "question"],
+            "additionalProperties": False,
+        },
+    },
+    {
         "name": "finalize_task",
         "description": (
             "Close a task with no further follow-up needed. "
             "Call after reviewing a completed or errored task when no additional work is required. "
             "Use outcome='failed' when the task did not succeed (push errors, agent errors, "
-            "abandoned work). Successful tasks tied to a still-open issue stay visible until "
-            "the issue closes; everything else leaves the board immediately.\n"
+            "abandoned work). Finalizing removes the task from the active list without "
+            "closing its linked issue.\n"
             "NOTE: For tasks that have an open PR, the GitHub webhook *may* deliver a "
             "'PR merged' event — but do not rely on it firing reliably. Always call "
             "get_pr_status to confirm the merged state before calling finalize_task."
@@ -317,30 +347,6 @@ FOREMAN_TOOLS = [
                 },
             },
             "required": ["task_id"],
-        },
-    },
-    {
-        "name": "message_worker",
-        "description": (
-            "Send a message to a worker's terminal — reaches the agent subprocess running "
-            "mid-task; has no effect if the worker is idle. Always pass task_id when you mean "
-            "a specific task: a worker runs several tasks at once, and without it the message "
-            "is only delivered when exactly one agent is running."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "worker_id": {"type": "string"},
-                "message": {"type": "string"},
-                "task_id": {
-                    "type": "string",
-                    "description": (
-                        "Task (t-xxxxxx) whose agent should receive the message. Required in "
-                        "practice whenever the worker may be running more than one task."
-                    ),
-                },
-            },
-            "required": ["worker_id", "message"],
         },
     },
     {
@@ -641,40 +647,6 @@ FOREMAN_TOOLS = [
                 },
             },
             "required": ["pr_url"],
-        },
-    },
-    {
-        "name": "dnsid",
-        "description": (
-            "Verify a DNSid principal or a DNSid-signed JWT through the configured "
-            "dnsid-py IdentityManager. Signing is intentionally not exposed to the model."
-        ),
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "enum": ["resolve", "verify"],
-                    "description": "Subcommand to run.",
-                },
-                "fqdn": {
-                    "type": "string",
-                    "description": "resolve: FQDN to look up, e.g. 'example.com'.",
-                },
-                "jwt": {
-                    "type": "string",
-                    "description": "verify: compact JWT string to verify.",
-                },
-                "expected_aud": {
-                    "type": "string",
-                    "description": "verify: required — aud claim must contain this value.",
-                },
-                "expected_nonce": {
-                    "type": "string",
-                    "description": "verify: optional — nonce claim must equal this value.",
-                },
-            },
-            "required": ["command"],
         },
     },
     {

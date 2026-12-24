@@ -1,0 +1,37 @@
+{
+  "id": "ce205249-51be-4b1f-a434-239025f6dabb",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/25ebf036b0434504fb7f4c98b0ba3e89.jpg",
+  "hash": "25ebf036b0434504fb7f4c98b0ba3e89",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "2e99a1e9e85c5090d870bc3dd9359a31",
+  "concept_id": "fc43536b26ed41a0b6b0116883f86b26",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "Pixel art image  of a steampunk factory.  6  tables, unknown widgets in various stages of completion. Boss desk in the lower right. 4 different characters working at different tables. Should evoke a Super Nintendo game. ",
+    "model_id": "z-image-turbo",
+    "architecture": "z_image",
+    "aspect_ratio": "square",
+    "guidance_scale": 0,
+    "additional_images": [],
+    "num_inference_steps": 9
+  },
+  "metadata": {
+    "seed": 4669064468854107,
+    "width": 1024,
+    "height": 1024,
+    "duration": 3.6413626670837402,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-25T13:30:34.374Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

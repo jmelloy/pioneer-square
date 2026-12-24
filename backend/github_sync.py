@@ -9,8 +9,11 @@ from datetime import UTC, datetime, timedelta
 import database
 import httpx
 from db import github_cache
+from db.github_installations import list_installation_ids
 from foreman.tools import _PR_URL_RE, _guild_github_token
-from github_app_auth import get_app_installation_token, get_repo_installation_id
+from github_app_auth import get_app_installation_token
+from github_installations import resolve_repo_installation
+from github_log import EVENT_HOOKS
 from models import GithubRepositorySync, Guild, Task
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
@@ -83,16 +86,12 @@ async def sync_all_repos_once() -> None:
                     col(Guild.slug),
                     col(Guild.primary_repo),
                     col(Guild.browse_repos),
-                    col(Guild.github_app_installation_id),
-                    col(Guild.github_app_installation_ids),
                 ).where(col(Guild.deleted_at).is_(None))
             )
         ).all()
         synced = set()
         for guild in guilds:
-            installation_ids = guild.github_app_installation_ids or (
-                [guild.github_app_installation_id] if guild.github_app_installation_id else []
-            )
+            installation_ids = await list_installation_ids(db, guild.id)
             repos = set(guild.browse_repos or [])
             if guild.primary_repo:
                 repos.add(guild.primary_repo)
@@ -116,13 +115,13 @@ async def sync_all_repos_once() -> None:
                 continue
             try:
                 creds = None if installation_ids else await _guild_github_token(guild.slug)
-                async with httpx.AsyncClient(timeout=30) as client:
+                async with httpx.AsyncClient(timeout=30, event_hooks=EVENT_HOOKS) as client:
                     for repo in sorted(repos):
                         started_at = datetime.now(UTC)
                         try:
                             if installation_ids:
-                                installation_id = await asyncio.to_thread(
-                                    get_repo_installation_id, repo, installation_ids
+                                installation_id = await resolve_repo_installation(
+                                    db, repo, installation_ids
                                 )
                                 token = await asyncio.to_thread(
                                     get_app_installation_token, installation_id

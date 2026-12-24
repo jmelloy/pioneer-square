@@ -29,9 +29,14 @@ cycle this module exists to break.
 
 from __future__ import annotations
 
+import database
+from auth_deps import ensure_membership
 from foreman.classify import is_human_event
 from foreman.conversation_service import ensure_conversation
+from foreman.execution_scope import resolve_execution_scope, scope_routing_enabled
 from foreman.runner import run_foreman_ai
+from models import Conversation, Guild
+from sqlmodel import col, select
 from util.tasks import spawn
 
 # ---------------------------------------------------------------------------
@@ -76,9 +81,39 @@ async def trigger_foreman(
     resolve a *different* conversation for a user with more than one
     (#1296) at worst.
     """
+    scoped = scope_routing_enabled()
+    if not scoped and event in {"worker-online", "worker-offline"} and conversation_id is None:
+        async with database.AsyncSessionLocal() as db:
+            conversations = (
+                await db.exec(
+                    select(Conversation.id, Conversation.user_id)
+                    .join(Guild, Guild.id == Conversation.guild_id)
+                    .where(
+                        Guild.slug == guild_id,
+                        col(Guild.deleted_at).is_(None),
+                        Conversation.status == "active",
+                    )
+                )
+            ).all()
+        for cid, owner in conversations:
+            await trigger_foreman(
+                guild_id,
+                event,
+                human_message,
+                user_id=owner,
+                conversation_id=cid,
+                task_name=f"{task_name}:conversation:{cid}",
+            )
+        return
+
     # See foreman.classify for the human/automated event classification shared
     # with routes.tasks.create_task_followup's REST follow-up path.
     is_human = is_human_event(event)
+    if scoped and is_human:
+        if not user_id:
+            raise ValueError("Foreman human request needs an authenticated actor")
+        async with database.AsyncSessionLocal() as db:
+            await ensure_membership(db, guild_id, user_id)
 
     # Foreman-owned conversation lifecycle (#1167): a brand-new human message with
     # no task_id yet is the start (or continuation) of a conversation — the
@@ -94,7 +129,24 @@ async def trigger_foreman(
         and user_id
         and not skip_conversation_ensure
     ):
-        await ensure_conversation(guild_id, user_id, human_message)
+        conversation = await ensure_conversation(
+            guild_id, user_id, human_message, **({"force_new": True} if scoped else {})
+        )
+        if scoped:
+            if conversation is None:
+                raise ValueError("Unable to bind Foreman request to a conversation")
+            conversation_id = conversation.id
+
+    if scoped:
+        scope = await resolve_execution_scope(
+            guild_id,
+            conversation_id=conversation_id,
+            task_id=task_id,
+            user_id=user_id,
+            is_human=is_human,
+            trigger=event,
+        )
+        conversation_id = scope.conversation_id
 
     spawn(
         run_foreman_ai(
@@ -165,10 +217,11 @@ def format_worker_online_message(
         }
         if counts:
             model_suffix = " models=" + ",".join(f"{k}:{v}" for k, v in sorted(counts.items()))
-    return (
+    message = (
         f"[worker-online] worker_id={worker_id} repos={repos_str} agent_count={agent_count}"
         f"{tools_suffix}{provider_suffix}{model_suffix}"
     )
+    return message
 
 
 def format_worker_offline_message(worker_id: str, reason: str) -> str:
@@ -243,15 +296,15 @@ def format_task_complete_message(
                 f'"{desc[:80]}" — branch: {branch}.{pr_line} '
                 f"The runner hit its max-turns limit before finishing. Partial work committed.{last_text_snippet} "
                 "IMPORTANT: DO NOT call finalize_task — the task will be automatically "
-                "finalized when the PR is merged (or marked failed if the PR is closed without "
-                "merging). Use send_followup to continue work on the same branch/worktree."
+                "marked done when the PR is merged or closed without merging, with the PR "
+                "outcome recorded separately. Use send_followup to continue work on the same branch/worktree."
             )
         return (
             f"[task-complete] Worker {worker_id} finished task {task_id}: "
             f'"{desc[:80]}" — branch: {branch}.{pr_line} '
             "IMPORTANT: DO NOT call finalize_task now. The task will be automatically "
-            "finalized when the PR is merged (or automatically marked failed if the PR "
-            "is closed without merging). Only call send_followup if CI fails or reviewers "
+            "marked done when the PR is merged or closed without merging, with the PR "
+            "outcome recorded separately. Only call send_followup if CI fails or reviewers "
             "request changes."
         )
     if stop_reason == "max_turns":

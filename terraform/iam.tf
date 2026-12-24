@@ -63,7 +63,7 @@ resource "aws_iam_role_policy" "ecs_task_execution_secrets" {
 
 # -----------------------------------------------------------------------------
 # ECS task role — assumed by the application code inside the container.
-# Shared across backend/foreman/worker task definitions since they all need
+# Shared across backend and worker task definitions since they both need
 # S3 access for session-log/asset storage, and Bedrock access for the
 # foreman's LLM calls (FOREMAN_PROVIDER=bedrock) and any backend-side Bedrock
 # use.

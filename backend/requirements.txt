@@ -1,6 +1,7 @@
 cryptography
 dnspython>=2.9.2
 fastapi
+sentry-sdk==3.1.0
 uvicorn[standard]
 websockets
 asyncpg
@@ -13,7 +14,7 @@ anthropic[bedrock]
 boto3
 python-dotenv
 docker
-httpx
+httpx[http2]
 pytest
 pytest-asyncio
 pytest-timeout

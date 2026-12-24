@@ -22,10 +22,12 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import discord_notifier
+import sentry_sdk
 import worker_runtime
 from database import get_db
 from db import github_cache
 from db.github_events import link_task_context
+from db.github_installations import list_installation_ids
 from events import (
     broadcast,  # noqa: F401 — looked up as foreman.tools.broadcast by ports.RealEvents
     broadcast_msg,
@@ -40,6 +42,7 @@ from foreman.tools_schema import (
 )
 from github_app_auth import get_app_installation_token, get_app_slug
 from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels, finalize_issue_phase
+from github_log import register_token, urlopen_logged
 from guild_settings import get_guild_pre_agents_prompt
 from lock_service import LockService
 from models import (
@@ -58,19 +61,20 @@ from models import (
     link_conversation_task,
     task_conversation_id,
 )
+from push import send_task_alert
 from sqlalchemy import update
 from sqlmodel import col, select
 from task_lifecycle import TERMINAL_STATES, finalize_task
 from util.tasks import spawn
 from utils import build_spawn_worker_env, worker_display_name
 from ws_types import (
+    NeedsInputMsg,
     TaskAssignedMsg,
     TaskCancelMsg,
     TaskCreatedMsg,
     TaskFollowupMsg,
     TaskRedirectMsg,
     TaskUpdateMsg,
-    WorkerMessageMsg,
     WorkerShutdownMsg,
     WorkerStateMsg,
 )
@@ -238,7 +242,7 @@ def _gh_api(path: str, token: str) -> Any:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(path, resp.status, resp.headers)
             return data
@@ -261,7 +265,7 @@ def _gh_api_post(path: str, token: str, payload: dict, method: str = "POST") -> 
         method=method,
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(path, resp.status, resp.headers)
             return data
@@ -289,7 +293,7 @@ def _create_pr_api(repo: str, token: str, payload: dict) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call(f"/repos/{repo}/pulls", resp.status, resp.headers)
             return data
@@ -342,7 +346,7 @@ def _gh_api_diff(path: str, token: str) -> str:
         },
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 30) as resp:
             text = resp.read().decode("utf-8", errors="replace")
             _record_api_call(path, resp.status, resp.headers)
             return text
@@ -365,7 +369,7 @@ def _gh_graphql(token: str, query: str, variables: dict) -> dict:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
+        with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             data = json.loads(resp.read())
             _record_api_call("/graphql", resp.status, resp.headers)
             return data
@@ -398,7 +402,11 @@ def _parse_review_from_claude(text: str) -> dict:
 
 
 async def _guild_github_token(
-    guild_id: str, user_id: str | None = None, *, prefer_app: bool = False
+    guild_id: str,
+    user_id: str | None = None,
+    *,
+    prefer_app: bool = False,
+    guild_pk: int | None = None,
 ) -> tuple[str, str] | None:
     """Return (access_token, github_username) to act as for this guild, or None.
 
@@ -408,22 +416,22 @@ async def _guild_github_token(
     prefer the GitHub App installation token when configured — so automated
     comments/reviews are attributed to the App identity — and fall back to
     the guild owner's token when the App isn't configured or has no token on
-    file. Automated reviews set *prefer_app* to try the App first even when
-    triggered by a human, falling back to that human on missing/failed App auth.
+    file. Issue reads and automated reviews set *prefer_app* to try the App
+    first even when triggered by a human, falling back to that human on
+    missing/failed App auth.
     """
     from auth_deps import get_guild_pk
 
     db = await get_db()
     try:
-        guild_pk = await get_guild_pk(db, guild_id)
+        if guild_pk is None:
+            guild_pk = await get_guild_pk(db, guild_id)
         if guild_pk is None:
             return None
 
         if prefer_app or user_id is None:
-            inst_res = await db.exec(
-                select(col(Guild.github_app_installation_id)).where(col(Guild.slug) == guild_id)
-            )
-            installation_id = inst_res.first()
+            installation_ids = await list_installation_ids(db, guild_pk)
+            installation_id = next(iter(installation_ids), None)
             await db.commit()
             try:
                 app_token = await _to_thread(get_app_installation_token, installation_id)
@@ -431,7 +439,7 @@ async def _guild_github_token(
                 if not prefer_app:
                     raise
                 logger.warning(
-                    "guild=%s review App token lookup failed (%s)",
+                    "guild=%s App token lookup failed (%s)",
                     guild_id,
                     type(exc).__name__,
                 )
@@ -440,7 +448,7 @@ async def _guild_github_token(
                 return (app_token, get_app_slug())
             if prefer_app:
                 logger.warning(
-                    "guild=%s review has no App token; falling back to human credentials", guild_id
+                    "guild=%s has no App token; falling back to human credentials", guild_id
                 )
 
         if user_id is not None:
@@ -455,6 +463,7 @@ async def _guild_github_token(
             )
             row = result.first()
             if row:
+                register_token(row.access_token, f"oauth-user:{row.github_username}")
                 return (row.access_token, row.github_username)
 
         result = await db.exec(
@@ -464,7 +473,10 @@ async def _guild_github_token(
             .limit(1)
         )
         row = result.first()
-        return (row.access_token, row.github_username) if row else None
+        if not row:
+            return None
+        register_token(row.access_token, f"oauth-guild-owner:{row.github_username}")
+        return (row.access_token, row.github_username)
     finally:
         await db.close()
 
@@ -1159,65 +1171,6 @@ async def maybe_dismiss_stale_changes_requested_review(
 # ---------------------------------------------------------------------------
 
 
-def _dnsid_resolve(fqdn: str) -> dict:
-    """Fully verify a domain with the configured dnsid-py IdentityManager."""
-    from foreman.dnsid_identity import get_dnsid_runtime
-
-    runtime = get_dnsid_runtime()
-    if runtime is None:
-        raise RuntimeError("dnsid resolve: DNSID_CONFIG_DIR is not configured")
-    verified = runtime.manager.verify_domain(fqdn)
-    return {
-        "ok": True,
-        "fqdn": verified.domain,
-        "governance_id": verified.record.gi,
-        "status": verified.cached_state(),
-        "dnssec_state": verified.dnssec_state.name,
-        "verified_at": verified.verified_at.isoformat(),
-        "expiry": verified.expiry().isoformat(),
-    }
-
-
-def _dnsid_verify(jwt_token: str, expected_aud: str, expected_nonce: str | None = None) -> dict:
-    """Verify a JWT and its issuer through dnsid-py's JoseProfile."""
-    from dnsid.jose import JoseProfile
-    from foreman.dnsid_identity import get_dnsid_runtime
-
-    runtime = get_dnsid_runtime()
-    if runtime is None:
-        raise RuntimeError("dnsid verify: DNSID_CONFIG_DIR is not configured")
-    verified = JoseProfile.from_identity_manager(runtime.manager).verify_jwt(jwt_token)
-    from foreman.oidc import _decode_jwt_parts
-
-    _, payload, _, _ = _decode_jwt_parts(jwt_token)
-    aud = payload.get("aud")
-    audiences = [aud] if isinstance(aud, str) else list(aud or [])
-    if expected_aud not in audiences:
-        raise RuntimeError("dnsid verify: audience mismatch")
-    if expected_nonce and payload.get("nonce") != expected_nonce:
-        raise RuntimeError("dnsid verify: nonce mismatch")
-    return {"ok": True, "iss": verified.domain, **payload}
-
-
-async def _run_dnsid(command: str, inp: dict) -> dict:
-    """Run a dnsid operation using the dnsid-py library."""
-    if command == "resolve":
-        fqdn = inp.get("fqdn", "")
-        if not fqdn:
-            raise ValueError("dnsid resolve requires fqdn")
-        return await _to_thread(_dnsid_resolve, fqdn)
-    elif command == "verify":
-        jwt_token = inp.get("jwt", "")
-        expected_aud = inp.get("expected_aud", "")
-        if not jwt_token:
-            raise ValueError("dnsid verify requires jwt")
-        if not expected_aud:
-            raise ValueError("dnsid verify requires expected_aud")
-        return await _to_thread(_dnsid_verify, jwt_token, expected_aud, inp.get("expected_nonce"))
-    else:
-        raise ValueError(f"Unknown dnsid command: {command!r}")
-
-
 async def _message_discord_bot(inp: dict, db) -> tuple[str, bool]:
     """Send a message to a Discord bot user (see ``message_discord_bot`` in
     ``foreman/tools_schema.py``). Returns ``(result_text, is_error)``."""
@@ -1492,10 +1445,38 @@ async def exec_tools(
     stamped onto any tasks created by ``create_task`` / ``assign_task`` so
     worker-driven events later route back to the same user thread.
     """
+
+    async def resolve_guild_pk() -> int | None:
+        from auth_deps import get_guild_pk
+
+        db = await get_db()
+        try:
+            return await get_guild_pk(db, guild_id)
+        finally:
+            await db.close()
+
+    # Share only identity resolution; each tool keeps its own session and error handling.
+    guild_pk_lookup = (
+        asyncio.create_task(resolve_guild_pk(), name=f"foreman.tool-guild:{guild_id}")
+        if sum(tu.name in _TOOL_REGISTRY for tu in tool_uses) > 1
+        else None
+    )
     coros = [
-        _exec_one_tool(guild_id, tu, user_id, conversation_id=conversation_id) for tu in tool_uses
+        _exec_one_tool(
+            guild_id,
+            tu,
+            user_id,
+            conversation_id=conversation_id,
+            guild_pk_lookup=guild_pk_lookup,
+        )
+        for tu in tool_uses
     ]
-    return list(await asyncio.gather(*coros))
+    try:
+        return list(await asyncio.gather(*coros))
+    finally:
+        if guild_pk_lookup is not None:
+            guild_pk_lookup.cancel()
+            await asyncio.gather(guild_pk_lookup, return_exceptions=True)
 
 
 def _full_log_content(data_json: str | None) -> str | None:
@@ -1877,6 +1858,9 @@ async def _handle_assign_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
                     "model_tier": model_tier,
                     "provider": provider,
                     "state": "pending",
+                    # A retry before the first branch push must reappear in active work.
+                    "finished_at": None,
+                    "completion_reason": None,
                 }
                 if "phase" in inp:
                     update_values["phase"] = phase
@@ -2296,6 +2280,7 @@ async def _handle_send_followup(inp: dict, ctx: ToolContext) -> tuple[str, bool]
                 # Re-opening a terminal task: clear finished_at so it
                 # reappears in the active task list.
                 update_vals["finished_at"] = None
+                update_vals["completion_reason"] = None
             await db.exec(update(Task).where(col(Task.id) == task_id).values(**update_vals))
             # #1455: a follow-up sent from another conversation shows there too.
             if ctx.conversation_id is not None:
@@ -2359,6 +2344,64 @@ async def _handle_send_followup(inp: dict, ctx: ToolContext) -> tuple[str, bool]
     return result_text, is_error
 
 
+async def _handle_request_input(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    task_id, question = inp.get("task_id"), inp.get("question")
+    if not isinstance(task_id, str) or not task_id.strip():
+        return "A task_id is required.", True
+    if not isinstance(question, str) or not question.strip():
+        return "A non-empty question is required.", True
+    if not ctx.user_id or ctx.conversation_id is None:
+        return "An initiating user and conversation are required.", True
+
+    # Lock before checking events so concurrent calls, workers and finalization serialize.
+    task = await ctx.db.exec(
+        select(Task.id)
+        # Inbox replies go to the primary conversation, not an arbitrary linked thread.
+        .join(Conversation, col(Conversation.id) == task_conversation_id())
+        .join(Guild, col(Guild.id) == col(Task.guild_id))
+        .join(GuildMember, col(GuildMember.guild_id) == col(Guild.id))
+        .where(
+            col(Task.id) == task_id,
+            col(Task.guild_id) == ctx.guild_pk,
+            col(Guild.deleted_at).is_(None),
+            col(GuildMember.user_id) == ctx.user_id,
+            col(GuildMember.deleted_at).is_(None),
+            col(Task.user_id) == ctx.user_id,
+            col(Task.finished_at).is_(None),
+            col(Task.state).not_in(TERMINAL_STATES),
+            col(Conversation.id) == ctx.conversation_id,
+            col(Conversation.guild_id) == ctx.guild_pk,
+            col(Conversation.user_id).is_(None) | (col(Conversation.user_id) == ctx.user_id),
+        )
+        .with_for_update(of=Task)
+    )
+    if task.first() is None:
+        return "No active task for this user and conversation.", True
+    pending = await ctx.db.exec(
+        select(TaskEvent.id).where(
+            col(TaskEvent.task_id) == task_id, col(TaskEvent.event_type) == "needs-input"
+        )
+    )
+    if pending.first() is not None:
+        return "A question is already pending. Wait for the owner's reply.", False
+
+    ctx.db.add(
+        TaskEvent(
+            task_id=task_id,
+            event_type="needs-input",
+            payload_json=json.dumps({"question": question.strip()}),
+            created_at=ctx.clock.now(),
+        )
+    )
+    await ctx.db.commit()
+    ctx.scheduler.spawn(
+        send_task_alert(ctx.guild_id, task_id, ctx.user_id, "needs-input"),
+        name=f"push.needs-input:{task_id}",
+    )
+    await ctx.events.broadcast_msg(ctx.guild_id, NeedsInputMsg(taskId=task_id))
+    return "Input requested in the task owner's Inbox.", False
+
+
 async def _handle_finalize_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     guild_id, guild_pk, db, _ = ctx.guild_id, ctx.guild_pk, ctx.db, ctx.user_id
     task_id = inp["task_id"]
@@ -2393,25 +2436,6 @@ async def _handle_finalize_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]
         else "kept active until its issue closes."
     )
     return result_text, False
-
-
-async def _handle_message_worker(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
-    guild_id, _, _, _ = ctx.guild_id, ctx.guild_pk, ctx.db, ctx.user_id
-    wid = inp["worker_id"]
-    msg = inp["message"]
-    target_task_id = inp.get("task_id")
-    await ctx.events.emit_terminal_line(guild_id, wid, f"[foreman] {msg}")
-    await ctx.events.broadcast_msg(
-        guild_id,
-        WorkerMessageMsg(workerId=wid, message=msg, taskId=target_task_id),
-    )
-    if target_task_id:
-        return f"Message sent to {wid} for task {target_task_id}.", False
-    return (
-        f"Message sent to {wid}. Without a task_id the worker only delivers it "
-        "when exactly one of its agents is running.",
-        False,
-    )
 
 
 async def _handle_redirect_task(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
@@ -2588,6 +2612,7 @@ async def _handle_get_task_status(inp: dict, ctx: ToolContext) -> tuple[str, boo
             "id": task.id,
             "name": task.name,
             "state": task.state,
+            "completion_reason": task.completion_reason,
             "phase": task.phase,
             "worker_id": task.worker_id,
             "agent": agent_info,
@@ -2918,7 +2943,7 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
         # to the direct Anthropic API — same resolution the main
         # foreman loop uses for every other inference call.
         from foreman.runner import (  # noqa: PLC0415
-            _call_llm,
+            RealLLM,
             _load_foreman_config,
             resolve_foreman_client,
         )
@@ -2963,17 +2988,24 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
             "compile/test failures unless they expose a design problem.\n"
             "- Keep each comment concise (1-3 sentences)"
         )
-        llm_result = await _call_llm(
-            guild_id,
+        llm = RealLLM(
+            guild_id=guild_id,
+            task_id=None,
+            user_id=ctx.user_id,
+            trigger="review-pr-internal",
             client=client,
             provider=effective_provider,
             model=review_model,
+            conversation_id=ctx.conversation_id,
+            guild_pk=ctx.guild_pk,
+        )
+        llm_result = await llm.call(
             max_tokens=2048,
             system_blocks=[],
             messages=[{"role": "user", "content": review_prompt}],
             tools=[],
         )
-        review_json = _parse_review_from_claude(llm_result.response.content[0].text)
+        review_json = _parse_review_from_claude(llm_result.content[0].text)
     except Exception as exc:
         logger.error(
             "guild=%s review_pr_internal: ai generation failed: %s",
@@ -3283,19 +3315,6 @@ async def _handle_analyze_epic(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
 # ---------------------------------------------------------------------------
 
 
-async def _handle_dnsid(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
-    logger.info("dnsid tool: input=%s", inp)
-    command = inp.get("command", "")
-    if not command:
-        return "dnsid requires command (resolve or verify)", True
-    try:
-        return json.dumps(await _run_dnsid(command, inp)), False
-    except (ValueError, RuntimeError) as exc:
-        return str(exc), True
-    except Exception as exc:
-        return f"dnsid {command} failed: {exc}", True
-
-
 async def _handle_call_agent(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
     logger.info("call_agent: input=%s", inp)
     agent_url = (inp.get("agent_url") or "").rstrip("/")
@@ -3373,15 +3392,37 @@ async def _handle_rename_conversation(inp: dict, ctx: ToolContext) -> tuple[str,
     return f"Conversation {conversation_id} named {name!r}.", False
 
 
+async def _handle_schedule_check_in(inp: dict, ctx: ToolContext) -> tuple[str, bool]:
+    minutes = inp.get("minutes")
+    if type(minutes) is not int or minutes not in (0, 5, 15, 60):
+        return "Choose 5, 15, or 60 minutes, or 0 to cancel.", True
+    if ctx.conversation_id is None:
+        return "A check-in requires an active conversation.", True
+    result = await ctx.db.exec(
+        update(Conversation)
+        .where(
+            col(Conversation.id) == ctx.conversation_id,
+            col(Conversation.guild_id) == ctx.guild_pk,
+            col(Conversation.status) == "active",
+        )
+        .values(next_check_at=datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None)
+    )
+    if result.rowcount == 0:
+        return "A check-in requires an active conversation.", True
+    await ctx.db.commit()
+    return (f"Checking back in {minutes} minutes." if minutes else "No check-in scheduled."), False
+
+
 _TOOL_REGISTRY: dict[str, ForemanTool] = {
     t.name: t
     for t in [
         ForemanTool("rename_conversation", _CTX_DB, _handle_rename_conversation),
+        ForemanTool("schedule_check_in", _CTX_DB, _handle_schedule_check_in),
         ForemanTool("create_task", _CTX_DB, _handle_create_task),
         ForemanTool("assign_task", _CTX_DB, _handle_assign_task),
         ForemanTool("send_followup", _CTX_DB, _handle_send_followup),
+        ForemanTool("request_input", _CTX_DB, _handle_request_input),
         ForemanTool("finalize_task", _CTX_DB, _handle_finalize_task),
-        ForemanTool("message_worker", _CTX_DB, _handle_message_worker),
         ForemanTool("redirect_task", _CTX_DB, _handle_redirect_task),
         ForemanTool("cancel_task", _CTX_DB, _handle_cancel_task),
         ForemanTool("shutdown_worker", _CTX_DB, _handle_shutdown_worker),
@@ -3399,14 +3440,48 @@ _TOOL_REGISTRY: dict[str, ForemanTool] = {
         ForemanTool("search_github_issues", _CTX_GITHUB, _handle_search_github_issues),
         ForemanTool("review_pr_internal", _CTX_GITHUB, _handle_review_pr_internal),
         ForemanTool("analyze_epic", _CTX_GITHUB, _handle_analyze_epic),
-        ForemanTool("dnsid", _CTX_NONE, _handle_dnsid),
         ForemanTool("call_agent", _CTX_NONE, _handle_call_agent),
     ]
 }
 
 
 async def _exec_one_tool(
-    guild_id: str, tu, user_id: str | None = None, *, conversation_id: int | None = None
+    guild_id: str,
+    tu,
+    user_id: str | None = None,
+    *,
+    conversation_id: int | None = None,
+    guild_pk_lookup: asyncio.Task[int | None] | None = None,
+) -> dict:
+    # Model-generated unknown names can contain private content.
+    tool_name = tu.name if tu.name in _TOOL_REGISTRY else "unknown"
+    attributes: dict[str, Any] = {
+        "sentry.op": "gen_ai.execute_tool",
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": tool_name,
+        "pioneer.guild_id": guild_id,
+    }
+    if conversation_id is not None:
+        attributes["pioneer.conversation_id"] = str(conversation_id)
+    # Fork the mutable scope so concurrent tool spans remain siblings.
+    with (
+        sentry_sdk.new_scope(),
+        sentry_sdk.start_span(name=f"execute_tool {tool_name}", attributes=attributes) as span,
+    ):
+        result = await _dispatch_tool(
+            guild_id, tu, user_id, conversation_id=conversation_id, guild_pk_lookup=guild_pk_lookup
+        )
+        span.status = "error" if result.get("is_error") else "ok"
+        return result
+
+
+async def _dispatch_tool(
+    guild_id: str,
+    tu,
+    user_id: str | None = None,
+    *,
+    conversation_id: int | None = None,
+    guild_pk_lookup: asyncio.Task[int | None] | None = None,
 ) -> dict:
     """Dispatch a single tool call via the registry and return a tool_result block."""
     _ctx_token = _api_calls_ctx.set([])
@@ -3437,7 +3512,11 @@ async def _exec_one_tool(
                 guild_id=guild_id,
                 user_id=user_id,
                 db=db,
-                guild_pk=await get_guild_pk(db, guild_id),
+                guild_pk=(
+                    await guild_pk_lookup
+                    if guild_pk_lookup is not None
+                    else await get_guild_pk(db, guild_id)
+                ),
                 conversation_id=conversation_id,
                 events=RealEvents(),
                 github=RealGithub(),
@@ -3455,11 +3534,21 @@ async def _exec_one_tool(
 
             elif tool.context == _CTX_GITHUB:
                 logger.info("Executing GitHub tool %s with input %s", tu.name, inp)
-                creds = (
-                    await _guild_github_token(guild_id, user_id, prefer_app=True)
-                    if tu.name == "review_pr_internal"
-                    else await _guild_github_token(guild_id, user_id)
-                )
+                creds = None
+                if ctx.guild_pk is not None:
+                    creds = (
+                        await _guild_github_token(
+                            guild_id, user_id, prefer_app=True, guild_pk=ctx.guild_pk
+                        )
+                        if tu.name
+                        in {
+                            "review_pr_internal",
+                            "list_github_issues",
+                            "get_github_issue",
+                            "search_github_issues",
+                        }
+                        else await _guild_github_token(guild_id, user_id, guild_pk=ctx.guild_pk)
+                    )
                 if not creds:
                     result_text = (
                         "No GitHub token found for this guild — user must connect GitHub first."
@@ -3480,7 +3569,12 @@ async def _exec_one_tool(
                 result_text, is_error = await tool.handler(inp, ctx)
 
         except Exception as exc:
-            result_text = f"Tool {tu.name} failed: {exc}"
+            # Database errors can include bound parameters in the guild-visible result.
+            result_text = (
+                "Input request failed."
+                if tu.name == "request_input"
+                else f"Tool {tu.name} failed: {exc}"
+            )
             is_error = True
 
     finally:

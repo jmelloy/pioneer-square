@@ -6,6 +6,7 @@
 //   const data = await api('/guilds', { method: 'POST', json: { name: 'x' } })
 //   await api('/foo', { method: 'DELETE', okStatuses: [404] })  // tolerate 404
 import { useAuthStore } from '../stores/auth'
+import { safeGitHubAuthorizationUrl } from './githubAuthorization'
 
 export const API_BASE = (import.meta.env.VITE_API_BASE as string) ?? ''
 
@@ -37,13 +38,28 @@ export async function api<T = unknown>(path: string, opts: ApiOptions = {}): Pro
   }
   const res = await fetch(`${API_BASE}${path}`, init)
   if (!res.ok && !okStatuses?.includes(res.status)) {
-    let detail: { detail?: string } | null = null
+    let detail: {
+      detail?: string | { code?: string; message?: string; authorization_url?: string }
+    } | null = null
     try {
       detail = await res.json()
     } catch {
       /* body may be empty or non-JSON */
     }
-    throw new ApiError(detail?.detail ?? `HTTP ${res.status}`, res.status)
+    const error = detail?.detail
+    if (error && typeof error === 'object') {
+      if (error.code === 'github_reconnect_required' || error.code === 'github_sso_required') {
+        useAuthStore().githubAuthorization = {
+          code: error.code,
+          message: error.message ?? 'GitHub authorization is required.',
+          authorizationUrl: safeGitHubAuthorizationUrl(error.authorization_url),
+        }
+      }
+    }
+    throw new ApiError(
+      (typeof error === 'string' ? error : error?.message) ?? `HTTP ${res.status}`,
+      res.status,
+    )
   }
   try {
     return (await res.json()) as T

@@ -1,4 +1,4 @@
-# syntax=docker/dockerfile:1.4
+# syntax=docker/dockerfile:1.10
 #
 # Unified image for Pioneer Square. A single `pioneer` CLI (installed from
 # cli/) serves all three runtimes; select one with a build target:
@@ -20,7 +20,11 @@ COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 
 COPY frontend/ ./
-RUN npm run build
+ARG VITE_SENTRY_DSN=
+ARG VITE_SENTRY_ENVIRONMENT=production
+ARG PIONEER_VERSION=
+RUN --mount=type=secret,id=sentry_auth_token,env=SENTRY_AUTH_TOKEN \
+    VITE_SENTRY_RELEASE=${PIONEER_VERSION} npm run build
 
 # ---- source and dependency manifest ----
 FROM python:3.11-slim AS source
@@ -65,7 +69,8 @@ COPY --from=frontend-build /frontend/dist ./backend/static
 
 # Keep the lifecycle version stamp after dependency/tooling layers in every target.
 ARG PIONEER_VERSION=
-ENV PIONEER_VERSION=${PIONEER_VERSION}
+ENV PIONEER_VERSION=${PIONEER_VERSION} \
+    SENTRY_RELEASE=${PIONEER_VERSION}
 EXPOSE 8000
 
 CMD ["pioneer", "serve"]

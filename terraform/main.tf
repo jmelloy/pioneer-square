@@ -1,7 +1,7 @@
 # Pioneer Square — AWS ECS infrastructure.
 #
 # Migrates the docker-compose stack (postgres, backend, foreman, worker) to
-# ECS on an ASG-backed EC2 capacity provider behind an ALB, with ECR for images,
+# ECS on Fargate and an ASG-backed EC2 capacity provider, with an ALB, ECR for images,
 # S3 for asset/log storage, RDS for the database, SSM Parameter Store for
 # secrets, and IAM policies granting the task role Bedrock + S3 access.
 

@@ -1,0 +1,37 @@
+{
+  "id": "1fdcbb24-734d-4874-8ca8-28edda11c8d9",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/8f2508edd0f0b3bc5f3cc83b4ac44b27.jpg",
+  "hash": "8f2508edd0f0b3bc5f3cc83b4ac44b27",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "068ab7c57474c34f99f6461f21f60d8b",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "prompt": "16-bit pixel art sprite (roughly 32×32 to 48×48 px), suitable for a steampunk-themed multi-agent workspace. Palette leans on brass, copper, oxidized verdigris, soot black, oil-stain umber, ember orange, and gaslamp yellow, with the occasional bright accent.  Full body.. Tiny soot-black creature with glowing orange cracks across its skin, like a walking ember. Curling horns; rides on the back of a shovel like a surfboard when moving fast. Leaves a faint trail of glowing motes. Mischievous grin in every frame.",
+    "model_id": "mango-v2",
+    "fast_mode": false,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "square",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 2048,
+    "height": 2048,
+    "duration": 120.33282494544983,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-05-23T08:57:20.485Z",
+  "updated_at": "$D2026-12-23T21:47:51.650Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

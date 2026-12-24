@@ -1,0 +1,38 @@
+{
+  "id": "7d38ec97-3598-451d-ae7b-c91b32e4a5f4",
+  "uid": "dgGk4FOcMSf5KbIBqkQAteJolLB3",
+  "url": "https://cdn3.mage.space/creations/dgGk4FOcMSf5KbIBqkQAteJolLB3/image/c4f5b38cb1b61adeff41251ef7ec4969.jpg",
+  "hash": "c4f5b38cb1b61adeff41251ef7ec4969",
+  "type": "image",
+  "visibility": "private",
+  "app_id": "a74805c79d7fcedddd8ce6f045b20eb3",
+  "concept_id": "3e5cc48b5bca47df87d42b59a105aae2",
+  "concept_override": null,
+  "architecture_config": {
+    "seed": null,
+    "prompt": "pixel art steampunk factory exterior at dusk, SNES 16-bit style,\n\"Pioneer Square Workshop\" building with warm glowing windows,\ncopper pipes and smokestacks with soft smoke puffs, cobblestone street\nin the foreground, warm amber street lamps, teal neon sign above the door,\nChrono Trigger overworld map aesthetic, inviting and cozy atmosphere,\ndeep warm color palette, no characters",
+    "model_id": "mango-v3",
+    "fast_mode": true,
+    "resolution": "2K",
+    "architecture": "mango",
+    "aspect_ratio": "tablet",
+    "additional_images": []
+  },
+  "metadata": {
+    "seed": -1,
+    "width": 1664,
+    "height": 2432,
+    "duration": 30.55595636367798,
+    "moderation": {
+      "is_nsfw": false,
+      "concepts": {},
+      "is_forbidden": false
+    }
+  },
+  "moderation": [],
+  "created_at": "$D2026-04-27T00:16:35.334Z",
+  "updated_at": "$D2026-12-24T01:21:48.453Z",
+  "tags": [
+    "Pioneer Square"
+  ]
+}

@@ -77,6 +77,7 @@ async def test_run_sends_disconnect_before_ws_close():
     worker._ensure_tools_installed = AsyncMock()
     worker._check_codex_doctor = AsyncMock()
     worker._detect_available_tools = AsyncMock()
+    worker._emit_welcome = AsyncMock()
     worker._fetch_pending_tasks = AsyncMock(return_value=[])
     worker.ws.connect = AsyncMock()
     worker.ws.close = capture_close
@@ -253,3 +254,68 @@ async def test_worker_ping_replies_with_worker_pong():
     assert len(pongs) == 1, f"Expected one worker-pong, got: {sent}"
     assert pongs[0]["workerId"] == "w-test01"
     assert "timestamp" in pongs[0]
+
+
+async def test_listener_stays_alive_while_busy_agent_drains_after_shutdown():
+    """Issue #1666: once one idle runner exits on shutdown, run() must not cancel
+    the WS listener while another agent is still finishing its task. The WS must
+    stay open (no disconnect/reconnect) and keep answering worker-ping until the
+    busy agent is done; only then is worker-disconnect sent and the socket closed."""
+    cfg = _make_cfg()
+    cfg.max_agents = 2
+    worker = Worker(cfg)
+
+    events: list[str] = []
+    release_busy = asyncio.Event()
+
+    async def capture_send(payload: dict) -> None:
+        events.append(payload.get("type", "?"))
+
+    async def capture_close() -> None:
+        events.append("ws-close")
+
+    async def messages():
+        try:
+            await asyncio.sleep(3600)
+            yield {}
+        except asyncio.CancelledError:
+            events.append("listener-cancelled")
+            raise
+
+    async def fake_agent_loop(slot):
+        if slot is worker.agents[0]:
+            await worker._shutdown_event.wait()  # idle: exits on shutdown
+        else:
+            await release_busy.wait()  # busy: finishes its task later
+
+    worker._send = capture_send
+    worker._register = AsyncMock()
+    worker._fetch_github_token_if_needed = AsyncMock()
+    worker._fetch_guild_env_vars = AsyncMock()
+    worker._check_gh_auth = AsyncMock()
+    worker._ensure_tools_installed = AsyncMock()
+    worker._check_codex_doctor = AsyncMock()
+    worker._detect_available_tools = AsyncMock()
+    worker._emit_welcome = AsyncMock()
+    worker._agent_loop = fake_agent_loop
+    worker.ws.connect = AsyncMock()
+    worker.ws.close = capture_close
+    worker.ws.messages = messages
+
+    run_task = asyncio.create_task(worker.run())
+    await asyncio.sleep(0.1)
+    await worker._initiate_shutdown("worker-shutdown message")
+    await asyncio.sleep(0.1)
+
+    # Idle runner has exited; busy one still running -> listener must be alive
+    # and the socket must not have been disconnected/closed.
+    assert not run_task.done()
+    assert "listener-cancelled" not in events
+    assert "worker-disconnect" not in events
+    assert "ws-close" not in events
+
+    release_busy.set()
+    await asyncio.wait_for(run_task, timeout=5)
+
+    assert events.index("worker-disconnect") < events.index("ws-close")
+    assert "listener-cancelled" in events

@@ -21,6 +21,15 @@ const STATUS_COLORS: Record<ConversationStatus, string> = {
 // backend/routes/conversations.py and handles live WebSocket push events
 // (conversation-created, conversation-updated) matching the pattern used by
 // agents/tasks/usage stores.
+export interface ConversationListOptions {
+  status?: ConversationStatus
+  q?: string
+  updatedSince?: string
+  limit?: number
+  offset?: number
+  signal?: AbortSignal
+}
+
 export const useConversationsStore = defineStore('conversations', () => {
   const uiStore = useUiStore()
   const conversations = ref<Conversation[]>([])
@@ -35,21 +44,31 @@ export const useConversationsStore = defineStore('conversations', () => {
     }
   }
 
-  async function fetchConversations(guildId: string) {
-    if (!guildId) return
+  async function fetchConversations(guildId: string, options: ConversationListOptions = {}) {
+    if (!guildId) return []
     const generation = guildGeneration
-    try {
-      const result = await api<Conversation[]>(`/api/guilds/${guildId}/conversations`)
-      if (generation === guildGeneration) conversations.value = result
-    } catch (e) {
-      console.error('Failed to fetch conversations', e)
-    }
-  }
-
-  async function searchConversations(guildId: string, query: string) {
-    return api<Conversation[]>(
-      `/api/guilds/${guildId}/conversations?q=${encodeURIComponent(query)}`,
+    const params = new URLSearchParams()
+    if (options.status) params.set('status', options.status)
+    if (options.q) params.set('q', options.q)
+    if (options.updatedSince) params.set('updated_since', options.updatedSince)
+    if (options.limit != null) params.set('limit', String(options.limit))
+    if (options.offset != null) params.set('offset', String(options.offset))
+    const query = params.size ? `?${params}` : ''
+    const path = `/api/guilds/${guildId}/conversations${query}`
+    const result = await api<Conversation[]>(
+      path,
+      options.signal ? { signal: options.signal } : undefined,
     )
+    if (generation !== guildGeneration || options.signal?.aborted) return []
+    // Filtered pages must not discard open tabs or overwrite newer live updates.
+    const cached = new Map(conversations.value.map((c) => [c.id, c]))
+    const accepted = result.map((c) => {
+      const current = cached.get(c.id)
+      return current && Date.parse(current.updated_at) > Date.parse(c.updated_at) ? current : c
+    })
+    const listedIds = new Set(result.map((c) => c.id))
+    conversations.value = [...accepted, ...conversations.value.filter((c) => !listedIds.has(c.id))]
+    return accepted
   }
 
   async function ensureIssueConversations(guildId: string, repo: string, issueNumber: number) {
@@ -85,6 +104,16 @@ export const useConversationsStore = defineStore('conversations', () => {
       console.error('Failed to fetch conversation messages', e)
       return []
     }
+  }
+
+  async function renameConversation(guildId: string, conversationId: number, name: string) {
+    const generation = guildGeneration
+    const conversation = await api<Conversation>(
+      `/api/guilds/${guildId}/conversations/${conversationId}`,
+      { method: 'PATCH', json: { name } },
+    )
+    if (generation === guildGeneration) _upsertConversation(conversation)
+    return conversation
   }
 
   async function closeConversation(guildId: string, conversationId: number) {
@@ -187,11 +216,11 @@ export const useConversationsStore = defineStore('conversations', () => {
   return {
     conversations,
     fetchConversations,
-    searchConversations,
     ensureIssueConversations,
     fetchConversation,
     fetchConversationMessages,
     closeConversation,
+    renameConversation,
     postConversationMessage,
     clearConversations,
     handleWebSocketMessage,

@@ -6,7 +6,8 @@ export type AgentActivity =
 export type AgentType = 'foreman' | 'worker' | string
 
 export interface LogDetail {
-  toolType?: 'tool_use' | 'tool_result' | 'thinking' | 'claude_json' | 'pi_json'
+  toolType?:
+    'tool_use' | 'tool_result' | 'thinking' | 'claude_json' | 'pi_json' | 'assistant_message'
   name?: string
   input?: Record<string, unknown> | string
   output?: string
@@ -77,14 +78,18 @@ export interface Task {
   phase?: TaskPhase
   task_type?: TaskType
   state: TaskState
+  completion_reason?: 'pr_merged' | 'pr_closed_unmerged' | null
   worker_id?: string
   parent_task_id?: string | null
   conversation_id?: number | null
   conversation_ids?: number[] | null
   branch?: string
   pr_url?: string
+  pr_state?: 'merged' | 'closed' | 'open'
   worktree_path?: string
   issue_number?: number | null
+  // Conversation-filtered task list only; kept current by issue webhooks.
+  issue_state?: string | null
   issue_repo?: string | null
   created_at?: string
   finished_at?: string | null
@@ -120,15 +125,19 @@ export interface Conversation {
   discord_thread_id: string | null
   name: string | null
   status: ConversationStatus
+  linked_issues?: Array<{ repo: string; issue_number: number }>
   created_at: string
   updated_at: string
   // List endpoint only: latest plain chat message and distinct senders.
   preview?: string | null
   participants?: string[]
+  // List endpoint only: unfinished task trees, as in /tasks/tree.
+  tasks?: TaskTreeNode[]
 }
 
 export interface Guild {
   id: string
+  can_start_interactive?: boolean
   name?: string
   primary_repo?: string | null
   // Shared Projects browsing list; null/absent = never saved for this guild.
@@ -326,6 +335,7 @@ export interface TaskUpdateWS {
   prUrl?: string
   worktreePath?: string
   finishedAt?: string | null
+  completionReason?: Task['completion_reason']
 }
 
 export interface TaskCompleteWS {
@@ -492,7 +502,16 @@ export const WS_INBOUND_FIELDS: { [K in WSInbound['type']]: readonly string[] } 
     'phase',
     'parentTaskId',
   ],
-  'task-update': ['taskId', 'state', 'workerId', 'branch', 'prUrl', 'worktreePath', 'finishedAt'],
+  'task-update': [
+    'taskId',
+    'state',
+    'workerId',
+    'branch',
+    'prUrl',
+    'worktreePath',
+    'finishedAt',
+    'completionReason',
+  ],
   'task-complete': ['taskId', 'workerId', 'agentId', 'branch', 'prUrl'],
   'task-followup-done': ['taskId', 'agentId'],
   'needs-input': ['workerId', 'description'],

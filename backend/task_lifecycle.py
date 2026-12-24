@@ -22,9 +22,11 @@ from events import broadcast_msg
 from github_labels import finalize_issue_phase
 from github_task_links import sync_task_links
 from lock_service import LockService
-from models import Task, TaskEvent, should_keep_until_issue_closed
+from models import Task, TaskEvent, TaskNotification
+from push import send_task_alert
 from sqlalchemy import delete, literal, update
 from sqlmodel import col, select
+from util.tasks import spawn
 from ws_types import TaskFinalizeMsg, TaskUpdateMsg
 
 logger = logging.getLogger(__name__)
@@ -46,8 +48,8 @@ class FinalizeResult:
 
     ``status`` is ``finalized`` only when this call is the one that made the
     transition — a concurrent finalize that lost the race gets
-    ``already_terminal`` and no broadcast, so the UI never sees a task flip
-    states twice.
+    ``already_terminal``. Late PR outcomes may broadcast metadata only; the UI
+    never sees a task flip states twice.
     """
 
     status: Literal["finalized", "already_terminal", "not_found"]
@@ -113,6 +115,7 @@ async def finalize_task(
     guild_id: str,
     task_id: str,
     outcome: str = "done",
+    completion_reason: Literal["pr_merged", "pr_closed_unmerged"] | None = None,
 ) -> FinalizeResult:
     """Move a task to a terminal state and clean up everything that trails it.
 
@@ -139,9 +142,7 @@ async def finalize_task(
     if task is None:
         return FinalizeResult("not_found")
 
-    # done + still-open issue ⇒ stay active (finished_at NULL) until the issue closes.
-    keep = should_keep_until_issue_closed(outcome, task.issue_number, task.issue_state, task.phase)
-    finished_at = None if keep else datetime.now(UTC)
+    finished_at = datetime.now(UTC)
     phase, worker_id = task.phase, task.worker_id
     prior_finished_at = task.finished_at
 
@@ -152,10 +153,36 @@ async def finalize_task(
             col(Task.guild_id) == guild_pk,
             col(Task.state).notin_(list(TERMINAL_STATES)),
         )
-        .values(state=outcome, finished_at=finished_at)
+        .values(state=outcome, finished_at=finished_at, completion_reason=completion_reason)
     )
     if (getattr(upd, "rowcount", 0) or 0) == 0:
+        # PRs can close after task completion, or merge after an unmerged closure.
+        if completion_reason is not None:
+            metadata = await db.exec(
+                update(Task)
+                .where(
+                    col(Task.id) == task_id,
+                    col(Task.guild_id) == guild_pk,
+                    col(Task.completion_reason).is_distinct_from(completion_reason),
+                    # A merged PR cannot reopen; ignore delayed unmerged closures.
+                    col(Task.completion_reason).is_distinct_from("pr_merged"),
+                )
+                .values(completion_reason=completion_reason)
+            )
+            await db.commit()
+            if (getattr(metadata, "rowcount", 0) or 0) > 0:
+                await broadcast_msg(
+                    guild_id,
+                    TaskUpdateMsg(taskId=task_id, completionReason=completion_reason),
+                )
         return FinalizeResult("already_terminal", task=task, finished_at=prior_finished_at)
+
+    # A follow-up can reopen a task. A late read for the old result must not clear the new one.
+    await db.exec(delete(TaskNotification).where(col(TaskNotification.task_id) == task_id))
+    if task.user_id and (
+        outcome == "done" or (outcome in {"failed", "error"} and completion_reason is None)
+    ):
+        db.add(TaskNotification(task_id=task_id, user_id=task.user_id, created_at=finished_at))
 
     await LockService(db).release(f"task:{task_id}")
     # Discard any queued follow-up events — the task is closed.
@@ -168,9 +195,14 @@ async def finalize_task(
     descendants: list[Task] = []
     if phase == "issue":
         descendants = await find_descendant_tasks(db, task_id)
-        await mark_terminal_tasks_finished(db, descendants, finished_at or datetime.now(UTC))
+        await mark_terminal_tasks_finished(db, descendants, finished_at)
 
     await db.commit()
+    if task.user_id and outcome in TERMINAL_STATES:
+        spawn(
+            send_task_alert(guild_id, task_id, task.user_id, "task-result"),
+            name=f"push.task-result:{task_id}",
+        )
     await finalize_issue_phase(guild_id, task.issue_repo, task.issue_number, phase, outcome)
     await sync_task_links(task, guild_id, remove=True)
     for descendant in descendants:
@@ -186,7 +218,8 @@ async def finalize_task(
         TaskUpdateMsg(
             taskId=task_id,
             state=outcome,
-            finishedAt=finished_at.isoformat() if finished_at is not None else None,
+            completionReason=completion_reason,
+            finishedAt=finished_at.isoformat(),
         ),
     )
     return FinalizeResult("finalized", task=task, finished_at=finished_at, descendants=descendants)

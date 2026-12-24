@@ -3,8 +3,7 @@ xcuserdata/
 *.xcuserstate
 *.xcuserdatad/
 
-# Xcode project — generate locally (see README); we ship sources only.
-*.xcodeproj/
+# Xcode creates the workspace inside the shared project.
 *.xcworkspace/
 
 # Swift Package Manager
@@ -22,3 +21,9 @@ DerivedData/
 *.ipa
 *.dSYM.zip
 *.dSYM
+*.xcarchive/
+
+# Apple signing and upload credentials
+*.p8
+*.p12
+*.mobileprovision

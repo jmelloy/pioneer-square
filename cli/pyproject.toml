@@ -4,13 +4,14 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pioneer-square"
-version = "2026.12.12+89482ad0"
+version = "2026.12.24+f0bf9d80"
 description = "Pioneer Square unified CLI: one `pioneer` binary serving the HTTP backend, foreman, and worker."
 requires-python = ">=3.11"
 dependencies = [
     # Backend (HTTP server) — from backend/requirements.txt
     "cryptography",
     "fastapi",
+    "sentry-sdk==3.1.0",
     "uvicorn[standard]",
     "asyncpg",
     "psycopg2-binary",
@@ -25,10 +26,11 @@ dependencies = [
     "dnspython>=2.4",
     # Shared across all three runtimes
     "websockets>=12.0",
-    "httpx>=0.27",
+    "httpx[http2]>=0.27",
     "anyio>=4.0",
     "anthropic[bedrock]>=0.49",
     "boto3>=1.34",
+    "mistune>=3.1,<4",
 ]
 
 [project.optional-dependencies]

@@ -77,14 +77,12 @@ async def broadcast(guild_id: str, message: dict, exclude: WebSocket | None = No
     # serialization bugs are visible rather than silently evicting connections.
     data = ws_dumps(message)
     dead = []
-    timed_out = []
     for ws in peers:
         try:
             await asyncio.wait_for(ws.send_text(data), timeout=_BROADCAST_SEND_TIMEOUT_SECONDS)
         except asyncio.TimeoutError:  # noqa: UP041 — explicitly handle wait_for timeouts
             logger.warning("broadcast: send timed out for %s guild=%s", ws, guild_id)
             dead.append(ws)
-            timed_out.append(ws)
         except (WebSocketDisconnect, RuntimeError, OSError) as exc:
             logger.warning("broadcast: send failed for %s guild=%s: %s", ws, guild_id, exc)
             dead.append(ws)
@@ -95,7 +93,8 @@ async def broadcast(guild_id: str, message: dict, exclude: WebSocket | None = No
         guild_connections = connections.get(guild_id, [])
         if ws in guild_connections:
             guild_connections.remove(ws)
-    for ws in timed_out:
+    # Eviction alone leaves a tab connected but unsubscribed, so it never reconnects.
+    for ws in dead:
         try:
             await asyncio.wait_for(ws.close(), timeout=2.0)
         except Exception:
