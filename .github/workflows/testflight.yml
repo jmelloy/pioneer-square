@@ -40,7 +40,7 @@ jobs:
           xcrun simctl bootstatus "$udid" -b
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
       - name: Build app and UI tests
-        timeout-minutes: 5
+        timeout-minutes: 10
         run: xcodebuild build-for-testing -scheme PioneerSquare -destination "$DESTINATION" -derivedDataPath build
       - name: Run UI tests
         timeout-minutes: 5
