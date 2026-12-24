@@ -292,8 +292,14 @@ struct RunDetail: View {
                         }
                     }
                     if let url = run.pullRequest {
+                        NavigationLink {
+                            PullRequestView(
+                                workspace: workspace, taskID: taskID, fromAlert: fromAlert)
+                        } label: {
+                            Label("Review pull request", systemImage: "doc.text.magnifyingglass")
+                        }
                         Link(destination: url) {
-                            Label("View pull request", systemImage: "arrow.up.right.square")
+                            Label("Open in GitHub", systemImage: "arrow.up.right.square")
                         }
                     }
                 } header: {
