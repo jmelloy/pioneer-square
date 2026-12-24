@@ -382,6 +382,7 @@ class RealLLM:
     model: str
     conversation_id: int | None = None
     foreman_run_id: str = field(default_factory=lambda: f"fr-{uuid.uuid4().hex}")
+    guild_pk: int | None = None
 
     async def call(
         self,
@@ -406,6 +407,7 @@ class RealLLM:
             trigger=self.trigger,
             conversation_id=self.conversation_id,
             foreman_run_id=self.foreman_run_id,
+            guild_pk=self.guild_pk,
         )
         with capture_provider_payloads() as payloads:
             try:
@@ -633,6 +635,7 @@ async def _create_api_request_log(
     trigger: str | None = None,
     conversation_id: int | None = None,
     foreman_run_id: str | None = None,
+    guild_pk: int | None = None,
 ) -> int:
     """Insert an api_request_log row before making the Anthropic API call.
 
@@ -640,7 +643,8 @@ async def _create_api_request_log(
     """
     db = await get_db()
     try:
-        guild_pk = await get_guild_pk(db, guild_id) if guild_id else None
+        if guild_pk is None and guild_id:
+            guild_pk = await get_guild_pk(db, guild_id)
         log = ApiRequestLog(
             created_at=datetime.now(UTC),
             model=model,
@@ -1957,6 +1961,7 @@ async def _run_foreman_ai(
                 provider=effective_provider,
                 model=foreman_model,
                 conversation_id=conversation_id,
+                guild_pk=guild_pk_val,
             ),
             tools=RealToolExecutor(),
             journal=TurnJournal(

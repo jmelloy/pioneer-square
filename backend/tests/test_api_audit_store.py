@@ -132,6 +132,30 @@ async def test_request_key_uses_visible_database_id(client, s3, monkeypatch):
         assert row.request_object_key in s3.objects
 
 
+async def test_request_reuses_resolved_guild_pk(client, no_s3, monkeypatch):
+    from auth_deps import get_guild_pk
+    from database import get_db
+    from helpers import _sync_session, insert_guild
+
+    _, db_url = client
+    insert_guild(db_url, "audit-resolved-guild")
+    db = await get_db()
+    try:
+        guild_pk = await get_guild_pk(db, "audit-resolved-guild")
+    finally:
+        await db.close()
+    lookup = AsyncMock(side_effect=AssertionError("Guild ID already resolved"))
+    monkeypatch.setattr(runner, "get_guild_pk", lookup)
+
+    for _ in range(2):
+        log_id = await runner._create_api_request_log(
+            "model", SYSTEM, MESSAGES, EXTRA, guild_id="audit-resolved-guild", guild_pk=guild_pk
+        )
+        with _sync_session(db_url) as db:
+            assert db.get(ApiRequestLog, log_id).guild_id == guild_pk
+    lookup.assert_not_awaited()
+
+
 async def test_request_archived_to_s3_not_inline(s3):
     session = _session()
     assert await _create(session) == 7
