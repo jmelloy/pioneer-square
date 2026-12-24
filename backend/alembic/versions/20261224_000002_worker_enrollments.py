@@ -3,8 +3,8 @@
 import sqlalchemy as sa
 from alembic import op
 
-revision = "20261202_000003"
-down_revision = "20261202_000002"
+revision = "20261224_000002"
+down_revision = "20261224_000001"
 branch_labels = None
 depends_on = None
 

@@ -4,7 +4,7 @@ import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
-from helpers import _sync_session, insert_guild
+from helpers import _sync_session, insert_guild, make_auth_token
 from models import Guild, Worker
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -15,7 +15,11 @@ from worker_identity import WorkerIdentity, _generate_identity, initialize_worke
 def registered_worker(client):
     http, db_url = client
     insert_guild(db_url, "identity")
-    response = http.post("/guilds/identity/workers", json={"hostname": "factory"})
+    response = http.post(
+        "/guilds/identity/workers",
+        json={"hostname": "factory"},
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+    )
     assert response.status_code == 200
     worker_id = response.json()["id"]
     with _sync_session(db_url) as db:
