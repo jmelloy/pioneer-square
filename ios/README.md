@@ -214,9 +214,8 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 
 `.github/workflows/testflight.yml` runs `ios/test.sh` on the `xcode-27` runner for
 PRs and pushes to `main` that change `ios/**` or the workflow, and for manual runs.
-PRs also check an unsigned Release archive. On `main`, the tests must pass before
-the distribution job archives the Release app for iPhone and iPad and uploads an
-internal-only build.
+Only `main` runs the distribution job. After the tests pass, it archives the
+Release app for iPhone and iPad and uploads an internal-only build.
 The archive starts with the workflow run number and attempt; Xcode can increase the
 build number during upload. This does not publish to the App Store or build for Mac.
 
