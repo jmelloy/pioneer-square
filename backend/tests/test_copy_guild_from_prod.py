@@ -17,7 +17,6 @@ FORBIDDEN = (
     "claude_credentials",
     "guild_keys",
     "push_tokens",
-    "task_logs",
     "llm_usage",
     "api_request_log",
 )
@@ -41,6 +40,11 @@ def fake_fetch(calls):
             {"id": "t-a", "guild_id": 7, "worker_id": "w", "thread_id": "th", "pr_repo": None},
             {"id": "t-other-guild", "guild_id": 8, "worker_id": None, "thread_id": None},
         ],
+        "task_logs": [
+            {"id": 1, "task_id": "t-a", "line": "first", "data": '{"tool": "read"}'},
+            {"id": 2, "task_id": "t-other-guild", "line": "excluded"},
+            {"id": 3, "task_id": "t-a", "line": "last", "level": "worker"},
+        ],
         "github_issues": [],
         "github_pull_requests": [{"id": 4, "repo": "o/r", "number": 5, "conversation_id": 42}],
     }
@@ -50,6 +54,9 @@ def fake_fetch(calls):
         table = re.search(r"FROM (\w+)", sql).group(1)
         after = re.search(r"AND id>('?)([^' ]+)", sql)
         rows = tables[table]
+        if table == "task_logs":
+            task_ids = re.search(r"task_id IN \(([^)]+)\)", sql).group(1)
+            rows = [r for r in rows if copier.lit(r["task_id"]) in task_ids.split(",")]
         if after:
             key = after.group(2) if after.group(1) else int(after.group(2))
             rows = [r for r in rows if r["id"] > key]
@@ -159,6 +166,8 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert not any(t in sql for sql in calls for t in FORBIDDEN)
     assert data["guilds"][0]["webhook_secret"] is None
     assert [t["id"] for t in data["tasks"]] == ["t-a"]
+    assert [r["id"] for r in data["task_logs"]] == [1, 3]
+    assert any("FROM task_logs WHERE (task_id IN ('t-a')) AND id>3" in sql for sql in calls)
     assert data["tasks"][0]["worker_id"] == "w" and data["tasks"][0]["thread_id"] is None
     worker = data["workers"][0]
     assert worker["auth_token"] is None and worker["container_id"] is None
@@ -184,10 +193,14 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
         "workers",
         "conversations",
         "tasks",
+        "task_logs",
         "conversation_tasks",
         "github_pull_requests",
     ]
     assert "s3cret" not in sql and "w-tok" not in sql
+    assert '"line": "first"' in sql and '"level": "worker"' in sql
+    assert "excluded" not in sql
+    assert "pg_get_serial_sequence('task_logs','id')" in sql
     assert "github_login='o''brien'" in sql
     # Autocommit: each table commits on its own, after the guild identity check.
     assert "BEGIN;" not in sql and "COMMIT;" not in sql
