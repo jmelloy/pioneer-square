@@ -66,6 +66,7 @@ class AgentJoinedMsg(_WS):
     state: str = "idle"
     joinedAt: str
     workerName: str | None = None
+    workerAvatarId: str | None = None
 
 
 class AgentStateMsg(_WS):
@@ -339,6 +340,7 @@ class WorkerStateMsg(_WS):
     workerId: str
     state: str
     name: str | None = None
+    avatarId: str | None = None
 
 
 class WorkerOutdatedMsg(_WS):

@@ -135,6 +135,7 @@
       "agentType",
       "joinedAt",
       "state",
+      "workerAvatarId",
       "workerId",
       "workerName"
     ],
@@ -387,6 +388,7 @@
       "workerId"
     ],
     "worker-state": [
+      "avatarId",
       "name",
       "state",
       "workerId"

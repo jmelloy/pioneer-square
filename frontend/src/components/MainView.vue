@@ -17,6 +17,7 @@
         :class="{ active: uiStore.activeTab === 'agent-' + agent.id }"
         @click="onAgentTabClick($event, agent.id)"
       >
+        <WorkerAvatar :avatar-id="agent.workerAvatarId" :name="agent.workerName || agent.name" />
         <span class="state-dot" :class="agent.state"></span>
         <span class="tab-label">{{ agent.name }}</span>
         <span class="tab-close">×</span>
@@ -29,6 +30,7 @@
         :class="{ active: uiStore.activeTab === 'worker-' + worker.id }"
         @click="onWorkerTabClick($event, worker.id)"
       >
+        <WorkerAvatar :avatar-id="worker.avatarId" :name="worker.name" />
         <span class="state-dot" :class="worker.state"></span>
         <span class="tab-label">{{ worker.name }}</span>
         <span class="tab-close">×</span>
@@ -112,6 +114,7 @@ import { useConversationsStore } from '../stores/conversations'
 import { useUiStore, taskTabId, conversationTabId } from '../stores/ui'
 import { useGitHubStore } from '../stores/github'
 import FactoryFloor from './FactoryFloor.vue'
+import WorkerAvatar from './WorkerAvatar.vue'
 import LogPane from './LogPane.vue'
 import IssueViewer from './IssueViewer.vue'
 import ConversationDetailPanel from './ConversationDetailPanel.vue'

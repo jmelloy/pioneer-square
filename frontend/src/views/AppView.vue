@@ -158,6 +158,7 @@ async function initGuild(guildId: string) {
           agentType: a.type,
           workerId: a.worker_id || null,
           workerName: a.worker_name || undefined,
+          workerAvatarId: a.worker_avatar_id,
           state: a.state,
           taskId: a.current_task_id ?? null,
           joinedAt: a.joined_at,

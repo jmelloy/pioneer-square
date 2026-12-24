@@ -3,10 +3,46 @@ import { createPinia, setActivePinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import MainView from '../MainView.vue'
 import { useTasksStore } from '../../stores/tasks'
+import { useAgentsStore } from '../../stores/agents'
 import { useUiStore } from '../../stores/ui'
 
 describe('MainView task viewer', () => {
   beforeEach(() => setActivePinia(createPinia()))
+
+  it('shows the shared portrait in worker and agent tab headers without replacing status', () => {
+    const agents = useAgentsStore()
+    agents.registerAgent({
+      agentId: 'a-1',
+      agentName: 'Slot 1',
+      workerId: 'w-x',
+      workerName: 'Rivet',
+      workerAvatarId: 'alchemist',
+      state: 'working',
+    })
+    const ui = useUiStore()
+    ui.selectAgent('a-1')
+    ui.selectWorker('w-x')
+    const wrapper = mount(MainView, {
+      global: {
+        stubs: {
+          FactoryFloor: true,
+          LogPane: true,
+          IssueViewer: true,
+          ConversationDetailPanel: true,
+        },
+      },
+    })
+    expect(wrapper.findAll('.worker-tab img').map((img) => img.attributes('src'))).toEqual([
+      '/avatars/workers/alchemist.webp',
+      '/avatars/workers/alchemist.webp',
+    ])
+    expect(wrapper.findAll('.worker-tab .state-dot.working')).toHaveLength(2)
+    expect(wrapper.findAll('.worker-tab .tab-label').map((label) => label.text())).toEqual([
+      'Slot 1',
+      'Rivet',
+    ])
+    wrapper.unmount()
+  })
 
   // Issue #1686: finishing a task updates its state but must not force-close
   // the viewer the user is reading.

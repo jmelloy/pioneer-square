@@ -32,6 +32,7 @@ interface RegisterAgentData {
   agentType?: string
   workerId?: string | null
   workerName?: string
+  workerAvatarId?: string | null
   state?: AgentState
   taskId?: string | null
   joinedAt?: string
@@ -70,6 +71,7 @@ export const useAgentsStore = defineStore('agents', () => {
           // Prefer the backend-supplied workerName; older backends that omit it
           // fall back to the workerId itself as a stable label.
           name: agent.workerName || agent.workerId,
+          avatarId: agent.workerAvatarId,
           state: agent.state,
         })
       } else {
@@ -82,6 +84,14 @@ export const useAgentsStore = defineStore('agents', () => {
     return Array.from(map.values())
   })
 
+  function updateWorkerIdentity(workerId: string, name?: string | null, avatarId?: string | null) {
+    for (const agent of agents.value) {
+      if (agent.workerId !== workerId) continue
+      if (name !== undefined) agent.workerName = name ?? undefined
+      if (avatarId !== undefined) agent.workerAvatarId = avatarId
+    }
+  }
+
   function registerAgent(agentData: RegisterAgentData) {
     if (agentData.agentType === 'foreman') return
     const existing = agents.value.find((a) => a.id === agentData.agentId)
@@ -92,18 +102,25 @@ export const useAgentsStore = defineStore('agents', () => {
       if (agentData.workerName) existing.workerName = agentData.workerName
       if (agentData.taskId !== undefined) existing.taskId = agentData.taskId
     } else {
+      const peer = agentData.workerId
+        ? agents.value.find((a) => a.workerId === agentData.workerId)
+        : undefined
       agents.value.push({
         id: agentData.agentId,
         name: agentData.agentName || 'Unknown',
         type: agentData.agentType || 'worker',
         workerId: agentData.workerId || null,
-        workerName: agentData.workerName,
+        workerName: agentData.workerName ?? peer?.workerName,
+        workerAvatarId:
+          agentData.workerAvatarId !== undefined ? agentData.workerAvatarId : peer?.workerAvatarId,
         state: agentData.state || 'idle',
         taskId: agentData.taskId ?? null,
         logs: [],
         joinedAt: agentData.joinedAt || new Date().toISOString(),
       })
     }
+    const workerId = agentData.workerId || existing?.workerId
+    if (workerId) updateWorkerIdentity(workerId, agentData.workerName, agentData.workerAvatarId)
   }
 
   function updateAgentState(
@@ -309,6 +326,9 @@ export const useAgentsStore = defineStore('agents', () => {
   function handleWebSocketMessage(data: WSInbound) {
     if (data.type === 'agent-joined') {
       registerAgent(data)
+    } else if (data.type === 'worker-state') {
+      // Worker connectivity (e.g. online) is not an agent execution state.
+      updateWorkerIdentity(data.workerId, data.name, data.avatarId)
     } else if (data.type === 'agent-state') {
       updateAgentState(
         data.agentId,

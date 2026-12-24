@@ -38,6 +38,86 @@ describe('useAgentsStore', () => {
     })
   })
 
+  describe('worker identity', () => {
+    it('shares REST and agent-joined identity across slots, including later legacy joins', () => {
+      const store = useAgentsStore()
+      store.registerAgent({ agentId: 'a-1', workerId: 'w-x', state: 'working' })
+      store.handleWebSocketMessage({
+        type: 'agent-joined',
+        agentId: 'a-2',
+        workerId: 'w-x',
+        workerName: 'Rivet',
+        workerAvatarId: 'dwarf-riveter',
+      })
+      store.registerAgent({ agentId: 'a-3', workerId: 'w-x' })
+      expect(store.agents.map((a) => [a.workerName, a.workerAvatarId])).toEqual([
+        ['Rivet', 'dwarf-riveter'],
+        ['Rivet', 'dwarf-riveter'],
+        ['Rivet', 'dwarf-riveter'],
+      ])
+      expect(store.agents[0].state).toBe('working')
+      expect(store.workers[0]).toMatchObject({ name: 'Rivet', avatarId: 'dwarf-riveter' })
+    })
+
+    it('updates and clears portraits on re-registration without changing other workers', () => {
+      const store = useAgentsStore()
+      store.registerAgent({ agentId: 'a-1', workerId: 'w-x', workerAvatarId: 'alchemist' })
+      store.registerAgent({ agentId: 'a-2', workerId: 'w-x' })
+      store.registerAgent({ agentId: 'a-other', workerId: 'w-y', workerAvatarId: 'courier' })
+      store.registerAgent({ agentId: 'a-2', workerAvatarId: 'apprentice' })
+      expect(store.agents.map((a) => a.workerAvatarId)).toEqual([
+        'apprentice',
+        'apprentice',
+        'courier',
+      ])
+      store.registerAgent({ agentId: 'a-1' })
+      expect(store.workers[0].avatarId).toBe('apprentice')
+      store.registerAgent({ agentId: 'a-1', workerAvatarId: null })
+      expect(store.agents.map((a) => a.workerAvatarId)).toEqual([null, null, 'courier'])
+      expect(store.workers[0].avatarId).toBeNull()
+    })
+
+    it('applies worker-state identity without treating worker connectivity as agent state', () => {
+      const store = useAgentsStore()
+      store.registerAgent({
+        agentId: 'a-1',
+        workerId: 'w-x',
+        workerName: 'Old',
+        workerAvatarId: 'courier',
+        state: 'working',
+        taskId: 't-1',
+      })
+      store.registerAgent({ agentId: 'a-2', workerId: 'w-x', state: 'thinking' })
+      store.handleWebSocketMessage({
+        type: 'worker-state',
+        workerId: 'w-x',
+        state: 'online',
+        name: 'New',
+        avatarId: 'alchemist',
+      })
+      expect(store.agents.map((a) => [a.workerName, a.workerAvatarId, a.state])).toEqual([
+        ['New', 'alchemist', 'working'],
+        ['New', 'alchemist', 'thinking'],
+      ])
+      expect(store.agents[0].taskId).toBe('t-1')
+      store.handleWebSocketMessage({ type: 'worker-state', workerId: 'w-x', state: 'offline' })
+      expect(store.workers[0]).toMatchObject({
+        name: 'New',
+        avatarId: 'alchemist',
+        state: 'working',
+      })
+      store.handleWebSocketMessage({
+        type: 'worker-state',
+        workerId: 'w-x',
+        state: 'online',
+        name: null,
+        avatarId: null,
+      })
+      expect(store.agents.map((a) => a.workerAvatarId)).toEqual([null, null])
+      expect(store.workers[0]).toMatchObject({ name: 'w-x', avatarId: null })
+    })
+  })
+
   describe('updateAgentState', () => {
     it('writes taskId from an agent-state WS message', () => {
       const store = useAgentsStore()
