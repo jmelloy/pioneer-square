@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import discord_notifier
-from conversation_activity import publish_activity
+from conversation_activity import CONVERSATION_ACTIVITY_LEVELS, publish_activity
 from db.github_events import link_task_context
 from events import (
     agent_owner_lock,
@@ -81,13 +81,6 @@ from ws_types import (
 )
 
 logger = logging.getLogger(__name__)
-
-
-# Task-scoped progress and runner output belong in the conversation. Auth
-# diagnostics remain in the terminal log, not chat or Discord.
-_CONVERSATION_ACTIVITY_LEVELS = frozenset(
-    {None, "info", "thinking", "worker", "claude", "error", "warning"}
-)
 
 
 # ---------------------------------------------------------------------------
@@ -628,6 +621,15 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
     msg_worker_id = msg.workerId
     line = msg.line
     task_id = msg.taskId
+    if task_id:
+        task = (
+            await ctx.db.exec(
+                select(Task.id).where(col(Task.id) == task_id, col(Task.guild_id) == ctx.guild_pk)
+            )
+        ).one_or_none()
+        if task is None:
+            logger.warning("terminal-output: task %s not in guild %s", task_id, ctx.guild_id)
+            return
     detail = msg.detail
     level = msg.level
     payload, images_stored = await externalize_images(
@@ -668,7 +670,7 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
             level=level if level else None,
         ),
     )
-    if task_id and line and level in _CONVERSATION_ACTIVITY_LEVELS:
+    if task_id and line and level in CONVERSATION_ACTIVITY_LEVELS:
         conversation_id = (
             await ctx.db.exec(
                 select(task_conversation_id()).where(
@@ -687,6 +689,7 @@ async def handle_terminal_output(ctx: WSContext, msg: TerminalOutputMsg) -> None
             source="worker",
             created_at=created_at,
             mirror=False,
+            persist=False,
             detail=detail,
             level=level,
         )

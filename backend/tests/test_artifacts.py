@@ -256,6 +256,11 @@ def test_task_upload_persists_and_broadcasts_link(client, monkeypatch):
     assert messages.status_code == 200, messages.text
     assert [m["content"] for m in messages.json()] == [message.line]
     assert messages.json()[0]["taskId"] == "t-art-task"
+    assert messages.json()[0]["source"] == "api"
+    assert messages.json()[0]["from_agent"] == "user:m-art-task"
+    assert messages.json()[0]["id"] > 0
+    conversations = c.get("/api/guilds/art-task/conversations", headers=h).json()
+    assert conversations[0]["participants"] == ["user:m-art-task"]
 
     insert_guild(db, "other-art")
     insert_task(db, "other-art", "t-other-art")

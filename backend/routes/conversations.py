@@ -21,6 +21,7 @@ from typing import Annotated, Any, Literal
 
 import discord_notifier
 from auth_deps import get_guild_pk, require_member
+from conversation_activity import CONVERSATION_ACTIVITY_LEVELS
 from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -45,17 +46,61 @@ from models import (
     Message,
     Task,
     TaskEvent,
+    TaskLog,
     link_conversation_entity,
     link_conversation_task,
+    task_conversation_id,
 )
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 from routes.tasks import conversation_task_trees
-from sqlalchemy import delete, func, literal_column
+from sqlalchemy import delete, func, literal_column, tuple_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
 
 router = APIRouter()
+
+
+def _task_log_sender():
+    return func.coalesce(
+        func.nullif(col(TaskLog.agent_id), ""),
+        func.nullif(col(TaskLog.worker_id), ""),
+        "worker",
+    )
+
+
+def _conversation_logs(guild_pk: int):
+    """Conversation-visible logs without projections already represented by Messages."""
+    legacy_message = (
+        select(Message.id)
+        .where(
+            col(Message.conversation_id) == task_conversation_id(),
+            col(Message.guild_id) == guild_pk,
+            col(Message.message_type) == "activity",
+            col(Message.task_id) == col(TaskLog.task_id),
+            col(Message.created_at) == col(TaskLog.timestamp),
+            ((col(Message.source) == "worker") & (col(Message.from_agent) == _task_log_sender()))
+            | (
+                (col(Message.source) == "api")
+                & col(TaskLog.line).startswith("Artifact: ")
+                & (col(Message.content) == col(TaskLog.line))
+            ),
+        )
+        .correlate(TaskLog, Task)
+        .exists()
+    )
+    return (
+        select(TaskLog)
+        .join(Task, col(Task.id) == col(TaskLog.task_id))
+        .where(
+            col(Task.guild_id) == guild_pk,
+            col(TaskLog.task_id).is_not(None),
+            ~legacy_message,
+            col(TaskLog.level).is_(None)
+            | col(TaskLog.level).in_(CONVERSATION_ACTIVITY_LEVELS - {None}),
+            func.btrim(col(TaskLog.line), " \t\n\r\v\f") != "",
+        )
+    )
 
 
 class LinkedIssueOut(BaseModel):
@@ -586,7 +631,14 @@ async def list_conversations(
                 config, func.coalesce(col(Conversation.name), literal_column("''"))
             ).bool_op("@@")(terms),
         )
-        stmt = stmt.where(col(Conversation.id).in_(matching_names.union(matching_conversations)))
+        matching_logs = (
+            _conversation_logs(guild_pk)
+            .with_only_columns(task_conversation_id(), maintain_column_froms=True)
+            .where(func.to_tsvector(config, col(TaskLog.line)).bool_op("@@")(terms))
+        )
+        stmt = stmt.where(
+            col(Conversation.id).in_(matching_names.union(matching_conversations, matching_logs))
+        )
     if limit is not None:
         # shortcut: live updates can shift offset pages; use cursors if stable paging is needed.
         stmt = stmt.offset(offset).limit(limit)
@@ -641,9 +693,49 @@ async def list_conversations(
                 first_senders.c.conversation_id,
                 first_senders.c.from_agent,
                 first_senders.c.user_id,
-            ).order_by(first_senders.c.created_at, first_senders.c.id)
+                first_senders.c.created_at,
+                first_senders.c.id,
+            )
         )
-        for conversation_id, from_agent, user_id in rows.all():
+        log_senders = (
+            _conversation_logs(guild_pk)
+            .with_only_columns(
+                task_conversation_id().label("conversation_id"),
+                _task_log_sender().label("sender"),
+                TaskLog.timestamp,
+                TaskLog.id,
+                maintain_column_froms=True,
+            )
+            .where(task_conversation_id().in_(by_id))
+            .subquery()
+        )
+        first_log_senders = (
+            await db.exec(
+                select(
+                    log_senders.c.conversation_id,
+                    log_senders.c.sender,
+                    log_senders.c.timestamp,
+                    log_senders.c.id,
+                )
+                .distinct(log_senders.c.conversation_id, log_senders.c.sender)
+                .order_by(
+                    log_senders.c.conversation_id,
+                    log_senders.c.sender,
+                    log_senders.c.timestamp,
+                    log_senders.c.id,
+                )
+            )
+        ).all()
+        senders = [
+            *rows.all(),
+            *(
+                (cid, sender, None, timestamp, id_)
+                for cid, sender, timestamp, id_ in first_log_senders
+            ),
+        ]
+        for conversation_id, from_agent, user_id, _, _ in sorted(
+            senders, key=lambda row: (row[3], row[4])
+        ):
             conv = by_id[conversation_id]
             sender = from_agent or user_id
             if sender and sender not in conv.participants:
@@ -664,23 +756,59 @@ async def list_conversation_messages(
     *,
     before_id: int | None = None,
 ):
-    """Return this conversation's message history, oldest first (#1298).
+    """Return up to 100 timeline entries, oldest first.
 
-    Pages contain up to 100 rows, scoped directly by conversation. Pass the
-    oldest row's id as ``before_id`` to read earlier activity.
+    Pass the oldest row's numeric id as ``before_id``: positive ids identify
+    Messages, negative ids identify TaskLogs. Equal timestamps sort logs before
+    messages, then by the source's native id. Legacy worker Messages keep their
+    original ids/payloads and suppress matching log projections, without deletion.
     """
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
-    query = select(Message).where(col(Message.conversation_id) == conversation.id)
+    message_query = select(Message).where(
+        col(Message.conversation_id) == conversation.id,
+        col(Message.guild_id) == conversation.guild_id,
+    )
+    log_query = _conversation_logs(conversation.guild_id).where(
+        task_conversation_id() == conversation.id
+    )
     if before_id is not None:
-        cursor = (await db.exec(query.where(col(Message.id) == before_id))).one_or_none()
+        if before_id < 0:
+            cursor = (await db.exec(log_query.where(col(TaskLog.id) == -before_id))).one_or_none()
+            cursor_time = cursor.timestamp if cursor else None
+            cursor_source = 0
+        else:
+            cursor = (
+                await db.exec(message_query.where(col(Message.id) == before_id))
+            ).one_or_none()
+            cursor_time = cursor.created_at if cursor else None
+            cursor_source = 1
         if cursor is None:
             raise HTTPException(status_code=404, detail="Message not found in conversation")
-        query = query.where(
-            (col(Message.created_at) < cursor.created_at)
-            | ((col(Message.created_at) == cursor.created_at) & (col(Message.id) < cursor.id))
+        boundary = (cursor_time, cursor_source, cursor.id)
+        message_query = message_query.where(tuple_(Message.created_at, 1, Message.id) < boundary)
+        log_query = log_query.where(tuple_(TaskLog.timestamp, 0, TaskLog.id) < boundary)
+    messages = (
+        await db.exec(
+            message_query.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(
+                100
+            )
         )
-    result = await db.exec(
-        query.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(100)
+    ).all()
+    logs = (
+        await db.exec(
+            log_query.order_by(col(TaskLog.timestamp).desc(), col(TaskLog.id).desc()).limit(100)
+        )
+    ).all()
+    # Each source is bounded before the merge; no full task logs enter application memory.
+    entries = sorted(
+        [*messages, *logs],
+        key=lambda row: (
+            row.timestamp if isinstance(row, TaskLog) else row.created_at,
+            0 if isinstance(row, TaskLog) else 1,
+            row.id,
+        ),
+        reverse=True,
+    )[:100]
+    return await message_payloads(
+        reversed(entries), db, guild_id, conversation.guild_id, conversation_id=conversation.id
     )
-    messages = result.all()
-    return await message_payloads(reversed(messages), db, guild_id, conversation.guild_id)

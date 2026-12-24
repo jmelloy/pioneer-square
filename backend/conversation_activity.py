@@ -10,6 +10,11 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 from util.tasks import spawn
 from ws_types import ChatMsg
 
+# Auth diagnostics remain in task logs, not conversation chat or Discord.
+CONVERSATION_ACTIVITY_LEVELS = frozenset(
+    {None, "info", "thinking", "worker", "claude", "error", "warning"}
+)
+
 
 def github_activity_author(event_type: str, payload: dict) -> tuple[str | None, str | None]:
     """Choose the content producer, keeping its name and avatar from the same identity."""
@@ -102,37 +107,39 @@ async def publish_activity(
     source: str,
     created_at: datetime | None = None,
     mirror: bool = True,
+    persist: bool = True,
     detail: dict | None = None,
     level: str | None = None,
     sender_name: str | None = None,
     sender_avatar_url: str | None = None,
 ) -> None:
-    """Persist before broadcasting; callers supply a guild-validated conversation."""
+    """Publish activity; task-log-backed callers skip the redundant Message write."""
     if conversation_id is None or not content.strip():
         return
     created_at = created_at or datetime.now(UTC)
-    db.add(
-        Message(
-            guild_id=guild_pk,
-            conversation_id=conversation_id,
-            task_id=task_id,
-            from_agent=sender,
-            to_agent="user",
-            content=content,
-            message_type="activity",
-            source=source,
-            created_at=created_at,
-            meta=json.dumps(
-                {
-                    "detail": detail,
-                    "level": level,
-                    "authorName": sender_name,
-                    "authorAvatar": sender_avatar_url,
-                }
-            ),
+    if persist:
+        db.add(
+            Message(
+                guild_id=guild_pk,
+                conversation_id=conversation_id,
+                task_id=task_id,
+                from_agent=sender,
+                to_agent="user",
+                content=content,
+                message_type="activity",
+                source=source,
+                created_at=created_at,
+                meta=json.dumps(
+                    {
+                        "detail": detail,
+                        "level": level,
+                        "authorName": sender_name,
+                        "authorAvatar": sender_avatar_url,
+                    }
+                ),
+            )
         )
-    )
-    await db.commit()
+        await db.commit()
     await broadcast_msg(
         guild_id,
         ChatMsg(
