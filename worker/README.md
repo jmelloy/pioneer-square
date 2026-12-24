@@ -65,9 +65,32 @@ Required keys:
 
 Optional:
 
-- `worker_id` — pre-existing worker id from the backend. If omitted, the worker
-  registers itself on first launch and writes the assigned id to
-  `pioneer-worker.state.json` next to the config.
+- `worker_id` — persistent `w-…` identity from the backend. Also reads
+  `PIONEER_WORKER_ID`. Startup reuses saved credentials or proves the original
+  DNSid identity to reclaim this exact worker; an ID alone is not authorization.
+- `dnsid_domain` — the DNSid domain mapped to this worker, also read from
+  `PIONEER_DNSID_DOMAIN`. This domain, not `identity.json`, selects the signing
+  identity. Initial proof uses `.dnsid/keys.json` under `work_dir`; the backend
+  checks the verified token subject matches this domain and its approved worker.
+  Matching verified state is reused; an older cache without the domain must be
+  verified once before reuse. No new DNSid identity is created for a configured domain.
+- `dnsid_server` — registry URL for managed-identity signup; defaults to
+  `https://app.dnsid.ai`, with `DNSID_SERVER` as the environment fallback.
+- `dnsid_api_key` — organization API key for first signup; accepts `"env:VAR"`
+  and falls back to `DNSID_API_KEY` when not configured. Not needed for cached
+  startup or existing-domain proof. Explicit missing/empty references do not
+  silently use another ambient key. The legacy `[env]` settings still work.
+- `auth_token` — the worker's bearer token when paired with `worker_id`; also
+  reads `PIONEER_AUTH_TOKEN` and supports `"env:VAR"` in TOML. An explicit pair
+  skips registration unless a configured DNSid mapping needs verification. Without
+  an ID, it is an optional bootstrap credential forwarded for initial registration;
+  legacy registration does not require or validate it in this change.
+  Explicit overrides take precedence over TOML, then env.
+- Successful enrollment saves the worker ID/token privately (mode `0600`) in
+  `pioneer-worker.state.json` next to the config. Preserve it across restarts and
+  unset any initial bootstrap token afterward. Saved state must match the
+  backend, guild and any configured ID; mismatches fail instead of registering
+  another worker. Never commit the state file or put a bearer token in logs.
 - `pre_agents_prompt` — text prepended to every task description (all runners,
   follow-ups, reviews) so the agent sees it before reading `AGENTS.md`.
   Precedence: `pre_agents_prompt` in the task payload > this TOML key >
@@ -75,6 +98,20 @@ Optional:
   string in the task payload disables injection for that task.
 - `[github] token` — inline token, or `"env:VAR"` to read from the environment.
   Required to push and open PRs against private repos.
+
+### Enrollment authorization
+
+Legacy manual registration remains unchanged, including anonymous access.
+Requiring authentication on that route is a separate dependent change; optional
+DNSid signup alone does not close the legacy credential-access exposure.
+Backend-spawned workers already receive their worker ID and token and need no changes.
+
+For optional self-service signup, configure `dnsid_api_key` and optionally
+`dnsid_server` in TOML, or use `DNSID_API_KEY` / `DNSID_SERVER`
+(default `https://app.dnsid.ai`). A guild owner must approve the verified DNSid
+identity before it can receive credentials or tasks. See
+[worker enrollment](../docs/worker-enrollment.md) for SDK installation, backend
+configuration, approval calls, and persistent identity storage.
 
 ## Run
 

@@ -76,7 +76,7 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest pytest-asyncio httpx
+        run: pip install -r requirements.txt pytest pytest-asyncio httpx -e '../cli[test,dnsid]'
 
       - name: Run tests
         run: pytest tests/ -v
@@ -96,8 +96,8 @@ jobs:
           cache: pip
           cache-dependency-path: cli/pyproject.toml
 
-      - name: Install unified CLI with test extras
-        run: pip install -e "../cli[test]"
+      - name: Install unified CLI with test and DNSid extras
+        run: pip install -e "../cli[test,dnsid]"
 
       - name: Run tests
         # `python -m` puts the worker/ CWD on sys.path so `import pioneer_worker`

@@ -12,6 +12,7 @@ import signal
 import socket
 import string
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import cast
 
 import anyio
@@ -35,6 +36,7 @@ from .bedrock_role import apply_bedrock_role
 from .control_api import ControlServer
 from .github_log import describe_token, redact_secrets
 from .pre_agents import apply_pre_agents
+from .registration_state import load_registration, save_registration
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
 from .runner_types import (  # pyright: ignore[reportMissingImports]
     ProcessHandle,
@@ -49,6 +51,7 @@ logger = logging.getLogger(__name__)
 # Harnesses whose Bedrock calls follow BEDROCK_ROLE_ARN (both read AWS_PROFILE
 # through the AWS SDK's standard credential chain).
 _BEDROCK_ROLE_TOOLS = ("claude", "pi")
+_ENROLLMENT_ENV_KEYS = ("DNSID_API_KEY", "PIONEER_AUTH_TOKEN")
 
 
 def _gen_id(prefix: str) -> str:
@@ -242,6 +245,7 @@ class Worker:
         # credentials never leak into another's subprocess; merged over os.environ
         # only when spawning that specific tool. See _env_for_tool.
         self._tool_env: dict[str, dict[str, str]] = {k: dict(v) for k, v in cfg.tool_env.items()}
+        self._enrollment_env_keys = set(_ENROLLMENT_ENV_KEYS)
 
     # ------------------------------------------------------------------ HTTP
     def _hostname(self) -> str:
@@ -263,39 +267,97 @@ class Worker:
         return httpx.AsyncClient(base_url=self.cfg.http_url, timeout=30.0, headers=headers)
 
     async def _register(self) -> None:
-        if self.cfg.worker_id and self.cfg.auth_token:
-            # Pre-assigned by the foreman's spawn_worker tool — skip self-registration.
-            self._worker_name = self.cfg.worker_name or self.cfg.worker_id
+        # Bootstrap credentials must not reach task subprocesses, including on cached startup.
+        api_key = (
+            self.cfg.dnsid_api_key
+            if self.cfg.dnsid_api_key is not None
+            else os.environ.get("DNSID_API_KEY")
+        )
+        self.cfg.dnsid_api_key = None
+        # References and overlays can copy a bootstrap key under several names.
+        environments = (
+            os.environ,
+            self.cfg.env,
+            *self.cfg.tool_env.values(),
+            *self._tool_env.values(),
+        )
+        if api_key:
+            for environment in environments:
+                self._enrollment_env_keys.update(
+                    name for name, value in environment.items() if value == api_key
+                )
+        for environment in environments:
+            for key in self._enrollment_env_keys:
+                environment.pop(key, None)
+        if self.cfg.dnsid_domain:
+            self.cfg.dnsid_domain = self.cfg.dnsid_domain.strip().rstrip(".").lower()
+        saved_name = None
+        explicit_pair = bool(self.cfg.worker_id and self.cfg.auth_token)
+        needs_dnsid_proof = bool(self.cfg.dnsid_domain)
+        if not explicit_pair or needs_dnsid_proof:
+            saved = load_registration(self.cfg)
+            if (
+                saved
+                and (
+                    not self.cfg.dnsid_domain or saved.get("dnsid_domain") == self.cfg.dnsid_domain
+                )
+                and (not explicit_pair or saved["auth_token"] == self.cfg.auth_token)
+            ):
+                if self.cfg.auth_token and not explicit_pair:
+                    raise ValueError(
+                        "Worker state already exists; unset the bootstrap auth_token to reuse it, "
+                        "or configure both worker_id and its worker token explicitly"
+                    )
+                if not explicit_pair:
+                    self.cfg.worker_id = saved["worker_id"]
+                    self.cfg.auth_token = saved["auth_token"]
+                self.cfg.dnsid_domain = self.cfg.dnsid_domain or saved.get("dnsid_domain")
+                saved_name = saved.get("name")
+                needs_dnsid_proof = False
+            elif saved:
+                # Missing mapping or changed credentials require a fresh domain proof.
+                self.cfg.worker_id = self.cfg.worker_id or saved["worker_id"]
+        if self.cfg.worker_id and self.cfg.auth_token and not needs_dnsid_proof:
+            self._worker_name = self.cfg.worker_name or saved_name or self.cfg.worker_id
             logger.info(
-                "Using pre-assigned worker_id=%s name=%s (skipping self-registration)",
+                "Using worker_id=%s name=%s (skipping self-registration)",
                 self.cfg.worker_id,
                 self._worker_name,
             )
             return
 
-        async with await self._http() as client:
-            resp = await client.post(
-                f"/guilds/{self.cfg.guild_id}/workers",
-                json={
-                    "repos": self.cfg.repos,
-                    "org": self.cfg.org,
-                    "github_token": None,
-                    "hostname": self._hostname(),
-                    "user": self.cfg.user,
-                },
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            wid = payload["id"]
-            self.cfg.auth_token = payload.get("auth_token")
-            self._worker_name = payload.get("name") or wid
+        data = {
+            "repos": self.cfg.repos,
+            "org": self.cfg.org,
+            "github_token": None,
+            "hostname": self._hostname(),
+            "user": self.cfg.user,
+        }
+        has_dnsid = api_key or (Path(self.cfg.work_dir) / ".dnsid" / "identity.json").exists()
+        if self.cfg.worker_id:
+            if not has_dnsid and not needs_dnsid_proof:
+                raise ValueError(
+                    "Configured worker_id requires its worker token, saved worker state, "
+                    "or the DNSid identity that originally enrolled it"
+                )
+            data["worker_id"] = self.cfg.worker_id
+        if needs_dnsid_proof or (has_dnsid and not self.cfg.auth_token):
+            payload = await self._enroll_dnsid(data, api_key=api_key)
+        else:
+            async with await self._http(authed=True) as client:
+                resp = await client.post(f"/guilds/{self.cfg.guild_id}/workers", json=data)
+                resp.raise_for_status()
+                payload = resp.json()
+        wid = payload.get("id")
+        token = payload.get("auth_token")
+        if not isinstance(wid, str) or not wid or not isinstance(token, str) or not token:
+            raise ValueError("Registration response must include worker id and auth_token")
+        if self.cfg.worker_id and wid != self.cfg.worker_id:
+            raise ValueError("Enrollment returned a different worker ID than configured worker_id")
+        self.cfg.auth_token = token
+        self._worker_name = payload.get("name") or wid
         self.cfg.worker_id = wid
-        if not self.cfg.auth_token:
-            logger.warning(
-                "Registration response did not include auth_token — "
-                "secret-fetching endpoints will reject this worker. "
-                "Backend may need an upgrade."
-            )
+        save_registration(self.cfg, self._worker_name)
         logger.info(
             "Registered as worker %s (name=%s, %d agents) user=%s",
             wid,
@@ -340,6 +402,57 @@ class Worker:
                     )
         except Exception as exc:
             logger.warning("Usage report for task %s failed: %s", task_id, exc)
+
+    async def _enroll_dnsid(self, data: dict, *, api_key: str | None) -> dict:
+        from .dnsid_enrollment import (
+            load_issued_identity,
+            mint_enrollment_token,
+            provision_identity,
+        )
+
+        server = (
+            self.cfg.dnsid_server
+            or os.environ.get("DNSID_SERVER")
+            or config_mod.DEFAULT_DNSID_SERVER
+        ).rstrip("/")
+        directory = Path(self.cfg.work_dir) / ".dnsid"
+        domain = self.cfg.dnsid_domain
+        if domain and not (directory / "keys.json").is_file():
+            raise ValueError(
+                "Configured dnsid_domain requires its private signing keys in work_dir/.dnsid/keys.json"
+            )
+        async with await self._http() as client:
+            response = await client.get(f"/guilds/{self.cfg.guild_id}/worker-enrollment-config")
+            response.raise_for_status()
+            config = response.json()
+            if not domain:
+                if api_key:
+                    domain = await asyncio.to_thread(provision_identity, directory, server, api_key)
+                else:
+                    domain = await asyncio.to_thread(load_issued_identity, directory, server)
+            logger.info("DNSid identity %s requesting enrollment in %s", domain, self.cfg.guild_id)
+            token = None
+            refresh_at = 0.0
+            while True:
+                now = asyncio.get_running_loop().time()
+                if token is None or now >= refresh_at:
+                    issued = await asyncio.to_thread(
+                        mint_enrollment_token, directory, domain, config
+                    )
+                    token = issued.access_token
+                    refresh_at = now + max(1, (issued.expires_in or 60) - 30)
+                response = await client.post(
+                    f"/guilds/{self.cfg.guild_id}/worker-enrollments",
+                    json={**data, "dnsid_domain": domain},
+                    headers={"Authorization": f"Bearer {token}"},
+                )
+                response.raise_for_status()
+                payload = response.json()
+                if payload["status"] == "approved":
+                    self.cfg.dnsid_domain = domain
+                    return payload
+                logger.info("Enrollment %s pending guild owner approval", payload["id"])
+                await asyncio.sleep(10)
 
     async def _fetch_github_token_if_needed(self) -> None:
         """Startup entry point: fetch a token from the backend only if none is configured.
@@ -493,7 +606,7 @@ class Worker:
             for item in env_vars:
                 key = item.get("key", "")
                 value = item.get("value")
-                if not key or value is None:
+                if not key or value is None or key in self._enrollment_env_keys:
                     continue
                 if key not in os.environ:
                     os.environ[key] = value
@@ -532,6 +645,10 @@ class Worker:
         env = dict(os.environ)
         env.update(self.cfg.env)
         env.update(self._tool_env.get(tool, {}))
+        for key in self._enrollment_env_keys:
+            env.pop(key, None)
+        if self.cfg.worker_id and self.cfg.auth_token:
+            env["PIONEER_AUTH_TOKEN"] = self.cfg.auth_token
         # BEDROCK_ROLE_ARN: point the Bedrock-capable CLIs at their role's private
         # profile (bedrock_role.py). Scoped to their subprocess env, so the worker's
         # own AWS calls (the S3 session-log sync) keep the task role.

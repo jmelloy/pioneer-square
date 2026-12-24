@@ -8,6 +8,26 @@ backend_url = "http://localhost:8000"
 # and paste the 6-char id here.
 guild_id = "abc123"
 
+# Pin the persistent worker ID after first enrollment (also PIONEER_WORKER_ID).
+# Saved pioneer-worker.state.json credentials or the original DNSid identity
+# recover this exact worker. A bare ID is not authorization.
+# worker_id = "w-yourworker"
+# DNSid domain mapped to this worker (also PIONEER_DNSID_DOMAIN). Its private
+# signing keys must be in [paths].work_dir/.dnsid/keys.json for initial proof.
+# The domain is the identity; identity.json is only provisioning recovery state.
+# dnsid_domain = "your-agent.example"
+# Registry for initial managed-identity signup (also DNSID_SERVER).
+# dnsid_server = "https://app.dnsid.ai"
+# Organization API key for first signup only (also DNSID_API_KEY).
+# Prefer env: references; never commit a literal API key.
+# dnsid_api_key = "env:DNSID_API_KEY"
+# Optional explicit worker token (also PIONEER_AUTH_TOKEN); never commit secrets.
+# With worker_id, skips enrollment unless a DNSid pin needs verification.
+# Without an ID, an optional bootstrap token is forwarded for registration.
+# Legacy registration is unchanged here; authentication is a separate change.
+# Unset a bootstrap token afterward to reuse saved worker credentials.
+# auth_token = "env:PIONEER_AUTH_TOKEN"
+
 # Optional human-readable name shown in the UI. Auto-generated if absent.
 # worker_name = "Builder"
 
