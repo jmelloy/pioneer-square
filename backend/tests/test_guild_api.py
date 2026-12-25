@@ -64,6 +64,64 @@ def test_get_guild_found(client):
     assert "messages" in data
 
 
+def test_guild_roster_can_skip_unused_message_history(client, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    import database
+    import routes.guilds as guild_routes
+    from models import Message
+    from sqlalchemy import event
+
+    test_client, db_url = client
+    insert_guild(db_url, "lean-roster")
+    with _sync_session(db_url) as db:
+        pk = db.scalar(select(Guild.id).where(Guild.slug == "lean-roster"))
+        db.add(
+            Message(
+                guild_id=pk,
+                content="Large history " * 10_000,
+                from_agent="foreman",
+                message_type="chat",
+                created_at=datetime.now(UTC),
+            )
+        )
+        db.commit()
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    url = "/guilds/lean-roster"
+    full = test_client.get(url, headers=headers)
+    assert full.status_code == 200
+    assert len(full.json()["messages"]) == 1
+    explicit = test_client.get(url + "?include_messages=true", headers=headers)
+    assert explicit.json() == full.json()
+
+    payloads = AsyncMock(wraps=guild_routes.message_payloads)
+    monkeypatch.setattr(guild_routes, "message_payloads", payloads)
+    statements = []
+
+    def record_sql(conn, cursor, statement, parameters, context, executemany):
+        statements.append(statement)
+
+    engine = database.AsyncSessionLocal.kw["bind"].sync_engine
+    event.listen(engine, "before_cursor_execute", record_sql)
+    try:
+        lean = test_client.get(url + "?include_messages=false", headers=headers)
+    finally:
+        event.remove(engine, "before_cursor_execute", record_sql)
+    assert lean.status_code == 200
+    assert lean.json() == {**full.json(), "messages": []}
+    assert len(lean.content) < len(full.content) / 10
+    payloads.assert_not_awaited()
+    assert not any("FROM messages" in statement for statement in statements)
+    assert test_client.get(url + "?include_messages=false").status_code == 401
+    outsider = make_auth_token(db_url, "roster-outsider", "roster-outsider")
+    assert (
+        test_client.get(
+            url + "?include_messages=false", headers={"Authorization": f"Bearer {outsider}"}
+        ).status_code
+        == 403
+    )
+
+
 def test_guild_roster_includes_offline_workers_but_only_live_slots(client):
     from helpers import insert_agent, insert_worker
 

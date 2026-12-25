@@ -109,6 +109,7 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
         let json: String
         switch request.url!.path {
         case "/guilds/roster":
+            precondition(request.url!.query == "include_messages=false")
             let phase = Self.phase.withLock { $0 }
             let slots: String
             switch phase {

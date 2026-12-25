@@ -358,6 +358,7 @@ async def get_guild(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
+    include_messages: bool = True,
 ):
     result = await db.exec(
         select(Guild, col(GuildMember.role))
@@ -395,14 +396,16 @@ async def get_guild(
             )
         )
     ).all()
-    result = await db.exec(
-        select(Message)
-        .where(col(Message.guild_id) == guild_pk)
-        # .id.desc() is a stable tiebreaker because message IDs are auto-increment integers.
-        .order_by(col(Message.created_at).desc(), col(Message.id).desc())
-        .limit(100)
-    )
-    messages = result.all()
+    messages = []
+    if include_messages:
+        result = await db.exec(
+            select(Message)
+            .where(col(Message.guild_id) == guild_pk)
+            # .id.desc() is a stable tiebreaker because message IDs are auto-increment integers.
+            .order_by(col(Message.created_at).desc(), col(Message.id).desc())
+            .limit(100)
+        )
+        messages = await message_payloads(reversed(result.all()), db, guild_id, guild_pk)
     installation_ids = await list_installation_ids(db, guild_pk)
     return {
         **row_to_dict(guild),
@@ -427,7 +430,7 @@ async def get_guild(
             }
             for row in agent_rows
         ],
-        "messages": await message_payloads(reversed(messages), db, guild_id, guild_pk),
+        "messages": messages,
     }
 
 
