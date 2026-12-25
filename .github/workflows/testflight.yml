@@ -49,7 +49,8 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ${{ env.CACHE_PATHS }}
-          key: ${{ env.CACHE_PREFIX }}${{ hashFiles('ios/PioneerSquare/**') }}
+          # Avoid recursive file hashing, which can time out before tests start.
+          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}
           restore-keys: ${{ env.CACHE_PREFIX }}
       - name: Swift unit and fixture checks
         run: bash ../test.sh --checks-only
