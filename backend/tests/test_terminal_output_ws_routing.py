@@ -232,6 +232,68 @@ def test_pi_widget_payload_is_persisted_and_broadcast_without_field_loss(client,
     assert json.loads(stored) == detail
 
 
+@pytest.mark.parametrize("is_error", [False, True])
+def test_pi_tool_result_is_persisted_and_broadcast_without_field_loss(client, is_error):
+    test_client, db_url = client
+    suffix = "err" if is_error else "ok"
+    guild_id, worker_id, agent_id, task_id = (
+        f"gto-res-{suffix}",
+        f"w-result-{suffix}",
+        f"a-result-{suffix}",
+        f"t-result-{suffix}",
+    )
+    _insert_guild_worker(db_url, guild_id=guild_id, worker_id=worker_id)
+    insert_task(db_url, guild_id, task_id, worker_id=worker_id, state="working")
+    detail = {
+        "toolType": "tool_result",
+        "toolCallId": "call-1",
+        "name": "custom_tool",
+        "is_error": is_error,
+        "output": "Finished",
+        "result": {
+            "content": [
+                {"type": "text", "text": "  Finished\n"},
+                {"type": "custom", "payload": {"items": [1, None, False]}},
+            ],
+            "details": {"kind": "tool.snapshot", "version": 1, "runs": [{"id": "run-1"}]},
+            "structuredContent": {"status": "complete"},
+        },
+    }
+    line = "  ✗ Finished" if is_error else "  → Finished"
+    with test_client.websocket_connect(f"/ws/{guild_id}") as ws_worker:
+        _join_ws(ws_worker, agent_id, worker_id)
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws_obs:
+            _join_ws(ws_obs, f"a-result-observer-{suffix}")
+            ws_worker.receive_json()
+            ws_worker.send_json(
+                {
+                    "type": "terminal-output",
+                    "workerId": worker_id,
+                    "agentId": agent_id,
+                    "taskId": task_id,
+                    "line": line,
+                    "detail": detail,
+                }
+            )
+            msg = ws_obs.receive_json()
+            assert msg["type"] == "terminal-output"
+            assert msg["workerId"] == worker_id
+            assert msg["agentId"] == agent_id
+            assert msg["taskId"] == task_id
+            assert msg["line"] == line
+            assert msg["detail"] == detail
+            from helpers import _sync_session
+
+            with _sync_session(db_url) as session:
+                stored = session.execute(
+                    select(col(TaskLog.data))
+                    .where(col(TaskLog.task_id) == task_id)
+                    .order_by(col(TaskLog.id).desc())
+                    .limit(1)
+                ).scalar_one()
+    assert json.loads(stored) == detail
+
+
 def test_terminal_output_level_is_persisted_and_broadcast(client):
     """A typed ``level`` round-trips: stored on the log row and rebroadcast."""
     test_client, db_url = client

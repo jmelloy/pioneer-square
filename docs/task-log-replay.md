@@ -95,12 +95,21 @@ cd ../worker
 python -m pytest tests/test_pi_tool_logs.py tests/test_pi_message_logs.py
 
 cd ../frontend
-npm test -- src/components/log-pane/__tests__/LogLine.spec.ts src/components/log-pane/__tests__/LogList.spec.ts
+npm test -- src/components/log-pane/__tests__/LogLine.spec.ts src/components/log-pane/__tests__/LogList.spec.ts src/components/log-pane/__tests__/PiToolCard.spec.ts src/components/log-pane/__tests__/PiWidgets.spec.ts src/utils/__tests__/piWidgets.spec.ts
 npm run type-check
 npm run build
 ```
 
-The widget tests cover populated and cleared events, including indentation, placement and
-unknown future fields, through worker capture, database storage, WebSocket broadcast and
-frontend raw-JSON rendering. An omitted `widgetLines` field is Pi's documented clear operation,
-not a field to reconstruct. See Pi's installed `docs/rpc-extension-ui.md` for the protocol.
+Identified Pi tool calls render as one card with current output, a bounded live tail, full-output
+access, and a raw-event disclosure. Existing call input views still show the exact command/file/diff.
+Final results override late progress; raw entries remain stored. Legacy records without call IDs
+remain separate rather than being paired by adjacency.
+
+Widget tests cover keyed replacement and clearing, including indentation, placement and unknown
+future fields, through worker capture, database storage, WebSocket broadcast and frontend raw-JSON
+rendering. Version 1 `pi-subagents.async-status-snapshot` payloads render as bounded native run/child
+summaries with attention and omission indicators; unknown or invalid payloads fall back to safe
+text. An omitted `widgetLines` field is Pi's documented clear operation, not a field to reconstruct.
+Both widget and tool grouping reset at Pi subprocess start. Widget state reflects loaded logs only;
+there is no durable reconnect snapshot yet. See Pi's installed `docs/rpc-extension-ui.md` for the
+protocol and [the investigation](design/conversation-1958-stream-ui.md) for scope and evidence.
