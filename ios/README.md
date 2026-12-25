@@ -13,6 +13,19 @@ The app opens in Inbox. Each section has its own navigation stack. Open
 Choose **Check connection** to read the public agent card and display the server name
 and version. This checks reachability, not authentication.
 
+**More → Debug → Network diagnostics** shows the last 100 HTTP calls across the app,
+newest first, including method, host/path, start time, elapsed seconds, HTTP status and
+safe failure labels (including timeouts and cancellation). Pending calls update their
+elapsed time once a second. The panel is available in Release/TestFlight too. **Clear**
+removes the history, including pending rows; later completion does not restore them.
+History stays in memory only and is not exported. Credentials, query strings, headers,
+bodies and server error messages are not recorded. The ongoing WebSocket is not an
+HTTP call in this panel.
+
+Account and guild loading, notification task/membership lookups, and workspace snapshot
+requests run concurrently where independent. Login exchange, membership checks before
+opening a socket, and write-then-refresh flows retain their required ordering.
+
 ### Choose a backend
 
 The shared scheme defaults to the hosted server. For a local server on your Mac:

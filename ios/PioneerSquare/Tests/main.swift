@@ -61,6 +61,7 @@ let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
 precondition(items == [URLQueryItem(name: "token", value: "test&other=value")])
 precondition((try? client.guildSocket(guild: "../wrong", token: "test")) == nil)
 try checkMarkdown()
+try await checkNetworkDiagnostics()
 await checkSession()
 await checkAlerts()
 try await checkWorkspace()

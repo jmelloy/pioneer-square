@@ -70,22 +70,32 @@ struct PioneerClient {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = try JSONEncoder().encode(body)
         }
-        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
-        let status = (response as? HTTPURLResponse)?.statusCode
-        if status == 401 { throw Unauthorized() }
-        if status == 403 || status == 404 { throw Unavailable() }
-        guard let status, (200...299).contains(status) else {
-            if let failure = try? JSONDecoder().decode(Failure.self, from: data),
-                failure.detail.code.hasPrefix("pull_")
-            {
-                throw failure.detail
+        let diagnostics = await NetworkDiagnostics.shared
+        let call = await diagnostics.begin(url, method: method)
+        var status: Int?
+        do {
+            let (data, response) = try await session.data(for: request, delegate: NoRedirects())
+            status = (response as? HTTPURLResponse)?.statusCode
+            if status == 401 { throw Unauthorized() }
+            if status == 403 || status == 404 { throw Unavailable() }
+            guard let status, (200...299).contains(status) else {
+                if let failure = try? JSONDecoder().decode(Failure.self, from: data),
+                    failure.detail.code.hasPrefix("pull_")
+                {
+                    throw failure.detail
+                }
+                throw URLError(.badServerResponse)
             }
-            throw URLError(.badServerResponse)
+            if response.mimeType == "text/html" { throw HTMLResponse() }
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            let result = try decoder.decode(T.self, from: data)
+            await diagnostics.finish(call, status: status)
+            return result
+        } catch {
+            await diagnostics.finish(call, status: status, error: error)
+            throw error
         }
-        if response.mimeType == "text/html" { throw HTMLResponse() }
-        let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
-        return try decoder.decode(T.self, from: data)
     }
 
     func agentCard() async throws -> AgentCard {
