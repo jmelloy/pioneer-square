@@ -49,4 +49,12 @@ Executable coverage lives in `backend/tests/test_conversation_activity.py` and
 `backend/tests/test_task_log_timeline_index.py`: multi-task ordering and signed
 cursor pagination, filters before limits, legacy duplicate semantics, primary and
 archived binding precedence, cross-guild isolation, indexed per-task limits and a
-migration round trip.
+migration round trip. The indexed-limit regression test also fails when the original
+route is restored as a negative control.
+
+Validation: 211 targeted tests passed; the full backend suite passed with 2,917
+passed and 2 skipped (unchanged base: 2,912 passed and 2 skipped). Ruff lint and
+format checks passed. For isolated local runs, set `PYTHON_DOTENV_DISABLED=1` and
+point **both** `TEST_DATABASE_URL` and `DATABASE_URL` at a disposable UTF8/UTC
+PostgreSQL database; this prevents parent-directory `.env` configuration from
+changing test behavior.
