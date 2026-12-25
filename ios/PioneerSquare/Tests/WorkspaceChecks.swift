@@ -9,6 +9,8 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let starts = Mutex(0)
     static let actions = Mutex<[[String: String]]>([])
     static let changes = Mutex<[[String: String]]>([])
+    static let conversationRequests = Mutex<[String?]>([])
+    static let heldConversations = Mutex<(@Sendable () -> Void)?>(nil)
     static let heldRequest = Mutex<(@Sendable () -> Void)?>(nil)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -127,24 +129,31 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds/a/tasks/t1/logs"):
             precondition(url.query?.contains("cursor=12") == true)
             json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
-        case ("GET", "/api/guilds/a/conversations") where url.query != nil:
-            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!
-            precondition(filters.contains(URLQueryItem(name: "q", value: "old & new")))
-            json =
-                filters.contains(URLQueryItem(name: "status", value: "active"))
-                ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
+        case ("GET", "/api/guilds/a/conversations"):
+            Self.conversationRequests.withLock { $0.append(url.query) }
+            let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems ?? []
+            let activeOnly = filters.contains(URLQueryItem(name: "status", value: "active"))
+            if filters.contains(where: { $0.name == "q" }) {
+                precondition(filters.contains(URLQueryItem(name: "q", value: "old & new")))
+                json = activeOnly ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
+            } else if activeOnly {
+                json = #"[{"id":7,"name":"Testing","user_id":"user","status":"active"}]"#
+            } else {
+                Self.heldConversations.withLock { callback in
+                    callback = {
+                        self.respond(
+                            #"[{"id":8,"status":"archived"},{"id":7,"name":"Testing","user_id":"user","status":"active"},{"id":9,"status":"closed"}]"#,
+                            status: 200)
+                    }
+                }
+                return
+            }
         case ("PATCH", "/api/guilds/a/conversations/7"),
             ("PATCH", "/api/guilds/a/conversations/7/status"):
             let body = request.testBody()
             precondition(url.path.hasSuffix("/status") == (body["status"] != nil))
             Self.changes.withLock { $0.append(body) }
             json = #"{"id":7,"name":"New name","status":"active"}"#
-        case ("GET", "/api/guilds/a/conversations"):
-            json = #"""
-                [{"id":8,"status":"archived"},
-                 {"id":7,"name":"Testing","user_id":"user","status":"active"},
-                 {"id":9,"status":"closed"}]
-                """#
         case ("GET", "/api/guilds/legacy/conversations"):
             json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
         case ("GET", "/api/guilds/a/conversations/7"):
@@ -257,10 +266,24 @@ func checkWorkspace() async throws {
     }
     precondition(first.runs[1].pullRequest == nil && first.workers.count == 1)
     precondition(first.visibleConversations.map(\.id) == [7])
+    precondition(!first.loading && first.error == nil)
+    precondition(
+        WorkspaceServer.conversationRequests.withLock { $0.allSatisfy { $0 == "status=active" } },
+        "Startup and refresh must not request archived conversations")
     first.showAllConversations = true
-    precondition(first.visibleConversations.map(\.id) == [8, 7, 9])
+    let archiveRequest = Task { try await first.api.conversations() }
+    while WorkspaceServer.heldConversations.withLock({ $0 == nil }) { await Task.yield() }
+    await first.refresh()
+    precondition(!first.loading && first.error == nil && first.conversations.map(\.id) == [7],
+        "Slow archive loading must not block workspace refresh, even with All selected")
+    WorkspaceServer.heldConversations.withLock { callback in
+        callback?()
+        callback = nil
+    }
+    let history = try await archiveRequest.value
+    precondition(first.ordered(history).map(\.id) == [8, 7, 9])
     first.togglePin(9)
-    precondition(first.visibleConversations.map(\.id) == [9, 8, 7])
+    precondition(first.ordered(history).map(\.id) == [9, 8, 7])
     precondition(workspace("a").pinned == [9] && workspace("b").pinned.isEmpty)
     let other = GuildWorkspace(api: first.api, userID: "other") {}
     precondition(other.pinned.isEmpty)

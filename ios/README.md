@@ -84,8 +84,9 @@ clears local credentials but cannot revoke the server session.
   guild, enter a first message and optionally name the thread (up to 48 characters).
   Cancel creates nothing. Send opens the new thread. If delivery cannot be confirmed,
   check history before resending the retained draft.
-- **Conversations** defaults to active threads. Select **All** to search archived and closed
-  conversations too. Search matches words in names and messages across server history,
+- **Conversations** loads active threads first. Archived and closed conversations load only
+  when you select **All**, without blocking workspace startup or refresh. Select **All** to
+  search archived and closed conversations too. Search matches words in names and messages across server history,
   returning up to 200 results. Use the row menu to pin a thread locally for this account
   and guild. Pins respect the current filter. Owners can rename, archive or reopen their
   threads, and members can manage shared threads. These actions send no chat messages.

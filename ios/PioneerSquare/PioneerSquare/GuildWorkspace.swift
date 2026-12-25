@@ -254,7 +254,7 @@ final class GuildWorkspace: Identifiable {
         let current = refreshID
         do {
             async let tasks = api.runs()
-            async let threads = api.conversations()
+            async let threads = api.conversations(activeOnly: true)
             let newRoster = rosterDirty ? try await api.roster() : roster
             let (newRuns, newThreads) = try await (tasks, threads)
             if let id = alertRun?.id, current == refreshID {
