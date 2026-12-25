@@ -53,7 +53,8 @@ from models import (
 )
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 from routes.tasks import conversation_task_trees
-from sqlalchemy import delete, func, literal_column, tuple_
+from sqlalchemy import delete, func, literal_column, true, tuple_
+from sqlalchemy.orm import aliased
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
@@ -69,12 +70,12 @@ def _task_log_sender():
     )
 
 
-def _conversation_logs(guild_pk: int):
-    """Conversation-visible logs without projections already represented by Messages."""
+def _visible_task_logs(guild_pk: int, conversation_id):
+    """Visible logs without projections already represented by legacy Messages."""
     legacy_message = (
         select(Message.id)
         .where(
-            col(Message.conversation_id) == task_conversation_id(),
+            col(Message.conversation_id) == conversation_id,
             col(Message.guild_id) == guild_pk,
             col(Message.message_type) == "activity",
             col(Message.task_id) == col(TaskLog.task_id),
@@ -89,17 +90,19 @@ def _conversation_logs(guild_pk: int):
         .correlate(TaskLog, Task)
         .exists()
     )
+    return select(TaskLog).where(
+        ~legacy_message,
+        col(TaskLog.level).is_(None)
+        | col(TaskLog.level).in_(CONVERSATION_ACTIVITY_LEVELS - {None}),
+        func.btrim(col(TaskLog.line), " \t\n\r\v\f") != "",
+    )
+
+
+def _conversation_logs(guild_pk: int):
     return (
-        select(TaskLog)
+        _visible_task_logs(guild_pk, task_conversation_id())
         .join(Task, col(Task.id) == col(TaskLog.task_id))
-        .where(
-            col(Task.guild_id) == guild_pk,
-            col(TaskLog.task_id).is_not(None),
-            ~legacy_message,
-            col(TaskLog.level).is_(None)
-            | col(TaskLog.level).in_(CONVERSATION_ACTIVITY_LEVELS - {None}),
-            func.btrim(col(TaskLog.line), " \t\n\r\v\f") != "",
-        )
+        .where(col(Task.guild_id) == guild_pk)
     )
 
 
@@ -768,12 +771,20 @@ async def list_conversation_messages(
         col(Message.conversation_id) == conversation.id,
         col(Message.guild_id) == conversation.guild_id,
     )
-    log_query = _conversation_logs(conversation.guild_id).where(
-        task_conversation_id() == conversation.id
+    log_query = _visible_task_logs(conversation.guild_id, conversation.id).where(
+        col(TaskLog.task_id) == col(Task.id)
     )
     if before_id is not None:
         if before_id < 0:
-            cursor = (await db.exec(log_query.where(col(TaskLog.id) == -before_id))).one_or_none()
+            cursor = (
+                await db.exec(
+                    log_query.where(
+                        col(TaskLog.id) == -before_id,
+                        col(Task.guild_id) == conversation.guild_id,
+                        task_conversation_id() == conversation.id,
+                    )
+                )
+            ).one_or_none()
             cursor_time = cursor.timestamp if cursor else None
             cursor_source = 0
         else:
@@ -794,9 +805,28 @@ async def list_conversation_messages(
             )
         )
     ).all()
+    # A task's rows below its top 100 cannot enter the global top 100.
+    # Apply the cursor and all visibility/dedup filters before this per-task limit.
+    per_task = (
+        log_query.order_by(col(TaskLog.timestamp).desc(), col(TaskLog.id).desc())
+        .limit(100)
+        .correlate(Task)
+        .lateral()
+    )
+    timeline_log = aliased(TaskLog, per_task)
     logs = (
         await db.exec(
-            log_query.order_by(col(TaskLog.timestamp).desc(), col(TaskLog.id).desc()).limit(100)
+            select(timeline_log)
+            .select_from(ConversationTask)
+            .join(Task, col(Task.id) == col(ConversationTask.task_id))
+            .join(per_task, true())
+            .where(
+                col(ConversationTask.conversation_id) == conversation.id,
+                col(Task.guild_id) == conversation.guild_id,
+                task_conversation_id() == conversation.id,
+            )
+            .order_by(timeline_log.timestamp.desc(), timeline_log.id.desc())
+            .limit(100)
         )
     ).all()
     # Each source is bounded before the merge; no full task logs enter application memory.
