@@ -46,6 +46,7 @@ final class GuildWorkspace: Identifiable {
     private(set) var roster = GuildRoster(agents: [], canStartInteractive: false)
     var workers: [String: String] { roster.workers }
     private(set) var conversations: [Conversation] = []
+    private(set) var conversationsRevision = 0
     var showAllConversations = false
     private let pinsKey: String
     private(set) var pinned: Set<Int>
@@ -209,6 +210,7 @@ final class GuildWorkspace: Identifiable {
         }
         runs = []
         conversations = []
+        conversationsRevision += 1
         roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
         loading = false
@@ -285,6 +287,8 @@ final class GuildWorkspace: Identifiable {
                 liveOutput = liveOutput.filter { active.contains($0.key) }
             }
             conversations = newThreads
+            // Archive-only changes still need to invalidate the on-demand list and search.
+            conversationsRevision += 1
             refreshError = nil
         } catch {
             guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }

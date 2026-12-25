@@ -50,7 +50,7 @@ struct ConversationsView: View {
         }
         .searchable(text: $query, prompt: "Search names and messages")
         .task(id: search) { await find(search) }
-        .onChange(of: workspace.conversations) { revision += 1 }
+        .onChange(of: workspace.conversationsRevision) { revision += 1 }
         .overlay {
             if !usesSnapshot && searchFailed {
                 ContentUnavailableView {
