@@ -272,15 +272,15 @@ func checkWorkspace() async throws {
         "Startup and refresh must not request archived conversations")
     first.showAllConversations = true
     let archiveRequest = Task { try await first.api.conversations() }
-    while WorkspaceServer.heldConversations.withLock({ $0 == nil }) { await Task.yield() }
+    try await until { WorkspaceServer.heldConversations.withLock { $0 != nil } }
     let conversationRevision = first.conversationsRevision
     await first.refresh()
     precondition(
         !first.loading && first.error == nil && first.conversations.map(\.id) == [7],
         "Slow archive loading must not block workspace refresh, even with All selected")
     precondition(
-        first.conversationsRevision > conversationRevision,
-        "All and search must refresh even when only archived conversations changed")
+        first.conversationsRevision == conversationRevision,
+        "Identical active snapshots must not invalidate deferred lists")
     WorkspaceServer.heldConversations.withLock { callback in
         callback?()
         callback = nil

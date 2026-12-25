@@ -52,8 +52,10 @@ final class GuildWorkspace: Identifiable {
     private(set) var pinned: Set<Int>
     var visibleConversations: [Conversation] { ordered(conversations) }
 
-    func ordered(_ items: [Conversation]) -> [Conversation] {
-        let visible = showAllConversations ? items : items.filter { $0.status == "active" }
+    func ordered(_ items: [Conversation], includingArchived: Bool = false) -> [Conversation] {
+        let visible =
+            showAllConversations || includingArchived
+            ? items : items.filter { $0.status == "active" }
         return visible.sorted { pinned.contains($0.id) && !pinned.contains($1.id) }
     }
 
@@ -278,6 +280,9 @@ final class GuildWorkspace: Identifiable {
             if pending == nil { rosterDirty = false }
             runs = newRuns.items
             supportsInbox = newRuns.supportsInbox
+            if resyncPending || conversations != newThreads {
+                conversationsRevision += 1
+            }
             if resyncPending {
                 resyncPending = false
                 liveOutput = [:]
@@ -287,8 +292,6 @@ final class GuildWorkspace: Identifiable {
                 liveOutput = liveOutput.filter { active.contains($0.key) }
             }
             conversations = newThreads
-            // Archive-only changes still need to invalidate the on-demand list and search.
-            conversationsRevision += 1
             refreshError = nil
         } catch {
             guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }
@@ -325,6 +328,10 @@ final class GuildWorkspace: Identifiable {
             && !event.type.hasPrefix("task-") && !event.type.hasPrefix("conversation-")
         {
             return
+        }
+        // Archive-only changes are absent from the active snapshot.
+        if event.type == "chat" || event.type.hasPrefix("conversation-") {
+            conversationsRevision += 1
         }
         if event.type == "chat", let id = event.conversationId {
             historyRevision[id, default: 0] += 1

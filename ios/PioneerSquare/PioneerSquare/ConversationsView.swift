@@ -23,7 +23,9 @@ struct ConversationsView: View {
         let search = Search(query: term, all: workspace.showAllConversations, revision: revision)
         let usesSnapshot = term.isEmpty && !search.all
         let threads =
-            usesSnapshot ? workspace.visibleConversations : workspace.ordered(matches ?? [])
+            usesSnapshot
+            ? workspace.visibleConversations
+            : workspace.ordered(matches ?? [], includingArchived: !term.isEmpty)
         List(threads) { thread in
             HStack {
                 NavigationLink(value: thread.id) {
@@ -172,8 +174,7 @@ struct ConversationsView: View {
         guard search.all || !search.query.isEmpty else { return }
         do {
             if !search.query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
-            let results = try await workspace.api.conversations(
-                query: search.query, activeOnly: !search.all)
+            let results = try await workspace.api.conversations(query: search.query)
             if !Task.isCancelled { matches = results }
         } catch {
             if !Task.isCancelled { searchFailed = true }
