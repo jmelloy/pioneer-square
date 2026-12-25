@@ -23,7 +23,7 @@ from typing import Any, Protocol
 import sentry_sdk
 from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
 from foreman.checkpoints import CheckpointError
-from foreman.constants import COMPACTION_TRIGGER_FRACTION, FOREMAN_CONTEXT_TOKEN_BUDGET
+from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
 from foreman.journal import Journal
@@ -236,8 +236,8 @@ class ForemanRun:
             or self._cfg.trigger == "periodic-check"
         ):
             messages = fit_token_budget(prune_history(messages), budget=budget)
-        elif reload and estimate_tokens(messages) > budget * COMPACTION_TRIGGER_FRACTION:
-            # Journaled tool batches are now complete; reload through the same compaction policy.
+        elif reload and estimate_tokens(messages) > budget:
+            # Only retry history selection when needed, not on every large tool exchange.
             messages = await self._history.load_for_llm(
                 self._cfg.guild_id,
                 self._cfg.user_id,

@@ -78,7 +78,7 @@ async def test_later_growth_reloads_memory_before_normal_and_forced_round(monkey
         ]
     )
     tools = ScriptedToolExecutor(
-        {"tu-1": {"type": "tool_result", "tool_use_id": "tu-1", "content": "r" * 24000}}
+        {"tu-1": {"type": "tool_result", "tool_use_id": "tu-1", "content": "r" * 32000}}
     )
     run = make_run(history, llm, journal, tools, max_rounds=max_rounds)
     await run.execute(
@@ -153,3 +153,27 @@ async def test_fresh_paths_do_not_load_or_compact_history(config):
     await run.execute("current only", system_blocks=[], state_preamble="live", audit_system="sys")
     assert len(llm.calls[0]["messages"]) == 1
     assert "current only" in json.dumps(llm.calls[0]["messages"])
+
+
+async def test_later_tool_growth_within_budget_does_not_reload_each_exchange(monkeypatch):
+    monkeypatch.setattr("foreman.run.FOREMAN_CONTEXT_TOKEN_BUDGET", 14000)
+    monkeypatch.setattr("foreman.run.FOREMAN_TOOLS", [])
+    journal = RecordingJournal()
+    history = ReloadingHistory(
+        [
+            {"role": "user", "content": "older decision " * 1000},
+            {"role": "user", "content": "latest state: worker offline; inspect only"},
+        ],
+        journal,
+    )
+    llm = FakeLLM([[_tool_use_block("get_task_status", "tu-1", {})], [_text_block("done")]])
+    tools = ScriptedToolExecutor(
+        {"tu-1": {"type": "tool_result", "tool_use_id": "tu-1", "content": "r" * 24000}}
+    )
+    await make_run(history, llm, journal, tools).execute(
+        "continue", system_blocks=[], state_preamble="latest state", audit_system="sys"
+    )
+    assert len(history.loads) == 1
+    sent_tokens = estimate_tokens(llm.calls[-1]["messages"])
+    assert history.loads[0] * 0.65 < sent_tokens <= history.loads[0]
+    assert "older decision" in llm.calls[-1]["messages"][0]["content"]

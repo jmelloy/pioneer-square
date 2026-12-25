@@ -1,7 +1,7 @@
 """A later tool round must not summarize away the current instruction/live state."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,6 +19,11 @@ async def test_active_instruction_and_state_are_pinned_across_many_tool_batches(
     _, db_url = client
     guild = f"auto-live-state-{result_chars}"
     conversation, old = seed(db_url, guild, count=24)
+    with _sync_session(db_url) as db:
+        for row in old:
+            row.created_at = datetime.now(UTC) - timedelta(hours=2)
+            db.merge(row)
+        db.commit()
     live = [
         {"type": "text", "text": "<state>latest authoritative state: worker offline</state>"},
         {"type": "text", "text": "Keep the deployment paused; only inspect."},
@@ -32,7 +37,7 @@ async def test_active_instruction_and_state_are_pinned_across_many_tool_batches(
                 user_id="owner",
                 role=role,
                 content_json=json.dumps(content),
-                created_at=datetime.now(UTC),
+                created_at=datetime.now(UTC) - timedelta(hours=1),
                 **kwargs,
             )
             db.add(row)
@@ -67,7 +72,7 @@ async def test_active_instruction_and_state_are_pinned_across_many_tool_batches(
             await ConversationHistory().load_for_llm(
                 guild, "owner", conversation, token_budget=1500
             )
-        builder.assert_not_awaited()
+        builder.assert_awaited_once()
     else:
         loaded = await ConversationHistory().load_for_llm(
             guild, "owner", conversation, token_budget=1500

@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import NotRequired, Protocol, TypedDict
 
 from auth_deps import get_guild_pk
@@ -33,6 +34,7 @@ from foreman.checkpoints import (
     CheckpointContext,
     CheckpointError,
     CheckpointMode,
+    CheckpointNotReduced,
     _scope,
     _source_rows,
     read_checkpoint,
@@ -42,8 +44,6 @@ from foreman.compaction import generate_checkpoint
 from foreman.constants import (
     _HUMAN_TURN_WINDOW,
     CHARS_PER_TOKEN,
-    COMPACTION_SUFFIX_FRACTION,
-    COMPACTION_TRIGGER_FRACTION,
     FOREMAN_CONTEXT_TOKEN_BUDGET,
     MAX_CONVERSATION_TURNS,
 )
@@ -71,6 +71,7 @@ class DebugHistory(TypedDict):
     messages: list[dict]
     total: int
     checkpoint: NotRequired[dict]
+    checkpoints: NotRequired[list[dict]]
 
 
 class History(Protocol):
@@ -98,12 +99,42 @@ class _Window:
     checkpoint_context: CheckpointContext | None = None
 
 
+def _closed_hour_cutoffs(turns: list[ForemanTurn], current_hour: datetime) -> list[int]:
+    """Group by UTC completion hour; a boundary-crossing tool batch stays whole."""
+    latest_user = max(
+        (i for i, turn in enumerate(turns) if turn.role == "user" and not turn.is_tool_response),
+        default=0,
+    )
+    cutoffs = []
+    cutoff = None
+    window_hour = None
+    group_hour = None
+    for turn in turns[:latest_user]:
+        hour = turn.created_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
+        group_hour = max(group_hour, hour) if group_hour else hour
+        if turn.role == "system":
+            continue
+        content = json.loads(turn.content_json)
+        if isinstance(content, list) and any(block.get("type") == "tool_use" for block in content):
+            continue
+        if group_hour >= current_hour:
+            break
+        if window_hour is not None and group_hour > window_hour:
+            cutoffs.append(cutoff)
+        window_hour = group_hour if window_hour is None else max(window_hour, group_hour)
+        cutoff = turn.id
+        group_hour = None
+    if cutoff is not None:
+        cutoffs.append(cutoff)
+    return cutoffs
+
+
 class ConversationHistory:
     """Source-preserving automatic history, with explicit legacy/inspection modes.
 
-    Compact at 65% of the available message budget toward a 30% verbatim
-    suffix, leaving room for summary memory and later tool rounds. Selection
-    reads all source before any bounded prefetch can discard older evidence.
+    Compact closed UTC hour windows on load, retaining independent memories and
+    the latest initiating instruction with its whole active tail. Read all source
+    before any bounded prefetch can discard evidence; never trim oversized memory.
     """
 
     def __init__(self, *, checkpoint_mode: CheckpointMode = "auto") -> None:
@@ -112,7 +143,7 @@ class ConversationHistory:
         self._checkpoint_mode = checkpoint_mode
 
     async def _automatic_window(
-        self, guild_id: str, conversation_id: int, token_budget: int, *, compact: bool
+        self, guild_id: str, conversation_id: int, *, compact: bool
     ) -> _Window:
         context = await read_checkpoint(guild_id, conversation_id, enforce_budget=False)
         if context is None:
@@ -124,65 +155,43 @@ class ConversationHistory:
                 await db.close()
         else:
             turns = context.suffix
-        messages = [
-            {"role": turn.role, "content": json.loads(turn.content_json)}
-            for turn in turns
-            if turn.role != "system"
-        ]
-        memory = [summary_message(context.checkpoint)] if context else []
-        if (
-            compact
-            and estimate_tokens(memory + messages) > token_budget * COMPACTION_TRIGGER_FRACTION
-        ):
-            # Pin the initiating instruction/live state and its entire active tool tail.
-            latest_user = max(
+        current_hour = datetime.now(UTC).replace(minute=0, second=0, microsecond=0)
+        extend_past = 0
+        while compact:
+            cutoff_id = next(
                 (
-                    i
-                    for i, turn in enumerate(turns)
-                    if turn.role == "user" and not turn.is_tool_response
+                    cutoff
+                    for cutoff in _closed_hour_cutoffs(turns, current_hour)
+                    if cutoff > extend_past
                 ),
-                default=0,
+                None,
             )
-            recent_tokens = 0
-            cutoff_id = None
-            for index in range(len(turns) - 1, 0, -1):
-                turn = turns[index]
-                if turn.role != "system":
-                    recent_tokens += estimate_tokens(
-                        [{"role": turn.role, "content": json.loads(turn.content_json)}]
-                    )
-                if index > latest_user:
-                    continue
-                if recent_tokens > token_budget:
-                    break
-                if (
-                    recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION
-                    and cutoff_id is not None
-                ):
-                    break
-                if turn.role != "system" and not turn.is_tool_response:
-                    cutoff_id = turns[index - 1].id
-                if recent_tokens > token_budget * COMPACTION_SUFFIX_FRACTION:
-                    break
-            if cutoff_id is not None:
+            if cutoff_id is None:
+                break
+            failed = False
+            extend_past = 0
+            try:
+                # Each window commits before the next call; later failure cannot roll it back.
+                await generate_checkpoint(guild_id, conversation_id, cutoff_id=cutoff_id)
+            except CheckpointNotReduced:
+                # Sparse windows may need another closed hour of original evidence to shrink.
+                extend_past = cutoff_id
+            except Exception:
+                logger.exception("conversation=%s automatic compaction failed", conversation_id)
+                failed = True
+            # Revalidate the entire active chain even on failure: a clear must not revive memory.
+            context = await read_checkpoint(guild_id, conversation_id, enforce_budget=False)
+            if context is not None:
+                turns = context.suffix
+            else:
+                db = await get_db()
                 try:
-                    await generate_checkpoint(guild_id, conversation_id, cutoff_id=cutoff_id)
-                except Exception:
-                    logger.exception("conversation=%s automatic compaction failed", conversation_id)
-                # Revalidate even on failure: a concurrent clear must not revive memory.
-                refreshed = await read_checkpoint(guild_id, conversation_id, enforce_budget=False)
-                if refreshed is not None:
-                    context = refreshed
-                    turns = refreshed.suffix
-                else:
-                    # Reload source after a possible clear or failed first build.
-                    db = await get_db()
-                    try:
-                        guild_pk = await _scope(db, guild_id, conversation_id)
-                        turns = await _source_rows(db, guild_pk, conversation_id)
-                    finally:
-                        await db.close()
-                    context = None
+                    guild_pk = await _scope(db, guild_id, conversation_id)
+                    turns = await _source_rows(db, guild_pk, conversation_id)
+                finally:
+                    await db.close()
+            if failed:
+                break
         return _Window(turns, 0, checkpoint_context=context)
 
     async def _fetch_conversation_turns(self, db, conversation_id: int) -> list[ForemanTurn]:
@@ -259,7 +268,6 @@ class ConversationHistory:
         user_id: str,
         conversation_id: int | None = None,
         *,
-        token_budget: int = FOREMAN_CONTEXT_TOKEN_BUDGET,
         compact: bool = True,
     ) -> _Window:
         """Fetch this run's turns (oldest→newest) plus the cutoff index.
@@ -282,9 +290,7 @@ class ConversationHistory:
         intact — no orphaned tool_use blocks, no synthetic repairs.
         """
         if conversation_id is not None and self._checkpoint_mode == "auto":
-            return await self._automatic_window(
-                guild_id, conversation_id, token_budget, compact=compact
-            )
+            return await self._automatic_window(guild_id, conversation_id, compact=compact)
         if conversation_id is not None and self._checkpoint_mode != "off":
             try:
                 context = await read_checkpoint(guild_id, conversation_id)
@@ -359,16 +365,17 @@ class ConversationHistory:
         never trim the resulting memory. Explicit legacy modes retain their
         original token-budget behavior.
         """
-        window = await self._load_turns(
-            guild_id, user_id, conversation_id, token_budget=token_budget
-        )
+        window = await self._load_turns(guild_id, user_id, conversation_id)
         messages = [
             {"role": t.role, "content": json.loads(t.content_json)}
             for t in window.turns[window.cutoff :]
             if t.role != "system"
         ]
         if window.checkpoint_context is not None:
-            messages = [summary_message(window.checkpoint_context.checkpoint), *messages]
+            messages = [
+                *(summary_message(segment) for segment in window.checkpoint_context.checkpoints),
+                *messages,
+            ]
         else:
             while messages and messages[0]["role"] != "user":
                 messages.pop(0)
@@ -402,7 +409,7 @@ class ConversationHistory:
                 break
 
         total = sum(1 for t in turns if t.role != "system")
-        if not turns:
+        if not turns and window.checkpoint_context is None:
             return {"system": system_content, "messages": [], "total": 0}
 
         messages: list[dict] = [
@@ -419,29 +426,27 @@ class ConversationHistory:
         ]
         if window.checkpoint_context is not None:
             context = window.checkpoint_context
-            checkpoint = context.checkpoint
-            messages.insert(
-                0,
+            metadata = [
+                checkpoint.model_dump(exclude={"summary_json"})
+                for checkpoint in context.checkpoints
+            ]
+            summaries = [
                 {
                     **summary_message(checkpoint),
                     "id": None,
                     "is_tool_response": False,
                     "parent_id": None,
                     "created_at": checkpoint.created_at,
-                },
-            )
+                    "checkpoint": info,
+                }
+                for checkpoint, info in zip(context.checkpoints, metadata, strict=True)
+            ]
             return {
                 "system": system_content,
-                "messages": messages,
+                "messages": summaries + messages,
                 "total": context.total,
-                "checkpoint": {
-                    "id": checkpoint.id,
-                    "generation": checkpoint.generation,
-                    "source_start_id": checkpoint.source_start_id,
-                    "source_end_id": checkpoint.source_end_id,
-                    "source_count": checkpoint.source_count,
-                    "renderer_version": checkpoint.renderer_version,
-                },
+                "checkpoint": metadata[-1],
+                "checkpoints": metadata,
             }
         while messages and messages[0]["role"] != "user":
             messages.pop(0)

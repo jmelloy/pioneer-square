@@ -2,7 +2,7 @@
 
 import asyncio
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 from uuid import uuid4
@@ -16,8 +16,9 @@ from foreman.checkpoints import (
     read_checkpoint,
     summary_message,
 )
-from foreman.compaction import generate_checkpoint
+from foreman.compaction import SYSTEM_PROMPT, generate_checkpoint
 from foreman.history import ConversationHistory
+from foreman.message_utils import estimate_tokens
 from foreman.providers.bedrock import (
     anthropic_messages_to_converse,
     anthropic_messages_to_responses_input,
@@ -88,7 +89,6 @@ async def test_full_range_beyond_prefetch_bound_and_scope_isolation(client):
     ]
     assert source.source_start_id == rows[0].id
     assert source.source_end_id == rows[-3].id
-    assert source.previous_summary_json is None
     checkpoint = await publish(guild, source)
     context = await read_checkpoint(guild, conversation)
     assert context.checkpoint.id == checkpoint.id
@@ -235,7 +235,7 @@ async def test_cutoff_cannot_split_tool_batch_and_recent_pair_is_exact(client):
     assert messages[1]["content"] == json.loads(rows[2].content_json)
     assert messages[2]["content"] == json.loads(rows[3].content_json)
     after_pair = await prepare_checkpoint(guild, conversation, cutoff_id=rows[3].id)
-    assert after_pair.previous_summary_json is not None
+    assert after_pair.source_start_id == rows[2].id
     assert [row.id for row in after_pair.uncovered] == [rows[2].id, rows[3].id]
 
 
@@ -275,7 +275,7 @@ async def test_append_during_build_generation_cas_and_incremental_coverage(clien
     assert (await read_checkpoint(guild, conversation)).suffix[-1].id == appended.id
     source2 = await prepare_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
     assert source2.previous_generation == 1
-    assert source2.previous_summary_json == winners[0].summary_json
+    assert source2.source_start_id == rows[4].id
     assert [row.id for row in source2.uncovered] == [row.id for row in rows[4:-1]]
     second = await publish(guild, source2)
     assert second.generation == 2
@@ -344,7 +344,7 @@ async def test_invalid_summary_never_publishes_or_rewrites_source(client, invali
     if invalid == "missing_section":
         del candidate["constraints"]
     elif invalid == "empty":
-        candidate["goals"] = []
+        candidate = {section: [] for section in SUMMARY_SECTIONS}
     elif invalid == "foreign_citation":
         candidate["goals"][0]["source_ids"] = [rows[-1].id]
     elif invalid == "tool_block":
@@ -436,13 +436,21 @@ async def test_generation_incremental_full_coverage_and_separate_usage(client, c
     checkpoint = await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
     assert checkpoint.predecessor_id == first.id
     assert checkpoint.model == "proxy-effective-model"
-    assert checkpoint.source_count == 299
-    assert calls[0]["prior_summary"] == json.loads(first.summary_json)
+    assert checkpoint.source_count == 295
+    assert calls[0]["prior_summary"] is None
     assert [turn["id"] for call in calls for turn in call["new_source"]] == [
         row.id for row in rows[4:-1]
     ]
-    for previous_call, next_call in zip(calls, calls[1:], strict=False):
-        assert next_call["prior_summary"] == summary(previous_call["new_source"][0]["id"])
+    assert len(calls) == 1
+    assert (
+        estimate_tokens(
+            [
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": json.dumps(calls[0])},
+            ]
+        )
+        > 16000
+    )
     with _sync_session(db_url) as db:
         logs = db.scalars(
             select(ApiRequestLog).where(ApiRequestLog.conversation_id == conversation)
@@ -464,40 +472,50 @@ async def test_generation_incremental_full_coverage_and_separate_usage(client, c
         )
 
 
-async def test_generation_chunks_keep_tool_exchanges_whole(client, compaction_model):
+async def test_generation_submits_large_tool_exchange_whole(client, compaction_model):
     _, db_url = client
     guild = "generation-pairs"
     conversation, rows = seed(db_url, guild, count=20)
     tool_rows(db_url, rows)
+    with _sync_session(db_url) as db:
+        result = json.loads(rows[3].content_json)
+        result[0]["content"] = "x" * 80000
+        rows[3].content_json = json.dumps(result)
+        db.merge(rows[3])
+        db.commit()
     _, calls, _ = compaction_model
-    await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id, input_token_budget=700)
-    assert len(calls) > 1
-    for call in calls:
-        ids = {turn["id"] for turn in call["new_source"]}
-        assert (rows[2].id in ids) == (rows[3].id in ids)
+
+    await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+
+    assert len(calls) == 1
+    assert calls[0]["new_source"] == [
+        {
+            "id": row.id,
+            "role": row.role,
+            "content": json.loads(row.content_json),
+            "created_at": row.created_at.isoformat(),
+        }
+        for row in rows[:-1]
+    ]
 
 
-async def test_generation_chunk_failure_is_bounded_and_keeps_previous(client, compaction_model):
+async def test_generation_later_failure_is_bounded_and_keeps_previous(client, compaction_model):
     _, db_url = client
-    guild = "generation-chunk-failure"
+    guild = "generation-later-failure"
     conversation, rows = seed(db_url, guild, count=30)
-    first = await publish(
-        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[1].id)
-    )
-    provider, calls, complete = compaction_model
+    first = await generate_checkpoint(guild, conversation, cutoff_id=rows[7].id)
+    provider, _, _ = compaction_model
+    provider.side_effect = RuntimeError("provider input limit exceeded")
 
-    async def fail_later(*args, **kwargs):
-        if calls:
-            raise RuntimeError("offline failure")
-        return await complete(*args, **kwargs)
+    with pytest.raises(RuntimeError, match="provider input limit exceeded"):
+        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
 
-    provider.side_effect = fail_later
-    with pytest.raises(RuntimeError, match="offline failure"):
-        await generate_checkpoint(
-            guild, conversation, cutoff_id=rows[-2].id, input_token_budget=700
-        )
     assert provider.await_count == 3
-    assert (await read_checkpoint(guild, conversation)).checkpoint.id == first.id
+    context = await read_checkpoint(guild, conversation)
+    assert context.checkpoint.id == first.id
+    assert context.checkpoint.summary_json == first.summary_json
+    assert [row.id for row in context.suffix] == [row.id for row in rows[8:]]
+    assert [row.content_json for row in context.suffix] == [row.content_json for row in rows[8:]]
     with _sync_session(db_url) as db:
         logs = db.scalars(
             select(ApiRequestLog).where(ApiRequestLog.conversation_id == conversation)
@@ -512,7 +530,7 @@ async def test_generation_chunk_failure_is_bounded_and_keeps_previous(client, co
 
 
 @pytest.mark.parametrize(
-    "invalid", ["json", "sections", "citation", "future", "tool", "truncated", "large", "unicode"]
+    "invalid", ["json", "sections", "citation", "tool", "truncated", "large", "unicode"]
 )
 async def test_generated_invalid_output_preserves_previous(client, compaction_model, invalid):
     _, db_url = client
@@ -525,7 +543,7 @@ async def test_generated_invalid_output_preserves_previous(client, compaction_mo
 
     async def invalid_response(*args, **kwargs):
         result = await complete(*args, **kwargs)
-        candidate = summary(rows[0].id)
+        candidate = summary(rows[2].id)
         if invalid == "json":
             result.response.content[0].text = "not JSON"
             return result
@@ -533,8 +551,6 @@ async def test_generated_invalid_output_preserves_previous(client, compaction_mo
             candidate.pop("completed")
         if invalid == "citation":
             candidate["goals"][0]["source_ids"] = [rows[-1].id]
-        if invalid == "future":
-            candidate["goals"][0]["source_ids"] = [rows[-2].id]
         if invalid == "large":
             candidate["goals"][0]["text"] = "x" * 20000
         if invalid == "unicode":
@@ -548,12 +564,7 @@ async def test_generated_invalid_output_preserves_previous(client, compaction_mo
 
     provider.side_effect = invalid_response
     with pytest.raises(CheckpointError):
-        await generate_checkpoint(
-            guild,
-            conversation,
-            cutoff_id=rows[-2].id,
-            input_token_budget=700 if invalid == "future" else 16000,
-        )
+        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
     assert provider.await_count == (1 if invalid in ("large", "unicode") else 2)
     assert (await read_checkpoint(guild, conversation)).checkpoint.id == first.id
     with _sync_session(db_url) as db:
@@ -596,12 +607,215 @@ async def test_generation_stale_publication_is_not_retried(client, compaction_mo
     assert (await read_checkpoint(guild, conversation)).checkpoint.id == winner.id
 
 
-async def test_generation_oversized_exchange_never_calls_model(client, compaction_model):
+async def test_generation_provider_failure_without_checkpoint_preserves_source(
+    client, compaction_model
+):
     _, db_url = client
-    guild = "generation-oversized"
-    conversation, rows = seed(db_url, guild)
+    guild = "generation-provider-limit"
+    conversation, rows = seed(db_url, guild, count=300)
     provider, _, _ = compaction_model
-    with pytest.raises(CheckpointError, match="safe boundary"):
-        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id, input_token_budget=1)
-    provider.assert_not_awaited()
+    provider.side_effect = RuntimeError("provider input limit exceeded")
+
+    with pytest.raises(RuntimeError, match="provider input limit exceeded"):
+        await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+
+    assert provider.await_count == 2
     assert await read_checkpoint(guild, conversation) is None
+    with _sync_session(db_url) as db:
+        actual = db.scalars(
+            select(ForemanTurn)
+            .where(ForemanTurn.conversation_id == conversation)
+            .order_by(ForemanTurn.id)
+        ).all()
+        assert [row.model_dump() for row in actual] == [row.model_dump() for row in rows]
+
+
+@pytest.mark.parametrize("fallback_fits", [True, False], ids=["fits", "still-too-large"])
+async def test_auto_provider_failure_reuses_valid_memory_without_discarding_suffix(
+    client, compaction_model, fallback_fits
+):
+    _, db_url = client
+    guild = f"generation-auto-fallback-{fallback_fits}"
+    conversation, rows = seed(db_url, guild, count=30)
+    with _sync_session(db_url) as db:
+        for row in rows[:-1]:
+            row.created_at = datetime.now(UTC) - timedelta(hours=2)
+            db.merge(row)
+        db.commit()
+    first = await generate_checkpoint(guild, conversation, cutoff_id=rows[7].id)
+    context = await read_checkpoint(guild, conversation)
+    expected = [summary_message(first)] + [
+        {"role": row.role, "content": json.loads(row.content_json)} for row in rows[8:]
+    ]
+    budget = int(estimate_tokens(expected) / (0.8 if fallback_fits else 1.1))
+    provider, _, _ = compaction_model
+    provider.reset_mock()
+    provider.side_effect = RuntimeError("provider input limit exceeded")
+
+    if fallback_fits:
+        assert (
+            await ConversationHistory().load_for_llm(
+                guild, "owner", conversation, token_budget=budget
+            )
+            == expected
+        )
+    else:
+        with pytest.raises(CheckpointError, match="Intact conversation history exceeds"):
+            await ConversationHistory().load_for_llm(
+                guild, "owner", conversation, token_budget=budget
+            )
+
+    assert provider.await_count == 2
+    refreshed = await read_checkpoint(guild, conversation)
+    assert refreshed.checkpoint.model_dump() == context.checkpoint.model_dump()
+    assert [row.model_dump() for row in refreshed.suffix] == [row.model_dump() for row in rows[8:]]
+    with _sync_session(db_url) as db:
+        actual = db.scalars(
+            select(ForemanTurn)
+            .where(ForemanTurn.conversation_id == conversation)
+            .order_by(ForemanTurn.id)
+        ).all()
+        assert [row.model_dump() for row in actual] == [row.model_dump() for row in rows]
+
+
+async def test_legacy_latest_cumulative_base_is_kept_once_before_independent_windows(
+    client, compaction_model
+):
+    from foreman.checkpoints import _digest
+
+    _, db_url = client
+    guild = "checkpoint-legacy-base"
+    conversation, rows = seed(db_url, guild, count=12)
+    first = await publish(
+        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[2].id)
+    )
+    with _sync_session(db_url) as db:
+        old = db.get(ForemanCheckpoint, first.id)
+        old.renderer_version = 1
+        # The latest legacy cumulative summary replaces earlier cumulative generations.
+        legacy = ForemanCheckpoint(
+            guild_id=rows[0].guild_id,
+            conversation_id=conversation,
+            generation=2,
+            predecessor_id=first.id,
+            renderer_version=1,
+            source_start_id=rows[0].id,
+            source_end_id=rows[5].id,
+            source_count=6,
+            source_digest=_digest(rows[:6]),
+            summary_json=json.dumps(summary(rows[0].id)),
+            model="legacy-fixture",
+            prompt_version="compaction-v1",
+            created_at=datetime.now(UTC),
+        )
+        db.add(legacy)
+        db.commit()
+    context = await read_checkpoint(guild, conversation)
+    assert [checkpoint.id for checkpoint in context.checkpoints] == [legacy.id]
+    provider, calls, _ = compaction_model
+    window = await generate_checkpoint(guild, conversation, cutoff_id=rows[-2].id)
+    assert provider.await_count == 1
+    assert calls[0]["prior_summary"] is None
+    assert [turn["id"] for turn in calls[0]["new_source"]] == [row.id for row in rows[6:-1]]
+    expected = [
+        summary_message(legacy),
+        summary_message(window),
+        *[{"role": row.role, "content": json.loads(row.content_json)} for row in rows[-1:]],
+    ]
+    assert await ConversationHistory().load_for_llm(guild, "owner", conversation) == expected
+    assert (
+        await ConversationHistory(checkpoint_mode="read").load_for_llm(guild, "owner", conversation)
+        == expected
+    )
+    # A source edit in the legacy base still invalidates the entire active chain.
+    with _sync_session(db_url) as db:
+        row = db.get(ForemanTurn, rows[0].id)
+        row.content_json = json.dumps("changed legacy goal")
+        db.commit()
+    with pytest.raises(CheckpointError, match="source changed"):
+        await read_checkpoint(guild, conversation)
+
+
+async def test_v2_can_cite_completed_fact_without_fabricating_legacy_goal(client):
+    _, db_url = client
+    guild = "checkpoint-cited-fact"
+    conversation, rows = seed(db_url, guild)
+    source = await prepare_checkpoint(guild, conversation, cutoff_id=rows[-3].id)
+    candidate = {section: [] for section in SUMMARY_SECTIONS}
+    candidate["completed"] = [{"text": "Inspected the evidence", "source_ids": [rows[0].id]}]
+    checkpoint = await publish_checkpoint(
+        guild, source, candidate, model="fixture", prompt_version="v2"
+    )
+    assert (await read_checkpoint(guild, conversation)).checkpoint.id == checkpoint.id
+    with _sync_session(db_url) as db:
+        old = db.get(ForemanCheckpoint, checkpoint.id)
+        old.renderer_version = 1
+        db.commit()
+    with pytest.raises(CheckpointError, match="cited goal"):
+        await read_checkpoint(guild, conversation)
+
+
+@pytest.mark.parametrize("mutation", ["content", "timestamp", "delete", "summary", "guild"])
+async def test_older_active_segment_is_revalidated_on_read_prepare_and_publish(client, mutation):
+    _, db_url = client
+    guild = "checkpoint-chain-mutation-" + mutation
+    conversation, rows = seed(db_url, guild, count=20)
+    first = await publish(
+        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[5].id)
+    )
+    await publish(guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[11].id))
+    candidate = await prepare_checkpoint(guild, conversation, cutoff_id=rows[17].id)
+    other, other_rows = seed(db_url, guild + "-other")
+    with _sync_session(db_url) as db:
+        if mutation in ("content", "timestamp", "delete"):
+            old = db.get(ForemanTurn, rows[0].id)
+            if mutation == "content":
+                old.content_json = json.dumps("changed old source")
+            elif mutation == "timestamp":
+                old.created_at += timedelta(hours=1)
+            else:
+                db.delete(old)
+        else:
+            old = db.get(ForemanCheckpoint, first.id)
+            if mutation == "summary":
+                old.summary_json = "invalid JSON"
+            else:
+                old.guild_id = other_rows[0].guild_id
+                old.conversation_id = other
+        db.commit()
+    with pytest.raises(CheckpointError):
+        await read_checkpoint(guild, conversation)
+    with pytest.raises(CheckpointError):
+        await prepare_checkpoint(guild, conversation, cutoff_id=rows[17].id)
+    with pytest.raises(CheckpointError):
+        await publish(guild, candidate)
+
+
+@pytest.mark.parametrize("mutation", ["gap", "overlap", "missing", "generation", "renderer"])
+async def test_active_chain_rejects_gaps_overlaps_or_invalid_predecessor(client, mutation):
+    from foreman.checkpoints import _digest
+
+    _, db_url = client
+    guild = "checkpoint-chain-structure-" + mutation
+    conversation, rows = seed(db_url, guild, count=20)
+    await publish(guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[5].id))
+    second = await publish(
+        guild, await prepare_checkpoint(guild, conversation, cutoff_id=rows[11].id)
+    )
+    with _sync_session(db_url) as db:
+        changed = db.get(ForemanCheckpoint, second.id)
+        if mutation in ("gap", "overlap"):
+            start = 7 if mutation == "gap" else 5
+            changed.source_start_id = rows[start].id
+            changed.source_count = 12 - start
+            changed.source_digest = _digest(rows[start:12])
+            changed.summary_json = json.dumps(summary(rows[start].id))
+        elif mutation == "missing":
+            changed.predecessor_id = None
+        elif mutation == "generation":
+            changed.generation += 1
+        else:
+            changed.renderer_version = 99
+        db.commit()
+    with pytest.raises(CheckpointError):
+        await read_checkpoint(guild, conversation)
