@@ -73,10 +73,10 @@ final class WorkspaceSession {
         guard let tap = alerts?.pending, readyAlertID == tap.id, let token else { return .ignored }
         do {
             let api = WorkspaceAPI(client: client, guild: tap.guild, token: token)
-            let run = try await api.alertTask(tap.task)
-            let memberships =
-                guilds.contains(where: { $0.id == tap.guild })
-                ? guilds : try await client.guilds(token: token)
+            async let task = api.alertTask(tap.task)
+            async let lookup = guilds.contains(where: { $0.id == tap.guild })
+                ? guilds : client.guilds(token: token)
+            let (run, memberships) = try await (task, lookup)
             guard memberships.contains(where: { $0.id == tap.guild }) else {
                 throw PioneerClient.Unavailable()
             }
@@ -150,8 +150,9 @@ final class WorkspaceSession {
     }
 
     private func loadWorkspace(_ credential: String) async throws {
-        let user = try await client.account(token: credential)
-        let memberships = try await client.guilds(token: credential)
+        async let profile = client.account(token: credential)
+        async let groups = client.guilds(token: credential)
+        let (user, memberships) = try await (profile, groups)
         account = user
         alerts?.start(user: user.githubUserId, credential: credential)
         guilds = memberships

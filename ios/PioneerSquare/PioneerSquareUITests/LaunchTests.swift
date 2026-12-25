@@ -17,6 +17,28 @@ final class LaunchTests: XCTestCase {
     }
 
     @MainActor
+    func testNetworkDiagnostics() {
+        let app = XCUIApplication()
+        app.launchEnvironment["PIONEER_BACKEND_URL"] = "https://ui-tests.invalid"
+        app.launch()
+        app.tabBars.buttons["More"].tap()
+        app.buttons["Server details"].tap()
+        app.buttons["Check connection"].tap()
+        let failure = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS 'Could not read the server'"))
+        XCTAssertTrue(failure.firstMatch.waitForExistence(timeout: 15))
+        app.navigationBars.buttons["More"].tap()
+        app.buttons["Network diagnostics"].tap()
+        XCTAssertTrue(app.staticTexts["GET ui-tests.invalid/.well-known/agent-card.json"].exists)
+        let screenshot = XCTAttachment(screenshot: app.screenshot())
+        screenshot.name = "Network diagnostics"
+        screenshot.lifetime = .keepAlways
+        add(screenshot)
+        app.buttons["Clear"].tap()
+        XCTAssertTrue(app.staticTexts["No network calls"].exists)
+    }
+
+    @MainActor
     func testInvalidBackendShowsConfigurationError() {
         let app = XCUIApplication()
         app.launchEnvironment["PIONEER_BACKEND_URL"] = "http://ui-tests.invalid"

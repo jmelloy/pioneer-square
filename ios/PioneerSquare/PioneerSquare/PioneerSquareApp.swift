@@ -261,6 +261,11 @@ private struct AccountView: View {
             NavigationLink("Server details") {
                 ServerView(connection: connection)
             }
+            Section("Debug") {
+                NavigationLink("Network diagnostics") {
+                    NetworkDiagnosticsView()
+                }
+            }
         }
         .formStyle(.grouped)
         .navigationTitle("More")
