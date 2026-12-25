@@ -600,19 +600,31 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                 await db.flush()
                 expected.append((log.timestamp, 0, log.id, -log.id))
             # A mirror in another conversation must not suppress a visible log.
-            db.add(Message(
-                guild_id=guild_pk, conversation_id=other_id, task_id=task_id,
-                created_at=log.timestamp, message_type="activity", source="worker",
-                from_agent="w-bounded", content="Other conversation",
-            ))
+            db.add(
+                Message(
+                    guild_id=guild_pk,
+                    conversation_id=other_id,
+                    task_id=task_id,
+                    created_at=log.timestamp,
+                    message_type="activity",
+                    source="worker",
+                    from_agent="w-bounded",
+                    content="Other conversation",
+                )
+            )
             for i in range(120):
                 at = timestamp + timedelta(seconds=200 + i)
                 source = "worker" if i % 2 else "api"
                 line = f"Artifact: report-{i}" if source == "api" else f"Raw {i}"
                 message = Message(
-                    guild_id=guild_pk, conversation_id=conv_id, task_id=task_id,
-                    created_at=at, message_type="activity", source=source,
-                    from_agent="w-bounded", content=line,
+                    guild_id=guild_pk,
+                    conversation_id=conv_id,
+                    task_id=task_id,
+                    created_at=at,
+                    message_type="activity",
+                    source=source,
+                    from_agent="w-bounded",
+                    content=line,
                 )
                 db.add(message)
                 await db.flush()
@@ -620,14 +632,19 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                 # Worker mirrors ignore text and suppress every sender/time match;
                 # API mirrors suppress only the exact Artifact line.
                 duplicate = TaskLog(
-                    task_id=task_id, timestamp=at, line=line,
-                    agent_id="", worker_id="w-bounded",
+                    task_id=task_id,
+                    timestamp=at,
+                    line=line,
+                    agent_id="",
+                    worker_id="w-bounded",
                 )
                 db.add(duplicate)
                 await db.flush()
                 suppressed.append(-duplicate.id)
                 extra = TaskLog(
-                    task_id=task_id, timestamp=at, line="Different text",
+                    task_id=task_id,
+                    timestamp=at,
+                    line="Different text",
                     worker_id="w-bounded",
                 )
                 db.add(extra)
@@ -636,13 +653,21 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                     expected.append((at, 0, extra.id, -extra.id))
                 else:
                     suppressed.append(-extra.id)
-                db.add(TaskLog(
-                    task_id=task_id, timestamp=at + timedelta(days=1),
-                    line="Hidden", level="debug",
-                ))
-                db.add(TaskLog(
-                    task_id=task_id, timestamp=at + timedelta(days=1), line=" \t\n",
-                ))
+                db.add(
+                    TaskLog(
+                        task_id=task_id,
+                        timestamp=at + timedelta(days=1),
+                        line="Hidden",
+                        level="debug",
+                    )
+                )
+                db.add(
+                    TaskLog(
+                        task_id=task_id,
+                        timestamp=at + timedelta(days=1),
+                        line=" \t\n",
+                    )
+                )
         await db.commit()
     expected_ids = [entry[3] for entry in sorted(expected)]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
@@ -659,9 +684,10 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
         remaining = remaining[:-100]
         before_id = page[0]["id"]
     assert test_client.get(url, headers=headers, params={"before_id": before_id}).json() == []
-    assert test_client.get(
-        url, headers=headers, params={"before_id": suppressed[0]}
-    ).status_code == 404
+    assert (
+        test_client.get(url, headers=headers, params={"before_id": suppressed[0]}).status_code
+        == 404
+    )
 
 
 async def test_legacy_worker_messages_represent_logs_without_deleting_either(client):
@@ -746,11 +772,11 @@ async def test_log_history_uses_primary_binding_and_filters_unsafe_or_orphan_log
     insert_task(db_url, slug, "t-log-primary", conversation_id=conv_id, state="done")
     insert_task(db_url, slug, "t-log-other", conversation_id=other_id)
     insert_task(db_url, slug, "t-log-unlinked")
-    insert_task(db_url, foreign_slug, "t-log-foreign", conversation_id=foreign_id)
+    insert_task(db_url, foreign_slug, "t-log-foreign")
     timestamp = datetime(2026, 1, 1, tzinfo=UTC)
     async with database.AsyncSessionLocal() as db:
         await db.execute(link_conversation_task(secondary_id, "t-log-primary"))
-        # A malformed cross-guild binding must not expose the foreign task.
+        # Even a primary cross-guild binding must not expose the foreign task.
         await db.execute(link_conversation_task(conv_id, "t-log-foreign"))
         levels = [None, "info", "thinking", "worker", "claude", "error", "warning"]
         for i, level in enumerate(levels):
@@ -801,6 +827,53 @@ async def test_log_history_uses_primary_binding_and_filters_unsafe_or_orphan_log
         ).status_code
         == 404
     )
+
+
+async def test_log_primary_binding_uses_created_at_then_conversation_id_even_if_archived(client):
+    test_client, db_url = client
+    slug = "g-log-binding-ties"
+    insert_guild(db_url, slug)
+    lower_id = insert_conversation(db_url, slug)
+    higher_id = insert_conversation(db_url, slug)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    for task_id in ["t-binding-tie", "t-binding-earlier"]:
+        insert_task(db_url, slug, task_id)
+    async with database.AsyncSessionLocal() as db:
+        db.add_all(
+            [
+                ConversationTask(
+                    conversation_id=higher_id,
+                    task_id="t-binding-tie",
+                    created_at=timestamp,
+                ),
+                ConversationTask(
+                    conversation_id=lower_id,
+                    task_id="t-binding-tie",
+                    created_at=timestamp,
+                    archived_at=timestamp,
+                ),
+                ConversationTask(
+                    conversation_id=lower_id,
+                    task_id="t-binding-earlier",
+                    created_at=timestamp,
+                ),
+                ConversationTask(
+                    conversation_id=higher_id,
+                    task_id="t-binding-earlier",
+                    created_at=timestamp - timedelta(seconds=1),
+                    archived_at=timestamp,
+                ),
+                TaskLog(task_id="t-binding-tie", timestamp=timestamp, line="Tie winner"),
+                TaskLog(task_id="t-binding-earlier", timestamp=timestamp, line="Earlier winner"),
+            ]
+        )
+        await db.commit()
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    for conv_id, expected in [(lower_id, "Tie winner"), (higher_id, "Earlier winner")]:
+        rows = test_client.get(
+            f"/api/guilds/{slug}/conversations/{conv_id}/messages", headers=headers
+        ).json()
+        assert [row["content"] for row in rows] == [expected]
 
 
 @pytest.mark.parametrize("task_id", ["t-ingest-foreign", "t-ingest-missing"])
