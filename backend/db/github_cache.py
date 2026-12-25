@@ -76,14 +76,10 @@ async def upsert_issue(
         GithubIssue.conversation_id, stmt.excluded.conversation_id
     )
     stmt = stmt.on_conflict_do_update(index_elements=["repo", "number"], set_=update_set)
-    await db.exec(stmt)
+    result = await db.exec(stmt.returning(GithubIssue).execution_options(populate_existing=True))
+    issue = result.scalars().one()
     await db.commit()
-    result = await db.exec(
-        select(GithubIssue).where(
-            col(GithubIssue.repo) == repo, col(GithubIssue.number) == payload["number"]
-        )
-    )
-    return result.one()
+    return issue
 
 
 async def upsert_pr(
@@ -128,14 +124,12 @@ async def upsert_pr(
         GithubPullRequest.conversation_id, stmt.excluded.conversation_id
     )
     stmt = stmt.on_conflict_do_update(index_elements=["repo", "number"], set_=update_set)
-    await db.exec(stmt)
-    await db.commit()
     result = await db.exec(
-        select(GithubPullRequest).where(
-            col(GithubPullRequest.repo) == repo, col(GithubPullRequest.number) == payload["number"]
-        )
+        stmt.returning(GithubPullRequest).execution_options(populate_existing=True)
     )
-    return result.one()
+    pr = result.scalars().one()
+    await db.commit()
+    return pr
 
 
 def conversation_item_filter(

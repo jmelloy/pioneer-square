@@ -1,12 +1,14 @@
 """Read-only pull request review for a task, with a stubbed GitHub."""
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
-from fastapi import HTTPException
+from fastapi import HTTPException, Response
 from helpers import insert_guild, insert_task, make_auth_token
+from models import Task
 from routes import pull_requests
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 SHA, NEW_SHA = "a" * 40, "b" * 40
 
@@ -76,6 +78,51 @@ def review(client, monkeypatch):
         lambda **kwargs: client_class(transport=httpx.MockTransport(github), **kwargs),
     )
     return http, db_url, headers, github
+
+
+@pytest.mark.parametrize("file_view", [False, True])
+async def test_pull_request_releases_reads_before_http(monkeypatch, file_view):
+    github = FakeGitHub()
+    github.files = [[_file("other.py")], [_file("app.py")]]
+    github.comments = [[], []]
+    client_class = httpx.AsyncClient
+    async with AsyncSession(expire_on_commit=False) as db:
+        rows = iter([Task(pr_url="https://github.com/team/repo/pull/7"), "viewer-token"])
+
+        async def read(statement):
+            if not db.in_transaction():
+                await db.begin()
+            return Mock(one_or_none=Mock(return_value=next(rows)))
+
+        def fetch(request):
+            assert not db.in_transaction()
+            return github(request)
+
+        monkeypatch.setattr(db, "exec", read)
+        monkeypatch.setattr(
+            pull_requests.httpx,
+            "AsyncClient",
+            lambda **kwargs: client_class(transport=httpx.MockTransport(fetch), **kwargs),
+        )
+        kwargs = dict(
+            guild_id="pr-review",
+            task_id="t-pr",
+            response=Response(),
+            github_user_id="viewer",
+            db=db,
+        )
+        if file_view:
+            result = await pull_requests.get_pull_request_file(
+                **kwargs, path="app.py", head_sha=SHA
+            )
+            assert result["path"] == "app.py"
+        else:
+            result = await pull_requests.get_pull_request(**kwargs)
+            assert len(result["files"]) == 2
+        assert any(request.url.params.get("page") == "2" for request in github.requests)
+        assert {request.headers["authorization"] for request in github.requests} == {
+            "Bearer viewer-token"
+        }
 
 
 BASE = "/guilds/pr-review/tasks/t-pr/pull-request"

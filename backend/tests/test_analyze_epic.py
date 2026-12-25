@@ -61,6 +61,9 @@ async def test_analyze_epic_dispatches(monkeypatch):
     import foreman.tools as tools
 
     class _FakeDB:
+        async def commit(self):
+            pass
+
         async def close(self):
             pass
 
