@@ -113,6 +113,7 @@ async def sync_all_repos_once() -> None:
             }
             if not repos:
                 continue
+            await db.commit()
             try:
                 creds = None if installation_ids else await _guild_github_token(guild.slug)
                 async with httpx.AsyncClient(timeout=30, event_hooks=EVENT_HOOKS) as client:
@@ -123,6 +124,8 @@ async def sync_all_repos_once() -> None:
                                 installation_id = await resolve_repo_installation(
                                     db, repo, installation_ids
                                 )
+                                # Release the installation lock before token and repository I/O.
+                                await db.commit()
                                 token = await asyncio.to_thread(
                                     get_app_installation_token, installation_id
                                 )
