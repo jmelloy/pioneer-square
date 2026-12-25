@@ -514,20 +514,24 @@ async def test_discord_activity_sender_avatar(monkeypatch, avatar):
             assert "embeds" not in message
 
 
-async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client):
+@pytest.mark.parametrize("task_count", [1, 3])
+async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, task_count):
     test_client, db_url = client
-    slug = "g-mixed-pages"
+    slug = f"g-mixed-pages-{task_count}"
     insert_guild(db_url, slug)
     conv_id = insert_conversation(db_url, slug)
-    insert_task(db_url, slug, "t-mixed-pages", conversation_id=conv_id, state="done")
+    task_ids = [f"t-mixed-pages-{task_count}-{i}" for i in range(task_count)]
+    for task_id in task_ids:
+        insert_task(db_url, slug, task_id, conversation_id=conv_id, state="done")
     timestamp = datetime(2026, 1, 1, tzinfo=UTC)
     expected = []
     async with database.AsyncSessionLocal() as db:
         guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
         # Both sources cross page boundaries, including one boundary inside a timestamp tie.
         for i in range(120):
-            created_at = timestamp + timedelta(seconds=i // 60)
-            log = TaskLog(task_id="t-mixed-pages", timestamp=created_at, line=f"Log {i}")
+            # IDs are not chronological; both sources have large timestamp ties.
+            created_at = timestamp + timedelta(seconds=(119 - i) // 60)
+            log = TaskLog(task_id=task_ids[i % task_count], timestamp=created_at, line=f"Log {i}")
             message = Message(
                 guild_id=guild_pk,
                 conversation_id=conv_id,
@@ -568,6 +572,96 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client):
         url, headers=headers, params={"before_id": positive_cursor}
     ).json()
     assert [row["id"] for row in positive_page] == expected_ids[-120:-20]
+
+
+async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(client):
+    test_client, db_url = client
+    slug = "g-bounded-log-pages"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    other_id = insert_conversation(db_url, slug)
+    task_ids = ["t-bounded-a", "t-bounded-b"]
+    for task_id in task_ids:
+        insert_task(db_url, slug, task_id, conversation_id=conv_id)
+    timestamp = datetime(2026, 1, 1, tzinfo=UTC)
+    expected = []
+    suppressed = []
+    async with database.AsyncSessionLocal() as db:
+        guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+        for task_id in task_ids:
+            for i in range(130):
+                log = TaskLog(
+                    task_id=task_id,
+                    timestamp=timestamp + timedelta(seconds=i // 10),
+                    line=f"Visible {i}",
+                    worker_id="w-bounded",
+                )
+                db.add(log)
+                await db.flush()
+                expected.append((log.timestamp, 0, log.id, -log.id))
+            # A mirror in another conversation must not suppress a visible log.
+            db.add(Message(
+                guild_id=guild_pk, conversation_id=other_id, task_id=task_id,
+                created_at=log.timestamp, message_type="activity", source="worker",
+                from_agent="w-bounded", content="Other conversation",
+            ))
+            for i in range(120):
+                at = timestamp + timedelta(seconds=200 + i)
+                source = "worker" if i % 2 else "api"
+                line = f"Artifact: report-{i}" if source == "api" else f"Raw {i}"
+                message = Message(
+                    guild_id=guild_pk, conversation_id=conv_id, task_id=task_id,
+                    created_at=at, message_type="activity", source=source,
+                    from_agent="w-bounded", content=line,
+                )
+                db.add(message)
+                await db.flush()
+                expected.append((at, 1, message.id, message.id))
+                # Worker mirrors ignore text and suppress every sender/time match;
+                # API mirrors suppress only the exact Artifact line.
+                duplicate = TaskLog(
+                    task_id=task_id, timestamp=at, line=line,
+                    agent_id="", worker_id="w-bounded",
+                )
+                db.add(duplicate)
+                await db.flush()
+                suppressed.append(-duplicate.id)
+                extra = TaskLog(
+                    task_id=task_id, timestamp=at, line="Different text",
+                    worker_id="w-bounded",
+                )
+                db.add(extra)
+                await db.flush()
+                if source == "api":
+                    expected.append((at, 0, extra.id, -extra.id))
+                else:
+                    suppressed.append(-extra.id)
+                db.add(TaskLog(
+                    task_id=task_id, timestamp=at + timedelta(days=1),
+                    line="Hidden", level="debug",
+                ))
+                db.add(TaskLog(
+                    task_id=task_id, timestamp=at + timedelta(days=1), line=" \t\n",
+                ))
+        await db.commit()
+    expected_ids = [entry[3] for entry in sorted(expected)]
+    url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    remaining = expected_ids[:]
+    before_id = None
+    while remaining:
+        response = test_client.get(
+            url, headers=headers, params={} if before_id is None else {"before_id": before_id}
+        )
+        assert response.status_code == 200
+        page = response.json()
+        assert [row["id"] for row in page] == remaining[-100:]
+        remaining = remaining[:-100]
+        before_id = page[0]["id"]
+    assert test_client.get(url, headers=headers, params={"before_id": before_id}).json() == []
+    assert test_client.get(
+        url, headers=headers, params={"before_id": suppressed[0]}
+    ).status_code == 404
 
 
 async def test_legacy_worker_messages_represent_logs_without_deleting_either(client):
