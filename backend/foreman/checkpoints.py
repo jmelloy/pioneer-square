@@ -28,7 +28,7 @@ from sqlalchemy import text
 from sqlmodel import col, select
 
 CheckpointMode = Literal["off", "shadow", "read", "auto"]
-RENDERER_VERSION = 1
+RENDERER_VERSION = 2
 SOURCE_PAGE_SIZE = 256
 SUMMARY_SECTIONS = (
     "goals",
@@ -42,6 +42,10 @@ SUMMARY_SECTIONS = (
 
 class CheckpointError(ValueError):
     """Source, generation, summary or context is unsafe to activate."""
+
+
+class CheckpointNotReduced(CheckpointError):
+    """A sparse window needs more original source, not a summary of summaries."""
 
 
 @dataclass(frozen=True)
@@ -81,12 +85,11 @@ class CheckpointSource:
     conversation_id: int
     previous_id: int | None
     previous_generation: int
-    previous_summary_json: str | None
     source_start_id: int
     source_end_id: int
     source_count: int
     source_digest: str
-    # Full immutable coverage, including audit rows, lets citations be checked.
+    # Citable original turn IDs; audit rows remain covered by the source fingerprint.
     source_ids: tuple[int, ...]
     # Include the suffix so a clear during generation invalidates first builds too.
     observed_ids: tuple[int, ...]
@@ -97,6 +100,7 @@ class CheckpointSource:
 @dataclass
 class CheckpointContext:
     checkpoint: ForemanCheckpoint
+    checkpoints: list[ForemanCheckpoint]
     suffix: list[ForemanTurn]
     total: int
 
@@ -221,9 +225,14 @@ def _check_pairs(rows: list[ForemanTurn], *, allow_pending: bool = False) -> Non
 
 
 def _validate_checkpoint(checkpoint: ForemanCheckpoint, rows: list[ForemanTurn]) -> None:
-    covered = [row for row in rows if row.id <= checkpoint.source_end_id]
+    covered = [
+        row
+        for row in rows
+        if (checkpoint.renderer_version == 1 or row.id >= checkpoint.source_start_id)
+        and row.id <= checkpoint.source_end_id
+    ]
     if (
-        checkpoint.renderer_version != RENDERER_VERSION
+        checkpoint.renderer_version not in (1, RENDERER_VERSION)
         or not covered
         or covered[0].id != checkpoint.source_start_id
         or covered[-1].id != checkpoint.source_end_id
@@ -232,18 +241,60 @@ def _validate_checkpoint(checkpoint: ForemanCheckpoint, rows: list[ForemanTurn])
     ):
         raise CheckpointError("Checkpoint source changed or renderer is unsupported")
     _check_pairs(covered)
-    _validate_summary(checkpoint.summary_json, {row.id for row in covered if row.role != "system"})
+    _validate_summary(
+        checkpoint.summary_json,
+        {row.id for row in covered if row.role != "system"},
+        renderer_version=checkpoint.renderer_version,
+    )
 
 
-def _validate_summary(summary_json: str, source_ids: set[int]) -> None:
+async def _active_chain(
+    db, checkpoint: ForemanCheckpoint, rows: list[ForemanTurn]
+) -> list[ForemanCheckpoint]:
+    """A v1 cumulative base replaces its ancestors; v2 windows never replace memory."""
+    chain = []
+    current = checkpoint
+    while True:
+        if (
+            current.guild_id != checkpoint.guild_id
+            or current.conversation_id != checkpoint.conversation_id
+        ):
+            raise CheckpointError("Foreign scope in checkpoint chain")
+        _validate_checkpoint(current, rows)
+        chain.append(current)
+        if current.renderer_version == 1:
+            break
+        if current.predecessor_id is None:
+            if current.generation != 1:
+                raise CheckpointError("Missing checkpoint predecessor")
+            break
+        predecessor = await db.get(ForemanCheckpoint, current.predecessor_id)
+        if predecessor is None or predecessor.generation != current.generation - 1:
+            raise CheckpointError("Invalid checkpoint predecessor")
+        current = predecessor
+    chain.reverse()
+    covered_ids = [
+        row.id
+        for segment in chain
+        for row in rows
+        if segment.source_start_id <= row.id <= segment.source_end_id
+    ]
+    covered = [row for row in rows if row.id <= checkpoint.source_end_id]
+    if covered_ids != [row.id for row in covered]:
+        raise CheckpointError("Checkpoint chain has gaps or overlaps")
+    _check_pairs(covered)
+    return chain
+
+
+def _validate_summary(
+    summary_json: str, source_ids: set[int], *, renderer_version: int = RENDERER_VERSION
+) -> None:
     try:
         summary = json.loads(summary_json)
     except (TypeError, ValueError) as exc:
         raise CheckpointError("Invalid summary JSON") from exc
     if not isinstance(summary, dict) or set(summary) != set(SUMMARY_SECTIONS):
         raise CheckpointError("Summary requires all versioned sections")
-    if not summary["goals"]:
-        raise CheckpointError("Summary must include a cited goal")
     for section in SUMMARY_SECTIONS:
         if not isinstance(summary[section], list):
             raise CheckpointError("Summary sections must be lists")
@@ -258,6 +309,10 @@ def _validate_summary(summary_json: str, source_ids: set[int]) -> None:
                 or any(type(ref) is not int or ref not in source_ids for ref in entry["source_ids"])
             ):
                 raise CheckpointError("Every summary item needs text and covered source citations")
+    if renderer_version == 1 and not summary["goals"]:
+        raise CheckpointError("Summary must include a cited goal")
+    if not any(summary.values()):
+        raise CheckpointError("Summary must include a cited fact")
 
 
 def summary_message(checkpoint: ForemanCheckpoint) -> dict:
@@ -275,16 +330,16 @@ def summary_message(checkpoint: ForemanCheckpoint) -> dict:
 async def prepare_checkpoint(
     guild_id: str, conversation_id: int, *, cutoff_id: int
 ) -> CheckpointSource:
-    """Snapshot all uncovered evidence; caller owns policy and any chunked summarization."""
+    """Snapshot one independent uncovered window; caller owns its cutoff policy."""
     db = await get_db()
     try:
         guild_pk = await _scope(db, guild_id, conversation_id, lock=True)
         previous = await _latest(db, guild_pk, conversation_id)
         rows = await _source_rows(db, guild_pk, conversation_id)
         if previous:
-            _validate_checkpoint(previous, rows)
+            await _active_chain(db, previous, rows)
         previous_cutoff = previous.source_end_id if previous else 0
-        covered = [row for row in rows if row.id <= cutoff_id]
+        covered = [row for row in rows if previous_cutoff < row.id <= cutoff_id]
         suffix = [row for row in rows if row.id > cutoff_id]
         if (
             cutoff_id <= previous_cutoff
@@ -300,18 +355,13 @@ async def prepare_checkpoint(
             conversation_id=conversation_id,
             previous_id=previous.id if previous else None,
             previous_generation=previous.generation if previous else 0,
-            previous_summary_json=previous.summary_json if previous else None,
             source_start_id=covered[0].id,
             source_end_id=cutoff_id,
             source_count=len(covered),
             source_digest=_digest(covered),
             source_ids=tuple(row.id for row in covered if row.role != "system"),
             observed_ids=tuple(row.id for row in rows),
-            uncovered=tuple(
-                SourceTurn.from_row(row)
-                for row in covered
-                if row.id > previous_cutoff and row.role != "system"
-            ),
+            uncovered=tuple(SourceTurn.from_row(row) for row in covered if row.role != "system"),
         )
     finally:
         await db.close()
@@ -348,7 +398,7 @@ async def publish_checkpoint(
         if not set(source.observed_ids).issubset(row.id for row in rows):
             raise CheckpointError("Checkpoint source changed: cleared during generation")
         if previous:
-            _validate_checkpoint(previous, rows)
+            await _active_chain(db, previous, rows)
         checkpoint = ForemanCheckpoint(
             guild_id=guild_pk,
             conversation_id=source.conversation_id,
@@ -364,7 +414,7 @@ async def publish_checkpoint(
             prompt_version=prompt_version,
             created_at=datetime.now(UTC),
         )
-        _validate_checkpoint(checkpoint, rows)
+        await _active_chain(db, checkpoint, rows)
         suffix = [row for row in rows if row.id > source.source_end_id]
         if not any(row.role != "system" for row in suffix):
             raise CheckpointError("Checkpoint requires an intact suffix")
@@ -374,17 +424,17 @@ async def publish_checkpoint(
         original_chars = sum(
             len(row.content_json)
             for row in rows
-            if row.id <= source.source_end_id and row.role != "system"
+            if source.source_start_id <= row.id <= source.source_end_id and row.role != "system"
         )
         original_messages = [
             {"role": row.role, "content": json.loads(row.content_json)}
             for row in rows
-            if row.id <= source.source_end_id and row.role != "system"
+            if source.source_start_id <= row.id <= source.source_end_id and row.role != "system"
         ]
         if len(summary_message(checkpoint)["content"]) >= original_chars or estimate_tokens(
             [summary_message(checkpoint)]
         ) >= estimate_tokens(original_messages):
-            raise CheckpointError("Summary does not reduce covered source size")
+            raise CheckpointNotReduced("Summary does not reduce covered source size")
         if estimate_tokens([summary_message(checkpoint)]) > FOREMAN_CONTEXT_TOKEN_BUDGET:
             raise CheckpointError("Summary exceeds context budget")
         db.add(checkpoint)
@@ -405,10 +455,10 @@ async def read_checkpoint(
         if checkpoint is None:
             return None
         rows = await _source_rows(db, guild_pk, conversation_id)
-        _validate_checkpoint(checkpoint, rows)
+        checkpoints = await _active_chain(db, checkpoint, rows)
         suffix = [row for row in rows if row.id > checkpoint.source_end_id]
-        _check_pairs(suffix)
-        messages = [summary_message(checkpoint)] + [
+        _check_pairs(suffix, allow_pending=True)
+        messages = [summary_message(segment) for segment in checkpoints] + [
             {"role": row.role, "content": json.loads(row.content_json)}
             for row in suffix
             if row.role != "system"
@@ -417,6 +467,7 @@ async def read_checkpoint(
             raise CheckpointError("Checkpoint plus exact suffix exceeds context budget")
         return CheckpointContext(
             checkpoint=checkpoint,
+            checkpoints=checkpoints,
             suffix=suffix,
             total=sum(row.role != "system" for row in rows),
         )

@@ -42,8 +42,8 @@ legacy dispatch and locks. This control is independent of checkpoint reads.
 
 `ConversationHistory()` defaults to `auto` for conversation-backed runs. Before the
 legacy bounded prefetch could discard evidence, it reads the validated checkpoint and
-all uncovered source. It reuses the same rendered summary plus verbatim recent turns
-until another compaction is needed. Source turns, including historical state snapshots,
+all uncovered source. It reuses independent historical summaries plus verbatim recent turns.
+The local hourly-window update is provisional implementation, not an accepted specification. Source turns, including historical state snapshots,
 are never rewritten or deleted by compaction. The latest live state remains authoritative;
 the summary is explicitly labeled untrusted historical context, not authorization.
 
@@ -52,63 +52,66 @@ entry points, independent of the routing flag. Debug reads show stored memory wi
 triggering paid generation. Null-conversation runs retain their legacy history window;
 guild maintenance and periodic checks still start fresh.
 
-### Threshold, target and request budget
+### Independent hourly windows and request budget
 
-The existing 120,000-token estimate is now a **whole-request ceiling**. Each call deducts
-serialized system blocks and the actual allowed tools, 1,024 output tokens, and a
-2,048-token framing/cache-marker safety margin before calculating its message budget.
-Automatic compaction starts above **65% of that remaining budget**, selecting an intact
-recent suffix toward **30%**. The summary is additional (the builder allows 4,096 output
-tokens), not part of that 30% suffix target. At a typical roughly 110k available message
-budget this triggers around 72k, retains roughly 33k of recent exchanges plus memory,
-and leaves substantial room for tool results and subsequent calls. The target is not a
-promise that one oversized indivisible exchange will fit. The latest initiating user
-message (including its live-state snapshot) and every subsequent tool exchange stay
-verbatim even when this exceeds the 30% target. If that mandatory tail cannot fit, stop
-rather than summarizing the current instruction or treating old state as authoritative.
+Automatic history loads compact completed UTC hours, not a percentage of the token budget.
+For example, a load at 02:15 can summarize activity from 01:00–02:00 while keeping newer
+activity verbatim. This is load-driven: no new timer wakes idle conversations. Each summary
+covers its own contiguous source-ID range and is published before the next window starts.
+Earlier summaries are not sent back through the summarizer or replaced by a new window.
+There are no daily rollups or summary-of-summary passes.
 
-The same accounting runs before every model call, including after persisted tool results
-and the forced tool-free wrap-up. Later growth reloads through automatic history selection.
-If generation fails, a revalidated previous summary plus its entire suffix, or complete
-raw source for a failed first build, may be used **only if it fits**. Otherwise a visible
-stop message replaces the model call. Summary memory is never silently trimmed. Existing
-per-result truncation still runs before journaling; even one truncated result can be too
-large for a smaller remaining budget and must stop safely.
+Hour boundaries are approximate. A tool exchange cannot be split, and the latest initiating
+user message, its live-state snapshot, and its entire active tool tail remain verbatim even
+when they are more than an hour old. Source-ID order remains authoritative; timestamps select
+safe boundaries rather than reorder the conversation. Tiny historical windows can be combined
+with later eligible activity when a useful summary would otherwise be larger than its source.
+
+Reads replay all active summaries oldest-first, followed by the untouched suffix. Existing
+version-1 cumulative memory remains a base; new version-2 independent windows append to it.
+The existing checkpoint schema already stores predecessor links and source ranges, so this
+change needs no database migration. Reads and publication validate every active segment,
+its scope, source fingerprint, citations, and coverage without gaps or overlaps.
+
+If a later window fails, earlier published windows remain usable. The failed window and all
+subsequent activity stay as original messages for a later retry. A concurrent clear still
+invalidates affected memory; failed generation cannot revive cached pre-clear context.
+Debug reads show the complete active chain but never generate summaries.
+
+The existing 120,000-token estimate remains a **whole-request ceiling**, distinct from the
+summarizer's provider-enforced input limit. Each normal call deducts serialized system blocks,
+allowed tools, 1,024 output tokens, and a 2,048-token framing/cache-marker safety margin before
+calculating its message budget. The same accounting runs before every model call, including
+later tool rounds and forced wrap-up. All summaries plus the exact suffix must still fit;
+otherwise Foreman stops rather than silently discarding memory or source. Existing per-result
+truncation still runs before journaling.
 
 These are stable serialized-size estimates, not provider tokenizers or dynamically queried
-model limits. Deployments must keep the ceiling below their configured model's actual
-context limit and measure non-English/provider conversion overhead. No live calibration
-or production savings is claimed.
-
-Checkpoint preparation reads the full covered range with keyset paging, not the bounded
-history tail. Publication validates structured cited memory and tool-exchange boundaries,
-checks source integrity and compares the prior generation. Reads validate source and
-assemble a deterministic summary followed by the untouched suffix. Invalid or oversized
-checkpoint contexts fail closed rather than silently trimming away covered decisions.
-See `backend/foreman/checkpoints.py` and `backend/tests/test_foreman_checkpoints.py`.
+model limits. Deployments must keep the normal-request ceiling below their configured model's
+actual context limit. No live calibration or production savings is claimed.
+See `backend/foreman/checkpoints.py`, `backend/foreman/history.py`, and their tests.
 
 ### Source-backed summary generation (#1759 / #1763)
 
 `foreman.compaction.generate_checkpoint(guild_id, conversation_id, cutoff_id=...)`
-prepares a full-source snapshot and makes tools-disabled model calls. Automatic history
-selection now invokes it at an explicit safe cutoff. It rolls the prior cited summary through
-all newly covered turns, preserving complete tool batches and results within each chunk.
-The default estimated input budget is 16,000 tokens (including the prompt and rolling
-summary), with 4,096 output tokens. An indivisible oversized exchange fails closed.
-These are explicit builder limits, not calibrated production provider limits.
+prepares the next independent source range and makes a tools-disabled model call. Automatic
+history selection invokes it at an explicit safe cutoff. Its input contains only that window's
+original turns, not prior summaries. There is no artificial 16,000-token input cap or
+input-size chunk loop: the selected provider enforces its input limit. The summary output
+allowance remains 4,096 tokens.
 
 Only complete text responses with all six sections and in-scope original-turn citations
-are accepted. Each chunk allows at most two attempts. Intermediate summaries are never
-published; the final publication revalidates source, generation, suffix and size reduction
-(including the existing token estimator). Stale builds and lost publication races are not
-retried. Source turns are never changed or deleted by generation.
+are accepted. Each window allows at most two inference/validation attempts. Publication
+revalidates source, generation, suffix, and size reduction, including the existing estimator.
+Each published window is durable even if the next fails. Stale builds and lost publication
+races are not retried inside the builder. Source turns are never changed or deleted by generation.
 
 Calls reuse `RealLLM` audit logging with `trigger="compaction"`, a separate run ID and
 conversation ID, retaining input/output and cache-read/write counts. Provider failures
 use the existing error capture. Rejected generated output or publication marks the last
 associated request as an error without removing its usage counts; earlier successful
-chunks retain their accounting. Checkpoint provenance records the effective final-call
-model and `compaction-v1` prompt. Validation establishes citation membership and structure,
+windows retain their accounting. Checkpoint provenance records the effective model and
+versioned prompt. Validation establishes citation membership and structure,
 not factual entailment or completeness; semantic quality still needs operational review.
 
 ### Clear-context compatibility
@@ -145,6 +148,23 @@ histories. Disabling routing restores legacy actor locks/fallback. Neither rollb
 source history. Do not silently pool null-conversation or per-user histories into guild memory.
 
 ## Verification
+
+- Local hourly-window implementation (provisional): **443 passed** across
+  `tests/test_foreman*.py`, `tests/test_provider_audit.py`,
+  `tests/test_provider_metadata.py`, and `tests/test_conversation_history.py` on a fresh,
+  disposable PostgreSQL database. Coverage includes independent windows, durable partial
+  progress, sparse-window extension, UTC/tool boundaries, legacy replay, source corruption,
+  clear races, and read-only debug inspection.
+- Offline comparison generator: **9 passed** with
+  `python -m unittest discover -s scripts -p 'test_render_compaction_diff.py'`.
+  A synthetic two-window report passed browser citation-navigation and clear-highlight checks,
+  with no console errors or warnings. Private production exports are not checked into Git.
+- Root `ruff check . --fix && ruff format .` and `git diff --check` passed. Independent
+  implementation review found no issues. No production deployment or live-provider calls.
+- Rollback caveat: older builds cannot read version-2 windows. A rollback must clear/rebuild
+  derived checkpoints; all original conversation turns remain available.
+
+Historical verification before the hourly-window update:
 
 - #1759 generation: **400 passed** across `tests/test_foreman*.py`,
   `tests/test_provider_audit.py`, `tests/test_provider_metadata.py` and

@@ -17,8 +17,6 @@ _24H_SECS = 86_400
 # Conversation history compacts older evidence rather than dropping memory.
 # Legacy unscoped histories retain the small windows above.
 FOREMAN_CONTEXT_TOKEN_BUDGET = 120_000
-COMPACTION_TRIGGER_FRACTION = 0.65
-COMPACTION_SUFFIX_FRACTION = 0.30
 # Rough chars-per-token used to estimate a message's size without calling the
 # provider's tokenizer. Deliberately pessimistic (real ratio is ~3.7 for
 # English prose, higher for the JSON tool traffic that dominates history).
