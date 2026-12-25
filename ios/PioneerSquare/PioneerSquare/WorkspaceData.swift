@@ -223,7 +223,9 @@ struct WorkspaceAPI {
     }
 
     func roster() async throws -> GuildRoster {
-        try await client.request(base, token: token)
+        // Native history loads per conversation; the guild's recent messages are unused.
+        let url = base.appending(queryItems: [URLQueryItem(name: "include_messages", value: "false")])
+        return try await client.request(url, token: token)
     }
 
     func runs() async throws -> (items: [Run], supportsInbox: Bool) {
