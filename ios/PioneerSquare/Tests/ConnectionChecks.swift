@@ -100,7 +100,6 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
 
 private final class RosterServer: URLProtocol, @unchecked Sendable {
     static let phase = Mutex(0)
-    static let rosterRequests = Mutex(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -111,7 +110,6 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
         switch request.url!.path {
         case "/guilds/roster":
             precondition(request.url!.query == "include_messages=false")
-            Self.rosterRequests.withLock { $0 += 1 }
             let phase = Self.phase.withLock { $0 }
             let slots: String
             switch phase {
@@ -161,7 +159,6 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
 @MainActor
 private func checkWorkerDashboard() async throws {
     RosterServer.phase.withLock { $0 = 0 }
-    RosterServer.rosterRequests.withLock { $0 = 0 }
     let config = URLSessionConfiguration.ephemeral
     config.protocolClasses = [RosterServer.self]
     let client = PioneerClient(
@@ -176,11 +173,6 @@ private func checkWorkerDashboard() async throws {
         }, expired: { fatalError("Unexpected expiry") })
     workspace.setConnectivity(.online(.wifi))
     try await until { workspace.syncRevision == 1 }
-    precondition(RosterServer.rosterRequests.withLock { $0 } == 1)
-    workspace.setConnectivity(.background)
-    workspace.setConnectivity(.online(.wifi))
-    try await until { workspace.syncRevision == 2 }
-    precondition(RosterServer.rosterRequests.withLock { $0 } == 2)
 
     let busy = workspace.roster.dashboard[0]
     precondition(busy.id == "w1" && busy.state == "Busy")
@@ -230,4 +222,22 @@ private func checkWorkerDashboard() async throws {
         expired: { fatalError("Unexpected expiry") })
     await other.refresh()
     precondition(other.roster.dashboard.isEmpty && other.runs.isEmpty)
+
+    RosterServer.phase.withLock { $0 = 0 }
+    let changedDuringConnect = GuildWorkspace(
+        api: WorkspaceAPI(client: client, guild: "roster", token: "session"), userID: "user",
+        makeChannel: {
+            // No socket existed when these slots changed, so there will be no queued event.
+            RosterServer.phase.withLock { $0 = 1 }
+            return TestChannel()
+        }, expired: { fatalError("Unexpected expiry") })
+    changedDuringConnect.setConnectivity(.online(.wifi))
+    try await until { changedDuringConnect.syncRevision == 1 }
+    precondition(changedDuringConnect.roster.dashboard.map(\.id) == ["w2"])
+    changedDuringConnect.setConnectivity(.background)
+    RosterServer.phase.withLock { $0 = 0 }
+    changedDuringConnect.setConnectivity(.online(.wifi))
+    try await until { changedDuringConnect.syncRevision == 2 }
+    precondition(changedDuringConnect.roster.dashboard.map(\.id) == ["w2"])
+    changedDuringConnect.stop()
 }
