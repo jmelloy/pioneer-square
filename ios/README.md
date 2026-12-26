@@ -84,6 +84,9 @@ clears local credentials but cannot revoke the server session.
   guild, enter a first message and optionally name the thread (up to 48 characters).
   Cancel creates nothing. Send opens the new thread. If delivery cannot be confirmed,
   check history before resending the retained draft.
+- Conversation threads initially load the last hour. **Load all messages** retrieves
+  full history. Refresh resumes from the last fetched timestamp without rounding its
+  fractional seconds. See [timeline API semantics](../docs/conversation-timeline.md).
 - **Conversations** loads active threads first. Archived and closed conversations load when
   you select **All** or search, without blocking workspace startup or refresh. Search includes
   archived and closed conversations even from **Active**; clearing it restores your browsing filter.

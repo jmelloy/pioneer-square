@@ -244,7 +244,8 @@ final class ThreadModel {
             if error is PioneerClient.Unavailable || error is PioneerClient.Unauthorized {
                 messages = []
                 conversation = nil
-                hasEarlier = false
+                resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
+                hasEarlier = true
                 loadError = "Conversation unavailable. Check your access."
             } else {
                 loadError = "Couldn’t load messages."

@@ -187,9 +187,15 @@
       </div>
 
       <div class="body chat-messages" ref="messagesEl">
-        <button v-if="hasOlder" class="pixel-btn" :disabled="loadingOlder" @click="loadOlder">
+        <button
+          v-if="hasOlder"
+          class="pixel-btn"
+          :disabled="loadingOlder || loadingMessages || syncingMessages"
+          @click="loadOlder"
+        >
           {{ loadingOlder ? 'Loading…' : 'Load all activity' }}
         </button>
+        <div v-if="messagesError" class="chat-empty">{{ messagesError }}</div>
         <div v-if="loadingMessages" class="chat-empty">Loading messages…</div>
         <div v-else-if="groupedMessages.length === 0" class="chat-empty">
           No messages in this conversation yet.
@@ -566,10 +572,13 @@ const history = ref<ChatMessage[]>([])
 const resumeSince = ref<string>()
 const hasOlder = ref(false)
 const loadingOlder = ref(false)
+const syncingMessages = ref(false)
+const messagesError = ref<string | null>(null)
+let refreshPending = false
 
 async function loadOlder() {
   const guildId = guildStore.currentGuild?.id
-  if (!guildId || loadingOlder.value) return
+  if (!guildId || loadingOlder.value || loadingMessages.value || syncingMessages.value) return
   const conversationId = props.id
   loadingOlder.value = true
   const el = messagesEl.value
@@ -581,8 +590,11 @@ async function loadOlder() {
     const latest = page.at(-1)
     resumeSince.value = latest?.createdAt || latest?.created_at || resumeSince.value
     hasOlder.value = false
+    messagesError.value = null
     await nextTick()
     if (el) el.scrollTop += el.scrollHeight - height
+  } catch {
+    messagesError.value = 'Could not load full history. Try again.'
   } finally {
     loadingOlder.value = false
   }
@@ -697,6 +709,7 @@ async function load() {
   if (!guildId) return
   const conversationId = props.id
   history.value = []
+  messagesError.value = null
   conversationTasks.value = []
   tasksError.value = false
   hasOlder.value = true
@@ -716,6 +729,8 @@ async function load() {
     history.value = page
     const latest = page.at(-1)
     resumeSince.value = latest?.createdAt || latest?.created_at || since
+  } catch {
+    messagesError.value = 'Could not load messages. Try loading all activity.'
   } finally {
     loadingMessages.value = false
     await Promise.all([tasksLoad, metadataLoad])
@@ -758,14 +773,23 @@ onMounted(load)
 
 watch([() => props.id, () => guildStore.currentGuild?.id], load)
 
-watch(
-  () => guildStore.isConnected,
-  async (connected) => {
-    const guildId = guildStore.currentGuild?.id
-    if (!connected || !guildId || loadingMessages.value) return
-    const conversationId = props.id
-    // Resume from fetched history, not the live feed, which can arrive during reconnect.
-    const since = resumeSince.value
+async function refreshMessages() {
+  const guildId = guildStore.currentGuild?.id
+  if (
+    !refreshPending ||
+    !guildStore.isConnected ||
+    !guildId ||
+    loadingMessages.value ||
+    loadingOlder.value ||
+    syncingMessages.value
+  )
+    return
+  refreshPending = false
+  syncingMessages.value = true
+  const conversationId = props.id
+  // Resume from REST history, not live events that can arrive during reconnect.
+  const since = resumeSince.value
+  try {
     const page = await conversationsStore.fetchConversationMessages(
       guildId,
       conversationId,
@@ -776,8 +800,20 @@ watch(
     history.value = [...history.value, ...page.filter((m) => !seen.has(_msgKey(m)))]
     const latest = page.at(-1)
     resumeSince.value = latest?.createdAt || latest?.created_at || since
-  },
-)
+    messagesError.value = null
+  } catch {
+    messagesError.value = 'Could not refresh messages. Reconnect or load all activity to retry.'
+  } finally {
+    syncingMessages.value = false
+    if (refreshPending) void refreshMessages()
+  }
+}
+
+watch([() => guildStore.isConnected, loadingMessages, loadingOlder], ([connected]) => {
+  if (!connected) return
+  refreshPending = true
+  void refreshMessages()
+})
 
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48

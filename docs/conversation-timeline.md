@@ -1,60 +1,64 @@
-# Conversation timeline log retrieval
+# Conversation timeline retrieval
 
-Implemented for #1825, following the synthetic profiling in #1822.
+Implemented for [#1836](https://github.com/jmelloy/pioneer-square/issues/1836).
 
-`backend/routes/conversations.py::list_conversation_messages` reads Messages and
-TaskLogs separately and merges their latest 100 entries. Task-log retrieval now:
+## API
 
-1. Starts from this conversation's `conversation_tasks` bindings.
-2. Keeps guild-owned tasks whose earliest binding is this conversation, ordered by
-   binding `created_at`, then `conversation_id`. Archived bindings still count.
-3. Uses a LATERAL chronological read per task, applying cursor, visibility and
-   legacy-Message suppression **before** `ORDER BY timestamp DESC, id DESC LIMIT 100`.
-4. Takes the global log top 100, then merges with the Message top 100 as before.
+`GET /api/guilds/{guild_id}/conversations/{conversation_id}/messages` accepts
+an optional `since` timestamp. It returns **all** visible entries strictly newer
+than that instant, oldest first. Omitting `since` returns full history. There is
+no last-N limit or ID pagination; `before_id` is no longer supported.
+The conversation metadata endpoint is unchanged.
 
-Rows below a task's top 100 cannot enter the global top 100. At most `100 × eligible tasks`
-candidates reach the global log sort; this does **not** bound rows examined
-when hidden or duplicate logs must be skipped. Large task fanout remains a limit.
+```text
+/api/guilds/myguild/conversations/42/messages?since=2026-01-01T12%3A00%3A00.123456Z
+```
 
-Legacy suppression uses the known conversation ID instead of repeatedly resolving
-its primary binding for each log. Worker mirrors still match sender/task/time,
-regardless of content or multiplicity. API mirrors still require an exact
-`Artifact: ` line. No historical rows are deleted or rewritten. Shared discovery
-and participant queries retain their existing primary-binding semantics.
+- Use an ISO 8601 timestamp with a timezone (`Z` or a numeric offset).
+  Invalid timestamps and timestamps without a timezone return HTTP 422.
+- Equivalent offsets identify the same instant. Encode query parameters with
+  `URLSearchParams`/`URLQueryItem`, especially the `+` in positive offsets.
+- Filtering and returned timestamps retain PostgreSQL microsecond precision.
+  Cache the exact returned timestamp string, not a millisecond-rounded date.
+- At equal timestamps, TaskLogs precede Messages, then each source sorts by its
+  native numeric ID. TaskLog payload IDs remain negative; Message IDs are positive.
+- The response is a JSON array, not a cursor envelope. A time window is not
+  silently truncated, including when more than 100 entries share a timestamp.
 
-Migration `20261225_000000` creates `(task_id, timestamp, id)` concurrently, then
-concurrently removes the redundant task-only index. `(task_id, id)` remains for
-insertion-order log replay. Downgrade restores the task-only index first. Deploy
-the migration before the query: the LATERAL shape without its index can be slower.
+## Client workflow
 
-## Local validation
+Web and iOS initially request `since` one hour ago. Their full-history action omits
+`since`. After a successful read, clients can resume from the final entry's exact
+`created_at`/`createdAt` string. An empty response leaves the previous lower bound
+unchanged. The web detail panel refreshes on WebSocket connection and merges the
+result with cached history and live messages. Resume from the last REST response,
+not a newly received live event, so live delivery cannot skip an offline gap.
 
-Disposable PostgreSQL 18.3, freshly migrated UTF8 database, UTC timezone, synthetic
-16-task history with 160,000 physically interleaved logs, nonchronological IDs,
-timestamp ties and 10% hidden logs. Median `EXPLAIN (ANALYZE, BUFFERS)` execution
-milliseconds over five warm samples after warm-up; both variants have the new index:
+`since` is exclusive: entries exactly at the boundary are not replayed. This is
+an event-time filter, not an insertion-order delivery guarantee. A log inserted
+later with an older or identical timestamp will not appear in a strict resume;
+clients needing overlap can request an earlier instant and deduplicate, or reload
+full history. Task-log viewer/export endpoints retain their insertion-ID paging
+for full-log traversal and late/out-of-order logs.
 
-| Workload | Original retrieval, latest page | Bounded retrieval, latest page |
-| --- | ---: | ---: |
-| No legacy mirrors | 56.96 ms | 0.77 ms |
-| 90% of timestamp groups mirrored by worker Messages | 346.98 ms | 23.75 ms |
+## Retrieval and safety
 
-Exact log ID/timestamp/content/order equality passed on the latest page and two
-subsequent log-cursor pages for both workloads. Raw plans and the reproduction
-script are attached to the implementation task log. These are synthetic warm-cache
-query measurements, not endpoint/load, production, or migration write-cost results.
-No production data was accessed.
+`backend/routes/conversations.py::list_conversation_messages` filters Messages by
+`created_at > since` and visible TaskLogs by `timestamp > since`, then merges them
+in chronological order. The previous per-task LATERAL top-100 reads, global top-100
+sort and signed-ID cursor lookups are removed.
 
-Executable coverage lives in `backend/tests/test_conversation_activity.py` and
-`backend/tests/test_task_log_timeline_index.py`: multi-task ordering and signed
-cursor pagination, filters before limits, legacy duplicate semantics, primary and
-archived binding precedence, cross-guild isolation, indexed per-task limits and a
-migration round trip. The indexed-limit regression test also fails when the original
-route is restored as a negative control.
+Task logs remain guild-scoped and belong to their earliest conversation binding
+(`created_at`, then `conversation_id`); archived bindings still count. Hidden and
+blank logs stay hidden. Legacy worker Message mirrors suppress sender/task/time
+matches, regardless of text; API mirrors suppress exact `Artifact: ` lines.
+No historical rows are deleted or rewritten by this redesign.
 
-Validation: 211 targeted tests passed; the full backend suite passed with 2,917
-passed and 2 skipped (unchanged base: 2,912 passed and 2 skipped). Ruff lint and
-format checks passed. For isolated local runs, set `PYTHON_DOTENV_DISABLED=1` and
-point **both** `TEST_DATABASE_URL` and `DATABASE_URL` at a disposable UTF8/UTC
-PostgreSQL database; this prevents parent-directory `.env` configuration from
-changing test behavior.
+The `(task_id, timestamp, id)` index introduced in migration `20261225_000000`
+remains useful for timestamp-window reads. `(task_id, id)` remains for replay.
+No schema migration is needed. Narrow windows bound the returned data by time,
+not count; full history and very busy windows can still return large responses.
+
+Coverage: `backend/tests/test_conversation_activity.py`,
+`backend/tests/test_task_log_timeline_index.py`, frontend conversation store/detail
+panel tests, and `ios/PioneerSquare/Tests/WorkspaceChecks.swift`.

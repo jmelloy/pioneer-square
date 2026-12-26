@@ -111,8 +111,12 @@ watch(
     const guildId = guildStore.currentGuild?.id
     if (id == null || !guildId) return
     const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
-    const page = await conversationsStore.fetchConversationMessages(guildId, id, since)
-    if (target.value?.id === id) history.value = page
+    try {
+      const page = await conversationsStore.fetchConversationMessages(guildId, id, since)
+      if (target.value?.id === id && guildStore.currentGuild?.id === guildId) history.value = page
+    } catch {
+      if (target.value?.id === id) error.value = 'Could not load conversation history.'
+    }
   },
   { immediate: true },
 )

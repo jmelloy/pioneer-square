@@ -96,15 +96,10 @@ export const useConversationsStore = defineStore('conversations', () => {
     conversationId: number,
     since?: string,
   ): Promise<ChatMessage[]> {
-    try {
-      return await api<ChatMessage[]>(
-        `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
-          (since != null ? `?${new URLSearchParams({ since })}` : ''),
-      )
-    } catch (e) {
-      console.error('Failed to fetch conversation messages', e)
-      return []
-    }
+    return api<ChatMessage[]>(
+      `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
+        (since != null ? `?${new URLSearchParams({ since })}` : ''),
+    )
   }
 
   async function renameConversation(guildId: string, conversationId: number, name: string) {

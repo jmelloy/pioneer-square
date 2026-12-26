@@ -3,6 +3,8 @@ import Synchronization
 
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
+    static let historyUnavailable = Mutex(false)
+    static let historyQueries = Mutex<[String?]>([])
     static let read = Mutex(false)
     static let bulkOffline = Mutex(true)
     static let bulkRead = Mutex<[[Int]]>([])
@@ -21,6 +23,13 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
         let json: String
         var status = 200
+        if url.path == "/api/guilds/a/conversations/7/messages" && request.httpMethod == "GET" {
+            Self.historyQueries.withLock { $0.append(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value) }
+            if Self.historyUnavailable.withLock({ $0 }) {
+                respond("{}", status: 404)
+                return
+            }
+        }
         let resumed = Self.afterSleep.withLock { $0 }
         if resumed {
             precondition(request.httpMethod == "GET", "Never replay a directive on reconnect")
@@ -44,7 +53,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
                 #"[{"id":"t1","description":"Fix tests","state":"done","finished_at":"today","latest_output":"Passed"}]"#
         case ("GET", "/api/guilds/a/conversations/7/messages") where resumed:
             json =
-                #"[{"id":8,"created_at":"today","content":"Which branch?"},{"id":9,"created_at":"later","content":"Done"}]"#
+                #"[{"id":8,"created_at":"2026-01-01T00:00:00.123456Z","content":"Which branch?"},{"id":9,"created_at":"2026-01-01T00:00:01Z","content":"Done"}]"#
         case ("GET", "/guilds/legacy/tasks/inbox"):
             json = "<!doctype html><title>Pioneer Square</title>"
         case ("GET", "/guilds/legacy/tasks"):
@@ -168,7 +177,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             }
         case ("GET", "/api/guilds/a/conversations/7/messages"):
             json =
-                #"[{"id":8,"created_at":"today","content":"Which branch?","from_agent":"foreman"}]"#
+                #"[{"id":8,"created_at":"2026-01-01T00:00:00.123456Z","content":"Which branch?","from_agent":"foreman"}]"#
         case ("POST", "/api/guilds/a/conversations/7/messages"):
             json = #"{"conversationId":7,"id":9}"#
         case ("POST", "/api/guilds/a/conversations"):
@@ -226,8 +235,8 @@ func checkWorkspace() async throws {
     }
     let timeline = try await workspace("a").api.history(10)
     precondition(timeline.map(\.id) == [-8, 8], "Mixed-source IDs must not collide")
-    let recent = try await workspace("a").api.history(10, since: "2026-01-01T01:00:00.123456+01:00")
-    precondition(recent.map(\.id) == [-9], "Timestamp cursors must pass through unchanged")
+    let resumed = try await workspace("a").api.history(10, since: "2026-01-01T01:00:00.123456+01:00")
+    precondition(resumed.map(\.id) == [-9], "Timestamp cursors must pass through unchanged")
 
     let bulk = workspace("bulk")
     await bulk.refresh()
@@ -362,6 +371,18 @@ func checkWorkspace() async throws {
     let thread = ThreadModel(workspace: first, conversationID: task.conversationId, task: task)
     await thread.load()
     precondition(thread.messages.first?.content == task.question && thread.canWrite)
+    await thread.load()
+    precondition(WorkspaceServer.historyQueries.withLock { $0.last! } == "2026-01-01T00:00:00.123456Z")
+    await thread.load(earlier: true)
+    precondition(!thread.hasEarlier)
+    precondition(WorkspaceServer.historyQueries.withLock { $0.last! } == nil)
+    WorkspaceServer.historyUnavailable.withLock { $0 = true }
+    await thread.load()
+    precondition(thread.messages.isEmpty && thread.hasEarlier && thread.loadError != nil)
+    WorkspaceServer.historyUnavailable.withLock { $0 = false }
+    await thread.load()
+    precondition(!thread.messages.isEmpty && thread.loadError == nil)
+    precondition(WorkspaceServer.historyQueries.withLock { $0.last! } != "2026-01-01T00:00:00.123456Z")
     thread.draft = "Use main"
     await thread.send()
     precondition(thread.id == 7 && thread.draft.isEmpty && thread.messages.count == 1)
