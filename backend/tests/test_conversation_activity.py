@@ -16,7 +16,7 @@ from ws_handlers import WSContext, handle_terminal_output
 from ws_types import TerminalOutputMsg
 
 
-async def test_history_paginates_with_tied_timestamps_and_rejects_foreign_cursor(client):
+async def test_history_since_returns_all_tied_timestamps_and_isolates_conversations(client):
     test_client, db_url = client
     slug = "g-activity-pages"
     insert_guild(db_url, slug)
@@ -45,15 +45,83 @@ async def test_history_paginates_with_tied_timestamps_and_rejects_foreign_cursor
         )
         db.add(foreign)
         await db.commit()
-        foreign_id = foreign.id
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     page = test_client.get(url, headers=headers).json()
-    assert len(page) == 100
-    earlier = test_client.get(url, params={"before_id": page[0]["id"]}, headers=headers).json()
-    assert [m["content"] for m in earlier] == ["Output 0", "Output 1", "Output 2"]
+    assert [m["content"] for m in page] == [f"Output {i}" for i in range(103)]
     assert (
-        test_client.get(url, params={"before_id": foreign_id}, headers=headers).status_code == 404
+        test_client.get(url, params={"since": "2026-01-01T00:00:00Z"}, headers=headers).json() == []
+    )
+    assert (
+        len(
+            test_client.get(
+                url, params={"since": "2025-12-31T23:59:59.999999Z"}, headers=headers
+            ).json()
+        )
+        == 103
+    )
+
+
+@pytest.mark.parametrize("since", ["not-a-date", "2026-01-01", "2026-01-01T00:00:00"])
+def test_history_rejects_invalid_or_timezone_naive_since(client, since):
+    test_client, db_url = client
+    slug = "g-invalid-since"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    response = test_client.get(
+        f"/api/guilds/{slug}/conversations/{conv_id}/messages",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+        params={"since": since},
+    )
+    assert response.status_code == 422
+
+
+async def test_history_since_preserves_microseconds_offsets_and_reconnect_boundary(client):
+    test_client, db_url = client
+    slug = "g-since-precision"
+    insert_guild(db_url, slug)
+    conv_id = insert_conversation(db_url, slug)
+    insert_task(db_url, slug, "t-since-precision", conversation_id=conv_id)
+    timestamp = datetime(2026, 1, 1, microsecond=123456, tzinfo=UTC)
+    async with database.AsyncSessionLocal() as db:
+        guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
+        for at in [timestamp, timestamp + timedelta(microseconds=1)]:
+            db.add(
+                Message(
+                    guild_id=guild_pk,
+                    conversation_id=conv_id,
+                    from_agent="user",
+                    content="Chat",
+                    message_type="chat",
+                    created_at=at,
+                )
+            )
+            db.add(TaskLog(task_id="t-since-precision", timestamp=at, line="Output"))
+        await db.commit()
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
+    page = test_client.get(
+        url, headers=headers, params={"since": "2026-01-01T01:00:00.123456+01:00"}
+    ).json()
+    assert len(page) == 2
+    assert page[0]["id"] < 0 < page[1]["id"]
+    assert all(
+        datetime.fromisoformat(row["created_at"]) == timestamp + timedelta(microseconds=1)
+        for row in page
+    )
+    async with database.AsyncSessionLocal() as db:
+        db.add(
+            TaskLog(
+                task_id="t-since-precision",
+                timestamp=timestamp + timedelta(microseconds=2),
+                line="After reconnect",
+            )
+        )
+        await db.commit()
+    resumed = test_client.get(url, headers=headers, params={"since": page[-1]["created_at"]}).json()
+    assert [row["content"] for row in resumed] == ["After reconnect"]
+    assert (
+        test_client.get(url, headers=headers, params={"since": "2099-01-01T00:00:00Z"}).json() == []
     )
 
 
@@ -515,7 +583,7 @@ async def test_discord_activity_sender_avatar(monkeypatch, avatar):
 
 
 @pytest.mark.parametrize("task_count", [1, 3])
-async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, task_count):
+async def test_mixed_history_since_keeps_disjoint_ids_and_timestamp_ties(client, task_count):
     test_client, db_url = client
     slug = f"g-mixed-pages-{task_count}"
     insert_guild(db_url, slug)
@@ -527,7 +595,7 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
     expected = []
     async with database.AsyncSessionLocal() as db:
         guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
-        # Both sources cross page boundaries, including one boundary inside a timestamp tie.
+        # Each source exceeds the former page size, with ties across both sources.
         for i in range(120):
             # IDs are not chronological; both sources have large timestamp ties.
             created_at = timestamp + timedelta(seconds=(119 - i) // 60)
@@ -549,32 +617,20 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
     expected_ids = [entry[3] for entry in sorted(expected)]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
-    pages = []
-    before_id = None
-    for _ in range(4):
-        response = test_client.get(
-            url, headers=headers, params={} if before_id is None else {"before_id": before_id}
-        )
-        assert response.status_code == 200
-        page = response.json()
-        if not page:
-            break
-        pages.insert(0, page)
-        before_id = page[0]["id"]
-    assert [len(page) for page in pages] == [40, 100, 100]
-    ids = [row["id"] for page in pages for row in page]
-    assert ids == expected_ids
-    assert len(set(ids)) == 240
-    assert any(page[0]["id"] < 0 for page in pages)
-    positive_cursor = expected_ids[-20]
-    assert positive_cursor > 0
-    positive_page = test_client.get(
-        url, headers=headers, params={"before_id": positive_cursor}
-    ).json()
-    assert [row["id"] for row in positive_page] == expected_ids[-120:-20]
+    response = test_client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == expected_ids
+    recent = test_client.get(url, headers=headers, params={"since": timestamp.isoformat()}).json()
+    assert [row["id"] for row in recent] == [
+        entry[3] for entry in sorted(expected) if entry[0] > timestamp
+    ]
+    assert (
+        test_client.get(url, headers=headers, params={"since": recent[-1]["created_at"]}).json()
+        == []
+    )
 
 
-async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(client):
+async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(client):
     test_client, db_url = client
     slug = "g-bounded-log-pages"
     insert_guild(db_url, slug)
@@ -672,22 +728,15 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
     expected_ids = [entry[3] for entry in sorted(expected)]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
-    remaining = expected_ids[:]
-    before_id = None
-    while remaining:
-        response = test_client.get(
-            url, headers=headers, params={} if before_id is None else {"before_id": before_id}
-        )
-        assert response.status_code == 200
-        page = response.json()
-        assert [row["id"] for row in page] == remaining[-100:]
-        remaining = remaining[:-100]
-        before_id = page[0]["id"]
-    assert test_client.get(url, headers=headers, params={"before_id": before_id}).json() == []
-    assert (
-        test_client.get(url, headers=headers, params={"before_id": suppressed[0]}).status_code
-        == 404
-    )
+    response = test_client.get(url, headers=headers)
+    assert response.status_code == 200
+    assert [row["id"] for row in response.json()] == expected_ids
+    since = timestamp + timedelta(seconds=250)
+    recent = test_client.get(url, headers=headers, params={"since": since.isoformat()}).json()
+    assert [row["id"] for row in recent] == [
+        entry[3] for entry in sorted(expected) if entry[0] > since
+    ]
+    assert not set(suppressed).intersection(row["id"] for row in recent)
 
 
 async def test_legacy_worker_messages_represent_logs_without_deleting_either(client):
@@ -754,7 +803,12 @@ async def test_legacy_worker_messages_represent_logs_without_deleting_either(cli
     rows = test_client.get(url, headers=headers).json()
     assert [row["id"] for row in rows] == expected_ids
     assert rows[0]["detail"] == {"output": "legacy"}
-    assert test_client.get(url, headers=headers, params={"before_id": legacy.id}).json() == []
+    assert [
+        row["id"]
+        for row in test_client.get(
+            url, headers=headers, params={"since": timestamp.isoformat()}
+        ).json()
+    ] == expected_ids[1:]
     async with database.AsyncSessionLocal() as db:
         assert await db.get(TaskLog, log.id) is not None
         assert await db.get(Message, legacy.id) is not None
@@ -816,11 +870,6 @@ async def test_log_history_uses_primary_binding_and_filters_unsafe_or_orphan_log
         ).json()
         == []
     )
-    for log in hidden:
-        assert (
-            test_client.get(url, headers=headers, params={"before_id": -log.id}).status_code == 404
-        )
-    assert test_client.get(url, headers=headers, params={"before_id": -999999}).status_code == 404
     assert (
         test_client.get(
             f"/api/guilds/{slug}/conversations/{foreign_id}/messages", headers=headers

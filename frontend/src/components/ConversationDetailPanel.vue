@@ -187,9 +187,15 @@
       </div>
 
       <div class="body chat-messages" ref="messagesEl">
-        <button v-if="hasOlder" class="pixel-btn" :disabled="loadingOlder" @click="loadOlder">
-          {{ loadingOlder ? 'Loading…' : 'Load earlier activity' }}
+        <button
+          v-if="hasOlder"
+          class="pixel-btn"
+          :disabled="loadingOlder || loadingMessages || syncingMessages"
+          @click="loadOlder"
+        >
+          {{ loadingOlder ? 'Loading…' : 'Load all activity' }}
         </button>
+        <div v-if="messagesError" class="chat-empty">{{ messagesError }}</div>
         <div v-if="loadingMessages" class="chat-empty">Loading messages…</div>
         <div v-else-if="groupedMessages.length === 0" class="chat-empty">
           No messages in this conversation yet.
@@ -563,29 +569,32 @@ function openTask(taskId: string) {
 // feed below since the guild-wide `guildStore.messages` window is capped and
 // may have already scrolled this conversation's older messages out.
 const history = ref<ChatMessage[]>([])
+const resumeSince = ref<string>()
 const hasOlder = ref(false)
-const oldestId = ref<number>()
 const loadingOlder = ref(false)
+const syncingMessages = ref(false)
+const messagesError = ref<string | null>(null)
+let refreshPending = false
 
 async function loadOlder() {
   const guildId = guildStore.currentGuild?.id
-  if (!guildId || oldestId.value == null || loadingOlder.value) return
+  if (!guildId || loadingOlder.value || loadingMessages.value || syncingMessages.value) return
   const conversationId = props.id
   loadingOlder.value = true
   const el = messagesEl.value
   const height = el?.scrollHeight || 0
   try {
-    const page = await conversationsStore.fetchConversationMessages(
-      guildId,
-      conversationId,
-      oldestId.value,
-    )
-    if (props.id !== conversationId) return
-    history.value = [...page, ...history.value]
-    hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    const page = await conversationsStore.fetchConversationMessages(guildId, conversationId)
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    history.value = page
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || resumeSince.value
+    hasOlder.value = false
+    messagesError.value = null
     await nextTick()
     if (el) el.scrollTop += el.scrollHeight - height
+  } catch {
+    messagesError.value = 'Could not load full history. Try again.'
   } finally {
     loadingOlder.value = false
   }
@@ -700,12 +709,14 @@ async function load() {
   if (!guildId) return
   const conversationId = props.id
   history.value = []
+  messagesError.value = null
   conversationTasks.value = []
   tasksError.value = false
-  hasOlder.value = false
-  oldestId.value = undefined
+  hasOlder.value = true
   loadingMessages.value = true
-  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  resumeSince.value = since
+  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId, since)
   // Load linked tasks independently so a slow or failing message fetch can't hide them.
   const tasksLoad = loadConversationTasks()
   // Bindings can change after the list was fetched, without a conversation update event.
@@ -714,10 +725,12 @@ async function load() {
   })
   try {
     const page = await messagesLoad
-    if (props.id !== conversationId) return
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
     history.value = page
-    hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || since
+  } catch {
+    messagesError.value = 'Could not load messages. Try loading all activity.'
   } finally {
     loadingMessages.value = false
     await Promise.all([tasksLoad, metadataLoad])
@@ -759,6 +772,48 @@ async function onClose() {
 onMounted(load)
 
 watch([() => props.id, () => guildStore.currentGuild?.id], load)
+
+async function refreshMessages() {
+  const guildId = guildStore.currentGuild?.id
+  if (
+    !refreshPending ||
+    !guildStore.isConnected ||
+    !guildId ||
+    loadingMessages.value ||
+    loadingOlder.value ||
+    syncingMessages.value
+  )
+    return
+  refreshPending = false
+  syncingMessages.value = true
+  const conversationId = props.id
+  // Resume from REST history, not live events that can arrive during reconnect.
+  const since = resumeSince.value
+  try {
+    const page = await conversationsStore.fetchConversationMessages(
+      guildId,
+      conversationId,
+      since ?? new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    )
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    const seen = new Set(history.value.map(_msgKey))
+    history.value = [...history.value, ...page.filter((m) => !seen.has(_msgKey(m)))]
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || since
+    messagesError.value = null
+  } catch {
+    messagesError.value = 'Could not refresh messages. Reconnect or load all activity to retry.'
+  } finally {
+    syncingMessages.value = false
+    if (refreshPending) void refreshMessages()
+  }
+}
+
+watch([() => guildStore.isConnected, loadingMessages, loadingOlder], ([connected]) => {
+  if (!connected) return
+  refreshPending = true
+  void refreshMessages()
+})
 
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48

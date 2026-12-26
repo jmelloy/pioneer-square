@@ -88,7 +88,7 @@ async def _snapshot(factory, model):
 
 async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys):
     test_client, url, factory, guild, conversation = seeded
-    first = await _pair(seeded)
+    await _pair(seeded)
     await _pair(
         seeded, offset=1, message_fields={"from_agent": "w-cleanup"}, log_fields={"agent_id": None}
     )
@@ -139,8 +139,10 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
         {key: row.get(key) for key in keys} for row in after
     ]
     assert (
-        test_client.get(endpoint, headers=headers, params={"before_id": first[0]}).status_code
-        == 404
+        test_client.get(
+            endpoint, headers=headers, params={"since": before[-1]["created_at"]}
+        ).json()
+        == []
     )
     async with factory() as db:
         assert await cleanup.cleanup_guild(db, guild, apply=True) == (0, 0)

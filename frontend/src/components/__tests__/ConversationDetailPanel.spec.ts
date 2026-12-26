@@ -237,7 +237,9 @@ describe('ConversationDetailPanel reply', () => {
         await flushPromises()
       }
       expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
-      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42/messages')
+      expect(apiMock).toHaveBeenCalledWith(
+        expect.stringMatching(/^\/api\/guilds\/g1\/conversations\/42\/messages\?since=/),
+      )
       expect(apiMock).not.toHaveBeenCalledWith('/api/guilds/g1/conversations')
       expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
       expect(useConversationsStore().conversations).toEqual([CONVERSATION])
@@ -955,13 +957,13 @@ describe('ConversationDetailPanel linked task', () => {
     ])
   })
 
-  it.each([2, -2])('loads earlier activity with numeric cursor %i', async (beforeId) => {
+  it('loads all activity without an ID cursor', async () => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce(
       Array.from({ length: 100 }, (_, i) => ({
-        id: i === 0 ? beforeId : i + 2,
+        id: i + 2,
         from_agent: 'worker',
         content: `Output ${i}`,
         conversationId: 42,
@@ -981,14 +983,111 @@ describe('ConversationDetailPanel linked task', () => {
       },
     ])
     const button = wrapper.find('.body button')
-    expect(button.text()).toBe('Load earlier activity')
+    expect(button.text()).toBe('Load all activity')
     await button.trigger('click')
     await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith(
-      `/api/guilds/g1/conversations/42/messages?before_id=${beforeId}`,
-    )
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages')
     expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
     expect(wrapper.find('.body button').exists()).toBe(false)
+  })
+
+  it('loads the last hour and reconnects using the exact fetched timestamp, not live messages', async () => {
+    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-02T01:00:00Z'))
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const timestamp = '2026-01-02T00:00:00.123456+00:00'
+    apiMock.mockResolvedValueOnce([
+      { id: 1, content: 'Cached', created_at: timestamp, from_agent: 'user' },
+    ])
+    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(apiMock).toHaveBeenCalledWith(
+      '/api/guilds/g1/conversations/42/messages?since=2026-01-02T00%3A00%3A00.000Z',
+    )
+    guild.messages.push({
+      type: 'chat',
+      content: 'Live',
+      from: 'foreman',
+      conversationId: 42,
+      createdAt: '2026-01-02T01:00:00Z',
+    })
+    apiMock.mockResolvedValueOnce([
+      { id: 2, content: 'Missed while offline', created_at: '2026-01-02T00:30:00Z' },
+    ])
+    guild.isConnected = true
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({ since: timestamp })}`,
+    )
+    expect(wrapper.text()).toContain('Cached')
+    expect(wrapper.text()).toContain('Missed while offline')
+    expect(wrapper.text()).toContain('Live')
+    wrapper.unmount()
+    vi.restoreAllMocks()
+  })
+
+  it('queues reconnect during initial loading and disables full-history loading until it settles', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    let resolveHistory!: (value: unknown) => void
+    apiMock.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveHistory = resolve
+        }),
+    )
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    const button = wrapper.get('.body button')
+    expect(button.attributes('disabled')).toBeDefined()
+    guild.isConnected = true
+    await flushPromises()
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages'))).toHaveLength(1)
+    apiMock.mockResolvedValueOnce([
+      { id: 2, content: 'Missed', created_at: '2026-01-02T00:30:00Z' },
+    ])
+    resolveHistory([{ id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00.123456Z' }])
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/api/guilds/g1/conversations/42/messages?since=2026-01-02T00%3A00%3A00.123456Z',
+    )
+    expect(wrapper.text()).toContain('Cached')
+    expect(wrapper.text()).toContain('Missed')
+    expect(button.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('preserves cached history and offers retry when full-history loading fails', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    apiMock.mockResolvedValueOnce([
+      { id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00Z' },
+    ])
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    apiMock.mockRejectedValueOnce(new Error('offline'))
+    await wrapper.get('.body button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Cached')
+    expect(wrapper.text()).toContain('Could not load full history')
+    expect(wrapper.get('.body button').attributes('disabled')).toBeUndefined()
+    apiMock.mockResolvedValueOnce([
+      { id: 0, content: 'Older', created_at: '2026-01-01T00:00:00Z' },
+      { id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00Z' },
+    ])
+    await wrapper.get('.body button').trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('Older')
+    expect(wrapper.text()).toContain('Cached')
+    expect(wrapper.find('.body button').exists()).toBe(false)
+    wrapper.unmount()
   })
 
   it('shows an error note when tasks fail to load', async () => {

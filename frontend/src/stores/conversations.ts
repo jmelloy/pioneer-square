@@ -87,23 +87,19 @@ export const useConversationsStore = defineStore('conversations', () => {
     return conversation
   }
 
-  // Conversation's own message history (#1298), oldest first — separate from
+  // Exclusive ISO timestamp (with timezone), kept verbatim for microsecond cursors.
+  // Omit since for full history. Results are oldest first, separate from
   // the guild-wide `guildStore.messages` feed so ConversationDetailPanel can
   // show just this conversation instead of the flat comms pane.
   async function fetchConversationMessages(
     guildId: string,
     conversationId: number,
-    beforeId?: number,
+    since?: string,
   ): Promise<ChatMessage[]> {
-    try {
-      return await api<ChatMessage[]>(
-        `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
-          (beforeId != null ? `?before_id=${beforeId}` : ''),
-      )
-    } catch (e) {
-      console.error('Failed to fetch conversation messages', e)
-      return []
-    }
+    return api<ChatMessage[]>(
+      `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
+        (since != null ? `?${new URLSearchParams({ since })}` : ''),
+    )
   }
 
   async function renameConversation(guildId: string, conversationId: number, name: string) {
