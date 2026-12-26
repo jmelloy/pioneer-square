@@ -57,6 +57,7 @@ from foreman.provider_audit import (
     record_provider_error,
 )
 from foreman.proxy import call_foreman_api_proxy, has_foreman_proxy
+from foreman.recovery import conversation_run_guard, turn_write_session
 from foreman.run import ForemanRun, RealToolExecutor, RunConfig
 from github_labels import READY_LABELS, ensure_ps_labels
 from models import (
@@ -140,6 +141,39 @@ _HUMAN_QUEUE_MAX = 50
 # FIFO work arriving while the foreman is busy, keyed like ``_guild_locks``.
 # shortcut: in-memory queues lose work on restart; use a durable inbox for guaranteed delivery.
 _human_queues: dict[RunLockKey, "deque[_QueuedHumanTurn]"] = {}
+
+# Invocation completion is separate from its potentially long-lived caller task.
+_active_foreman_runs: dict[asyncio.Future[None], asyncio.Task[Any]] = {}
+_foreman_shutting_down = False
+
+
+def start_foreman_runs() -> None:
+    """Reopen admission on each application lifespan startup."""
+    global _foreman_shutting_down
+    _foreman_shutting_down = False
+
+
+async def shutdown_foreman_runs(*, timeout: float = 90, cancellation_timeout: float = 5) -> None:
+    """Finish active turns within a bounded grace period, never draining queued work."""
+    global _foreman_shutting_down
+    _foreman_shutting_down = True
+    # shortcut: these queues are volatile; durable delivery needs a persistent inbox.
+    _human_queues.clear()
+    active = dict(_active_foreman_runs)
+    if not active:
+        return
+    logger.info("Waiting up to %.1fs for %d active Foreman run(s)", timeout, len(active))
+    _, pending = await asyncio.wait(active, timeout=timeout)
+    if not pending:
+        return
+    logger.warning("Cancelling %d Foreman run(s) after shutdown grace period", len(pending))
+    for completion in pending:
+        if not completion.done():
+            active[completion].cancel()
+    # wait_for(gather(...)) can exceed its timeout when cancellation cleanup stalls.
+    _, pending = await asyncio.wait(pending, timeout=cancellation_timeout)
+    if pending:
+        logger.error("%d Foreman run(s) did not stop after cancellation", len(pending))
 
 
 @dataclass
@@ -603,8 +637,7 @@ async def _save_turn(
     guild_pk: int | None = None,
 ) -> int:
     """Persist one turn to the DB. Returns the new row's id."""
-    db = await get_db()
-    try:
+    async with turn_write_session(guild_id, conversation_id, fallback=get_db) as db:
         guild_pk_val = guild_pk if guild_pk is not None else await get_guild_pk(db, guild_id)
         turn = ForemanTurn(
             guild_id=guild_pk_val or 0,
@@ -621,8 +654,6 @@ async def _save_turn(
         db.add(turn)
         await db.commit()
         return turn.id or 0
-    finally:
-        await db.close()
 
 
 async def _create_api_request_log(
@@ -1400,6 +1431,9 @@ async def run_foreman_ai(
     # within the same guild share key (guild_id, None) and serialize against
     # each other.  This is intentional — system runs are per-guild work and
     # should not overlap with themselves.
+    if _foreman_shutting_down:
+        logger.info("guild=%s dropping Foreman invocation during shutdown", guild_id)
+        return
     execution_scope = None
     if scope_routing_enabled():
         execution_scope = await resolve_execution_scope(
@@ -1411,6 +1445,9 @@ async def run_foreman_ai(
             trigger=trigger,
         )
         conversation_id = execution_scope.conversation_id
+    # Scope validation can suspend while shutdown closes admission.
+    if _foreman_shutting_down:
+        return
     lock_key = execution_scope.lock_key if execution_scope else (guild_id, user_id)
     state = _guild_locks.setdefault(lock_key, _GuildRunLock())
     if state.busy:
@@ -1476,6 +1513,10 @@ async def run_foreman_ai(
             )
         return
     state.busy = True
+    task = asyncio.current_task()
+    assert task is not None
+    completion = asyncio.get_running_loop().create_future()
+    _active_foreman_runs[completion] = task
     try:
         await _run_foreman_ai(
             guild_id,
@@ -1504,6 +1545,8 @@ async def run_foreman_ai(
     finally:
         state.busy = False
         _guild_locks.pop(lock_key, None)
+        _active_foreman_runs.pop(completion)
+        completion.set_result(None)
 
 
 def _reconstructible_queued_event(lock_key: RunLockKey, is_human: bool) -> _QueuedHumanTurn | None:
@@ -1631,13 +1674,13 @@ async def _drain_human_queue(lock_key: RunLockKey) -> None:
     human message) land in the new deque and are left for the next pass, so
     the drain never consumes a message that arrived after this pass started.
     """
-    while True:
+    while not _foreman_shutting_down:
         queue = _human_queues.get(lock_key)
         if not queue:
             return
         pending = queue
         _human_queues[lock_key] = deque()
-        while pending:
+        while pending and not _foreman_shutting_down:
             turn = pending.popleft()
             logger.info(
                 "guild=%s key=%s draining queued human message (queued_at=%s, remaining=%d)",
@@ -1983,6 +2026,7 @@ async def _run_foreman_ai(
                 clock=SystemClock(),
             ),
             history=ConversationHistory(),
+            run_guard=conversation_run_guard(guild_id, conversation_id),
         )
         await run.execute(
             human_message,

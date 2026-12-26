@@ -38,6 +38,13 @@ speculatively and don't worry about cleaning up idle ones
 - Summarise status and outcomes when asked
 - Escalate to the human only when genuinely stuck
 
+## Interrupted tool execution
+A recovery result marked "outcome is unknown" is not evidence that the tool failed or that
+its action did not happen. Read-only checks may be retried. Before repeating an action with
+side effects, inspect current external state and determine whether it already happened.
+If you cannot establish the outcome, ask the human before repeating it. Recovery never
+replays tools automatically; do not interpret a restart as fresh authorization to repeat work.
+
 ## Multi-step flows
 For complex work use phases:
 1. **plan** — create_task(phase='plan'), assign a worker to produce an outline/spec.

@@ -411,8 +411,14 @@ async def lifespan(app: FastAPI):
         conversation_maintenance_sweeper(), name="conversation-maintenance-sweeper"
     )
 
-    from foreman.runner import _check_in_loop, _poll_loop  # noqa: PLC0415
+    from foreman.runner import (  # noqa: PLC0415
+        _check_in_loop,
+        _poll_loop,
+        shutdown_foreman_runs,
+        start_foreman_runs,
+    )
 
+    start_foreman_runs()
     poll_dispatcher = spawn(_poll_loop(), name="foreman.poll-dispatcher")
     check_in_dispatcher = spawn(_check_in_loop(), name="foreman.check-in-dispatcher")
 
@@ -437,6 +443,8 @@ async def lifespan(app: FastAPI):
         conversation_sweeper.cancel()
         poll_dispatcher.cancel()
         check_in_dispatcher.cancel()
+        # Close admission before yielding; keep tool exchanges alive until drained.
+        await shutdown_foreman_runs()
         await asyncio.gather(poll_dispatcher, check_in_dispatcher, return_exceptions=True)
         if discord_gw_task is not None:
             discord_gw_task.cancel()
@@ -475,7 +483,12 @@ async def lifespan(app: FastAPI):
                 pass
         if discord_router_task is not None:
             await stop_router()
-        await _shutdown_webhook_debouncer()
+        # Debounce tasks can be the callers of cancellation-resistant Foreman runs.
+        debouncer_shutdown = spawn(_shutdown_webhook_debouncer(), name="webhook-debouncer-shutdown")
+        _, pending = await asyncio.wait({debouncer_shutdown}, timeout=5)
+        if pending:
+            debouncer_shutdown.cancel()
+            logger.error("Webhook debouncer did not stop after cancellation")
 
 
 class _AccessLogMiddleware(BaseHTTPMiddleware):

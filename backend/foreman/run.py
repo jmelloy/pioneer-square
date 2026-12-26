@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import logging
+from contextlib import AbstractAsyncContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Any, Protocol
 
@@ -38,6 +39,7 @@ from foreman.message_utils import (
     truncate_tool_result,
 )
 from foreman.ports import LLM
+from foreman.recovery import ConversationOwnershipError
 from foreman.tools_schema import FOREMAN_TOOLS
 
 logger = logging.getLogger(__name__)
@@ -98,13 +100,21 @@ class ForemanRun:
     """One Foreman turn: system+human -> round loop -> (forced wrap-up if capped)."""
 
     def __init__(
-        self, cfg: RunConfig, *, llm: LLM, tools: ToolExecutor, journal: Journal, history: History
+        self,
+        cfg: RunConfig,
+        *,
+        llm: LLM,
+        tools: ToolExecutor,
+        journal: Journal,
+        history: History,
+        run_guard: AbstractAsyncContextManager[list[int]] | None = None,
     ) -> None:
         self._cfg = cfg
         self._llm = llm
         self._tools = tools
         self._journal = journal
         self._history = history
+        self._run_guard = run_guard
 
     async def execute(
         self,
@@ -141,20 +151,33 @@ class ForemanRun:
                 },
             ):
                 try:
-                    await self._execute(
-                        human_message,
-                        system_blocks=system_blocks,
-                        state_preamble=state_preamble,
-                        audit_system=audit_system,
-                    )
-                except CheckpointError as exc:
+                    async with self._run_guard or nullcontext([]) as recovered:
+                        if recovered:
+                            await self._journal.text(
+                                f"Recovered {len(recovered)} interrupted tool exchange(s). "
+                                "Their outcomes are unknown; no tools were replayed. "
+                                "I will check current state before repeating any action."
+                            )
+                        await self._execute(
+                            human_message,
+                            system_blocks=system_blocks,
+                            state_preamble=state_preamble,
+                            audit_system=audit_system,
+                        )
+                except (CheckpointError, ConversationOwnershipError) as exc:
                     logger.exception(
                         "guild=%s conversation=%s Foreman stopped: %s",
                         self._cfg.guild_id,
                         self._cfg.conversation_id,
                         exc,
                     )
-                    if isinstance(exc, ContextBudgetError):
+                    if isinstance(exc, ConversationOwnershipError):
+                        message = (
+                            "Foreman stopped because database ownership of this conversation "
+                            "was lost. A tool may have been interrupted; its outcome is unknown. "
+                            "Retry after the backend reconnects."
+                        )
+                    elif isinstance(exc, ContextBudgetError):
                         message = (
                             "Foreman stopped: the conversation, system instructions, and tools "
                             "exceed the configured context limit. No summary memory was discarded. "

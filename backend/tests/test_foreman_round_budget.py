@@ -137,7 +137,9 @@ async def test_system_tools_and_output_reserve_reduce_initial_message_budget(mon
     "reason",
     ["Incomplete or split tool batch", "Checkpoint source changed or renderer is unsupported"],
 )
-async def test_invalid_history_is_not_reported_as_context_exhaustion(reason, caplog):
+async def test_invalid_history_is_not_reported_as_context_exhaustion(reason, caplog, monkeypatch):
+    monkeypatch.setattr("foreman.run.logger.disabled", False)
+
     class InvalidHistory:
         async def load_for_llm(self, *args, **kwargs):
             raise CheckpointError(reason)

@@ -36,8 +36,11 @@ from foreman.checkpoints import (
     CheckpointMode,
     CheckpointNotReduced,
     ContextBudgetError,
+    _check_pairs,
     _scope,
     _source_rows,
+    is_tool_interruption,
+    project_tool_turns,
     read_checkpoint,
     summary_message,
 )
@@ -113,7 +116,7 @@ def _closed_hour_cutoffs(turns: list[ForemanTurn], current_hour: datetime) -> li
     for turn in turns[:latest_user]:
         hour = turn.created_at.astimezone(UTC).replace(minute=0, second=0, microsecond=0)
         group_hour = max(group_hour, hour) if group_hour else hour
-        if turn.role == "system":
+        if turn.role == "system" and not is_tool_interruption(turn):
             continue
         content = json.loads(turn.content_json)
         if isinstance(content, list) and any(block.get("type") == "tool_use" for block in content):
@@ -127,7 +130,14 @@ def _closed_hour_cutoffs(turns: list[ForemanTurn], current_hour: datetime) -> li
         group_hour = None
     if cutoff is not None:
         cutoffs.append(cutoff)
-    return cutoffs
+    safe = []
+    for candidate in cutoffs:
+        try:
+            _check_pairs([turn for turn in turns if turn.id <= candidate])
+        except CheckpointError:
+            continue
+        safe.append(candidate)
+    return safe
 
 
 class ConversationHistory:
@@ -369,8 +379,7 @@ class ConversationHistory:
         window = await self._load_turns(guild_id, user_id, conversation_id)
         messages = [
             {"role": t.role, "content": json.loads(t.content_json)}
-            for t in window.turns[window.cutoff :]
-            if t.role != "system"
+            for t in project_tool_turns(window.turns[window.cutoff :])
         ]
         if window.checkpoint_context is not None:
             messages = [
@@ -404,15 +413,16 @@ class ConversationHistory:
         # every one would just duplicate near-identical audit text).
         system_content: str | None = None
         for t in reversed(turns):
-            if t.role == "system":
+            if t.role == "system" and not is_tool_interruption(t):
                 raw = json.loads(t.content_json)
                 system_content = raw if isinstance(raw, str) else json.dumps(raw)
                 break
 
-        total = sum(1 for t in turns if t.role != "system")
+        total = len(project_tool_turns(turns))
         if not turns and window.checkpoint_context is None:
             return {"system": system_content, "messages": [], "total": 0}
 
+        interruption_ids = {t.id for t in turns if is_tool_interruption(t)}
         messages: list[dict] = [
             {
                 "id": t.id,
@@ -421,9 +431,9 @@ class ConversationHistory:
                 "parent_id": t.parent_id,
                 "content": json.loads(t.content_json),
                 "created_at": t.created_at,
+                **({"interrupted": True} if t.id in interruption_ids else {}),
             }
-            for t in turns[window.cutoff :]
-            if t.role != "system"
+            for t in project_tool_turns(turns[window.cutoff :])
         ]
         if window.checkpoint_context is not None:
             context = window.checkpoint_context
