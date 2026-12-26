@@ -91,6 +91,8 @@ def test_guild_roster_can_skip_unused_message_history(client, monkeypatch):
     full = test_client.get(url, headers=headers)
     assert full.status_code == 200
     assert len(full.json()["messages"]) == 1
+    assert "ulid" not in full.json()["messages"][0]
+    assert isinstance(full.json()["messages"][0]["id"], int)
     explicit = test_client.get(url + "?include_messages=true", headers=headers)
     assert explicit.json() == full.json()
 

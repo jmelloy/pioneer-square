@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    String,
     Text,
     UniqueConstraint,
     event,
@@ -224,6 +225,12 @@ class Message(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
+    ulid: str | None = Field(
+        default=None,
+        sa_column=Column(
+            String(26, collation="C"), nullable=True, server_default=text("pioneer_ulid()")
+        ),
+    )
     # guild_id is the integer FK to guilds.id (renamed from guild_pk).
     guild_id: int = Field(foreign_key="guilds.id")
     from_agent: str | None = None
@@ -788,6 +795,12 @@ class TaskLog(SQLModel, table=True):
     )
 
     id: int | None = Field(default=None, primary_key=True)
+    ulid: str | None = Field(
+        default=None,
+        sa_column=Column(
+            String(26, collation="C"), nullable=True, server_default=text("pioneer_ulid()")
+        ),
+    )
     task_id: str | None = Field(default=None, foreign_key="tasks.id")
     timestamp: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     line: str

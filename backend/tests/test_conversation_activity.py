@@ -563,6 +563,8 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
         before_id = page[0]["id"]
     assert [len(page) for page in pages] == [40, 100, 100]
     ids = [row["id"] for page in pages for row in page]
+    assert all("ulid" not in row for page in pages for row in page)
+    assert all(isinstance(row_id, int) for row_id in ids)
     assert ids == expected_ids
     assert len(set(ids)) == 240
     assert any(page[0]["id"] < 0 for page in pages)

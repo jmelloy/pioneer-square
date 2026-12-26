@@ -53,6 +53,7 @@ def _message_dict(m: Message) -> dict:
     # without its task badge (issue #1200).
     d["taskId"] = d.pop("task_id", None)
     d["conversationId"] = d.pop("conversation_id", None)
+    d.pop("ulid", None)
     return d
 
 
