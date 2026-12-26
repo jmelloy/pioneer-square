@@ -353,21 +353,6 @@ def test_stale_sweeper_marks_silent_workers_offline(client, monkeypatch):
     assert w_state == "offline"
 
 
-def test_migration_backfills_last_seen_for_existing_rows(monkeypatch):
-    """Pre-existing workers/agents must be stamped with last_seen when the
-    migration runs so the sweeper doesn't immediately mark them offline.
-
-    NOTE: This test was written for SQLite migration testing. With PostgreSQL,
-    the migration infrastructure is different and this test is skipped.
-    The equivalent behaviour is verified by the fact that all migrations run
-    clean on a fresh PostgreSQL database.
-    """
-    pytest.skip(
-        "Migration backfill test was SQLite-specific (uses alembic partial upgrade). "
-        "PostgreSQL migrations are verified by the session-scoped _setup_schema fixture."
-    )
-
-
 def test_sweeper_marks_zombie_worker_offline_when_agents_already_offline(client, monkeypatch):
     """The sweeper must mark a zombie worker offline even when all of its
     agents are already in the 'offline' state.

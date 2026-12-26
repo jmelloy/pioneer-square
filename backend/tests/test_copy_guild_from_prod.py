@@ -32,8 +32,8 @@ def fake_fetch(calls):
             {"id": 3, "conversation_id": 2, "pr_number": 5, "repo": "o/r"},
         ],
         "messages": [
-            {"id": 10, "conversation_id": 1, "task_id": "t-a"},
-            {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
+            {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
+            {"id": "00000000000000000000000011", "conversation_id": 99, "task_id": "t-gone"},
         ],
         "workers": [{"id": "w", "auth_token": "w-tok", "container_id": "c", "state": "busy"}],
         "tasks": [
@@ -41,9 +41,19 @@ def fake_fetch(calls):
             {"id": "t-other-guild", "guild_id": 8, "worker_id": None, "thread_id": None},
         ],
         "task_logs": [
-            {"id": 1, "task_id": "t-a", "line": "first", "data": '{"tool": "read"}'},
-            {"id": 2, "task_id": "t-other-guild", "line": "excluded"},
-            {"id": 3, "task_id": "t-a", "line": "last", "level": "worker"},
+            {
+                "id": "00000000000000000000000001",
+                "task_id": "t-a",
+                "line": "first",
+                "data": '{"tool": "read"}',
+            },
+            {"id": "00000000000000000000000002", "task_id": "t-other-guild", "line": "excluded"},
+            {
+                "id": "00000000000000000000000003",
+                "task_id": "t-a",
+                "line": "last",
+                "level": "worker",
+            },
         ],
         "github_issues": [],
         "github_pull_requests": [{"id": 4, "repo": "o/r", "number": 5, "conversation_id": 42}],
@@ -166,8 +176,14 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert not any(t in sql for sql in calls for t in FORBIDDEN)
     assert data["guilds"][0]["webhook_secret"] is None
     assert [t["id"] for t in data["tasks"]] == ["t-a"]
-    assert [r["id"] for r in data["task_logs"]] == [1, 3]
-    assert any("FROM task_logs WHERE (task_id IN ('t-a')) AND id>3" in sql for sql in calls)
+    assert [r["id"] for r in data["task_logs"]] == [
+        "00000000000000000000000001",
+        "00000000000000000000000003",
+    ]
+    assert any(
+        "FROM task_logs WHERE (task_id IN ('t-a')) AND id>'00000000000000000000000003'" in sql
+        for sql in calls
+    )
     assert data["tasks"][0]["worker_id"] == "w" and data["tasks"][0]["thread_id"] is None
     worker = data["workers"][0]
     assert worker["auth_token"] is None and worker["container_id"] is None
@@ -175,19 +191,19 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert [r["id"] for r in data["conversation_tasks"]] == [1, 3]
     messages = copier.scrub_messages(
         [
-            {"id": 10, "conversation_id": 1, "task_id": "t-a"},
-            {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
+            {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
+            {"id": "00000000000000000000000011", "conversation_id": 99, "task_id": "t-gone"},
         ],
         data,
     )
     assert messages == [
-        {"id": 10, "conversation_id": 1, "task_id": "t-a"},
-        {"id": 11, "conversation_id": None, "task_id": None},
+        {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
+        {"id": "00000000000000000000000011", "conversation_id": None, "task_id": None},
     ]
     assert data["github_pull_requests"][0]["conversation_id"] is None
 
     sql = copier.build_sql(data, "o'brien")
-    inserts = re.findall(r"INSERT INTO (\w+) SELECT", sql)
+    inserts = re.findall(r"INSERT INTO (\w+)(?: \([^)]*\))? SELECT", sql)
     assert inserts == [
         "guilds",
         "workers",
@@ -196,11 +212,13 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
         "task_logs",
         "conversation_tasks",
         "github_pull_requests",
+        "guild_members",
     ]
     assert "s3cret" not in sql and "w-tok" not in sql
     assert '"line": "first"' in sql and '"level": "worker"' in sql
     assert "excluded" not in sql
-    assert "pg_get_serial_sequence('task_logs','id')" in sql
+    assert "pg_get_serial_sequence('task_logs','id')" not in sql
+    assert "pg_get_serial_sequence('conversations','id')" in sql
     assert "github_login='o''brien'" in sql
     # Autocommit: each table commits on its own, after the guild identity check.
     assert "BEGIN;" not in sql and "COMMIT;" not in sql
@@ -226,3 +244,43 @@ def test_main_loads_messages_last_one_page_per_call(monkeypatch, capsys):
     assert [re.findall(r"INSERT INTO (\w+)", sql) for sql in loads[1:]] == [["messages"]] * 2
     assert '"conversation_id": null' in loads[2]  # message 11's conversation is not copied
     assert "messages               2" in capsys.readouterr().out
+
+
+def test_copy_logs_omits_database_only_legacy_id(client):
+    from helpers import _sync_session
+    from sqlalchemy import text
+
+    _, db_url = client
+    log_id = "00000000000000000000000077"
+    sql = copier.insert_sql(
+        "task_logs",
+        [
+            {
+                "id": log_id,
+                "legacy_id": 2147483647,
+                "line": "copied",
+                "timestamp": "2026-12-27T00:00:00Z",
+            },
+            {
+                "id": "00000000000000000000000078",
+                "line": "second",
+                "timestamp": "2026-12-27T00:00:00Z",
+                "level": "warning",
+            },
+        ],
+    )
+    with _sync_session(db_url) as session:
+        session.execute(text(sql[0]))
+        row = session.execute(
+            text("SELECT id, legacy_id, line FROM task_logs WHERE id = :id"), {"id": log_id}
+        ).one()
+        assert row.id == log_id
+        assert row.line == "copied"
+        assert row.legacy_id is None
+        assert (
+            session.scalar(
+                text("SELECT level FROM task_logs WHERE id = '00000000000000000000000078'")
+            )
+            == "warning"
+        )
+        session.rollback()

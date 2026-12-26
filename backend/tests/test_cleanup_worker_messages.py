@@ -88,7 +88,7 @@ async def _snapshot(factory, model):
 
 async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys):
     test_client, url, factory, guild, conversation = seeded
-    first = await _pair(seeded)
+    await _pair(seeded)
     await _pair(
         seeded, offset=1, message_fields={"from_agent": "w-cleanup"}, log_fields={"agent_id": None}
     )
@@ -116,7 +116,7 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
     assert await _snapshot(factory, TaskLog) == logs
     after = test_client.get(endpoint, headers=headers).json()
     assert [row["id"] for row in after] == [
-        -row["id"] for row in logs if row["task_id"] == "t-cleanup"
+        f"log:{row['id']}" for row in logs if row["task_id"] == "t-cleanup"
     ]
     # Storage identifiers/meta serialization change, not visible conversation semantics.
     keys = [
@@ -139,8 +139,10 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
         {key: row.get(key) for key in keys} for row in after
     ]
     assert (
-        test_client.get(endpoint, headers=headers, params={"before_id": first[0]}).status_code
-        == 404
+        test_client.get(
+            endpoint, headers=headers, params={"since": before[-1]["created_at"]}
+        ).json()
+        == []
     )
     async with factory() as db:
         assert await cleanup.cleanup_guild(db, guild, apply=True) == (0, 0)
@@ -563,7 +565,8 @@ async def test_guarded_delete_uses_primary_key_lookup(seeded, monkeypatch):
             ]
             assert target_scans
             assert all(
-                f"id = {message_id}" in node.get("Index Cond", "") for node in target_scans
+                f"id = '{message_id}'" in node.get("Index Cond", "").replace("(id)::text", "id")
+                for node in target_scans
             ), target_scans
             return await original_exec(statement)
 

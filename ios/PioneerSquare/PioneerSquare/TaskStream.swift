@@ -85,7 +85,7 @@ struct TaskStream: View {
     private func load() async {
         failed = false
         do {
-            let page = try await workspace.api.logs(taskID: taskID)
+            let page = try await workspace.api.logs(taskID: taskID, tail: true)
             if !Task.isCancelled { snapshot = page }
         } catch { if !Task.isCancelled { failed = true } }
     }

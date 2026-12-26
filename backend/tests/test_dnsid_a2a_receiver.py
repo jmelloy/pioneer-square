@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from helpers import insert_guild
+from helpers import _sync_session, insert_guild
+from models import ExternalA2ARequest, Message
+from sqlmodel import select
 
 
 class _FakeSignatureProfile:
@@ -111,6 +113,13 @@ def test_signed_authorized_request_is_accepted_and_replay_rejected(client):
     assert replay.status_code == 401
     assert replay.json()["error"]["message"] == "replayed A2A request"
     trigger.assert_awaited_once()
+    with _sync_session(db_url) as session:
+        request = session.scalar(
+            select(ExternalA2ARequest).where(ExternalA2ARequest.external_message_id == "barnji-1")
+        )
+        assert isinstance(request.message_id, str) and len(request.message_id) == 26
+        message = session.get(Message, request.message_id)
+        assert message is not None and message.id == request.message_id
 
 
 def test_real_dnsid_sdk_signature_is_accepted(client):

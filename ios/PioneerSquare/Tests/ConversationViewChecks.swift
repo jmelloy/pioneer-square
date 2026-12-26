@@ -22,12 +22,13 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         if url.path.hasSuffix("/conversations"), url.query != "status=active" {
-            Self.requests.withLock { $0.append(url.query) }
             Self.held.withLock { callbacks in
                 callbacks.append {
                     self.respond(#"[{"id":2,"name":"Archived match","status":"archived"}]"#)
                 }
             }
+            // Observing the request must mean finish() can already release its response.
+            Self.requests.withLock { $0.append(url.query) }
         } else if url.path == "/guilds/view" {
             respond(#"{"agents":[]}"#)
         } else if url.path.hasSuffix("/conversations") {
@@ -81,6 +82,10 @@ func checkConversationView() async throws {
     window.makeKeyAndOrderFront(nil)
     defer { window.close() }
 
+    func lists(_ view: NSView) -> [NSOutlineView] {
+        (view as? NSOutlineView).map { [$0] } ?? view.subviews.flatMap { lists($0) }
+    }
+
     func unrelatedEvents(expectedRequests: Int) async throws {
         let revision = workspace.conversationsRevision
         for type in ["task-update", "worker-state", "agent-state"] {
@@ -106,7 +111,7 @@ func checkConversationView() async throws {
     try await until { ConversationViewServer.requests.withLock { $0.count } == 1 }
     try await unrelatedEvents(expectedRequests: 1)
     ConversationViewServer.finish()
-    try await Task.sleep(for: .milliseconds(200))
+    try await until { lists(host.view).first?.numberOfRows == 1 }
     try await unrelatedEvents(expectedRequests: 1)
 
     func fields(_ view: NSView) -> [NSSearchField] {
@@ -129,11 +134,8 @@ func checkConversationView() async throws {
         "Search from Active must request archived-only matches without a status filter")
     try await unrelatedEvents(expectedRequests: 2)
     ConversationViewServer.finish()
-    try await Task.sleep(for: .milliseconds(200))
+    try await until { lists(host.view).first?.numberOfRows == 1 }
     try await unrelatedEvents(expectedRequests: 2)
-    func lists(_ view: NSView) -> [NSOutlineView] {
-        (view as? NSOutlineView).map { [$0] } ?? view.subviews.flatMap { lists($0) }
-    }
     precondition(
         lists(host.view).first?.numberOfRows == 1,
         "The archived-only server result must appear in the actual list while Active is selected")
@@ -146,7 +148,7 @@ func checkConversationView() async throws {
         let expected = type == "chat" ? 4 : 3
         try await until { ConversationViewServer.requests.withLock { $0.count } == expected }
         ConversationViewServer.finish()
-        try await Task.sleep(for: .milliseconds(200))
+        try await until { lists(host.view).first?.numberOfRows == 1 }
         precondition(
             lists(host.view).first?.numberOfRows == 1,
             "Conversation changes must reload archived search even with an identical active snapshot"

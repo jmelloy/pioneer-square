@@ -2,11 +2,14 @@
 
 from pathlib import Path
 
-from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from helpers import _sync_session, insert_conversation, insert_guild
 from models import Guild, Message
-from sqlalchemy import inspect, text
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.engine import make_url
 from sqlmodel import col, select
 
 _INDEX = "ix_messages_conversation_id_created_at_id"
@@ -17,24 +20,35 @@ def test_message_history_index_migration_round_trip(client):
     cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    def indexes():
-        with _sync_session(db_url) as session:
-            return {
-                index["name"]: index["column_names"]
-                for index in inspect(session.connection()).get_indexes("messages")
-            }
-
-    assert indexes()[_INDEX] == ["conversation_id", "created_at", "id"]
+    migration = ScriptDirectory.from_config(cfg).get_revision("20261028_000000").module
+    engine = create_engine(make_url(db_url).set(drivername="postgresql+psycopg2"))
     try:
-        command.downgrade(cfg, "20261026_000000")
-        assert _INDEX not in indexes()
-        assert indexes()["ix_messages_conversation_id"] == ["conversation_id"]
+        with engine.connect() as connection:
+            context = MigrationContext.configure(connection)
+            # Alembic must own the transaction for the revision's concurrent index DDL.
+            with context.begin_transaction(), Operations.context(context):
+
+                def indexes():
+                    return {
+                        index["name"]: index["column_names"]
+                        for index in inspect(connection).get_indexes("messages")
+                    }
+
+                assert indexes()[_INDEX] == ["conversation_id", "created_at", "id"]
+                try:
+                    migration.downgrade()
+                    assert _INDEX not in indexes()
+                    assert indexes()["ix_messages_conversation_id"] == ["conversation_id"]
+                finally:
+                    migration.upgrade()
+                assert indexes()[_INDEX] == ["conversation_id", "created_at", "id"]
+                assert "ix_messages_conversation_id" not in indexes()
+                current = indexes()
     finally:
-        command.upgrade(cfg, "head")
-    assert indexes()[_INDEX] == ["conversation_id", "created_at", "id"]
-    assert "ix_messages_conversation_id" not in indexes()
+        engine.dispose()
+
     model_index = next(index for index in Message.__table__.indexes if index.name == _INDEX)
-    assert [column.name for column in model_index.columns] == indexes()[_INDEX]
+    assert [column.name for column in model_index.columns] == current[_INDEX]
 
 
 def test_latest_conversation_messages_do_not_sort_full_history(client):

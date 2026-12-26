@@ -13,7 +13,7 @@ the full system to work (a fourth — the standalone foreman — is opt-in; see 
 ## Project Structure & Module Organization
 
 Pioneer Square is split into three main runtimes. `backend/` contains the FastAPI app,
-SQLite/Alembic schema, WebSocket handlers, and Foreman logic under `backend/foreman/`.
+PostgreSQL/Alembic schema, WebSocket handlers, and Foreman logic under `backend/foreman/`.
 `frontend/` is a Vue 3 + Pinia + Vite app; source lives in `frontend/src/`, static files in
 `frontend/public/`, and end-to-end tests in `frontend/tests/e2e/`. `worker/` contains the
 standalone Python worker package in `worker/pioneer_worker/` and its tests in `worker/tests/`.
@@ -162,7 +162,7 @@ Do not commit secrets or local state. Use `backend/.env` for GitHub OAuth values
 ### Three-process model
 
 ```
-Browser ──WebSocket──► Backend (FastAPI/SQLite)
+Browser ──WebSocket──► Backend (FastAPI/PostgreSQL)
                             │
 Worker ──WebSocket──────────┘
 ```
@@ -170,7 +170,7 @@ Worker ──WebSocket──────────┘
 **Backend** (`backend/main.py`) is a FastAPI app. `main.py` is currently a thin ~570-line wiring
 module: routes live under `backend/routes/`, OAuth helpers in `backend/oauth.py`, WS message
 handling in `backend/ws_handlers.py`/`ws_types.py`, and the Foreman AI in the `backend/foreman/`
-package. Persists all state in `pioneer_square.db` (SQLite via aiosqlite, schema managed by
+package. Persists state in PostgreSQL via asyncpg (`DATABASE_URL`, schema managed by
 Alembic in `backend/alembic/versions/`), holds in-memory WebSocket connections per guild, and runs
 the Foreman AI as background tasks via the `spawn()` helper in `backend/util/tasks.py` (a tracked
 wrapper around `asyncio.create_task`).

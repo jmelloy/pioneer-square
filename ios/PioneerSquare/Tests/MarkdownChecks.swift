@@ -27,14 +27,14 @@ func checkMarkdown() throws {
             ChatLine.self,
             from: Data(
                 """
-                {"id":1,"content":"**Passed**","from_agent":"\(sender)","created_at":"now"}
+                {"id":"00000000000000000000000001","content":"**Passed**","from_agent":"\(sender)","created_at":"now"}
                 """.utf8))
         precondition(chat.usesMarkdown == (sender != "user" && sender != "system"))
     }
     let tool = try decoder.decode(
         ChatLine.self,
         from: Data(
-            #"{"id":2,"content":"**raw**","from_agent":"foreman","role":"tool_result","created_at":"now"}"#
+            #"{"id":"00000000000000000000000002","content":"**raw**","from_agent":"foreman","role":"tool_result","created_at":"now"}"#
                 .utf8))
     precondition(!tool.usesMarkdown)
 
@@ -47,7 +47,7 @@ func checkMarkdown() throws {
             ChatLine.self,
             from: Data(
                 """
-                {"id":3,"content":"\(line)","from_agent":"\(sender)","source":"\(source)","created_at":"now"}
+                {"id":"00000000000000000000000003","content":"\(line)","from_agent":"\(sender)","source":"\(source)","created_at":"now"}
                 """.utf8))
         precondition(chat.usesMarkdown == markdown, line)
     }
