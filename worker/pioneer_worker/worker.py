@@ -35,6 +35,7 @@ from . import config as config_mod
 from .bedrock_role import apply_bedrock_role
 from .control_api import ControlServer
 from .github_log import describe_token, redact_secrets
+from .instance_lock import lock_worker_directories
 from .pre_agents import apply_pre_agents
 from .registration_state import load_registration, save_registration
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
@@ -1134,6 +1135,7 @@ class Worker:
             "type": "worker-register",
             "workerId": self.cfg.worker_id,
             "repos": self._broadcast_repos,
+            "org": self.cfg.org,
             "tools": self._available_tools,
             "models": self._tool_models,
             "hostname": self._hostname(),
@@ -1257,6 +1259,10 @@ class Worker:
 
     # ------------------------------------------------------------------ Main loop
     async def run(self) -> None:
+        with lock_worker_directories(self.cfg):
+            await self._run()
+
+    async def _run(self) -> None:
         logger.info(
             "Worker starting: guild=%s backend=%s repos=%s worker_id=%s",
             self.cfg.guild_id,

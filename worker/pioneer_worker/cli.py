@@ -248,6 +248,10 @@ def main(argv: list[str] | None = None) -> int:
         worker = Worker(cfg)
     try:
         asyncio.run(worker.run())
+    except ValueError as exc:
+        log.error("Worker startup failed: %s", exc)
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         log.info("Interrupted; shutting down")
         print("\nShutting down.", file=sys.stderr)

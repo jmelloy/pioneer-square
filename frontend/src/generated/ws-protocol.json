@@ -120,6 +120,7 @@
     "worker-register": [
       "hostname",
       "models",
+      "org",
       "provider",
       "repos",
       "tool",
