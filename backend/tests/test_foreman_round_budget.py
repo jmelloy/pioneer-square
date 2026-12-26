@@ -4,7 +4,7 @@ import copy
 import json
 
 import pytest
-from foreman.checkpoints import CheckpointError
+from foreman.checkpoints import CheckpointError, ContextBudgetError
 from foreman.message_utils import estimate_tokens
 from foreman.run import ForemanRun, RunConfig
 from test_foreman_run import (
@@ -29,7 +29,7 @@ class ReloadingHistory(FakeHistory):
         if len(self.loads) == 1:
             return copy.deepcopy(self._messages)
         if self.fail:
-            raise CheckpointError("Oversized intact exchange")
+            raise ContextBudgetError("Oversized intact exchange")
         # Model a published checkpoint plus the just-persisted, intact batch.
         assistant = next(c[1] for c in self.journal.calls if c[0] == "assistant_turn")
         results = next(c[1] for c in self.journal.calls if c[0] == "tool_response_turn")
@@ -111,7 +111,7 @@ async def test_oversized_single_result_stops_without_second_model_call(monkeypat
     )
     assert len(llm.calls) == 1
     assert len(history.loads) == 2
-    assert any(c[0] == "text" and "Foreman stopped" in c[1] for c in journal.calls)
+    assert any(c[0] == "text" and "configured context limit" in c[1] for c in journal.calls)
     result = next(c[1][0] for c in journal.calls if c[0] == "tool_response_turn")
     assert "TRUNCATED" in result["content"]
 
@@ -129,7 +129,32 @@ async def test_system_tools_and_output_reserve_reduce_initial_message_budget(mon
     assert 0 < history.loads[0] < 3000
     assert llm.calls == []
     assert journal.calls[-1][0] == "text"
-    assert "Foreman stopped" in journal.calls[-1][1]
+    assert "context limit" in journal.calls[-1][1]
+    assert "failed validation" not in journal.calls[-1][1]
+
+
+@pytest.mark.parametrize(
+    "reason",
+    ["Incomplete or split tool batch", "Checkpoint source changed or renderer is unsupported"],
+)
+async def test_invalid_history_is_not_reported_as_context_exhaustion(reason, caplog):
+    class InvalidHistory:
+        async def load_for_llm(self, *args, **kwargs):
+            raise CheckpointError(reason)
+
+    journal = RecordingJournal()
+    llm = FakeLLM([])
+    await make_run(InvalidHistory(), llm, journal).execute(
+        "continue", system_blocks=[], state_preamble="", audit_system="sys"
+    )
+    assert llm.calls == []
+    message = journal.calls[-1][1]
+    assert "saved conversation history failed validation" in message
+    assert reason in message
+    assert "not a context-size limit" in message
+    assert "Start a new conversation" in message
+    assert "clear context" not in message
+    assert "conversation=42" in caplog.text
 
 
 @pytest.mark.parametrize("config", [{"guild_scope": True}, {"trigger": "periodic-check"}])

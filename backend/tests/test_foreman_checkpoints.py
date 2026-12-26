@@ -66,6 +66,83 @@ async def publish(guild, source):
     )
 
 
+async def test_restart_after_tool_call_reports_invalid_history_without_discarding_it(client):
+    from foreman.run import ForemanRun, RunConfig
+    from test_foreman_run import FakeLLM, RecordingJournal
+
+    _, db_url = client
+    guild = "checkpoint-restart"
+    conversation, rows = seed(db_url, guild)
+    source = await prepare_checkpoint(guild, conversation, cutoff_id=rows[-3].id)
+    await publish(guild, source)
+    with _sync_session(db_url) as db:
+        pending = ForemanTurn(
+            guild_id=rows[0].guild_id,
+            conversation_id=conversation,
+            user_id="owner",
+            role="assistant",
+            created_at=datetime.now(UTC),
+            content_json=json.dumps(
+                [{"type": "tool_use", "id": "interrupted", "name": "get_pr_status", "input": {}}]
+            ),
+        )
+        db.add(pending)
+        db.commit()
+        pending_id = pending.id
+        # A shutdown left the call persisted but no result; the next run starts normally.
+        for role in ("system", "user"):
+            db.add(
+                ForemanTurn(
+                    guild_id=rows[0].guild_id,
+                    conversation_id=conversation,
+                    user_id="owner",
+                    role=role,
+                    created_at=datetime.now(UTC),
+                    content_json=json.dumps("continue after restart"),
+                )
+            )
+        db.commit()
+        before = list(
+            db.scalars(select(ForemanTurn).where(ForemanTurn.conversation_id == conversation))
+        )
+        before = [(row.id, row.content_json) for row in before]
+    llm = FakeLLM([])
+    journal = RecordingJournal()
+    run = ForemanRun(
+        RunConfig(
+            guild_id=guild,
+            user_id="owner",
+            task_id=None,
+            trigger=None,
+            max_rounds=1,
+            conversation_id=conversation,
+        ),
+        llm=llm,
+        tools=None,
+        journal=journal,
+        history=ConversationHistory(),
+    )
+    await run.execute("continue", system_blocks=[], state_preamble="", audit_system="sys")
+    message = journal.calls[-1][1]
+    assert "saved conversation history failed validation" in message
+    assert f"tool-call turn {pending_id}" in message
+    assert "not a context-size limit" in message
+    assert llm.calls == []
+    with _sync_session(db_url) as db:
+        after = list(
+            db.scalars(select(ForemanTurn).where(ForemanTurn.conversation_id == conversation))
+        )
+        assert [(row.id, row.content_json) for row in after] == before
+        assert (
+            db.scalar(
+                select(ForemanCheckpoint.id).where(
+                    ForemanCheckpoint.conversation_id == conversation
+                )
+            )
+            is not None
+        )
+
+
 async def test_full_range_beyond_prefetch_bound_and_scope_isolation(client):
     _, db_url = client
     guild = "checkpoint-pages"
