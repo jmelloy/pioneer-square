@@ -202,7 +202,7 @@
         </div>
         <div
           v-for="(msg, i) in groupedMessages"
-          :key="i"
+          :key="isToolUseGroup(msg) ? i : workerMessageKey(msg)"
           class="chat-message"
           :class="[
             messageClasses(msg),
@@ -256,6 +256,27 @@
           </template>
 
           <GithubCheckGroup v-else-if="isGithubCheckGroup(msg)" :checks="msg.checks" />
+
+          <div v-else-if="msg.piWidgets" class="pi-widget-stream">
+            <PiWidgets :logs="msg.piWidgets.logs" />
+            <details
+              class="pi-widget-history"
+              :open="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))"
+              @toggle="toggleWidgetHistory(workerMessageKey(msg as ChatMessage), $event)"
+            >
+              <summary>Raw widget history ({{ msg.piWidgets.history.length }})</summary>
+              <pre v-if="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))">{{
+                JSON.stringify(msg.piWidgets.history, null, 2)
+              }}</pre>
+            </details>
+          </div>
+
+          <PiToolCard
+            v-else-if="msg.piToolGroup"
+            :group="msg.piToolGroup"
+            :expanded="expandedWorkerMessage === workerMessageKey(msg as ChatMessage)"
+            @toggle="toggleWorkerMessage(msg as ChatMessage)"
+          />
 
           <LogLine
             v-else-if="(msg as ChatMessage).source === 'worker'"
@@ -340,6 +361,11 @@ import { api, ApiError } from '../utils/api'
 import { useChatGrouping, isToolUseGroup, msgSender } from '../composables/useChatGrouping'
 import type { GroupedMessage } from '../composables/useChatGrouping'
 import LogLine from './log-pane/LogLine.vue'
+import PiToolCard from './log-pane/PiToolCard.vue'
+import PiWidgets from './log-pane/PiWidgets.vue'
+import { piWidgetEvent } from '../utils/piWidgets'
+import { compactPiToolUpdates, type PiToolGroup } from '../utils/compactPiToolUpdates'
+import type { IndexedLog } from '../utils/compactClaudeLogs'
 import type { ChatMessage, LogEntry, Task } from '../types'
 
 const props = defineProps<{
@@ -632,8 +658,46 @@ const messages = computed<ChatMessage[]>(() => {
 })
 
 const toolGroupedMessages = useChatGrouping(messages)
-const groupedMessages = computed(() => groupGithubChecks(toolGroupedMessages.value))
+const groupedMessages = computed(() => {
+  const messages = groupGithubChecks(toolGroupedMessages.value)
+  const workers = new Map<string, IndexedLog[]>()
+  messages.forEach((msg, index) => {
+    if (isToolUseGroup(msg) || msg.source !== 'worker' || !msg.taskId) return
+    const key = JSON.stringify([msg.taskId, msgSender(msg)])
+    if (!workers.has(key)) workers.set(key, [])
+    workers.get(key)!.push({ log: workerLog(msg), index })
+  })
+  const groups = new Map<number, PiToolGroup>()
+  const widgets = new Map<number, { logs: LogEntry[]; history: LogEntry[] }>()
+  const hidden = new Set<number>()
+  for (const logs of workers.values()) {
+    const widgetEntries = logs.filter(({ log }) => piWidgetEvent(log.detail))
+    if (widgetEntries.length) {
+      widgets.set(widgetEntries[0]!.index, {
+        logs: logs.map(({ log }) => log),
+        history: widgetEntries.map(({ log }) => log),
+      })
+      for (const entry of widgetEntries.slice(1)) hidden.add(entry.index)
+    }
+    for (const item of compactPiToolUpdates(logs)) {
+      if (!('type' in item) || item.type !== 'pi-tool') continue
+      groups.set(item.entries[0]!.index, item)
+      for (const entry of item.entries.slice(1)) hidden.add(entry.index)
+    }
+  }
+  return messages.flatMap((msg, index) =>
+    hidden.has(index)
+      ? []
+      : [{ ...msg, piToolGroup: groups.get(index), piWidgets: widgets.get(index) }],
+  )
+})
 const expandedWorkerMessage = ref<string | null>(null)
+const expandedWidgetHistory = ref(new Set<string>())
+
+function toggleWidgetHistory(key: string, event: Event) {
+  if ((event.target as HTMLDetailsElement).open) expandedWidgetHistory.value.add(key)
+  else expandedWidgetHistory.value.delete(key)
+}
 
 function workerLog(msg: ChatMessage): LogEntry {
   return {
@@ -644,8 +708,14 @@ function workerLog(msg: ChatMessage): LogEntry {
   }
 }
 
-function toggleWorkerMessage(msg: ChatMessage) {
-  const key = _msgKey(msg)
+function workerMessageKey(msg: ChatMessage & { piToolGroup?: PiToolGroup }): string {
+  return msg.piToolGroup || msg.piWidgets
+    ? JSON.stringify([guildStore.currentGuild?.id, props.id, 'pi-stream', _msgKey(msg)])
+    : _msgKey(msg)
+}
+
+function toggleWorkerMessage(msg: ChatMessage & { piToolGroup?: PiToolGroup }) {
+  const key = workerMessageKey(msg)
   expandedWorkerMessage.value = expandedWorkerMessage.value === key ? null : key
 }
 
@@ -1195,6 +1265,27 @@ a.chip:hover,
   padding: 6px 10px;
   border-radius: 2px;
   max-width: 90%;
+}
+
+.pi-widget-stream {
+  min-width: 0;
+}
+
+.pi-widget-history {
+  color: var(--color-text-dim);
+  font: var(--text-small) / var(--leading-body) var(--font-ui);
+}
+
+.pi-widget-history summary {
+  cursor: pointer;
+}
+
+.pi-widget-history pre {
+  max-height: 28rem;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: var(--font-mono);
 }
 
 .chat-message.from-user {
