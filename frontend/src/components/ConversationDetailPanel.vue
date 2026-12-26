@@ -188,7 +188,7 @@
 
       <div class="body chat-messages" ref="messagesEl">
         <button v-if="hasOlder" class="pixel-btn" :disabled="loadingOlder" @click="loadOlder">
-          {{ loadingOlder ? 'Loading…' : 'Load earlier activity' }}
+          {{ loadingOlder ? 'Loading…' : 'Load all activity' }}
         </button>
         <div v-if="loadingMessages" class="chat-empty">Loading messages…</div>
         <div v-else-if="groupedMessages.length === 0" class="chat-empty">
@@ -563,27 +563,24 @@ function openTask(taskId: string) {
 // feed below since the guild-wide `guildStore.messages` window is capped and
 // may have already scrolled this conversation's older messages out.
 const history = ref<ChatMessage[]>([])
+const resumeSince = ref<string>()
 const hasOlder = ref(false)
-const oldestId = ref<number>()
 const loadingOlder = ref(false)
 
 async function loadOlder() {
   const guildId = guildStore.currentGuild?.id
-  if (!guildId || oldestId.value == null || loadingOlder.value) return
+  if (!guildId || loadingOlder.value) return
   const conversationId = props.id
   loadingOlder.value = true
   const el = messagesEl.value
   const height = el?.scrollHeight || 0
   try {
-    const page = await conversationsStore.fetchConversationMessages(
-      guildId,
-      conversationId,
-      oldestId.value,
-    )
-    if (props.id !== conversationId) return
-    history.value = [...page, ...history.value]
-    hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    const page = await conversationsStore.fetchConversationMessages(guildId, conversationId)
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    history.value = page
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || resumeSince.value
+    hasOlder.value = false
     await nextTick()
     if (el) el.scrollTop += el.scrollHeight - height
   } finally {
@@ -702,10 +699,11 @@ async function load() {
   history.value = []
   conversationTasks.value = []
   tasksError.value = false
-  hasOlder.value = false
-  oldestId.value = undefined
+  hasOlder.value = true
   loadingMessages.value = true
-  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
+  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
+  resumeSince.value = since
+  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId, since)
   // Load linked tasks independently so a slow or failing message fetch can't hide them.
   const tasksLoad = loadConversationTasks()
   // Bindings can change after the list was fetched, without a conversation update event.
@@ -714,10 +712,10 @@ async function load() {
   })
   try {
     const page = await messagesLoad
-    if (props.id !== conversationId) return
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
     history.value = page
-    hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || since
   } finally {
     loadingMessages.value = false
     await Promise.all([tasksLoad, metadataLoad])
@@ -759,6 +757,27 @@ async function onClose() {
 onMounted(load)
 
 watch([() => props.id, () => guildStore.currentGuild?.id], load)
+
+watch(
+  () => guildStore.isConnected,
+  async (connected) => {
+    const guildId = guildStore.currentGuild?.id
+    if (!connected || !guildId || loadingMessages.value) return
+    const conversationId = props.id
+    // Resume from fetched history, not the live feed, which can arrive during reconnect.
+    const since = resumeSince.value
+    const page = await conversationsStore.fetchConversationMessages(
+      guildId,
+      conversationId,
+      since ?? new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+    )
+    if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    const seen = new Set(history.value.map(_msgKey))
+    history.value = [...history.value, ...page.filter((m) => !seen.has(_msgKey(m)))]
+    const latest = page.at(-1)
+    resumeSince.value = latest?.createdAt || latest?.created_at || since
+  },
+)
 
 // Distance (px) from the bottom still counted as "at the bottom".
 const BOTTOM_THRESHOLD = 48

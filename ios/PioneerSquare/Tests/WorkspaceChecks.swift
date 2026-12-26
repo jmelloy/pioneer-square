@@ -160,8 +160,9 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json = #"{"id":7,"name":"Testing","user_id":"user"}"#
         case ("GET", "/api/guilds/a/conversations/10/messages"):
             if url.query != nil {
-                precondition(url.query == "before_id=-8")
-                json = #"[{"id":-9,"created_at":"earlier","content":"Older worker output"}]"#
+                let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
+                precondition(items == [URLQueryItem(name: "since", value: "2026-01-01T01:00:00.123456+01:00")])
+                json = #"[{"id":-9,"created_at":"2026-01-01T00:00:01Z","content":"Newer worker output"}]"#
             } else {
                 json = #"[{"id":-8,"created_at":"today","content":"Worker output","source":"worker"},{"id":8,"created_at":"today","content":"Human reply"}]"#
             }
@@ -225,8 +226,8 @@ func checkWorkspace() async throws {
     }
     let timeline = try await workspace("a").api.history(10)
     precondition(timeline.map(\.id) == [-8, 8], "Mixed-source IDs must not collide")
-    let earlier = try await workspace("a").api.history(10, before: timeline.first?.id)
-    precondition(earlier.map(\.id) == [-9], "Negative log cursors must pass through unchanged")
+    let recent = try await workspace("a").api.history(10, since: "2026-01-01T01:00:00.123456+01:00")
+    precondition(recent.map(\.id) == [-9], "Timestamp cursors must pass through unchanged")
 
     let bulk = workspace("bulk")
     await bulk.refresh()
