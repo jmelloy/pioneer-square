@@ -17,6 +17,7 @@ from datetime import UTC, datetime
 
 from events import broadcast
 from models import Conversation, Guild, Task, task_conversation_id
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ConversationCreatedMsg, ConversationUpdatedMsg
@@ -47,6 +48,7 @@ async def _broadcast_conversation_created(db: AsyncSession, conversation: Conver
                 name=conversation.name,
                 status=conversation.status,
                 createdAt=conversation.created_at.isoformat(),
+                kind=conversation.kind,
             ).model_dump(by_alias=True, exclude_none=True),
         )
     except Exception:
@@ -120,6 +122,46 @@ async def get_or_create_conversation(db: AsyncSession, guild_pk: int, user_id: s
     if conversation is not None:
         return conversation
     return await create_conversation(db, guild_pk, user_id)
+
+
+GUILD_CONVERSATION_NAME = "Guild"
+
+
+async def get_or_create_guild_conversation(db: AsyncSession, guild_pk: int) -> Conversation:
+    """The guild's one shared conversation for Foreman activity owned by no user.
+
+    Concurrent callers are safe: the partial unique index on ``kind='guild'``
+    lets only one insert win. Flushes but does not commit, like
+    :func:`create_conversation`.
+    """
+    now = datetime.now(UTC)
+    inserted = await db.exec(
+        pg_insert(Conversation)
+        .values(
+            guild_id=guild_pk,
+            user_id=None,
+            kind="guild",
+            name=GUILD_CONVERSATION_NAME,
+            status="active",
+            created_at=now,
+            updated_at=now,
+        )
+        .on_conflict_do_nothing(
+            index_elements=["guild_id"], index_where=col(Conversation.kind) == "guild"
+        )
+        .returning(col(Conversation.id))
+    )
+    created_id = inserted.first()
+    conversation = (
+        await db.exec(
+            select(Conversation).where(
+                col(Conversation.guild_id) == guild_pk, col(Conversation.kind) == "guild"
+            )
+        )
+    ).one()
+    if created_id is not None:
+        await _broadcast_conversation_created(db, conversation)
+    return conversation
 
 
 async def create_conversation(

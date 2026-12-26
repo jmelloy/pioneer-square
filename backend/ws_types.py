@@ -444,6 +444,7 @@ class ConversationCreatedMsg(_WS):
     name: str | None = None
     status: str
     createdAt: str
+    kind: str = "user"
 
 
 class ConversationUpdatedMsg(_WS):

@@ -184,6 +184,8 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
                     col(Conversation.guild_id) == guild_pk,
                     col(Conversation.status) == "active",
                     col(Conversation.updated_at) < archive_cutoff,
+                    # The shared Guild conversation stays open for good.
+                    col(Conversation.kind) != "guild",
                     no_live_bindings,
                 )
             )

@@ -1,12 +1,6 @@
 {
   "inbound": {
-    "agent-state": [
-      "activity",
-      "agentId",
-      "state",
-      "taskId",
-      "workerId"
-    ],
+    "agent-state": ["activity", "agentId", "state", "taskId", "workerId"],
     "chat": [
       "authorAvatar",
       "authorName",
@@ -40,23 +34,9 @@
       "requestId",
       "response"
     ],
-    "foreman-disconnect": [
-      "guildId"
-    ],
-    "join": [
-      "agentId",
-      "agentName",
-      "agentType",
-      "external",
-      "workerId"
-    ],
-    "needs-input": [
-      "description",
-      "lastMessage",
-      "stopReason",
-      "taskId",
-      "workerId"
-    ],
+    "foreman-disconnect": ["guildId"],
+    "join": ["agentId", "agentName", "agentType", "external", "workerId"],
+    "needs-input": ["description", "lastMessage", "stopReason", "taskId", "workerId"],
     "ping": [],
     "task-complete": [
       "agentId",
@@ -80,11 +60,7 @@
       "taskId",
       "workerId"
     ],
-    "task-rejected": [
-      "reason",
-      "taskId",
-      "workerId"
-    ],
+    "task-rejected": ["reason", "taskId", "workerId"],
     "task-update": [
       "agentId",
       "branch",
@@ -100,23 +76,9 @@
       "workerId",
       "worktreePath"
     ],
-    "terminal-output": [
-      "agentId",
-      "detail",
-      "level",
-      "line",
-      "taskId",
-      "timestamp",
-      "workerId"
-    ],
-    "worker-disconnect": [
-      "reason",
-      "workerId"
-    ],
-    "worker-pong": [
-      "timestamp",
-      "workerId"
-    ],
+    "terminal-output": ["agentId", "detail", "level", "line", "taskId", "timestamp", "workerId"],
+    "worker-disconnect": ["reason", "workerId"],
+    "worker-pong": ["timestamp", "workerId"],
     "worker-register": [
       "hostname",
       "models",
@@ -140,13 +102,7 @@
       "workerId",
       "workerName"
     ],
-    "agent-state": [
-      "activity",
-      "agentId",
-      "state",
-      "taskId",
-      "workerId"
-    ],
+    "agent-state": ["activity", "agentId", "state", "taskId", "workerId"],
     "chat": [
       "authorAvatar",
       "authorName",
@@ -167,19 +123,8 @@
       "toolOutput",
       "userId"
     ],
-    "conversation-created": [
-      "conversationId",
-      "createdAt",
-      "name",
-      "status",
-      "userId"
-    ],
-    "conversation-updated": [
-      "conversationId",
-      "discordThreadId",
-      "name",
-      "status"
-    ],
+    "conversation-created": ["conversationId", "createdAt", "kind", "name", "status", "userId"],
+    "conversation-updated": ["conversationId", "discordThreadId", "name", "status"],
     "foreman-api-request": [
       "guildId",
       "maxTokens",
@@ -190,20 +135,10 @@
       "toolChoice",
       "tools"
     ],
-    "foreman-disconnect": [
-      "guildId"
-    ],
-    "foreman-evicted": [
-      "guildId",
-      "reason"
-    ],
-    "foreman-poll-status": [
-      "nextCheckIn"
-    ],
-    "foreman-registered": [
-      "agentId",
-      "guildId"
-    ],
+    "foreman-disconnect": ["guildId"],
+    "foreman-evicted": ["guildId", "reason"],
+    "foreman-poll-status": ["nextCheckIn"],
+    "foreman-registered": ["agentId", "guildId"],
     "github-event": [
       "action",
       "deliveryId",
@@ -214,29 +149,10 @@
       "sender",
       "taskId"
     ],
-    "guild-updated": [
-      "description",
-      "id",
-      "name",
-      "primary_repo",
-      "url",
-      "version"
-    ],
-    "needs-input": [
-      "description",
-      "lastMessage",
-      "stopReason",
-      "taskId",
-      "workerId"
-    ],
-    "pi-ui-response": [
-      "response",
-      "taskId",
-      "workerId"
-    ],
-    "pong": [
-      "timestamp"
-    ],
+    "guild-updated": ["description", "id", "name", "primary_repo", "url", "version"],
+    "needs-input": ["description", "lastMessage", "stopReason", "taskId", "workerId"],
+    "pi-ui-response": ["response", "taskId", "workerId"],
+    "pong": ["timestamp"],
     "task-assigned": [
       "branch",
       "conversationId",
@@ -261,10 +177,7 @@
       "tool",
       "workerId"
     ],
-    "task-cancel": [
-      "taskId",
-      "workerId"
-    ],
+    "task-cancel": ["taskId", "workerId"],
     "task-complete": [
       "agentId",
       "branch",
@@ -287,12 +200,7 @@
       "taskId",
       "taskType"
     ],
-    "task-finalize": [
-      "branch",
-      "outcome",
-      "taskId",
-      "workerId"
-    ],
+    "task-finalize": ["branch", "outcome", "taskId", "workerId"],
     "task-followup": [
       "branch",
       "createPr",
@@ -341,11 +249,7 @@
       "tool",
       "workerId"
     ],
-    "task-rejected": [
-      "reason",
-      "taskId",
-      "workerId"
-    ],
+    "task-rejected": ["reason", "taskId", "workerId"],
     "task-update": [
       "agentId",
       "branch",
@@ -361,38 +265,11 @@
       "workerId",
       "worktreePath"
     ],
-    "terminal-output": [
-      "agentId",
-      "detail",
-      "level",
-      "line",
-      "taskId",
-      "timestamp",
-      "workerId"
-    ],
-    "worker-message": [
-      "message",
-      "taskId",
-      "workerId"
-    ],
-    "worker-outdated": [
-      "reason",
-      "workerId"
-    ],
-    "worker-ping": [
-      "from",
-      "timestamp",
-      "workerId"
-    ],
-    "worker-shutdown": [
-      "reason",
-      "workerId"
-    ],
-    "worker-state": [
-      "avatarId",
-      "name",
-      "state",
-      "workerId"
-    ]
+    "terminal-output": ["agentId", "detail", "level", "line", "taskId", "timestamp", "workerId"],
+    "worker-message": ["message", "taskId", "workerId"],
+    "worker-outdated": ["reason", "workerId"],
+    "worker-ping": ["from", "timestamp", "workerId"],
+    "worker-shutdown": ["reason", "workerId"],
+    "worker-state": ["avatarId", "name", "state", "workerId"]
   }
 }
