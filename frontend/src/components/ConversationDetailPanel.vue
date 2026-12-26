@@ -634,6 +634,8 @@ watch(
   () => tasksStore.tasks.map((t) => t.id),
   (ids, previous) => {
     if (!previous.some((id) => !ids.includes(id))) return
+    tasksRequest++
+    loadingTasks.value = false
     tasksLoaded.value = false
     if (tasksExpanded.value) void loadConversationTasks()
   },

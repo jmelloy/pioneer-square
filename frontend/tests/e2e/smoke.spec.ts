@@ -306,6 +306,7 @@ describeIfBrowser('browser smoke', () => {
         branch: `feature/${'long-branch-'.repeat(10)}`,
       }))
       const guild = { id: 'details', name: 'Details scroll', agents: [] }
+      let taskHistoryRequests = 0
       await detailPage.addInitScript(() => {
         localStorage.setItem('auth_token', 'test-token')
         localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
@@ -352,9 +353,10 @@ describeIfBrowser('browser smoke', () => {
           await route.fulfill({ status: 404, body: '' })
           return
         } else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
-        else if (url.pathname.endsWith('/tasks'))
+        else if (url.pathname.endsWith('/tasks')) {
+          if (url.searchParams.has('conversation_id')) taskHistoryRequests++
           data = url.searchParams.has('conversation_id') ? tasks : []
-        else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
+        } else if (url.pathname.startsWith('/guilds/') || url.pathname.startsWith('/api/guilds/'))
           data = []
         if (data === undefined) await route.continue()
         else await route.fulfill({ json: data })
@@ -369,20 +371,27 @@ describeIfBrowser('browser smoke', () => {
           await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
         await detailPage.locator('.conversation-row .open-btn').click()
         await detailPage.locator('.conversation-tab').click()
+        expect(await detailPage.locator('.linked-task').count()).toBe(0)
+        const previousRequests = taskHistoryRequests
+        if (viewport.width === 1440) expect(previousRequests).toBe(0)
+        expect(
+          await detailPage.locator('.conversation-issues .issue-link').getAttribute('href'),
+        ).toBe('https://github.com/test/factory/issues/188')
+        await detailPage.locator('.tasks-toggle').click()
         await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
-        expect(await detailPage.locator('.issue-link').getAttribute('href')).toBe(
-          'https://github.com/test/factory/issues/188',
-        )
+        expect(taskHistoryRequests).toBe(previousRequests + 1)
         const metrics = await detailPage.locator('.conversation-detail').evaluate((pane) => {
-          const heading = pane.querySelector<HTMLElement>('.conversation-heading')!
-          heading.scrollTop = heading.scrollHeight
+          const taskList = pane.querySelector<HTMLElement>('.pane-links')!
+          pane.querySelector('.chat-messages')!.scrollTop = 0
+          taskList.scrollTop = taskList.scrollHeight
           const chat = pane.querySelector('.chat-messages')!.getBoundingClientRect()
           const reply = pane.querySelector('.reply-input')!.getBoundingClientRect()
           const lastTask = pane.querySelector('.linked-task:last-child')!.getBoundingClientRect()
           return {
-            scrolled: heading.scrollTop,
+            scrolled: taskList.scrollTop,
             lastTaskBottom: lastTask.bottom,
-            headingBottom: heading.getBoundingClientRect().bottom,
+            taskListBottom: taskList.getBoundingClientRect().bottom,
+            chatScroll: pane.querySelector('.chat-messages')!.scrollTop,
             chatHeight: chat.height,
             chatBottom: chat.bottom,
             replyTop: reply.top,
@@ -392,15 +401,27 @@ describeIfBrowser('browser smoke', () => {
           }
         })
         expect(metrics.scrolled).toBeGreaterThan(0)
-        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.headingBottom)
+        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.taskListBottom)
+        expect(metrics.chatScroll).toBe(0)
         expect(metrics.chatHeight).toBeGreaterThan(100)
         expect(metrics.chatBottom).toBeLessThanOrEqual(metrics.replyTop)
         expect(metrics.replyBottom).toBeLessThanOrEqual(metrics.paneBottom)
         expect(metrics.overflow).toBeLessThanOrEqual(1)
-        // Collapse remains reachable after scrolling through the full task list.
-        await detailPage.locator('.conversation-heading').evaluate((el) => {
-          el.scrollTop = 0
-        })
+        if (process.env.TYPOGRAPHY_SCREENSHOT_DIR) {
+          await detailPage.locator('.conversation-detail').screenshot({
+            path: path.join(
+              process.env.TYPOGRAPHY_SCREENSHOT_DIR,
+              `conversation-tasks-expanded-${viewport.width}.png`,
+            ),
+          })
+        }
+        // The disclosure stays reachable after scrolling, and reopening reuses history.
+        await detailPage.locator('.tasks-toggle').click()
+        expect(await detailPage.locator('.linked-task').count()).toBe(0)
+        await detailPage.locator('.tasks-toggle').click()
+        await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
+        expect(taskHistoryRequests).toBe(previousRequests + 1)
+        await detailPage.locator('.tasks-toggle').click()
         await detailPage.getByTitle('Collapse header').click()
         const messages = detailPage.locator('.conversation-detail .chat-message')
         await expect.poll(() => messages.locator('.msg-avatar--placeholder').count()).toBe(2)

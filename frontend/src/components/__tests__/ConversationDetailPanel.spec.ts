@@ -814,6 +814,28 @@ describe('ConversationDetailPanel linked task', () => {
     wrapper.unmount()
   })
 
+  it('discards pending history when a task is finalized while collapsed', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    const tasks = useTasksStore()
+    const liveTask = { id: 'live', state: 'working' as const, conversation_id: 42 }
+    tasks.tasks = [liveTask]
+    let resolveOld!: (tasks: unknown) => void
+    apiMock.mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await wrapper.get('.tasks-toggle').trigger('click')
+    tasks.tasks = []
+    await flushPromises()
+    resolveOld([liveTask])
+    await flushPromises()
+    apiMock.mockResolvedValueOnce([{ ...liveTask, state: 'done' }])
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/tasks?'))).toHaveLength(2)
+    expect(wrapper.get('.linked-task-state').text()).toBe('done')
+    wrapper.unmount()
+  })
+
   it.each(['conversation', 'guild'])(
     'resets disclosure and ignores old requests on a %s switch',
     async (scope) => {
