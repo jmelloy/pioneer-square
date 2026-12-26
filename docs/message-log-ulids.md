@@ -41,6 +41,40 @@ Downgrading this phase drops only the new columns and generator objects. It
 preserves existing integer IDs, data and references, but discards any generated
 ULIDs. Roll back the application models before downgrading the schema.
 
+## Docker Compose bootstrap
+
+After creating `.env` as described in the [README quickstart](../README.md#quickstart-with-docker-compose),
+run this from the repository root to build the backend image and apply migrations
+before starting the server:
+
+```bash
+docker compose run --rm --build backend sh -c 'cd backend && alembic upgrade head'
+docker compose up --build
+```
+
+The one-off command starts the PostgreSQL dependency and waits for its configured
+health check. It overrides the backend command, so it runs migrations but does not
+start `pioneer serve`. The normal startup repeats the now-completed migration
+check safely. A new installation can also use `docker compose up --build` directly.
+Neither path needs a maintenance acknowledgement in this additive phase.
+
+The earlier rewrite/`ulid_maintenance` instructions reviewed on PR #1830 no longer
+apply to this phase. Do not add a maintenance bypass to routine startup for a later
+key cutover: that step needs its own reviewed deployment procedure. Back up an
+existing database before upgrading, and monitor the DDL lock waits described above.
+
+## Legacy SQLite databases
+
+The SQLite-to-PostgreSQL importer has been retired and removed from this repository.
+The former README recipe, which said to upgrade to head and then run
+`scripts/migrate_sqlite_to_postgres.py`, is not a supported migration path. Do not
+copy a script from an old checkout and run it against the current schema.
+
+Keep the original SQLite database and a verified backup unchanged. There is no
+validated historical-release import procedure maintained here; a migration of old
+SQLite data needs a separately reviewed, version-specific import plan. This ULID
+rollout assumes an existing PostgreSQL database or a fresh PostgreSQL installation.
+
 ## Later phases (separate changes)
 
 1. Backfill NULL ULIDs in bounded, resumable batches outside Alembic, with explicit
