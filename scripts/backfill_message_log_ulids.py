@@ -33,6 +33,7 @@ async def backfill_table(engine: AsyncEngine, table: str, batch_size: int) -> in
         raise ValueError(f"unsupported table: {table}")
     if not 1 <= batch_size <= MAX_BATCH_SIZE:
         raise ValueError(f"batch size must be between 1 and {MAX_BATCH_SIZE}")
+    timestamp_column = "created_at" if table == "messages" else "timestamp"
 
     async with engine.begin() as conn:
         await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
@@ -57,7 +58,11 @@ async def backfill_table(engine: AsyncEngine, table: str, batch_size: int) -> in
                         FOR UPDATE
                     )
                     UPDATE {table} AS target
-                    SET ulid = pioneer_ulid_encode(target.id::numeric)
+                    -- NULL timestamps must fail the encoder's range check, not yield NULL ULIDs.
+                    SET ulid = pioneer_ulid_encode(
+                        coalesce(floor(extract(epoch FROM target.{timestamp_column}) * 1000), -1)
+                        * power(2::numeric, 80) + target.id::numeric
+                    )
                     FROM batch
                     WHERE target.id = batch.id AND target.ulid IS NULL
                     RETURNING target.id
@@ -120,7 +125,7 @@ def main() -> int:
     except SQLAlchemyError:
         print(
             "Backfill failed; the current transaction was rolled back. Earlier batches remain "
-            "committed. Check schema/permissions/locks and rerun; do not cut over.",
+            "committed. Check schema/permissions/locks/timestamps and rerun; do not cut over.",
             file=sys.stderr,
         )
         return 1

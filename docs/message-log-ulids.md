@@ -38,6 +38,38 @@ not global integer-ID order; retain the source timestamp for full event-time
 precision. Run and verify phase 2 on the intended database **before deploying
 phase 3**; deployment migrations do not perform this backfill.
 
+## Docker Compose bootstrap
+
+For a **fresh, empty PostgreSQL database**, create `.env` as described in the
+[README quickstart](../README.md#quickstart-with-docker-compose), then run:
+
+```bash
+docker compose run --rm --build backend sh -c 'cd backend && alembic upgrade head'
+docker compose up --build
+```
+
+The one-off command starts PostgreSQL and waits for its configured health check.
+It overrides the backend command to migrate without starting `pioneer serve`.
+Normal startup repeats the completed migration check safely. A new installation
+can also use `docker compose up --build` directly. No maintenance flag is needed.
+
+**Existing deployments must not use this bootstrap as an online upgrade path.**
+Complete the backfill and follow the phase-3 prepare → stop → swap → start
+procedure below. The old rewrite/`ulid_maintenance` instructions are obsolete;
+no bypass flag replaces the required deployment coordination.
+
+## Legacy SQLite databases
+
+The SQLite-to-PostgreSQL importer has been retired and removed from this repository.
+The former README recipe, which said to upgrade to head and then run
+`scripts/migrate_sqlite_to_postgres.py`, is not a supported migration path. Do not
+copy a script from an old checkout and run it against the current schema.
+
+Keep the original SQLite database and a verified backup unchanged. There is no
+validated historical-release import procedure maintained here; a migration of old
+SQLite data needs a separately reviewed, version-specific import plan. This ULID
+rollout assumes an existing PostgreSQL database or a fresh PostgreSQL installation.
+
 ## Phase 3: incompatible key/API cutover
 
 Two ordinary revisions follow `20261226_000000` in the same phase-3 release:

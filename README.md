@@ -35,7 +35,12 @@ Open http://localhost:8056.
 
 `docker compose up` starts PostgreSQL, waits for its health check, runs `alembic upgrade head`, and
 then serves the FastAPI backend plus the built Vue SPA. PostgreSQL data lives in the
-`postgres-data` volume.
+`postgres-data` volume. Fresh databases use this command without a maintenance flag;
+see [the one-off Compose migration command](docs/message-log-ulids.md#docker-compose-bootstrap)
+for a database-only bootstrap. **Existing deployments must complete the staged
+[ULID cutover](docs/message-log-ulids.md#phase-3-incompatible-keyapi-cutover) first:**
+backfill, prepare indexes online, then stop old replicas before swapping IDs and
+starting the matching backend/clients. Do not use normal startup as an online upgrade.
 
 ### Optional Docker profiles
 
@@ -177,19 +182,11 @@ Backend and worker tests expect a PostgreSQL test database; the compose file inc
 docker compose --profile test up -d postgres-test
 ```
 
-## Migrating from SQLite
+## Legacy SQLite databases
 
-Older installs used `pioneer_square.db`. To migrate it into PostgreSQL:
-
-```bash
-cd backend && alembic upgrade head && cd ..
-pip install psycopg2-binary
-python scripts/migrate_sqlite_to_postgres.py \
-  --sqlite-path /path/to/pioneer_square.db \
-  --postgres-url postgresql://pioneer:pioneer_password@localhost/pioneer_square
-```
-
-The script is idempotent; rows that already exist are skipped.
+The old SQLite importer and its upgrade-to-head instructions are retired. There is no
+supported in-repository SQLite import command. Preserve your original database and backup;
+see [the migration compatibility notice](docs/message-log-ulids.md#legacy-sqlite-databases).
 
 ## Architecture
 

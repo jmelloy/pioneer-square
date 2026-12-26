@@ -21,6 +21,14 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import create_async_engine
 
 TEST_DATABASE_URL = "postgresql+asyncpg://pioneer:pioneer_password@localhost:5433/pioneer_test"
+TIMESTAMP_COLUMNS = {"messages": "created_at", "task_logs": "timestamp"}
+
+
+def decode_ulid(ulid: str) -> tuple[int, int]:
+    value = 0
+    for char in ulid:
+        value = value * 32 + "0123456789ABCDEFGHJKMNPQRSTVWXYZ".index(char)
+    return value >> 80, value & ((1 << 80) - 1)
 
 
 class BackfillValidationTests(unittest.TestCase):
@@ -62,7 +70,9 @@ class BackfillPostgresTests(unittest.IsolatedAsyncioTestCase):
                     text(f"""
                         CREATE TABLE {table} (
                             id bigint PRIMARY KEY,
-                            reference_id integer NOT NULL DEFAULT 42
+                            reference_id integer NOT NULL DEFAULT 42,
+                            {TIMESTAMP_COLUMNS[table]} timestamptz NOT NULL
+                                DEFAULT '2000-01-01 00:00:00+00'
                         )
                     """)
                 )
@@ -111,8 +121,14 @@ class BackfillPostgresTests(unittest.IsolatedAsyncioTestCase):
                 rows = await self.rows(table)
                 self.assertEqual([(row.id, row.reference_id) for row in rows], before)
                 self.assertEqual(
-                    [row.ulid for row in rows],
-                    ["1".zfill(26), "7".zfill(26), "Z" * 26, "Y".zfill(26), "1J".zfill(26)],
+                    [decode_ulid(row.ulid) if row.id != 20 else row.ulid for row in rows],
+                    [
+                        (946684800000, 1),
+                        (946684800000, 7),
+                        "Z" * 26,
+                        (946684800000, 30),
+                        (946684800000, 50),
+                    ],
                 )
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(await backfill.backfill_table(self.engine, table, 2), 0)
@@ -197,8 +213,95 @@ class BackfillPostgresTests(unittest.IsolatedAsyncioTestCase):
                 with redirect_stdout(io.StringIO()):
                     self.assertEqual(await backfill.backfill_table(self.engine, table, 1), 0)
                 rows = await self.rows(table)
-                self.assertEqual(rows[0].ulid, "1J".zfill(26))
+                self.assertEqual(decode_ulid(rows[0].ulid), (946684800000, 50))
                 self.assertEqual([(row.id, row.ulid) for row in rows[1:]], generated)
+
+    async def test_historical_dates_order_ulids_instead_of_integer_ids(self):
+        for table, timestamp_column in TIMESTAMP_COLUMNS.items():
+            with self.subTest(table=table):
+                async with self.engine.begin() as conn:
+                    await conn.execute(
+                        text(f"""
+                        INSERT INTO {table} (id, ulid, {timestamp_column}) VALUES
+                        (1, NULL, '2024-01-02 00:00:00+00'),
+                        (50, NULL, '2024-01-01 00:00:00+00')
+                    """)
+                    )
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    self.assertEqual(await backfill.backfill_table(self.engine, table, 1), 0)
+                rows = await self.rows(table)
+                self.assertEqual(
+                    [decode_ulid(row.ulid) for row in rows],
+                    [(1704153600000, 1), (1704067200000, 50)],
+                )
+                self.assertEqual(
+                    [row.id for row in sorted(rows, key=lambda row: row.ulid)], [50, 1]
+                )
+                self.assertIn("batch=1 committed=1 updated=1 last_id=1", output.getvalue())
+
+    async def test_same_millisecond_uses_id_tiebreak_with_utc_offsets_and_floor(self):
+        for table, timestamp_column in TIMESTAMP_COLUMNS.items():
+            with self.subTest(table=table):
+                async with self.engine.begin() as conn:
+                    await conn.execute(
+                        text(f"""
+                        INSERT INTO {table} (id, ulid, {timestamp_column}) VALUES
+                        (20, NULL, '2024-01-01 00:00:00.123001+00'),
+                        (50, NULL, '2023-12-31 19:00:00.123999-05'),
+                        (1, NULL, '2024-01-01 00:00:00.124000+00')
+                    """)
+                    )
+                with redirect_stdout(io.StringIO()):
+                    self.assertEqual(await backfill.backfill_table(self.engine, table, 2), 0)
+                rows = await self.rows(table)
+                self.assertEqual(
+                    [decode_ulid(row.ulid) for row in rows],
+                    [(1704067200124, 1), (1704067200123, 20), (1704067200123, 50)],
+                )
+                self.assertEqual(len({row.ulid for row in rows}), 3)
+                self.assertEqual(
+                    [row.id for row in sorted(rows, key=lambda row: row.ulid)], [20, 50, 1]
+                )
+
+    async def test_invalid_timestamps_reject_and_roll_back_entire_batch(self):
+        for table, timestamp_column in TIMESTAMP_COLUMNS.items():
+            async with self.engine.begin() as conn:
+                await conn.execute(
+                    text(f"ALTER TABLE {table} ALTER COLUMN {timestamp_column} DROP NOT NULL")
+                )
+            for timestamp_sql in (
+                "NULL",
+                "TIMESTAMPTZ '1969-12-31 23:59:59.999999+00'",
+                "TIMESTAMPTZ 'epoch' + INTERVAL '281474976710656 milliseconds'",
+                "TIMESTAMPTZ 'infinity'",
+                "TIMESTAMPTZ '-infinity'",
+            ):
+                with self.subTest(table=table, timestamp=timestamp_sql):
+                    async with self.engine.begin() as conn:
+                        await conn.execute(text(f"DELETE FROM {table}"))
+                        await conn.execute(text(f"INSERT INTO {table} (id, ulid) VALUES (1, NULL)"))
+                        await conn.execute(
+                            text(f"""
+                            INSERT INTO {table} (id, ulid, {timestamp_column})
+                            VALUES (2, NULL, {timestamp_sql})
+                        """)
+                        )
+                    output = io.StringIO()
+                    with redirect_stdout(output), self.assertRaises(DBAPIError) as raised:
+                        await backfill.backfill_table(self.engine, table, 2)
+                    self.assertEqual(raised.exception.orig.sqlstate, "P0001")
+                    self.assertNotIn("committed=", output.getvalue())
+                    self.assertNotIn("remaining_null=0", output.getvalue())
+                    async with self.engine.connect() as conn:
+                        self.assertEqual(
+                            (
+                                await conn.execute(
+                                    text(f"SELECT id, ulid FROM {table} ORDER BY id")
+                                )
+                            ).all(),
+                            [(1, None), (2, None)],
+                        )
 
     async def test_empty_tables_exit_without_spinning(self):
         output = io.StringIO()
