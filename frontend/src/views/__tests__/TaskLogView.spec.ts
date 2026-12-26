@@ -85,20 +85,14 @@ describe('TaskLogView', () => {
     fetchMock.mockResolvedValueOnce({
       ok: true,
       status: 200,
-      json: async () => ({
-        task: TASK,
-        logs: [LOGS[0]],
-        next_cursor: '00000000000000000000000042',
-      }),
+      json: async () => ({ task: TASK, logs: [LOGS[0]], next_cursor: 42 }),
     } as Response)
     const wrapper = mountView()
     await flushPromises()
     expect(wrapper.text()).toContain('cloning repo')
     expect(wrapper.text()).toContain('opened a PR')
     expect(fetchMock).toHaveBeenCalledTimes(2)
-    expect(String(fetchMock.mock.calls[1][0])).toContain(
-      '/api/task/t-abc123/log?cursor=00000000000000000000000042',
-    )
+    expect(String(fetchMock.mock.calls[1][0])).toContain('/api/task/t-abc123/log?cursor=42')
   })
 
   it('links the issue and the PR', async () => {

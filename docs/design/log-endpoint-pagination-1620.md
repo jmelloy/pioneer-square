@@ -10,17 +10,14 @@ implement the proposal's separate bounded-browser/live-tail redesign.
 
 ## API
 
-These endpoints accept an optional ULID-string `cursor` and `limit` (default and
-maximum `1000`, minimum `1`). Omit `cursor` for the first page; numeric cursors,
-including `cursor=0`, are rejected after #1829. See
-[the ULID migration and compatibility guide](../message-log-ulids.md).
+These endpoints accept `cursor` (default `0`) and `limit` (default and maximum
+`1000`, minimum `1`):
 
 - `GET /guilds/{guild_id}/tasks/{task_id}/logs`
 - `GET /guilds/{guild_id}/logs?task_id=...|worker_id=...|agent_id=...`
 - `GET /api/task/{task_id}/log`
 
-Each returns `{ "logs": [...], "next_cursor": "01ARZ3NDEKTSV4RRFFQ69G5FAV" }`.
-The stable task-log endpoint
+Each returns `{ "logs": [...], "next_cursor": 123 }`. The stable task-log endpoint
 also returns its existing `task` metadata. `next_cursor: null` means no further
 page was available when the query ran. Clients must retain the same endpoint and
 filters while following a cursor. Invalid limits and cursors return HTTP 422.
@@ -30,8 +27,8 @@ change; all in-repository consumers now follow pages automatically.
 
 ## Ordering and queries
 
-Pages use `TaskLog.id > cursor` when a cursor is supplied, ascending ID order,
-and fetch at most `limit + 1` rows. The extra row determines whether another page exists; the cursor identifies
+Pages use `TaskLog.id > cursor`, ascending ID order, and fetch at most `limit + 1`
+rows. The extra row determines whether another page exists; the cursor identifies
 the last returned row, not the lookahead row. Equal or delayed timestamps do not
 change traversal order. Appends between page requests with IDs above the cursor
 remain eligible, including appends older than the current page by timestamp.

@@ -380,7 +380,7 @@ class ConversationStart(ConversationMessageCreate):
 
 
 class ConversationMessageOut(BaseModel):
-    id: str
+    id: int
     conversationId: int
     content: str
     createdAt: str
@@ -757,12 +757,12 @@ async def list_conversation_messages(
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
     *,
-    before_id: Annotated[str | None, Query(pattern=r"^(log:)?[0-7][0-9A-HJKMNP-TV-Z]{25}$")] = None,
+    before_id: int | None = None,
 ):
     """Return up to 100 timeline entries, oldest first.
 
-    Pass the oldest row's string id as ``before_id``: bare ULIDs identify
-    Messages, ``log:<ULID>`` ids identify TaskLogs. Equal timestamps sort logs before
+    Pass the oldest row's numeric id as ``before_id``: positive ids identify
+    Messages, negative ids identify TaskLogs. Equal timestamps sort logs before
     messages, then by the source's native id. Legacy worker Messages keep their
     original ids/payloads and suppress matching log projections, without deletion.
     """
@@ -775,11 +775,11 @@ async def list_conversation_messages(
         col(TaskLog.task_id) == col(Task.id)
     )
     if before_id is not None:
-        if before_id.startswith("log:"):
+        if before_id < 0:
             cursor = (
                 await db.exec(
                     log_query.where(
-                        col(TaskLog.id) == before_id.removeprefix("log:"),
+                        col(TaskLog.id) == -before_id,
                         col(Task.guild_id) == conversation.guild_id,
                         task_conversation_id() == conversation.id,
                     )

@@ -1,6 +1,5 @@
 """HTTP regressions for guild-scoped log ownership and filter semantics."""
 
-import re
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
@@ -218,13 +217,11 @@ def paged_logs(logs, request):
 
 def test_page_boundaries_stable_order_and_complete_history(paged_logs):
     http, _, url, _, headers, params, *_ = paged_logs
-    cursor = None
+    cursor = 0
     lines = []
     sizes = []
     while True:
-        query = {**params, "limit": 2}
-        if cursor is not None:
-            query["cursor"] = cursor
+        query = {**params, "limit": 2, "cursor": cursor}
         response = http.get(url, params=query, headers=headers)
         assert response.status_code == 200, response.text
         page = response.json()
@@ -233,8 +230,7 @@ def test_page_boundaries_stable_order_and_complete_history(paged_logs):
         lines.extend(row["line"] for row in page["logs"])
         if page["next_cursor"] is None:
             break
-        assert re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", page["next_cursor"])
-        assert cursor is None or page["next_cursor"] > cursor
+        assert page["next_cursor"] > cursor
         cursor = page["next_cursor"]
     assert sizes == [2, 2, 1]
     assert lines == [str(i) for i in range(5)]
@@ -287,17 +283,7 @@ def test_pagination_does_not_bypass_authorization(paged_logs):
 
 @pytest.mark.parametrize(
     "query",
-    [
-        {"limit": 0},
-        {"limit": 1001},
-        {"cursor": -1},
-        {"cursor": "invalid"},
-        {"cursor": 0},
-        {"cursor": "8" + "0" * 25},
-        {"cursor": "0" * 25},
-        {"cursor": "0" * 25 + "I"},
-        {"cursor": "0" * 25 + "a"},
-    ],
+    [{"limit": 0}, {"limit": 1001}, {"cursor": -1}, {"cursor": "invalid"}, {"cursor": 2**63}],
 )
 def test_invalid_page_parameters(paged_logs, query):
     http, _, url, _, headers, params, *_ = paged_logs

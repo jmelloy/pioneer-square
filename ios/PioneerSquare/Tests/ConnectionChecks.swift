@@ -72,7 +72,7 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
     await thread.load()
     await thread.load()
     precondition(
-        thread.id == 7 && thread.messages.map(\.id) == ["00000000000000000000000008", "00000000000000000000000009"] && thread.draft == "Do not send")
+        thread.id == 7 && thread.messages.map(\.id) == [8, 9] && thread.draft == "Do not send")
 
     let conversationRevision = workspace.conversationsRevision
     workspace.setConnectivity(.online(.cellular))

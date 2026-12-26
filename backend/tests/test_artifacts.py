@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 
 import pytest
@@ -259,7 +258,7 @@ def test_task_upload_persists_and_broadcasts_link(client, monkeypatch):
     assert messages.json()[0]["taskId"] == "t-art-task"
     assert messages.json()[0]["source"] == "api"
     assert messages.json()[0]["from_agent"] == "user:m-art-task"
-    assert re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", messages.json()[0]["id"])
+    assert messages.json()[0]["id"] > 0
     conversations = c.get("/api/guilds/art-task/conversations", headers=h).json()
     assert conversations[0]["participants"] == ["user:m-art-task"]
 

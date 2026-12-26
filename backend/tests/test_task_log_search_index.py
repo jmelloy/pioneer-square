@@ -2,15 +2,12 @@
 
 from pathlib import Path
 
+from alembic import command
 from alembic.config import Config
-from alembic.migration import MigrationContext
-from alembic.operations import Operations
-from alembic.script import ScriptDirectory
 from helpers import _sync_session, insert_conversation, insert_guild, insert_task
 from models import Guild, TaskLog, task_conversation_id
 from routes.conversations import _conversation_logs
-from sqlalchemy import create_engine, inspect, literal_column, text
-from sqlalchemy.engine import make_url
+from sqlalchemy import inspect, literal_column, text
 from sqlmodel import select
 
 _INDEX = "ix_task_logs_task_line_fts"
@@ -21,27 +18,19 @@ def test_task_log_search_index_migration_round_trip(client):
     cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", db_url)
 
-    migration = ScriptDirectory.from_config(cfg).get_revision("20261224_000001").module
-    engine = create_engine(make_url(db_url).set(drivername="postgresql+psycopg2"))
+    def indexes():
+        with _sync_session(db_url) as session:
+            return {
+                index["name"] for index in inspect(session.connection()).get_indexes("task_logs")
+            }
+
+    assert _INDEX in indexes()
     try:
-        with engine.connect() as connection:
-            context = MigrationContext.configure(connection)
-            # Alembic must own the transaction for the revision's concurrent index DDL.
-            with context.begin_transaction(), Operations.context(context):
-
-                def indexes():
-                    return {index["name"] for index in inspect(connection).get_indexes("task_logs")}
-
-                assert _INDEX in indexes()
-                try:
-                    migration.downgrade()
-                    assert _INDEX not in indexes()
-                finally:
-                    migration.upgrade()
-                assert _INDEX in indexes()
+        command.downgrade(cfg, "20261224_000000")
+        assert _INDEX not in indexes()
     finally:
-        engine.dispose()
-
+        command.upgrade(cfg, "head")
+    assert _INDEX in indexes()
     model_index = next(index for index in TaskLog.__table__.indexes if index.name == _INDEX)
     assert str(model_index.dialect_options["postgresql"]["where"]) == "task_id IS NOT NULL"
 

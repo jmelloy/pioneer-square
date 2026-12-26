@@ -44,7 +44,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
                 #"[{"id":"t1","description":"Fix tests","state":"done","finished_at":"today","latest_output":"Passed"}]"#
         case ("GET", "/api/guilds/a/conversations/7/messages") where resumed:
             json =
-                #"[{"id":"00000000000000000000000008","created_at":"today","content":"Which branch?"},{"id":"00000000000000000000000009","created_at":"later","content":"Done"}]"#
+                #"[{"id":8,"created_at":"today","content":"Which branch?"},{"id":9,"created_at":"later","content":"Done"}]"#
         case ("GET", "/guilds/legacy/tasks/inbox"):
             json = "<!doctype html><title>Pioneer Square</title>"
         case ("GET", "/guilds/legacy/tasks"):
@@ -127,14 +127,8 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             precondition(url.query?.contains("limit=50") == true)
             json = #"{"logs":[{"line":"saved","timestamp":"2026-12-22T10:00:00Z"}]}"#
         case ("GET", "/guilds/a/tasks/t1/logs"):
-            if url.query?.contains("cursor=") == true {
-                precondition(url.query?.contains("cursor=00000000000000000000000012") == true)
-                json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
-            } else {
-                precondition(url.query?.contains("tail=false") == true)
-                precondition(url.query?.contains("limit=100") == true)
-                json = #"{"logs":[{"line":"first"}],"next_cursor":"00000000000000000000000012"}"#
-            }
+            precondition(url.query?.contains("cursor=12") == true)
+            json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
         case ("GET", "/api/guilds/a/conversations"):
             Self.conversationRequests.withLock { $0.append(url.query) }
             let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems ?? []
@@ -166,16 +160,16 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json = #"{"id":7,"name":"Testing","user_id":"user"}"#
         case ("GET", "/api/guilds/a/conversations/10/messages"):
             if url.query != nil {
-                precondition(url.query == "before_id=log:00000000000000000000000008")
-                json = #"[{"id":"log:00000000000000000000000009","created_at":"earlier","content":"Older worker output"}]"#
+                precondition(url.query == "before_id=-8")
+                json = #"[{"id":-9,"created_at":"earlier","content":"Older worker output"}]"#
             } else {
-                json = #"[{"id":"log:00000000000000000000000008","created_at":"today","content":"Worker output","source":"worker"},{"id":"00000000000000000000000008","created_at":"today","content":"Human reply"}]"#
+                json = #"[{"id":-8,"created_at":"today","content":"Worker output","source":"worker"},{"id":8,"created_at":"today","content":"Human reply"}]"#
             }
         case ("GET", "/api/guilds/a/conversations/7/messages"):
             json =
-                #"[{"id":"00000000000000000000000008","created_at":"today","content":"Which branch?","from_agent":"foreman"}]"#
+                #"[{"id":8,"created_at":"today","content":"Which branch?","from_agent":"foreman"}]"#
         case ("POST", "/api/guilds/a/conversations/7/messages"):
-            json = #"{"conversationId":7,"id":"00000000000000000000000009"}"#
+            json = #"{"conversationId":7,"id":9}"#
         case ("POST", "/api/guilds/a/conversations"):
             let body = request.testBody()
             if body["task_id"] == nil {
@@ -184,7 +178,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             } else {
                 precondition(body["task_id"] == "t4" && body["name"] == nil)
             }
-            json = #"{"conversationId":7,"id":"00000000000000000000000009"}"#
+            json = #"{"conversationId":7,"id":9}"#
         case ("GET", "/api/guilds/a/conversations/8"):
             json = #"{"id":8,"user_id":"other"}"#
         case ("GET", "/api/guilds/a/conversations/8/messages"):
@@ -230,9 +224,9 @@ func checkWorkspace() async throws {
         }
     }
     let timeline = try await workspace("a").api.history(10)
-    precondition(timeline.map(\.id) == ["log:00000000000000000000000008", "00000000000000000000000008"], "Mixed-source IDs must not collide")
+    precondition(timeline.map(\.id) == [-8, 8], "Mixed-source IDs must not collide")
     let earlier = try await workspace("a").api.history(10, before: timeline.first?.id)
-    precondition(earlier.map(\.id) == ["log:00000000000000000000000009"], "Prefixed log cursors must pass through unchanged")
+    precondition(earlier.map(\.id) == [-9], "Negative log cursors must pass through unchanged")
 
     let bulk = workspace("bulk")
     await bulk.refresh()
@@ -329,10 +323,7 @@ func checkWorkspace() async throws {
     await composer.send()
     await send.value
     precondition(composer.id == 7 && WorkspaceServer.starts.withLock { $0 } == 1)
-    let firstPage = try await first.api.logs(taskID: "t1")
-    precondition(firstPage.logs.first?.line == "first"
-        && firstPage.nextCursor == "00000000000000000000000012")
-    let page = try await first.api.logs(taskID: "t1", cursor: "00000000000000000000000012")
+    let page = try await first.api.logs(taskID: "t1", cursor: 12)
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
     let fixture = URL(fileURLWithPath: "../Fixtures/terminal-output.json")
@@ -343,7 +334,7 @@ func checkWorkspace() async throws {
     precondition(first.liveOutput["t1"]?.map(\.line) == ["output", "next"])
     precondition(first.liveOutput["t1"]?.first?.detail?.toolType == "tool_result")
 
-    let snapshot = try await first.api.logs(taskID: "t1", tail: true)
+    let snapshot = try await first.api.logs(taskID: "t1")
     let overlap = LogPage.Entry(line: "saved", timestamp: "2026-12-22T10:00:00+00:00")
     let merged = snapshot.latest(with: [overlap] + (first.liveOutput["t1"] ?? []))
     precondition(merged.map(\.line) == ["saved", "output", "next"])

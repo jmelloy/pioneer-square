@@ -32,8 +32,8 @@ def fake_fetch(calls):
             {"id": 3, "conversation_id": 2, "pr_number": 5, "repo": "o/r"},
         ],
         "messages": [
-            {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
-            {"id": "00000000000000000000000011", "conversation_id": 99, "task_id": "t-gone"},
+            {"id": 10, "conversation_id": 1, "task_id": "t-a"},
+            {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
         ],
         "workers": [{"id": "w", "auth_token": "w-tok", "container_id": "c", "state": "busy"}],
         "tasks": [
@@ -41,19 +41,9 @@ def fake_fetch(calls):
             {"id": "t-other-guild", "guild_id": 8, "worker_id": None, "thread_id": None},
         ],
         "task_logs": [
-            {
-                "id": "00000000000000000000000001",
-                "task_id": "t-a",
-                "line": "first",
-                "data": '{"tool": "read"}',
-            },
-            {"id": "00000000000000000000000002", "task_id": "t-other-guild", "line": "excluded"},
-            {
-                "id": "00000000000000000000000003",
-                "task_id": "t-a",
-                "line": "last",
-                "level": "worker",
-            },
+            {"id": 1, "task_id": "t-a", "line": "first", "data": '{"tool": "read"}'},
+            {"id": 2, "task_id": "t-other-guild", "line": "excluded"},
+            {"id": 3, "task_id": "t-a", "line": "last", "level": "worker"},
         ],
         "github_issues": [],
         "github_pull_requests": [{"id": 4, "repo": "o/r", "number": 5, "conversation_id": 42}],
@@ -176,14 +166,8 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert not any(t in sql for sql in calls for t in FORBIDDEN)
     assert data["guilds"][0]["webhook_secret"] is None
     assert [t["id"] for t in data["tasks"]] == ["t-a"]
-    assert [r["id"] for r in data["task_logs"]] == [
-        "00000000000000000000000001",
-        "00000000000000000000000003",
-    ]
-    assert any(
-        "FROM task_logs WHERE (task_id IN ('t-a')) AND id>'00000000000000000000000003'" in sql
-        for sql in calls
-    )
+    assert [r["id"] for r in data["task_logs"]] == [1, 3]
+    assert any("FROM task_logs WHERE (task_id IN ('t-a')) AND id>3" in sql for sql in calls)
     assert data["tasks"][0]["worker_id"] == "w" and data["tasks"][0]["thread_id"] is None
     worker = data["workers"][0]
     assert worker["auth_token"] is None and worker["container_id"] is None
@@ -191,14 +175,14 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert [r["id"] for r in data["conversation_tasks"]] == [1, 3]
     messages = copier.scrub_messages(
         [
-            {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
-            {"id": "00000000000000000000000011", "conversation_id": 99, "task_id": "t-gone"},
+            {"id": 10, "conversation_id": 1, "task_id": "t-a"},
+            {"id": 11, "conversation_id": 99, "task_id": "t-gone"},
         ],
         data,
     )
     assert messages == [
-        {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},
-        {"id": "00000000000000000000000011", "conversation_id": None, "task_id": None},
+        {"id": 10, "conversation_id": 1, "task_id": "t-a"},
+        {"id": 11, "conversation_id": None, "task_id": None},
     ]
     assert data["github_pull_requests"][0]["conversation_id"] is None
 
@@ -216,8 +200,7 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     assert "s3cret" not in sql and "w-tok" not in sql
     assert '"line": "first"' in sql and '"level": "worker"' in sql
     assert "excluded" not in sql
-    assert "pg_get_serial_sequence('task_logs','id')" not in sql
-    assert "pg_get_serial_sequence('conversations','id')" in sql
+    assert "pg_get_serial_sequence('task_logs','id')" in sql
     assert "github_login='o''brien'" in sql
     # Autocommit: each table commits on its own, after the guild identity check.
     assert "BEGIN;" not in sql and "COMMIT;" not in sql

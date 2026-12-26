@@ -53,6 +53,7 @@ def _message_dict(m: Message) -> dict:
     # without its task badge (issue #1200).
     d["taskId"] = d.pop("task_id", None)
     d["conversationId"] = d.pop("conversation_id", None)
+    d.pop("ulid", None)
     return d
 
 
@@ -401,7 +402,7 @@ async def get_guild(
         result = await db.exec(
             select(Message)
             .where(col(Message.guild_id) == guild_pk)
-            # .id.desc() is a stable tiebreaker because message IDs are canonical ULID strings.
+            # .id.desc() is a stable tiebreaker because message IDs are auto-increment integers.
             .order_by(col(Message.created_at).desc(), col(Message.id).desc())
             .limit(100)
         )

@@ -172,15 +172,15 @@ async def _delete_replacement(db, message: Message, log: TaskLog) -> bool:
 
 async def cleanup_guild(db, guild_pk: int, *, apply: bool, batch_size: int = _BATCH_SIZE):
     """Return visited/eligible (dry-run) or visited/deleted (apply) counts."""
-    upper = (await db.exec(select(func.max(Message.id)))).one()
+    upper = (await db.exec(select(func.max(Message.id)))).one() or 0
     await db.rollback()
-    after = None
-    scanned = eligible = 0
-    while upper is not None and (after is None or after < upper):
+    after = scanned = eligible = 0
+    while after < upper:
         try:
             stmt = (
                 select(Message)
                 .where(
+                    col(Message.id) > after,
                     col(Message.id) <= upper,
                     col(Message.guild_id) == guild_pk,
                     col(Message.source) == "worker",
@@ -193,8 +193,6 @@ async def cleanup_guild(db, guild_pk: int, *, apply: bool, batch_size: int = _BA
                 .order_by(Message.id)
                 .limit(min(batch_size, _BATCH_SIZE))
             )
-            if after is not None:
-                stmt = stmt.where(col(Message.id) > after)
             if apply:
                 await db.exec(text("SET LOCAL lock_timeout = '5s'"))
                 stmt = stmt.with_for_update(of=Message, skip_locked=True)

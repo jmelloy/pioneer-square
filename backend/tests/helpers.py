@@ -52,10 +52,6 @@ def create_db(db_url: str) -> None:
     alembic_ini = os.path.join(os.path.dirname(__file__), "..", "alembic.ini")
     cfg = AlembicConfig(alembic_ini)
     cfg.set_main_option("sqlalchemy.url", db_url)
-    from argparse import Namespace
-
-    # Tests own an isolated database and have no old application replicas.
-    cfg.cmd_opts = Namespace(x=["ulid_maintenance=1"])
     command.upgrade(cfg, "head")
 
 
