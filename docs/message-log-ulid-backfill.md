@@ -1,0 +1,83 @@
+# Message and task-log ULID backfill
+
+This is the **second step**, after deploying the schema PR that adds nullable
+`messages.ulid` / `task_logs.ulid` (`VARCHAR(26) COLLATE "C"`),
+`pioneer_ulid_encode(numeric)`, and `pioneer_ulid()` defaults for new inserts.
+No Alembic migration runs this data backfill. Integer primary keys, references,
+and API IDs remain unchanged.
+
+## Run
+
+Use the existing Python environment with SQLAlchemy and asyncpg installed.
+Explicitly set `DATABASE_URL` to the intended PostgreSQL database; the script
+never loads `.env` or chooses a database for you. The database role needs SELECT
+and UPDATE on the selected tables and EXECUTE on the encoder function.
+
+```bash
+export DATABASE_URL='postgresql+asyncpg://USER:PASSWORD@HOST/DATABASE'
+python scripts/backfill_message_log_ulids.py --batch-size 1000
+```
+
+**Running the command writes immediately.** By default it processes `messages`,
+then `task_logs`. To operate on just one allowlisted table:
+
+```bash
+python scripts/backfill_message_log_ulids.py --table task_logs --batch-size 500
+```
+
+Batch sizes must be 1–10000. Each table captures its minimum and maximum integer
+ID once, then walks NULL rows in ID order using keyset pagination, with at most
+one batch of row locks per transaction. Every batch writes only
+`ulid = pioneer_ulid_encode(id::numeric)` where `ulid IS NULL`; existing ULIDs
+are never overwritten. The encoder is deterministic; historical ULIDs encode
+integer IDs, **not historical timestamps**.
+
+Each batch commits independently and prints the committed count, cumulative
+updates, and last integer ID. Interrupting or encountering an error rolls back
+the active transaction, not earlier committed batches. Rerun the same command
+to resume: non-NULL rows are skipped, so no checkpoint file is needed. A restart
+rescans the integer index but does not rewrite completed rows.
+
+The script waits on locked rows rather than skipping them. A 5-second local
+lock timeout aborts the command with a nonzero exit status instead of silently
+claiming completion. Resolve contention and rerun; decreasing batch size can
+reduce lock duration. It does not automatically retry or spin on empty batches.
+
+## Completion and cutover gate
+
+The captured maximum ID makes each table's run finite during live writes.
+The final `remaining_null` count covers **all IDs**, including any later NULL
+inserts outside that bound. A nonzero count produces exit status 1: rerun and
+investigate writers explicitly inserting NULL instead of using the new default.
+Errors also exit nonzero; there is no completion claim for a failed table.
+
+**Do not cut over until both NULL counts are zero.** A successful command only
+reports count snapshots, not a constraint preventing future NULLs. If using
+`--table`, the other table has not been checked. Independently verify both on
+the intended database immediately before any later cutover:
+
+```sql
+SELECT 'messages' AS table_name, count(*) AS remaining_null
+FROM messages WHERE ulid IS NULL
+UNION ALL
+SELECT 'task_logs', count(*) FROM task_logs WHERE ulid IS NULL;
+```
+
+Run one operator instance at a time to avoid unnecessary contention. Batches still
+consume CPU and storage I/O and generate WAL and dead tuples; monitor disk space,
+replica lag and application latency, and stop/reduce batch size if needed. This step
+neither changes APIs nor enforces NOT NULL; those are separate rollout steps.
+
+## Focused checks
+
+```bash
+python -m unittest discover -s scripts -p 'test_backfill_message_log_ulids.py'
+```
+
+These tests connect only to `localhost:5433/pioneer_test` with the repository's
+test credentials, create a unique disposable schema per test, and drop only
+that schema. They do not load application configuration or connect to the app
+database on port 5434. They apply the real ULID schema migration to minimal
+schema-local tables and test Crockford-encoded backfill values, preservation of
+generated insert ULIDs, batching, resumption, lock timeouts, finite scans, and
+rollback.
