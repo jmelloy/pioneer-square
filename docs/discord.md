@@ -219,6 +219,11 @@ configured channel) to enable the legacy stream below. This remains off by defau
 - **Low priority, batched** — messages currently carry `SUPPRESS_NOTIFICATIONS` and disabled
   mention parsing, and lines are flushed every few seconds (or sooner once buffered) rather than
   one POST per line, to stay under Discord's rate limits.
+- **Pi tool previews** — `extension_ui_request` events stay out of Discord. Bash calls with
+  tool-call IDs show the command and a bounded tail of the full output. Updates in a batch
+  are combined, then edit that call's existing message; completion adds success/failure status.
+  If the message cannot be edited, a replacement is posted. Other tools keep their existing
+  summaries. These rules also apply to conversation-linked tasks.
 
 ## Slash command reference
 

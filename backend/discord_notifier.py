@@ -1242,6 +1242,13 @@ class _StreamEntry:
 
 
 @dataclass
+class _ToolStreamMessage:
+    command: str = ""
+    message_path: str | None = None
+    content: str = ""
+
+
+@dataclass
 class _StreamBuffer:
     """In-memory accumulator for one task's pending stream lines."""
 
@@ -1255,6 +1262,7 @@ class _StreamBuffer:
     # sequential across flush batches instead of resetting to 1 each time.
     turn_count: int = 0
     rate_states: dict[str, str] = field(default_factory=dict)
+    tool_messages: dict[str, _ToolStreamMessage] = field(default_factory=dict)
 
 
 # Keyed by task_id. Holds only tasks with un-flushed lines; entries are removed
@@ -1478,9 +1486,14 @@ def _format_stream_entries(
 
 
 async def _post_task_stream(
-    guild_id: str, task_id: str, content: str, *, conversation_id: int | None = None
-) -> None:
-    """Post silently to the owning conversation, or the legacy task stream."""
+    guild_id: str,
+    task_id: str,
+    content: str,
+    *,
+    conversation_id: int | None = None,
+    message_path: str | None = None,
+) -> str | None:
+    """Post or edit silently; return the last successfully sent message's path."""
     if conversation_id is not None:
         thread_id = await _lookup_foreman_thread_for_user(
             guild_id, None, conversation_id=conversation_id
@@ -1493,37 +1506,102 @@ async def _post_task_stream(
         thread_id = await _ensure_task_thread(task_id, channel)
     if not thread_id:
         return
+    path = f"/channels/{thread_id}/messages"
+    sent_path = None
     for chunk in _chunk_content(content, _MAX_MESSAGE_LENGTH):
         if not chunk:
             continue
-        await _bot_request(
-            "post",
-            f"/channels/{thread_id}/messages",
-            {
-                "content": chunk,
-                "flags": _SILENT_FLAG,
-                # Never let streamed build output @-mention anyone.
-                "allowed_mentions": {"parse": []},
-            },
+        payload = {
+            "content": chunk,
+            "flags": _SILENT_FLAG,
+            # Never let streamed build output @-mention anyone.
+            "allowed_mentions": {"parse": []},
+        }
+        if message_path and message_path.startswith(f"{path}/"):
+            result = await _bot_request("patch", message_path, payload)
+            if isinstance(result, dict) and result.get("id"):
+                sent_path = message_path
+                message_path = None
+                continue
+        result = await _bot_request("post", path, payload)
+        if isinstance(result, dict) and result.get("id"):
+            sent_path = f"{path}/{result['id']}"
+        message_path = None
+    return sent_path
+
+
+def _bash_stream_key(entry: _StreamEntry) -> str | None:
+    detail = entry.detail or {}
+    event = detail.get("event") or {}
+    if detail.get("toolType") == "pi_json":
+        if not isinstance(event, dict) or event.get("type") != "tool_execution_update":
+            return None
+        name, call_id = event.get("toolName"), event.get("toolCallId")
+    elif detail.get("toolType") in ("tool_use", "tool_result"):
+        name, call_id = detail.get("name"), detail.get("toolCallId")
+    else:
+        return None
+    return call_id if str(name).lower() == "bash" and isinstance(call_id, str) and call_id else None
+
+
+async def _post_bash_stream(
+    buf: _StreamBuffer, task_id: str, call_id: str, entries: list[_StreamEntry]
+) -> None:
+    message = buf.tool_messages.setdefault(call_id, _ToolStreamMessage())
+    for entry in entries:
+        detail = entry.detail or {}
+        if detail.get("toolType") == "tool_use":
+            message.command = str((detail.get("input") or {}).get("command") or "")
+    detail = entries[-1].detail or {}
+    finished = detail.get("toolType") == "tool_result"
+    marker = ("✗" if detail.get("is_error") else "✓") if finished else "▶"
+    command = " ".join(message.command.split())[:240]
+    header = f"{marker} bash: {command}\n"
+    output = str(detail.get("output") or ("(no output)" if finished else "(running)"))
+    output = output.replace("`", "`\u200b")
+    prefix = f"**Worker · `{task_id}`**\n" if buf.conversation_id is not None else ""
+    limit = _MAX_MESSAGE_LENGTH - len(prefix) - len(header) - len("```\n\n```")
+    if len(output) > limit:
+        omitted = "… earlier output omitted …\n"
+        output = omitted + output[-(limit - len(omitted)) :]
+    content = f"{header}```\n{output}\n```"
+    if content != message.content:
+        path = await _post_task_stream(
+            buf.guild_id,
+            task_id,
+            content,
+            conversation_id=buf.conversation_id,
+            message_path=message.message_path,
         )
+        if path:
+            message.message_path, message.content = path, content
+    if finished:
+        buf.tool_messages.pop(call_id, None)
 
 
 async def _drain_and_post(buf: _StreamBuffer, task_id: str) -> None:
-    """Atomically swap out *buf*'s pending lines and post them. Never raises."""
+    """Serialize sends so overlapping flushes cannot race message creation/edits."""
+    from itertools import groupby  # noqa: PLC0415
+
     async with buf.lock:
-        if not buf.lines:
-            return
-        content, buf.turn_count = _format_stream_entries(
-            buf.lines, buf.turn_count, rate_states=buf.rate_states
-        )
-        buf.lines = []
+        entries, buf.lines = buf.lines, []
         buf.size = 0
-    if not content:
-        return
-    if buf.conversation_id is not None:
-        await _post_task_stream(buf.guild_id, task_id, content, conversation_id=buf.conversation_id)
-    else:
-        await _post_task_stream(buf.guild_id, task_id, content)
+        for call_id, group in groupby(entries, key=_bash_stream_key):
+            batch = list(group)
+            if call_id is not None:
+                await _post_bash_stream(buf, task_id, call_id, batch)
+                continue
+            content, buf.turn_count = _format_stream_entries(
+                batch, buf.turn_count, rate_states=buf.rate_states
+            )
+            if not content:
+                continue
+            if buf.conversation_id is not None:
+                await _post_task_stream(
+                    buf.guild_id, task_id, content, conversation_id=buf.conversation_id
+                )
+            else:
+                await _post_task_stream(buf.guild_id, task_id, content)
 
 
 async def _flush_task_stream(task_id: str) -> None:
@@ -1569,6 +1647,9 @@ async def notify_task_stream(
     if not bot_token() or (conversation_id is None and not _stream_enabled()):
         return
     if not task_id or not line or not line.strip():
+        return
+    event = (detail or {}).get("event")
+    if isinstance(event, dict) and event.get("type") == "extension_ui_request":
         return
 
     buf = _stream_buffers.get(task_id)
