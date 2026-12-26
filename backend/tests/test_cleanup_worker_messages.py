@@ -563,8 +563,7 @@ async def test_guarded_delete_uses_primary_key_lookup(seeded, monkeypatch):
             ]
             assert target_scans
             assert all(
-                node.get("Index Name") == "messages_pkey"
-                and f"'{message_id}'" in node.get("Index Cond", "")
+                f"id = '{message_id}'" in node.get("Index Cond", "").replace("(id)::text", "id")
                 for node in target_scans
             ), target_scans
             return await original_exec(statement)

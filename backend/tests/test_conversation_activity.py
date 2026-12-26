@@ -983,9 +983,12 @@ async def test_worker_logs_remain_searchable_and_preserve_participants_without_t
 )
 def test_history_rejects_noncanonical_cursor(client, before_id):
     test_client, db_url = client
+    slug = "g-invalid-history-cursor"
+    insert_guild(db_url, slug)
+    conversation_id = insert_conversation(db_url, slug)
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     response = test_client.get(
-        "/api/guilds/missing/conversations/1/messages",
+        f"/api/guilds/{slug}/conversations/{conversation_id}/messages",
         params={"before_id": before_id},
         headers=headers,
     )

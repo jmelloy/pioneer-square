@@ -955,41 +955,44 @@ describe('ConversationDetailPanel linked task', () => {
     ])
   })
 
-  it.each(['00000000000000000000000002', 'log:00000000000000000000000002'])('loads earlier activity with string cursor %s', async (beforeId) => {
-    const guildStore = useGuildStore()
-    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
-    useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce(
-      Array.from({ length: 100 }, (_, i) => ({
-        id: i === 0 ? beforeId : String(i + 2).padStart(26, '0'),
-        from_agent: 'worker',
-        content: `Output ${i}`,
-        conversationId: 42,
-        created_at: '2026-01-02T00:00:00Z',
-        source: 'worker',
-      })),
-    )
-    apiMock.mockResolvedValueOnce([])
-    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
-    await flushPromises()
-    apiMock.mockResolvedValueOnce([
-      {
-        id: 1,
-        from_agent: 'user',
-        content: 'Original request',
-        created_at: '2026-01-01T00:00:00Z',
-      },
-    ])
-    const button = wrapper.find('.body button')
-    expect(button.text()).toBe('Load earlier activity')
-    await button.trigger('click')
-    await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith(
-      `/api/guilds/g1/conversations/42/messages?before_id=${encodeURIComponent(beforeId)}`,
-    )
-    expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
-    expect(wrapper.find('.body button').exists()).toBe(false)
-  })
+  it.each(['00000000000000000000000002', 'log:00000000000000000000000002'])(
+    'loads earlier activity with string cursor %s',
+    async (beforeId) => {
+      const guildStore = useGuildStore()
+      guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+      useConversationsStore().conversations = [{ ...CONVERSATION }]
+      apiMock.mockResolvedValueOnce(
+        Array.from({ length: 100 }, (_, i) => ({
+          id: i === 0 ? beforeId : String(i + 2).padStart(26, '0'),
+          from_agent: 'worker',
+          content: `Output ${i}`,
+          conversationId: 42,
+          created_at: '2026-01-02T00:00:00Z',
+          source: 'worker',
+        })),
+      )
+      apiMock.mockResolvedValueOnce([])
+      const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+      await flushPromises()
+      apiMock.mockResolvedValueOnce([
+        {
+          id: 1,
+          from_agent: 'user',
+          content: 'Original request',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ])
+      const button = wrapper.find('.body button')
+      expect(button.text()).toBe('Load earlier activity')
+      await button.trigger('click')
+      await flushPromises()
+      expect(apiMock).toHaveBeenLastCalledWith(
+        `/api/guilds/g1/conversations/42/messages?before_id=${encodeURIComponent(beforeId)}`,
+      )
+      expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
+      expect(wrapper.find('.body button').exists()).toBe(false)
+    },
+  )
 
   it('shows an error note when tasks fail to load', async () => {
     const guildStore = useGuildStore()
