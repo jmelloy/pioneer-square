@@ -44,7 +44,11 @@ export const useConversationsStore = defineStore('conversations', () => {
     }
   }
 
-  async function fetchConversations(guildId: string, options: ConversationListOptions = {}) {
+  // Explicit options retain API semantics for archived browsing and cross-status search.
+  async function fetchConversations(
+    guildId: string,
+    options: ConversationListOptions = { status: 'active' },
+  ) {
     if (!guildId) return []
     const generation = guildGeneration
     const params = new URLSearchParams()

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { useConversationsStore } from '../conversations'
+import { useConversationsStore, type ConversationListOptions } from '../conversations'
 import { useUiStore } from '../ui'
 import { api } from '../../utils/api'
 import type { Conversation } from '../../types'
@@ -29,6 +29,39 @@ describe('useConversationsStore', () => {
       expect(Object.fromEntries(url.searchParams)).toEqual(since ? { since } : {})
     },
   )
+
+  it.each<[ConversationListOptions | undefined, Record<string, string>]>([
+    [undefined, { status: 'active' }],
+    [{}, {}],
+    [{ status: 'archived' }, { status: 'archived' }],
+    [{ status: 'closed' }, { status: 'closed' }],
+    [{ q: 'deployment' }, { q: 'deployment' }],
+  ])('defaults to active while preserving explicit list options %j', async (options, expected) => {
+    const store = useConversationsStore()
+    apiMock.mockResolvedValueOnce([])
+    await store.fetchConversations('g1', options)
+    const [path] = apiMock.mock.lastCall!
+    const url = new URL(path, 'https://example.com')
+    expect(url.pathname).toBe('/api/guilds/g1/conversations')
+    expect(Object.fromEntries(url.searchParams)).toEqual(expected)
+  })
+
+  it('retrieves an archived conversation by ID without a status filter', async () => {
+    const store = useConversationsStore()
+    const archived: Conversation = {
+      id: 42,
+      name: 'Archived conversation',
+      user_id: null,
+      discord_thread_id: null,
+      status: 'archived',
+      created_at: '2026-01-01T00:00:00Z',
+      updated_at: '2026-01-01T00:00:00Z',
+    }
+    apiMock.mockResolvedValueOnce(archived)
+    expect(await store.fetchConversation('g1', 42)).toEqual(archived)
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42')
+    expect(store.conversations).toEqual([archived])
+  })
 
   it('resolves issue conversations using the explicit repo and issue number', async () => {
     const store = useConversationsStore()
