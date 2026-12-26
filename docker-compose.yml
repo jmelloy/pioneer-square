@@ -119,9 +119,12 @@ services:
       # DISCORD_BOT_TOKEN and the "Message Content Intent" enabled on the
       # bot's Bot page in the Discord Developer Portal.
       DISCORD_GATEWAY_ENABLED: ${DISCORD_GATEWAY_ENABLED:-false}
+      FOREMAN_TOOL_RECOVERY_ENABLED: ${FOREMAN_TOOL_RECOVERY_ENABLED:-false}
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-    command: sh -c "cd backend && alembic upgrade head && cd .. && pioneer serve"
+    command: sh -c "cd backend && alembic upgrade head && cd .. && exec pioneer serve"
+    # Match ECS: leave room for the Foreman drain before Docker sends SIGKILL.
+    stop_grace_period: 120s
     depends_on:
       postgres:
         condition: service_healthy

@@ -118,6 +118,10 @@ def client(monkeypatch, _setup_schema):
 @pytest.fixture(autouse=True)
 async def cleanup_debouncer():
     """Ensure the module-level debounce queue is empty before and after each test."""
+    from foreman.runner import start_foreman_runs
+
     await shutdown_debouncer()
+    # Unit tests also invoke the runner without starting an application lifespan.
+    start_foreman_runs()
     yield
     await shutdown_debouncer()

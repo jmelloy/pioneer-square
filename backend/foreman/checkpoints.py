@@ -30,6 +30,18 @@ from sqlmodel import col, select
 CheckpointMode = Literal["off", "shadow", "read", "auto"]
 RENDERER_VERSION = 2
 SOURCE_PAGE_SIZE = 256
+INTERRUPTION_RECORD = {
+    "type": "foreman-tool-interruption",
+    "version": 1,
+    "outcome": "unknown",
+}
+INTERRUPTION_RESULT = (
+    "Tool execution was interrupted and its outcome is unknown. This is a recovery record, "
+    "not a returned tool result. The action may already have happened. Read-only checks may "
+    "be retried. Before repeating an action with side effects, verify current external state "
+    "to determine whether it already happened; if the outcome cannot be established, ask the "
+    "user before repeating it. No tool was replayed by recovery."
+)
 SUMMARY_SECTIONS = (
     "goals",
     "decisions",
@@ -174,14 +186,87 @@ async def _source_rows(db, guild_pk: int, conversation_id: int) -> list[ForemanT
         after = page[-1].id
 
 
+def is_tool_interruption(row: ForemanTurn) -> bool:
+    return row.role == "system" and row.parent_id is not None
+
+
+def project_tool_turns(rows: list[ForemanTurn]) -> list[ForemanTurn]:
+    """Render explicit interruption evidence beside its call without changing source order."""
+    by_id = {row.id: row for row in rows}
+    result_parents = {row.parent_id for row in rows if row.is_tool_response}
+    recoveries = {}
+    for row in rows:
+        if not is_tool_interruption(row):
+            continue
+        try:
+            record = json.loads(row.content_json)
+        except (TypeError, ValueError) as exc:
+            raise CheckpointError("Invalid tool interruption record") from exc
+        parent = by_id.get(row.parent_id)
+        if (
+            record != INTERRUPTION_RECORD
+            or type(record.get("version")) is not int
+            or row.is_tool_response
+            or parent is None
+            or parent.role != "assistant"
+            or parent.id >= row.id
+            or parent.guild_id != row.guild_id
+            or parent.conversation_id != row.conversation_id
+            or parent.user_id != row.user_id
+            or parent.id in recoveries
+            or parent.id in result_parents
+        ):
+            raise CheckpointError("Invalid, conflicting, or split tool interruption record")
+        try:
+            content = json.loads(parent.content_json)
+        except (TypeError, ValueError) as exc:
+            raise CheckpointError("Invalid interrupted tool call") from exc
+        uses = (
+            [b for b in content if isinstance(b, dict) and b.get("type") == "tool_use"]
+            if isinstance(content, list)
+            else []
+        )
+        ids = [b.get("id") for b in uses]
+        if (
+            not ids
+            or any(not isinstance(i, str) or not i for i in ids)
+            or len(set(ids)) != len(ids)
+        ):
+            raise CheckpointError("Invalid interrupted tool batch")
+        recoveries[parent.id] = ForemanTurn(
+            **{
+                **row.model_dump(),
+                "role": "user",
+                "is_tool_response": 1,
+                "content_json": json.dumps(
+                    [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": tool_id,
+                            "is_error": True,
+                            "content": INTERRUPTION_RESULT,
+                        }
+                        for tool_id in ids
+                    ]
+                ),
+            }
+        )
+    projected = []
+    for row in rows:
+        if row.role == "system":
+            continue
+        projected.append(row)
+        if row.id in recoveries:
+            projected.append(recoveries[row.id])
+    return projected
+
+
 def _check_pairs(rows: list[ForemanTurn], *, allow_pending: bool = False) -> None:
     """Require whole assistant batches and their exact single result turn."""
     pending: set[str] = set()
     parent = None
     seen: set[str] = set()
-    for row in rows:
-        if row.role == "system":
-            continue
+    for row in project_tool_turns(rows):
         if row.role not in ("user", "assistant"):
             raise CheckpointError("Invalid source role")
         try:
@@ -250,7 +335,7 @@ def _validate_checkpoint(checkpoint: ForemanCheckpoint, rows: list[ForemanTurn])
     _check_pairs(covered)
     _validate_summary(
         checkpoint.summary_json,
-        {row.id for row in covered if row.role != "system"},
+        {row.id for row in project_tool_turns(covered)},
         renderer_version=checkpoint.renderer_version,
     )
 
@@ -366,9 +451,9 @@ async def prepare_checkpoint(
             source_end_id=cutoff_id,
             source_count=len(covered),
             source_digest=_digest(covered),
-            source_ids=tuple(row.id for row in covered if row.role != "system"),
+            source_ids=tuple(row.id for row in project_tool_turns(covered)),
             observed_ids=tuple(row.id for row in rows),
-            uncovered=tuple(SourceTurn.from_row(row) for row in covered if row.role != "system"),
+            uncovered=tuple(SourceTurn.from_row(row) for row in project_tool_turns(covered)),
         )
     finally:
         await db.close()
@@ -467,8 +552,7 @@ async def read_checkpoint(
         _check_pairs(suffix, allow_pending=True)
         messages = [summary_message(segment) for segment in checkpoints] + [
             {"role": row.role, "content": json.loads(row.content_json)}
-            for row in suffix
-            if row.role != "system"
+            for row in project_tool_turns(suffix)
         ]
         if enforce_budget and estimate_tokens(messages) > FOREMAN_CONTEXT_TOKEN_BUDGET:
             raise ContextBudgetError("Checkpoint plus exact suffix exceeds context budget")
@@ -476,7 +560,7 @@ async def read_checkpoint(
             checkpoint=checkpoint,
             checkpoints=checkpoints,
             suffix=suffix,
-            total=sum(row.role != "system" for row in rows),
+            total=len(project_tool_turns(rows)),
         )
     finally:
         await db.close()

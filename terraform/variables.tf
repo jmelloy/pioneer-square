@@ -159,6 +159,12 @@ variable "backend_desired_count" {
 # Embedded foreman provider configuration
 # -----------------------------------------------------------------------------
 
+variable "foreman_tool_recovery_enabled" {
+  description = "Enable interrupted-tool recovery only after all backend replicas use conversation run locks."
+  type        = bool
+  default     = false
+}
+
 variable "foreman_model" {
   description = "Claude model ID used by the foreman when FOREMAN_PROVIDER=anthropic."
   type        = string

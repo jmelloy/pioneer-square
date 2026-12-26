@@ -102,8 +102,56 @@ A backend shutdown can leave an assistant tool call committed without its result
 initiating user turn then makes that batch invalid. Conversation 1971 showed this on
 2026-12-26: turn 299994 saved `get_pr_status` at 08:13:14 UTC, the backend shut down at
 08:13:15–17, and turn 300003 started the next run at 08:13:38 without a matching result.
-Reads fail closed; automatic recovery of interrupted exchanges is not implemented. Replaying
-arbitrary tools is unsafe because their external side effects may already have happened.
+Unrecognized or malformed history still fails closed. Recognized missing-result exchanges
+can recover as described below; external side effects may already have happened.
+
+### Interrupted tool recovery and shutdown
+
+Every conversation-backed production run holds a PostgreSQL session advisory lock on a
+dedicated connection through recovery, input persistence, model/tool execution, and result
+commit. Source turns and recovery records commit on that same pinned connection, so a stale
+owner cannot reconnect through the shared pool and append results after ownership passes to
+another run. All initiating actors use the same conversation key. Waiting runs serialize
+rather than treating a live owner's tool calls as abandoned. A connection heartbeat cancels
+the run if ownership is lost. The dedicated connection avoids exhausting the journal pool;
+this adds one database connection per active or waiting conversation run and requires direct
+PostgreSQL connections, not transaction-pooling middleware.
+
+Recovery is disabled by default for the first rolling deployment. Deploy the new run-locking
+code to **all** backend replicas first. Only then enable `FOREMAN_TOOL_RECOVERY_ENABLED=true`
+(Terraform: `foreman_tool_recovery_enabled=true`; Compose passes the environment variable).
+Old backends do not honor these locks and must not overlap with enabled recovery. Rollback
+after recovery records exist also requires a version that understands those records.
+
+When enabled, an exclusively owned new run records any structurally valid missing-result
+batch before appending its new input. One append-only `system` audit turn references the
+original assistant turn through `parent_id` and contains the versioned
+`foreman-tool-interruption` marker with `outcome=unknown`. Original turns and existing
+checkpoints are unchanged. Repeated recovery is idempotent. Partial, mismatched, conflicting,
+or malformed results are not repaired, and calls already covered by summaries cannot be
+recovered silently.
+
+A shared source projection places a derived error result for every interrupted tool ID
+immediately after its original assistant call, before later human messages. Results explicitly
+say the outcome is unknown, not that the tool failed. LLM replay, the debug pane, and summary
+generation use this projection; debug messages identify interrupted results. Ordinary system
+audit prompts remain separate. Raw source IDs, order, fingerprints, and checkpoint coverage
+remain authoritative. A checkpoint cannot split a call from its later recovery audit, and a
+summary can cite the audit as evidence of the unknown outcome.
+
+Recovery itself never executes tools. Read-only checks may be retried by the Foreman. Its
+system instructions require inspecting current external state before repeating a side-effecting
+action and asking the human if the prior outcome cannot be established. This is not an
+exactly-once guarantee: an already-running external request cannot be fenced or undone by a
+database lock, and model compliance with retry instructions is not a hard tool-execution gate.
+The next normal trigger resumes the conversation; recovery does not add a background replay
+or recreate a lost trigger.
+
+On shutdown, new Foreman invocations are refused and volatile queued work is not started.
+Active invocations get up to 90 seconds to finish, then cancellation cleanup gets 5 seconds.
+The backend container has a 120-second stop budget in ECS and Compose; Compose uses `exec`
+to deliver SIGTERM to the server. Forced termination can still interrupt a tool exchange,
+which the next owned run can recover. In-memory queued triggers are still lost on restart.
 
 ### Source-backed summary generation (#1759 / #1763)
 

@@ -49,6 +49,8 @@ resource "aws_ecs_task_definition" "backend" {
       name      = "backend"
       image     = "${aws_ecr_repository.service["backend"].repository_url}:${var.container_image_tag}"
       essential = true
+      # Allow the Foreman 90s drain + 5s cancellation cleanup before SIGKILL.
+      stopTimeout = 120
 
       portMappings = [
         {
@@ -75,6 +77,7 @@ resource "aws_ecs_task_definition" "backend" {
         # reach the backend — they connect back through the ALB.
         { name = "WORKER_BACKEND_URL", value = "${local.has_certificate ? "https" : "http"}://${var.domain_name != "" ? var.domain_name : aws_lb.main.dns_name}" },
         { name = "LOG_LEVEL", value = var.log_level },
+        { name = "FOREMAN_TOOL_RECOVERY_ENABLED", value = tostring(var.foreman_tool_recovery_enabled) },
         { name = "SENTRY_DSN", value = var.sentry_dsn },
         { name = "SENTRY_ENVIRONMENT", value = var.environment },
         { name = "SENTRY_RELEASE", value = var.container_image_tag },
