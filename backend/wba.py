@@ -23,6 +23,7 @@ from starlette.responses import JSONResponse
 
 _MAX_BODY = 8 * 1024 * 1024
 _MAX_HEADERS = 64 * 1024
+_MAX_IN_FLIGHT = 4
 _DIRECTORY_TYPE = "application/http-message-signatures-directory+json"
 _DIRECTORY_PATH = "/.well-known/http-message-signatures-directory"
 
@@ -221,6 +222,8 @@ def verify_wba(method: str, url: str, headers: dict[str, str], body: bytes) -> N
     if len(matches) != 1:
         _reject("WBA key thumbprint not uniquely present at Signature-Agent URL")
     _verify_key(matches[0], param.alg, signatures[param.label], message)
+    if param.expires < time.time() - 5:
+        _reject("WBA signature expired during verification")
 
 
 class WebBotAuthMiddleware:
@@ -228,6 +231,8 @@ class WebBotAuthMiddleware:
 
     def __init__(self, app):
         self.app = app
+        self._admission = anyio.CapacityLimiter(_MAX_IN_FLIGHT)
+        self._verification_threads = anyio.CapacityLimiter(_MAX_IN_FLIGHT)
         self.public_origin = os.environ.get("PIONEER_WBA_PUBLIC_URL", "").rstrip("/")
         if self.public_origin:
             origin = urlsplit(self.public_origin)
@@ -251,6 +256,21 @@ class WebBotAuthMiddleware:
             or "web-bot-auth" in request.headers.get("signature-input", "")
         ):
             return await self.app(scope, receive, send)
+        try:
+            self._admission.acquire_nowait()
+        except anyio.WouldBlock:
+            return await JSONResponse(
+                {"detail": "WBA verification capacity exceeded"},
+                503,
+                headers={"Retry-After": "1"},
+            )(scope, receive, send)
+        try:
+            # Downstream handlers can retain buffered bodies after verification completes.
+            await self._verify_and_dispatch(scope, receive, send, request)
+        finally:
+            self._admission.release()
+
+    async def _verify_and_dispatch(self, scope, receive, send, request):
         try:
             if sum(len(k) + len(v) for k, v in scope["headers"]) > _MAX_HEADERS:
                 return await JSONResponse({"detail": "WBA headers too large"}, 431)(
@@ -284,7 +304,14 @@ class WebBotAuthMiddleware:
             url = origin + path + (f"?{query}" if query else "")
             if self.public_origin:
                 headers["host"] = urlsplit(origin).netloc
-            await anyio.to_thread.run_sync(verify_wba, request.method, url, headers, content)
+            await anyio.to_thread.run_sync(
+                verify_wba,
+                request.method,
+                url,
+                headers,
+                content,
+                limiter=self._verification_threads,
+            )
         except ImportError:
             return await JSONResponse({"detail": "WBA verification unavailable"}, 503)(
                 scope, receive, send

@@ -34,7 +34,8 @@ ECDSA P-384/SHA-384, RSA-PSS/SHA-512, and RSA-v1.5/SHA-256 (RSA keys at least
 2048–8192 bits, with at most 32-bit exponents). Algorithm metadata, when supplied, must match the key. RSA must identify
 the algorithm in Signature-Input or JWK metadata. Shared HMAC is never accepted.
 Signatures have a positive lifetime of at most 24 hours, with five seconds of clock
-skew. There is no one-use nonce store: identical signed requests can be replayed
+skew. Expiry is checked again after discovery and signature verification. There is
+no one-use nonce store: identical signed requests can be replayed
 until expiry. Use short lifetimes; WBA does not replace TLS, Bearer security, or
 application idempotency.
 
@@ -78,6 +79,15 @@ It also verifies explicitly WBA-signed requests to public HTTP routes; signing
 never makes an otherwise public endpoint private. Existing DNSid A2A signatures
 use a different tag and remain on their existing verifier. WebSockets are unchanged.
 
+Each backend process admits at most four WBA requests at once, without queueing.
+Admission happens before body buffering and is held through downstream dispatch,
+so slow handlers cannot accumulate retained signed bodies after verification.
+Excess WBA requests receive HTTP 503 with `Retry-After: 1`, without reading their
+bodies. Verification uses a separate four-token AnyIO thread limiter, not the
+default thread allowance used by unsigned sync/static-file requests. Admission is
+released on errors, disconnects, and cancellation; an active verification thread
+finishes before its slot is released.
+
 WBA requests are limited to 8 MiB bodies and 64 KiB header data, with ten seconds
 for body receipt. Discovery has a ten-second verification budget, a 1 MiB directory
 limit, and at most 32 keys. Bodies are replayed unchanged to downstream JSON and
@@ -96,4 +106,13 @@ No `X-Forwarded-*` value can override this setting.
 `backend/tests/test_wba.py` signs independent signature bases and checks generic
 JWKS verification, all supported algorithm families, tampering, discovery failures,
 SSRF rejection, request limits, multipart replay, missing SDK behavior, and real
-guild-member/worker path and query authorization. No live remote service is needed.
+guild-member/worker path and query authorization. Saturation tests block real
+verification discovery while reducing the default thread allowance to one: excess
+WBA requests are rejected before reading their bodies and unsigned sync work still
+completes. Failure/cancellation tests check that admission slots are returned.
+No live remote service is needed.
+
+CI first runs SDK-independent tests without installing the optional package, then
+installs `dnsid==0.39.1` and runs all WBA tests. SDK-dependent tests skip individually
+when the package is absent; unsigned compatibility, missing-SDK behavior, admission
+cleanup, and native cryptography tests still run.

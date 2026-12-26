@@ -81,6 +81,12 @@ jobs:
       - name: Run tests
         run: pytest tests/ -v
 
+      - name: Install optional WBA SDK
+        run: pip install dnsid==0.39.1
+
+      - name: Run generic WBA tests with SDK
+        run: python -m pytest tests/test_wba.py -v
+
   worker:
     name: Worker tests
     runs-on: ubuntu-latest

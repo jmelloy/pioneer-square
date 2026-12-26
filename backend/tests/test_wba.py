@@ -5,8 +5,10 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import threading
 import time
 
+import anyio
 import httpx
 import pytest
 import wba
@@ -18,8 +20,6 @@ from fastapi import FastAPI, Request
 from helpers import insert_guild, make_auth_token
 from starlette.testclient import TestClient
 
-pytest.importorskip("dnsid.http_signatures")
-
 
 def _b64(value):
     return base64.urlsafe_b64encode(value).rstrip(b"=").decode()
@@ -27,6 +27,7 @@ def _b64(value):
 
 @pytest.fixture
 def signer(monkeypatch):
+    pytest.importorskip("dnsid.http_signatures")
     key = ed25519.Ed25519PrivateKey.generate()
     raw = {
         "kty": "OKP",
@@ -253,6 +254,7 @@ def test_body_limit(echo_client, signer, monkeypatch):
 
 
 def test_directory_fetch(monkeypatch):
+    pytest.importorskip("dnsid.safe_transport")
     import dnsid.safe_transport
 
     urls = []
@@ -273,6 +275,7 @@ def test_directory_fetch(monkeypatch):
     "failure", ["redirect", "status", "encoding", "size", "duplicates", "media"]
 )
 def test_directory_failures(monkeypatch, failure):
+    pytest.importorskip("dnsid.safe_transport")
     import dnsid.safe_transport
 
     def handle(request):
@@ -297,6 +300,7 @@ def test_directory_failures(monkeypatch, failure):
 
 
 def test_directory_blocks_private_addresses():
+    pytest.importorskip("dnsid.safe_transport")
     with pytest.raises(httpx.ConnectError):
         wba._fetch_directory("https://127.0.0.1/keys")
 
@@ -357,14 +361,17 @@ def test_generic_rsa_keys(algorithm):
         wba._verify_key(raw, "hmac-sha256", signature, b"request")
 
 
-def test_wba_missing_sdk_fails_closed(echo_client, signer, monkeypatch):
-    sign, _ = signer
-
+def test_wba_missing_sdk_fails_closed(echo_client, monkeypatch):
     def unavailable(*args):
         raise ImportError("optional SDK not installed")
 
     monkeypatch.setattr(wba, "verify_wba", unavailable)
-    assert echo_client.get("/echo", headers=sign("/echo")).status_code == 503
+    assert (
+        echo_client.get(
+            "/echo", headers={"Signature-Agent": 'sig1="https://bot.example/keys"'}
+        ).status_code
+        == 503
+    )
 
 
 def test_headers_limit(echo_client, signer, monkeypatch):
@@ -422,3 +429,202 @@ def test_rsa_size_limit():
     raw = {"kty": "RSA", "n": _b64(b"x" * 1025), "e": _b64(b"\x01\x00\x01")}
     with pytest.raises(ValueError, match="verification limits"):
         wba._verify_key(raw, "rsa-v1_5-sha256", b"invalid", b"request")
+
+
+def test_signature_expiring_during_discovery_is_rejected(echo_client, signer, monkeypatch):
+    sign, directory = signer
+    now = int(time.time())
+    headers = sign("/echo", created=now - 59)
+    clock = [now]
+    monkeypatch.setattr(wba.time, "time", lambda: clock[0])
+
+    def fetch(url):
+        clock[0] += 7
+        return directory
+
+    monkeypatch.setattr(wba, "_fetch_directory", fetch)
+    assert echo_client.get("/echo", headers=headers).status_code == 401
+
+
+async def test_saturation_rejects_before_body_and_preserves_unsigned_threads(signer, monkeypatch):
+    sign, directory = signer
+    monkeypatch.setattr(wba, "_MAX_IN_FLIGHT", 2)
+    app = FastAPI()
+    app.add_middleware(wba.WebBotAuthMiddleware)
+
+    @app.get("/echo")
+    async def echo():
+        return {"ok": True}
+
+    @app.get("/unsigned")
+    def unsigned():
+        return {"ok": True}
+
+    started = anyio.Event()
+    release = threading.Event()
+    lock = threading.Lock()
+    arrivals = 0
+    results = []
+    body_read = False
+
+    def fetch(url):
+        nonlocal arrivals
+        with lock:
+            arrivals += 1
+            if arrivals == 2:
+                anyio.from_thread.run_sync(started.set)
+        assert release.wait(10), "Test failed to release discovery workers"
+        return directory
+
+    async def unread_body():
+        nonlocal body_read
+        body_read = True
+        yield b"must not be buffered"
+
+    monkeypatch.setattr(wba, "_fetch_directory", fetch)
+    default_threads = anyio.to_thread.current_default_thread_limiter()
+    previous_limit = default_threads.total_tokens
+    default_threads.total_tokens = 1
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+
+            async def signed_request():
+                results.append(await client.get("/echo", headers=sign("/echo", "invalid-bearer")))
+
+            async with anyio.create_task_group() as group:
+                group.start_soon(signed_request)
+                group.start_soon(signed_request)
+                try:
+                    with anyio.fail_after(5):
+                        await started.wait()
+                        for _ in range(3):
+                            rejected = await client.post(
+                                "/echo",
+                                headers=sign("/echo"),
+                                content=unread_body(),
+                            )
+                            assert rejected.status_code == 503
+                            assert rejected.headers["Retry-After"] == "1"
+                        assert not body_read
+                        assert arrivals == 2
+                        assert (await client.get("/unsigned")).status_code == 200
+                        assert default_threads.borrowed_tokens == 0
+                finally:
+                    release.set()
+            assert [response.status_code for response in results] == [200, 200]
+            assert (await client.get("/echo", headers=sign("/echo"))).status_code == 200
+    finally:
+        release.set()
+        default_threads.total_tokens = previous_limit
+
+
+async def test_admission_releases_on_failure_and_cancellation(monkeypatch):
+    monkeypatch.setattr(wba, "_MAX_IN_FLIGHT", 1)
+    app = FastAPI()
+    app.add_middleware(wba.WebBotAuthMiddleware)
+    headers = {"Signature-Agent": 'sig1="https://bot.example/keys"'}
+
+    @app.api_route("/echo", methods=["GET", "POST"])
+    async def echo():
+        return {"ok": True}
+
+    def reject(*args):
+        raise ValueError("invalid signature")
+
+    async def cancelled_body():
+        raise anyio.get_cancelled_exc_class()()
+        yield b"unreachable"
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+        monkeypatch.setattr(wba, "verify_wba", reject)
+        for _ in range(3):
+            assert (await client.get("/echo", headers=headers)).status_code == 401
+        with pytest.raises(anyio.get_cancelled_exc_class()):
+            await client.post("/echo", headers=headers, content=cancelled_body())
+        monkeypatch.setattr(wba, "verify_wba", lambda *args: None)
+        assert (await client.get("/echo", headers=headers)).status_code == 200
+
+
+async def test_cancellation_keeps_admission_until_verification_thread_finishes(monkeypatch):
+    monkeypatch.setattr(wba, "_MAX_IN_FLIGHT", 1)
+    app = FastAPI()
+    app.add_middleware(wba.WebBotAuthMiddleware)
+    headers = {"Signature-Agent": 'sig1="https://bot.example/keys"'}
+    started, finished = anyio.Event(), anyio.Event()
+    release = threading.Event()
+    request_scope = anyio.CancelScope()
+
+    @app.get("/echo")
+    async def echo():
+        return {"ok": True}
+
+    def verify(*args):
+        anyio.from_thread.run_sync(started.set)
+        assert release.wait(10)
+
+    monkeypatch.setattr(wba, "verify_wba", verify)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+
+        async def request():
+            with request_scope:
+                await client.get("/echo", headers=headers)
+            finished.set()
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(request)
+            try:
+                with anyio.fail_after(5):
+                    await started.wait()
+                    request_scope.cancel()
+                    await anyio.sleep(0)
+                    assert (await client.get("/echo", headers=headers)).status_code == 503
+                    assert not finished.is_set()
+            finally:
+                release.set()
+        assert finished.is_set()
+        assert (await client.get("/echo", headers=headers)).status_code == 200
+
+
+async def test_admission_covers_downstream_body_retention(monkeypatch):
+    monkeypatch.setattr(wba, "_MAX_IN_FLIGHT", 1)
+    monkeypatch.setattr(wba, "verify_wba", lambda *args: None)
+    app = FastAPI()
+    app.add_middleware(wba.WebBotAuthMiddleware)
+    headers = {"Signature-Agent": 'sig1="https://bot.example/keys"'}
+    started, release = anyio.Event(), anyio.Event()
+
+    @app.post("/echo")
+    async def echo(request: Request):
+        body = await request.body()
+        started.set()
+        await release.wait()
+        return {"body": body.decode()}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://testserver",
+    ) as client:
+
+        async def request():
+            response = await client.post("/echo", headers=headers, content=b"retained")
+            assert response.status_code == 200
+            assert response.json() == {"body": "retained"}
+
+        async with anyio.create_task_group() as group:
+            group.start_soon(request)
+            try:
+                with anyio.fail_after(5):
+                    await started.wait()
+                    assert (await client.post("/echo", headers=headers)).status_code == 503
+            finally:
+                release.set()
+        assert (await client.post("/echo", headers=headers)).status_code == 200
