@@ -54,9 +54,9 @@ Conservative skips are expected, not a reason to loosen checks on a live DB.
 TaskLogs, artifacts, and foreman_turns are never modified by this script.
 
 At deletion's statement snapshot, visible conversation content is preserved, but
-deleted Messages' **bare ULID cursors/IDs become `log:<ULID>` TaskLog projection IDs**.
-`before_id` cursors for deleted Messages can return 404; reload conversation history
-to obtain new cursors. Raw `meta` serialization and equal-timestamp ordering can also
-change. This only preserves
+deleted Messages' **bare ULID IDs become `log:<ULID>` TaskLog projection IDs**. Timestamp-based
+`since` boundaries remain valid; clients caching IDs should reload conversation
+history after cleanup. Raw `meta` serialization and equal-timestamp ordering can
+also change. This only preserves
 the current conversation-history view, not legacy consumers of raw Message rows.
 Reverting the deletion requires restoring the backup.

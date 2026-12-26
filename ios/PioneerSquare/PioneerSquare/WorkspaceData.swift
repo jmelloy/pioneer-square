@@ -299,11 +299,11 @@ struct WorkspaceAPI {
         try await client.request(threads.appending(component: String(id)), token: token)
     }
 
-    func history(_ id: Int, before: String? = nil) async throws -> [ChatLine] {
+    // Preserve the server's timestamp string: Date round-trips can lose cursor precision.
+    func history(_ id: Int, since: String? = nil) async throws -> [ChatLine] {
         var url = threads.appending(path: "\(id)/messages")
-        if let before {
-            url = url.appending(queryItems: [URLQueryItem(name: "before_id", value: before)]
-            )
+        if let since {
+            url = url.appending(queryItems: [URLQueryItem(name: "since", value: since)])
         }
         return try await client.request(url, token: token)
     }
