@@ -963,7 +963,7 @@ describe('ConversationDetailPanel linked task', () => {
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce(
       Array.from({ length: 100 }, (_, i) => ({
-        id: i + 2,
+        id: `log:${String(i + 2).padStart(26, '0')}`,
         from_agent: 'worker',
         content: `Output ${i}`,
         conversationId: 42,
@@ -976,7 +976,7 @@ describe('ConversationDetailPanel linked task', () => {
     await flushPromises()
     apiMock.mockResolvedValueOnce([
       {
-        id: 1,
+        id: '00000000000000000000000001',
         from_agent: 'user',
         content: 'Original request',
         created_at: '2026-01-01T00:00:00Z',

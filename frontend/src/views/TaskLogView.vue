@@ -122,7 +122,7 @@ function signIn() {
 
 async function load() {
   try {
-    let cursor: number | null = null
+    let cursor: string | null = null
     do {
       const data: LogPage<LogEntry> & { task: TaskMeta } = await api(
         `/api/task/${taskId.value}/log${cursor === null ? '' : `?cursor=${cursor}`}`,

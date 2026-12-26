@@ -40,7 +40,7 @@ describe.each(['task', 'worker', 'agent'])('%s log pagination', (kind) => {
   it('shows the first page before loading the rest and preserves order', async () => {
     const target = consumer(kind)
     let finish!: (value: unknown) => void
-    apiMock.mockResolvedValueOnce({ logs: [first], next_cursor: 42 })
+    apiMock.mockResolvedValueOnce({ logs: [first], next_cursor: '00000000000000000000000042' })
     apiMock.mockReturnValueOnce(
       new Promise((resolve) => {
         finish = resolve
@@ -52,7 +52,7 @@ describe.each(['task', 'worker', 'agent'])('%s log pagination', (kind) => {
     expect(apiMock).toHaveBeenNthCalledWith(1, target.url)
     expect(apiMock).toHaveBeenNthCalledWith(
       2,
-      `${target.url}${kind === 'task' ? '?' : '&'}cursor=42`,
+      `${target.url}${kind === 'task' ? '?' : '&'}cursor=00000000000000000000000042`,
     )
     finish({ logs: [last], next_cursor: null })
     await request
@@ -63,7 +63,7 @@ describe.each(['task', 'worker', 'agent'])('%s log pagination', (kind) => {
   it('stops fetching after switching guilds during a later page', async () => {
     const target = consumer(kind)
     let finish!: (value: unknown) => void
-    apiMock.mockResolvedValueOnce({ logs: [first], next_cursor: 42 })
+    apiMock.mockResolvedValueOnce({ logs: [first], next_cursor: '00000000000000000000000042' })
     apiMock.mockReturnValueOnce(
       new Promise((resolve) => {
         finish = resolve
@@ -72,7 +72,7 @@ describe.each(['task', 'worker', 'agent'])('%s log pagination', (kind) => {
     const request = target.start()
     await flushPromises()
     target.clear()
-    finish({ logs: [last], next_cursor: 99 })
+    finish({ logs: [last], next_cursor: '00000000000000000000000099' })
     await request
     expect(target.read()).toBeUndefined()
     expect(apiMock).toHaveBeenCalledTimes(2)

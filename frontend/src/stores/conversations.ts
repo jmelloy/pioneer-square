@@ -132,7 +132,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     content: string,
   ): Promise<ChatMessage> {
     const created = await api<{
-      id: number
+      id: string
       conversationId: number
       content: string
       createdAt: string

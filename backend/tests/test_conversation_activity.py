@@ -48,7 +48,8 @@ async def test_history_since_returns_all_tied_timestamps_and_isolates_conversati
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     page = test_client.get(url, headers=headers).json()
-    assert [m["content"] for m in page] == [f"Output {i}" for i in range(103)]
+    assert [m["id"] for m in page] == sorted(m["id"] for m in page)
+    assert {m["content"] for m in page} == {f"Output {i}" for i in range(103)}
     assert (
         test_client.get(url, params={"since": "2026-01-01T00:00:00Z"}, headers=headers).json() == []
     )
@@ -104,7 +105,8 @@ async def test_history_since_preserves_microseconds_offsets_and_reconnect_bounda
         url, headers=headers, params={"since": "2026-01-01T01:00:00.123456+01:00"}
     ).json()
     assert len(page) == 2
-    assert page[0]["id"] < 0 < page[1]["id"]
+    assert page[0]["id"].startswith("log:")
+    assert not page[1]["id"].startswith("log:")
     assert all(
         datetime.fromisoformat(row["created_at"]) == timestamp + timedelta(microseconds=1)
         for row in page
@@ -312,7 +314,7 @@ async def test_worker_output_from_multiple_tasks_is_live_and_durable(client):
     assert all(m["level"] == "info" for m in response.json())
     for payload, live_call in zip(response.json(), broadcast.call_args_list, strict=False):
         live = live_call.args[1]
-        assert payload["id"] < 0
+        assert payload["id"].startswith("log:")
         assert payload["content"] == live.content
         assert payload["from_agent"] == live.from_
         assert payload["created_at"].replace("Z", "+00:00") == live.createdAt
@@ -611,7 +613,7 @@ async def test_mixed_history_since_keeps_disjoint_ids_and_timestamp_ties(client,
             db.add_all([log, message])
             await db.flush()
             expected.extend(
-                [(created_at, 0, log.id, -log.id), (created_at, 1, message.id, message.id)]
+                [(created_at, 0, log.id, f"log:{log.id}"), (created_at, 1, message.id, message.id)]
             )
         await db.commit()
     expected_ids = [entry[3] for entry in sorted(expected)]
@@ -619,7 +621,10 @@ async def test_mixed_history_since_keeps_disjoint_ids_and_timestamp_ties(client,
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     response = test_client.get(url, headers=headers)
     assert response.status_code == 200
-    assert [row["id"] for row in response.json()] == expected_ids
+    rows = response.json()
+    assert [row["id"] for row in rows] == expected_ids
+    assert all("ulid" not in row and "legacy_id" not in row for row in rows)
+    assert all(isinstance(row["id"], str) for row in rows)
     recent = test_client.get(url, headers=headers, params={"since": timestamp.isoformat()}).json()
     assert [row["id"] for row in recent] == [
         entry[3] for entry in sorted(expected) if entry[0] > timestamp
@@ -654,7 +659,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 )
                 db.add(log)
                 await db.flush()
-                expected.append((log.timestamp, 0, log.id, -log.id))
+                expected.append((log.timestamp, 0, log.id, f"log:{log.id}"))
             # A mirror in another conversation must not suppress a visible log.
             db.add(
                 Message(
@@ -696,7 +701,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 )
                 db.add(duplicate)
                 await db.flush()
-                suppressed.append(-duplicate.id)
+                suppressed.append(f"log:{duplicate.id}")
                 extra = TaskLog(
                     task_id=task_id,
                     timestamp=at,
@@ -706,9 +711,9 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 db.add(extra)
                 await db.flush()
                 if source == "api":
-                    expected.append((at, 0, extra.id, -extra.id))
+                    expected.append((at, 0, extra.id, f"log:{extra.id}"))
                 else:
-                    suppressed.append(-extra.id)
+                    suppressed.append(f"log:{extra.id}")
                 db.add(
                     TaskLog(
                         task_id=task_id,
@@ -797,7 +802,7 @@ async def test_legacy_worker_messages_represent_logs_without_deleting_either(cli
         )
         db.add_all([log, legacy, orphan, unmatched, repeated])
         await db.commit()
-        expected_ids = [legacy.id, orphan.id, unmatched.id, -repeated.id]
+        expected_ids = [legacy.id, orphan.id, unmatched.id, f"log:{repeated.id}"]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     rows = test_client.get(url, headers=headers).json()

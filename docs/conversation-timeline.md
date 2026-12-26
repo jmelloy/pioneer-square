@@ -21,7 +21,7 @@ The conversation metadata endpoint is unchanged.
 - Filtering and returned timestamps retain PostgreSQL microsecond precision.
   Cache the exact returned timestamp string, not a millisecond-rounded date.
 - At equal timestamps, TaskLogs precede Messages, then each source sorts by its
-  native numeric ID. TaskLog payload IDs remain negative; Message IDs are positive.
+  native ULID. TaskLog payload IDs use `log:<ULID>`; Message IDs are bare ULIDs.
 - The response is a JSON array, not a cursor envelope. A time window is not
   silently truncated, including when more than 100 entries share a timestamp.
 

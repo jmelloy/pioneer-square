@@ -35,10 +35,12 @@ Open http://localhost:8056.
 
 `docker compose up` starts PostgreSQL, waits for its health check, runs `alembic upgrade head`, and
 then serves the FastAPI backend plus the built Vue SPA. PostgreSQL data lives in the
-`postgres-data` volume. The current [ULID rollout](docs/message-log-ulids.md) only adds
-nullable columns; it does not change existing IDs or API cursors. Fresh databases use the
-same command without a maintenance flag. For a database-only bootstrap before starting the
-server, see [the one-off Compose migration command](docs/message-log-ulids.md#docker-compose-bootstrap).
+`postgres-data` volume. Fresh databases use this command without a maintenance flag;
+see [the one-off Compose migration command](docs/message-log-ulids.md#docker-compose-bootstrap)
+for a database-only bootstrap. **Existing deployments must complete the staged
+[ULID cutover](docs/message-log-ulids.md#phase-3-incompatible-keyapi-cutover) first:**
+backfill, prepare indexes online, then stop old replicas before swapping IDs and
+starting the matching backend/clients. Do not use normal startup as an online upgrade.
 
 ### Optional Docker profiles
 

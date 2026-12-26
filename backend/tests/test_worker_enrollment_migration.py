@@ -3,8 +3,9 @@
 import warnings
 from pathlib import Path
 
-from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from alembic.script import ScriptDirectory
 from helpers import _sync_session, insert_guild
 from models import Guild
@@ -37,12 +38,16 @@ def test_enrollment_migration_round_trip_preserves_existing_guilds(client):
             return inspect(session.connection()).get_table_names()
 
     assert "worker_enrollments" in tables()
-    try:
-        command.downgrade(config, "20261224_000002")
-        assert "worker_enrollments" not in tables()
-        assert "guilds" in tables()
-    finally:
-        command.upgrade(config, "head")
+    migration = ScriptDirectory.from_config(config).get_revision("20261224_000003").module
+    # Exercise only this reversible revision, not later forward-only migrations.
+    with _sync_session(db_url) as session:
+        connection = session.connection()
+        with Operations.context(MigrationContext.configure(connection)):
+            migration.downgrade()
+            assert "worker_enrollments" not in inspect(connection).get_table_names()
+            assert "guilds" in inspect(connection).get_table_names()
+            migration.upgrade()
+        session.commit()
     assert "worker_enrollments" in tables()
     with _sync_session(db_url) as session:
         assert session.scalar(select(Guild).where(Guild.slug == "g-enrollment-migration"))

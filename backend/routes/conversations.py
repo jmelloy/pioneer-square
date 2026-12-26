@@ -379,7 +379,7 @@ class ConversationStart(ConversationMessageCreate):
 
 
 class ConversationMessageOut(BaseModel):
-    id: int
+    id: str
     conversationId: int
     content: str
     createdAt: str
