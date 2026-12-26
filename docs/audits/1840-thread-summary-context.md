@@ -114,6 +114,15 @@ These cover summary replay, independent windows, partial compaction failure, pin
 state, context-budget stops, forced wrap-up, task attachment, explicit conversation routing,
 and queuing. They do not reproduce the issue's unspecified production symptom.
 
+A supplemental run of `test_discord_router.py`, `test_conversation_message_route.py`,
+`test_ws_chat_conversation_id.py`, `test_worker_conversation_triggers.py`,
+`test_foreman_context_api.py`, and `test_foreman_checkins.py` did **not** complete:
+several 30-second test timeouts preceded the 120-second command timeout. One timeout
+stack showed DNS resolution in a background thread. This run has no final pass count
+and is not claimed as successful verification; its timeout cause was not investigated.
+No runtime or test code was changed. A read-only independent review checked the report's
+code claims and found no implementation-fact corrections.
+
 ## Next steps — distinguish the cause before changing behavior
 
 1. Obtain one affected conversation/thread ID, UTC failure time, exact latest user message,
@@ -133,5 +142,6 @@ and queuing. They do not reproduce the issue's unspecified production symptom.
    A transport/routing failure needs a routing test; a proven output-limit stop needs an
    explicit bounded continuation policy and stop-reason test; semantic summary loss needs
    the original source and generated summary plus model evaluation, not just a string assertion.
-5. Keep #1840 open until a specific failure is reproduced and verified. No auto-resume loop,
+5. Leave #1840 open as requested. This audit is complete as a report-only result;
+   continue investigation when failure evidence is available. No auto-resume loop,
    new summary pipeline, routing rollout, or trust-boundary relaxation is proposed here.
