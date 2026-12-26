@@ -177,20 +177,6 @@ Backend and worker tests expect a PostgreSQL test database; the compose file inc
 docker compose --profile test up -d postgres-test
 ```
 
-## Migrating from SQLite
-
-Older installs used `pioneer_square.db`. To migrate it into PostgreSQL:
-
-```bash
-cd backend && alembic upgrade head && cd ..
-pip install psycopg2-binary
-python scripts/migrate_sqlite_to_postgres.py \
-  --sqlite-path /path/to/pioneer_square.db \
-  --postgres-url postgresql://pioneer:pioneer_password@localhost/pioneer_square
-```
-
-The script is idempotent; rows that already exist are skipped.
-
 ## Architecture
 
 Pioneer Square normally runs three independent processes:
