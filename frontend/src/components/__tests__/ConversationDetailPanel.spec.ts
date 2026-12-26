@@ -20,8 +20,9 @@ function resetApiMock() {
   apiMock.mockReset()
   apiMock.mockImplementation(async (path) => {
     await Promise.resolve()
-    return useConversationsStore().conversations.find(
-      (conversation) => path === `/api/guilds/g1/conversations/${conversation.id}`,
+    if (path.includes('/messages') || path.includes('/tasks?')) return []
+    return useConversationsStore().conversations.find((conversation) =>
+      path.endsWith(`/conversations/${conversation.id}`),
     )
   })
 }
@@ -89,7 +90,6 @@ function mountPanel() {
   conversationsStore.conversations = [{ ...CONVERSATION }]
 
   apiMock.mockResolvedValueOnce([]) // fetchConversationMessages on mount
-  apiMock.mockResolvedValueOnce([]) // fetchTasks on mount
 
   const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
   return { wrapper, guildStore, conversationsStore }
@@ -190,59 +190,52 @@ describe('ConversationDetailPanel reply', () => {
   })
 
   it.each([
-    { state: 'open', label: 'Open issue', icon: '○' },
-    { state: 'closed', label: 'Closed issue', icon: '✓' },
-  ])(
-    'shows an accessible $state indicator from cached issue data',
-    async ({ state, label, icon }) => {
-      const { wrapper, conversationsStore } = mountPanel()
-      conversationsStore.conversations[0]!.linked_issues = [
-        { repo: 'alice/app', issue_number: 7 },
-        { repo: 'bob/app', issue_number: 7 },
-        { repo: 'alice/app', issue_number: 8 },
-      ]
-      await flushPromises()
-      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
-      const callsBeforeStatus = apiMock.mock.calls.length
+    { state: 'open', icon: '○' },
+    { state: 'closed', icon: '✓' },
+  ])('shows an accessible $state indicator from cached issue data', async ({ state, icon }) => {
+    const { wrapper, conversationsStore } = mountPanel()
+    conversationsStore.conversations[0]!.linked_issues = [
+      { repo: 'alice/app', issue_number: 7 },
+      { repo: 'bob/app', issue_number: 7 },
+      { repo: 'alice/app', issue_number: 8 },
+    ]
+    await flushPromises()
+    expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
+    const callsBeforeStatus = apiMock.mock.calls.length
 
-      useGitHubStore().issues = [
-        {
-          id: 1,
-          repo: 'alice/app',
-          number: 7,
-          title: 'Linked issue',
-          state,
-          labels: [],
-          created_at: '2026-01-01T00:00:00Z',
-        },
-      ]
-      await flushPromises()
+    useGitHubStore().issues = [
+      {
+        id: 1,
+        repo: 'alice/app',
+        number: 7,
+        title: 'Linked issue',
+        state,
+        labels: [],
+        created_at: '2026-01-01T00:00:00Z',
+      },
+    ]
+    await flushPromises()
 
-      const heads = wrapper.findAll('.issue-head')
-      const status = heads[0]!.get('.chip')
-      expect(status.attributes('title')).toBe(label)
-      expect(status.text()).toBe(`${icon} ${state}`)
-      expect(heads[0]!.get('.issue-title').text()).toBe('Linked issue')
-      const link = heads[0]!.get('.issue-link')
-      expect(link.text()).toBe('alice/app#7 ↗')
-      expect(link.attributes('href')).toBe('https://github.com/alice/app/issues/7')
-      expect(link.attributes('target')).toBe('_blank')
-      expect(link.attributes('rel')).toBe('noopener noreferrer')
-      expect(heads[1]!.find('.chip').exists()).toBe(false)
-      expect(heads[2]!.find('.chip').exists()).toBe(false)
-      expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
+    const links = wrapper.findAll('.conversation-issues .issue-link')
+    const link = links[0]!
+    expect(link.attributes('title')).toBe(`Linked issue · ${state}`)
+    expect(link.text()).toBe(`alice/app#7 ↗ · ${icon} ${state}`)
+    expect(link.attributes('href')).toBe('https://github.com/alice/app/issues/7')
+    expect(link.attributes('target')).toBe('_blank')
+    expect(link.attributes('rel')).toBe('noopener noreferrer')
+    expect(links[1]!.attributes('title')).toBe('')
+    expect(links[2]!.attributes('title')).toBe('')
+    expect(apiMock.mock.calls).toHaveLength(callsBeforeStatus)
 
-      useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
-      await flushPromises()
-      expect(heads[0]!.get('.chip').attributes('title')).toBe(
-        state === 'open' ? 'Closed issue' : 'Open issue',
-      )
-      useGitHubStore().issues[0]!.state = 'unknown'
-      await flushPromises()
-      expect(wrapper.find('.issue-head .chip').exists()).toBe(false)
-      wrapper.unmount()
-    },
-  )
+    useGitHubStore().issues[0]!.state = state === 'open' ? 'closed' : 'open'
+    await flushPromises()
+    expect(link.attributes('title')).toBe(`Linked issue · ${state === 'open' ? 'closed' : 'open'}`)
+    useGitHubStore().issues[0]!.state = 'unknown'
+    await flushPromises()
+    expect(link.attributes('title')).toBe('Linked issue')
+    expect(link.text()).toBe('alice/app#7 ↗')
+    wrapper.unmount()
+  })
 
   it.each([{ linked_issues: undefined }, { linked_issues: [] }])(
     'refreshes cached issue bindings $linked_issues on opening',
@@ -250,7 +243,6 @@ describe('ConversationDetailPanel reply', () => {
       const guild = useGuildStore()
       guild.currentGuild = { id: 'g1', name: 'Guild 1' }
       useConversationsStore().conversations = [{ ...CONVERSATION, linked_issues }]
-      apiMock.mockResolvedValueOnce([])
       apiMock.mockResolvedValueOnce([])
       apiMock.mockResolvedValueOnce({
         ...CONVERSATION,
@@ -738,11 +730,131 @@ describe('ConversationDetailPanel linked task', () => {
     resetApiMock()
   })
 
+  it('loads history only on disclosure and reuses it without blocking conversation browsing', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    const toggle = wrapper.get('.tasks-toggle')
+    expect(toggle.attributes('aria-expanded')).toBe('false')
+    expect(wrapper.find('.pane-links').exists()).toBe(false)
+    expect(apiMock.mock.calls.some(([path]) => path.includes('/tasks?'))).toBe(false)
+
+    let resolveTasks!: (tasks: unknown) => void
+    apiMock.mockImplementationOnce(() => new Promise((resolve) => (resolveTasks = resolve)))
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('.pane-links').attributes('id')).toBe(toggle.attributes('aria-controls'))
+    expect(wrapper.get('.pane-links').attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('.pane-links').attributes('tabindex')).toBe('0')
+    expect(wrapper.text()).toContain('Loading tasks…')
+    expect(wrapper.get('.chat-messages').text()).toContain('No messages')
+    expect(wrapper.find('.reply-row').exists()).toBe(true)
+    await toggle.trigger('click')
+    await toggle.trigger('click')
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/tasks?'))).toHaveLength(1)
+
+    resolveTasks([{ id: 'done', name: 'Past work', state: 'done', conversation_id: 42 }])
+    await flushPromises()
+    expect(wrapper.get('.pane-links').attributes('aria-busy')).toBe('false')
+    expect(wrapper.get('.pane-links').text()).toContain('Past work')
+    await toggle.trigger('click')
+    expect(wrapper.find('.linked-task').exists()).toBe(false)
+    expect(toggle.text()).toContain('1 task')
+    await toggle.trigger('click')
+    expect(wrapper.get('.pane-links').text()).toContain('Past work')
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/tasks?'))).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('offers an empty state and retry without losing cached live tasks', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    apiMock.mockResolvedValueOnce([])
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.pane-links').text()).toContain('No tasks in this conversation yet.')
+    useTasksStore().tasks = [
+      { id: 'live', name: 'Live work', state: 'working', conversation_id: 42 },
+    ]
+    await flushPromises()
+    expect(wrapper.get('.pane-links').text()).not.toContain('No tasks')
+    apiMock.mockRejectedValueOnce(new Error('offline'))
+    useTasksStore().tasks = []
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Task details unavailable')
+    apiMock.mockResolvedValueOnce([
+      { id: 'live', name: 'Final work', state: 'done', conversation_id: 42 },
+    ])
+    await wrapper.get('.pane-tasks-error button').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.pane-tasks-error').exists()).toBe(false)
+    expect(wrapper.get('.pane-links').text()).toContain('Final work')
+    wrapper.unmount()
+  })
+
+  it('defers finalization refresh while collapsed until the next expansion', async () => {
+    const { wrapper } = mountPanel()
+    await flushPromises()
+    const tasks = useTasksStore()
+    tasks.tasks = [{ id: 'live', state: 'working', conversation_id: 42 }]
+    apiMock.mockResolvedValueOnce([])
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
+    await wrapper.get('.tasks-toggle').trigger('click')
+    const calls = apiMock.mock.calls.length
+    tasks.tasks = []
+    await flushPromises()
+    expect(apiMock.mock.calls).toHaveLength(calls)
+    apiMock.mockResolvedValueOnce([
+      { id: 'live', name: 'Finished', state: 'done', conversation_id: 42 },
+    ])
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.pane-links').text()).toContain('Finished')
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/tasks?'))).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it.each(['conversation', 'guild'])(
+    'resets disclosure and ignores old requests on a %s switch',
+    async (scope) => {
+      const { wrapper, guildStore, conversationsStore } = mountPanel()
+      await flushPromises()
+      let resolveOld!: (tasks: unknown) => void
+      apiMock.mockImplementationOnce(() => new Promise((resolve) => (resolveOld = resolve)))
+      await wrapper.get('.tasks-toggle').trigger('click')
+      if (scope === 'conversation') {
+        conversationsStore.conversations.push({ ...CONVERSATION, id: 43 })
+        await wrapper.setProps({ id: 43 })
+      } else {
+        guildStore.currentGuild = { id: 'g2', name: 'Guild 2' }
+      }
+      await flushPromises()
+      expect(wrapper.get('.tasks-toggle').attributes('aria-expanded')).toBe('false')
+      expect(apiMock.mock.calls.filter(([path]) => path.includes('/tasks?'))).toHaveLength(1)
+      apiMock.mockResolvedValueOnce([
+        {
+          id: 'new',
+          name: 'New scope',
+          state: 'working',
+          conversation_id: scope === 'conversation' ? 43 : 42,
+        },
+      ])
+      await wrapper.get('.tasks-toggle').trigger('click')
+      await flushPromises()
+      resolveOld([{ id: 'old', name: 'Old scope', state: 'done', conversation_id: 42 }])
+      await flushPromises()
+      expect(wrapper.get('.pane-links').text()).toContain('New scope')
+      expect(wrapper.get('.pane-links').text()).not.toContain('Old scope')
+      wrapper.unmount()
+    },
+  )
+
   it('shows name, status and PR link for tasks linked to the conversation', async () => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     apiMock.mockResolvedValueOnce([
       {
         id: 't1',
@@ -754,6 +866,8 @@ describe('ConversationDetailPanel linked task', () => {
       { id: 't2', name: 'Other', state: 'done', conversation_id: 7 },
     ])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    await wrapper.get('.tasks-toggle').trigger('click')
     await flushPromises()
     const text = wrapper.find('.pane-links').text()
     expect(text).toContain('Fix bug')
@@ -780,6 +894,7 @@ describe('ConversationDetailPanel linked task', () => {
     }
     useTasksStore().tasks = [mergedTask]
     apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce(useConversationsStore().conversations[0])
     apiMock.mockResolvedValueOnce([
       { ...mergedTask, pr_state: 'merged' },
       {
@@ -802,6 +917,8 @@ describe('ConversationDetailPanel linked task', () => {
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
 
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
     const groups = wrapper.findAll('.issue-group')
     const summary = groups.map((g) => [
       g.find('.issue-link').exists() ? g.get('.issue-link').text() : g.get('.issue-head').text(),
@@ -824,20 +941,17 @@ describe('ConversationDetailPanel linked task', () => {
         linked_issues: [1, 2, 3].map((n) => ({ repo: 'o/app', issue_number: n })),
       },
     ]
-    const issueTask = (n: number, issue_state: string) => ({
+    const issueTask = (n: number, issue_state: 'open' | 'closed') => ({
       id: `t${n}`,
-      state: 'done',
+      state: 'done' as const,
       issue_repo: 'o/app',
       issue_number: n,
       issue_state,
       conversation_id: 42,
     })
+    useTasksStore().tasks = [issueTask(1, 'open'), issueTask(2, 'open'), issueTask(3, 'closed')]
     apiMock.mockResolvedValueOnce([])
-    apiMock.mockResolvedValueOnce([
-      issueTask(1, 'open'),
-      issueTask(2, 'open'),
-      issueTask(3, 'closed'),
-    ])
+    apiMock.mockResolvedValueOnce(useConversationsStore().conversations[0])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
 
@@ -846,7 +960,8 @@ describe('ConversationDetailPanel linked task', () => {
     expect(summary.findAll('span').map((s) => s.text())).toEqual(['○ 2 open', '✓ 1 closed'])
     expect(summary.attributes('title')).toContain('app#3 closed')
     await summary.trigger('click')
-    expect(wrapper.find('.pane-links').exists()).toBe(true)
+    expect(wrapper.find('.conversation-issues').exists()).toBe(true)
+    expect(wrapper.find('.pane-links').exists()).toBe(false)
     localStorage.removeItem('conversationHeaderCollapsed')
     wrapper.unmount()
   })
@@ -858,6 +973,7 @@ describe('ConversationDetailPanel linked task', () => {
     const tasks = useTasksStore()
     tasks.tasks = [{ id: 'active', name: 'Active work', state: 'working', conversation_id: 42 }]
     apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     apiMock.mockResolvedValueOnce([
       {
         id: 'finished',
@@ -870,6 +986,8 @@ describe('ConversationDetailPanel linked task', () => {
     ])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
+    await wrapper.get('.tasks-toggle').trigger('click')
+    await flushPromises()
     expect(apiMock).toHaveBeenCalledWith('/guilds/g1/tasks?conversation_id=42')
     expect(wrapper.find('.pane-links').text()).toContain('Finalized work')
     expect(wrapper.find('.linked-task-name').attributes('href')).toBe('/task/finished/log')
@@ -880,6 +998,9 @@ describe('ConversationDetailPanel linked task', () => {
 
   it('keeps a task visible when finalization removes it from active work', async () => {
     const { wrapper } = mountPanel()
+    await flushPromises()
+    apiMock.mockResolvedValueOnce([])
+    await wrapper.get('.tasks-toggle').trigger('click')
     await flushPromises()
     const tasks = useTasksStore()
     tasks.tasks = [{ id: 't-live', name: 'Live task', state: 'working', conversation_id: 42 }]
@@ -1371,7 +1492,6 @@ describe('ConversationDetailPanel linked task', () => {
     apiMock.mockResolvedValueOnce([
       { id: 1, content: 'Cached', created_at: timestamp, from_agent: 'user' },
     ])
-    apiMock.mockResolvedValueOnce([])
     apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
@@ -1466,8 +1586,11 @@ describe('ConversationDetailPanel linked task', () => {
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     apiMock.mockRejectedValueOnce(new Error('boom'))
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    await wrapper.get('.tasks-toggle').trigger('click')
     await flushPromises()
     expect(wrapper.find('.pane-tasks-error').exists()).toBe(true)
   })

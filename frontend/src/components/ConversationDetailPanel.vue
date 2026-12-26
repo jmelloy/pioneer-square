@@ -118,7 +118,52 @@
           </button>
         </div>
 
-        <div v-if="!headerCollapsed && issueGroups.length" class="pane-links">
+        <div v-if="!headerCollapsed && boundIssues.length" class="conversation-issues">
+          <a
+            v-for="group in boundIssues"
+            :key="group.key"
+            :href="group.issue!.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="chip issue-chip issue-link"
+            :class="'chip-' + (group.issue!.state ?? 'unknown')"
+            :title="[group.issue!.title, group.issue!.state].filter(Boolean).join(' · ')"
+            >{{ group.issue!.label }} ↗<span v-if="group.issue!.state">
+              · {{ group.issue!.glyph }} {{ group.issue!.state }}</span
+            ></a
+          >
+        </div>
+      </div>
+
+      <section class="conversation-tasks" aria-label="Conversation tasks">
+        <button
+          class="header-btn tasks-toggle"
+          :aria-expanded="tasksExpanded"
+          :aria-controls="`conversation-tasks-${id}`"
+          @click="tasksExpanded = !tasksExpanded"
+        >
+          <span aria-hidden="true">{{ tasksExpanded ? '▾' : '▸' }}</span>
+          Tasks<span v-if="linkedTasks.length"> · {{ pluralTasks(linkedTasks.length) }}</span>
+        </button>
+        <div
+          v-if="tasksExpanded"
+          :id="`conversation-tasks-${id}`"
+          class="pane-links"
+          role="region"
+          aria-label="Conversation task list"
+          :aria-busy="loadingTasks"
+          tabindex="0"
+        >
+          <div v-if="loadingTasks" role="status">Loading tasks…</div>
+          <div v-if="tasksError" class="pane-tasks-error" role="alert">
+            Task details unavailable
+            <button class="pixel-btn" :disabled="loadingTasks" @click="loadConversationTasks">
+              Retry
+            </button>
+          </div>
+          <div v-else-if="!loadingTasks && !linkedTasks.length">
+            No tasks in this conversation yet.
+          </div>
           <section v-for="group in issueGroups" :key="group.key" class="issue-group">
             <div v-if="group.issue" class="issue-head">
               <span
@@ -178,13 +223,7 @@
             </div>
           </section>
         </div>
-        <div
-          v-if="!headerCollapsed && tasksError && !linkedTasks.length"
-          class="pane-links pane-tasks-error"
-        >
-          Task details unavailable
-        </div>
-      </div>
+      </section>
 
       <div class="body chat-messages" ref="messagesEl">
         <button
@@ -534,6 +573,9 @@ watch([() => props.id, () => guildStore.currentGuild?.id], () => {
   titleError.value = null
 })
 
+const tasksExpanded = ref(false)
+const loadingTasks = ref(false)
+const tasksLoaded = ref(false)
 const tasksError = ref(false)
 const conversationTasks = ref<Task[]>([])
 let tasksRequest = 0
@@ -558,6 +600,8 @@ async function loadConversationTasks() {
   if (!guildId) return
   const conversationId = props.id
   const request = ++tasksRequest
+  loadingTasks.value = true
+  tasksError.value = false
   try {
     const tasks = await api<Task[]>(`/guilds/${guildId}/tasks?conversation_id=${conversationId}`)
     if (
@@ -567,6 +611,7 @@ async function loadConversationTasks() {
     )
       return
     conversationTasks.value = tasks
+    tasksLoaded.value = true
     tasksError.value = false
   } catch {
     if (
@@ -575,14 +620,22 @@ async function loadConversationTasks() {
       guildStore.currentGuild?.id === guildId
     )
       tasksError.value = true
+  } finally {
+    if (request === tasksRequest) loadingTasks.value = false
   }
 }
+
+watch(tasksExpanded, (expanded) => {
+  if (expanded && !tasksLoaded.value && !loadingTasks.value) void loadConversationTasks()
+})
 
 // Finalization removes a row from the active store, not from conversation history.
 watch(
   () => tasksStore.tasks.map((t) => t.id),
   (ids, previous) => {
-    if (previous.some((id) => !ids.includes(id))) void loadConversationTasks()
+    if (!previous.some((id) => !ids.includes(id))) return
+    tasksLoaded.value = false
+    if (tasksExpanded.value) void loadConversationTasks()
   },
 )
 
@@ -780,6 +833,10 @@ async function load() {
   const conversationId = props.id
   history.value = []
   messagesError.value = null
+  tasksRequest++
+  tasksExpanded.value = false
+  loadingTasks.value = false
+  tasksLoaded.value = false
   conversationTasks.value = []
   tasksError.value = false
   hasOlder.value = true
@@ -787,8 +844,6 @@ async function load() {
   const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
   resumeSince.value = since
   const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId, since)
-  // Load linked tasks independently so a slow or failing message fetch can't hide them.
-  const tasksLoad = loadConversationTasks()
   // Bindings can change after the list was fetched, without a conversation update event.
   const metadataLoad = conversationsStore.fetchConversation(guildId, conversationId).catch((e) => {
     console.error('Failed to fetch conversation', e)
@@ -803,7 +858,7 @@ async function load() {
     messagesError.value = 'Could not load messages. Try loading all activity.'
   } finally {
     loadingMessages.value = false
-    await Promise.all([tasksLoad, metadataLoad])
+    await metadataLoad
   }
 }
 
@@ -1126,13 +1181,37 @@ a.chip:hover,
   border-color: currentColor;
 }
 
+.conversation-issues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 0 16px 8px;
+}
+
+.conversation-tasks {
+  display: flex;
+  flex-direction: column;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 35%;
+  border-bottom: 2px solid #2a1a05;
+}
+
+.tasks-toggle {
+  flex-shrink: 0;
+  align-self: flex-start;
+  min-height: 44px;
+  margin: 0 12px;
+}
+
 .pane-links {
   display: flex;
   flex-direction: column;
   gap: 10px;
   padding: 10px 16px 12px;
-  border-bottom: 2px solid #2a1a05;
-  flex-shrink: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
   font-size: var(--text-small);
 }
 
