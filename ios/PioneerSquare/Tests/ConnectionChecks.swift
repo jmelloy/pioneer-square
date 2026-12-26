@@ -74,8 +74,11 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
     precondition(
         thread.id == 7 && thread.messages.map(\.id) == [8, 9] && thread.draft == "Do not send")
 
+    let conversationRevision = workspace.conversationsRevision
     workspace.setConnectivity(.online(.cellular))
     try await until { workspace.syncRevision == 3 }
+    precondition(workspace.conversationsRevision > conversationRevision,
+        "Reconnect must invalidate archived lists and search even with an identical active snapshot")
     channels[2].events.continuation.finish(throwing: URLError(.networkConnectionLost))
     try await until { workspace.syncRevision == 4 }
     workspace.setConnectivity(.offline)

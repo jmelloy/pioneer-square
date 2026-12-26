@@ -21,8 +21,11 @@ struct ConversationsView: View {
     var body: some View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let search = Search(query: term, all: workspace.showAllConversations, revision: revision)
+        let usesSnapshot = term.isEmpty && !search.all
         let threads =
-            term.isEmpty ? workspace.visibleConversations : workspace.ordered(matches ?? [])
+            usesSnapshot
+            ? workspace.visibleConversations
+            : workspace.ordered(matches ?? [], includingArchived: !term.isEmpty)
         List(threads) { thread in
             HStack {
                 NavigationLink(value: thread.id) {
@@ -49,21 +52,21 @@ struct ConversationsView: View {
         }
         .searchable(text: $query, prompt: "Search names and messages")
         .task(id: search) { await find(search) }
-        .onChange(of: workspace.conversations) { revision += 1 }
+        .onChange(of: workspace.conversationsRevision) { revision += 1 }
         .overlay {
-            if !term.isEmpty {
-                if searchFailed {
-                    ContentUnavailableView {
-                        Label("Search unavailable", systemImage: "wifi.exclamationmark")
-                    } actions: {
-                        Button("Retry") { revision += 1 }
-                    }
-                } else if matches == nil {
-                    ProgressView("Searching…")
-                } else if threads.isEmpty {
-                    ContentUnavailableView.search(text: term)
+            if !usesSnapshot && searchFailed {
+                ContentUnavailableView {
+                    Label(
+                        term.isEmpty ? "Conversations unavailable" : "Search unavailable",
+                        systemImage: "wifi.exclamationmark")
+                } actions: {
+                    Button("Retry") { revision += 1 }
                 }
-            } else if workspace.conversations.isEmpty {
+            } else if !usesSnapshot && matches == nil {
+                ProgressView(term.isEmpty ? "Loading conversations…" : "Searching…")
+            } else if !term.isEmpty && threads.isEmpty {
+                ContentUnavailableView.search(text: term)
+            } else if threads.isEmpty && (search.all || workspace.conversations.isEmpty) {
                 ContentUnavailableView(
                     "No conversations", systemImage: "bubble.left.and.bubble.right",
                     description: Text(
@@ -168,11 +171,10 @@ struct ConversationsView: View {
     private func find(_ search: Search) async {
         matches = nil
         searchFailed = false
-        guard !search.query.isEmpty else { return }
+        guard search.all || !search.query.isEmpty else { return }
         do {
-            try await Task.sleep(for: .milliseconds(300))
-            let results = try await workspace.api.conversations(
-                query: search.query, activeOnly: !search.all)
+            if !search.query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
+            let results = try await workspace.api.conversations(query: search.query)
             if !Task.isCancelled { matches = results }
         } catch {
             if !Task.isCancelled { searchFailed = true }
