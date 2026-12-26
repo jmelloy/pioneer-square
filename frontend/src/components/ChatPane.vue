@@ -1,7 +1,7 @@
 <template>
   <div class="chat-pane panel-bg" :class="{ minimized }">
     <div class="chat-header" @click="toggleMinimize">
-      <span class="chat-title"><ForemanAvatar /> FOREMAN</span>
+      <span class="chat-title" :title="paneTitle"><ForemanAvatar /> {{ paneTitle }}</span>
       <div class="header-controls">
         <span class="agent-status" v-if="foreman">
           <span class="status-dot" :class="foreman.state"></span>
@@ -14,7 +14,7 @@
 
     <div v-if="!minimized" class="chat-body">
       <div class="foreman-feed">
-        <ChatTab ref="chatTabRef" />
+        <ConversationContext />
       </div>
       <WorkerList />
     </div>
@@ -23,12 +23,12 @@
       v-else
       type="button"
       class="collapsed-handle"
-      title="Expand Foreman Comms"
-      aria-label="Expand Foreman Comms"
+      title="Expand context pane"
+      aria-label="Expand context pane"
       @click="toggleMinimize"
     >
       <span class="grip" aria-hidden="true">⋮</span>
-      <span class="collapsed-label">FOREMAN</span>
+      <span class="collapsed-label">CONTEXT</span>
       <span class="grip" aria-hidden="true">⋮</span>
     </button>
   </div>
@@ -38,7 +38,9 @@
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useAgentsStore } from '../stores/agents'
-import ChatTab from './chat-pane/ChatTab.vue'
+import { useConversationsStore } from '../stores/conversations'
+import { useUiStore } from '../stores/ui'
+import ConversationContext from './chat-pane/ConversationContext.vue'
 import ForemanAvatar from './ForemanAvatar.vue'
 import WorkerList from './sidebar/WorkerList.vue'
 
@@ -46,7 +48,16 @@ const guildStore = useGuildStore()
 const agentsStore = useAgentsStore()
 
 const minimized = ref(false)
-const chatTabRef = ref<InstanceType<typeof ChatTab> | null>(null)
+const uiStore = useUiStore()
+const conversationsStore = useConversationsStore()
+
+// The pane describes whatever the main view shows.
+const paneTitle = computed(() => {
+  const match = /^conversation-(\d+)$/.exec(uiStore.activeTab)
+  if (!match) return 'FACTORY FLOOR'
+  const conversation = conversationsStore.conversations.find((c) => c.id === Number(match[1]))
+  return (conversation?.name || 'Conversation').toUpperCase()
+})
 
 const foreman = computed(() => agentsStore.agents.find((a) => a.type === 'foreman'))
 
@@ -170,6 +181,10 @@ onUnmounted(() => {
 }
 
 .chat-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 400 var(--text-section-title) / var(--leading-heading) var(--font-display);
   color: var(--color-brass-light);
   letter-spacing: 0.02em;

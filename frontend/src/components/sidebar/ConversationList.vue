@@ -28,7 +28,24 @@
       </div>
     </div>
 
+    <form class="ask-foreman" @submit.prevent="askForeman">
+      <label for="ask-foreman-input" class="visually-hidden">Ask the Foreman</label>
+      <input
+        id="ask-foreman-input"
+        v-model="askText"
+        class="ask-input"
+        type="text"
+        placeholder="Ask the Foreman (starts a conversation)…"
+        autocomplete="off"
+      />
+      <button type="submit" class="ask-send" :disabled="!askText.trim()" aria-label="Send">
+        ▸
+      </button>
+    </form>
+    <p v-if="askError" class="ask-error" role="alert">{{ askError }}</p>
+
     <div class="rows">
+      <ConversationListRow v-if="guildConversation" :conversation="guildConversation" pinned />
       <div v-if="loading || (loadingMore && !sidebarEntries.length)" class="empty-state">
         Loading…
       </div>
@@ -126,9 +143,27 @@ watch(
   { flush: 'sync' },
 )
 
+const guildConversation = computed(() => conversationsStore.guildConversation)
+
+const askText = ref('')
+const askError = ref('')
+function askForeman() {
+  const content = askText.value.trim()
+  if (!content) return
+  const sent = guildStore.sendMessage({ type: 'chat', from: 'user', to: 'foreman', content })
+  if (!sent) {
+    askError.value = 'Not connected. Message not sent.'
+    return
+  }
+  askError.value = ''
+  askText.value = ''
+  conversationsStore.expectNewConversation()
+}
+
 const filteredConversations = computed(() =>
   listedConversations.value
     .map((result) => conversationsStore.conversations.find((c) => c.id === result.id) ?? result)
+    .filter((conversation) => conversation.kind !== 'guild')
     .filter((conversation) => includeArchived.value || conversation.status === 'active')
     .filter(
       (conversation) =>
@@ -505,5 +540,53 @@ onUnmounted(
   font-size: var(--text-body);
   line-height: var(--leading-body);
   font-style: italic;
+}
+
+.ask-foreman {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--color-brass-dark);
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 10px;
+  background: #100a04;
+  border: 1px solid var(--color-brass-dark);
+  border-radius: 3px;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-small);
+}
+
+.ask-send {
+  min-width: 36px;
+  border: 1px solid var(--color-brass);
+  border-radius: 3px;
+  background: linear-gradient(var(--color-brass-light), var(--color-brass));
+  color: #201400;
+  cursor: pointer;
+}
+
+.ask-send:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ask-error {
+  margin: 4px 10px;
+  font-size: var(--text-caption);
+  color: var(--color-red);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 </style>

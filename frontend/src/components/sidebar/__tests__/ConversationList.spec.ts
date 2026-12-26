@@ -843,4 +843,45 @@ describe('ConversationList', () => {
     ])
     wrapper.unmount()
   })
+
+  it('pins the Guild conversation above the other rows', async () => {
+    const guild: Conversation = {
+      ...conversations[0],
+      id: 99,
+      kind: 'guild',
+      user_id: null,
+      name: 'Guild',
+      updated_at: '2026-02-01T00:00:00Z',
+    }
+    const wrapper = await mountList([...conversations, guild])
+    const names = wrapper.findAll('.conversation-name').map((el) => el.text())
+    expect(names[0]).toBe('Guild')
+    expect(names.filter((name) => name === 'Guild')).toHaveLength(1)
+    expect(wrapper.find('.conversation-row.pinned').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('sends a new top-level message and opens the conversation it creates', async () => {
+    const wrapper = await mountList()
+    const guildStore = useGuildStore()
+    const send = vi.spyOn(guildStore, 'sendMessage').mockReturnValue(true)
+    await wrapper.find('.ask-input').setValue('Plan the release')
+    await wrapper.find('.ask-foreman').trigger('submit')
+    expect(send).toHaveBeenCalledWith({
+      type: 'chat',
+      from: 'user',
+      to: 'foreman',
+      content: 'Plan the release',
+    })
+    useConversationsStore().handleWebSocketMessage({
+      type: 'conversation-created',
+      conversationId: 42,
+      userId: 'u-1',
+      name: 'Plan the release',
+      status: 'active',
+      createdAt: '2026-03-01T00:00:00Z',
+    })
+    expect(useUiStore().activeTab).toBe('conversation-42')
+    wrapper.unmount()
+  })
 })

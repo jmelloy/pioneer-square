@@ -1,7 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { useAuthStore } from './auth'
-import { useAgentsStore } from './agents'
 import { api } from '../utils/api'
 import type { ChatMessage, Guild, WSFrame, WSInbound, WSOutbound } from '../types'
 import { WS_INBOUND_FIELDS } from '../types'
@@ -247,37 +246,6 @@ export const useGuildStore = defineStore('guild', () => {
       }
       const idx = guilds.value.findIndex((g) => g.id === data.id)
       if (idx !== -1) guilds.value[idx] = { ...guilds.value[idx], name: data.name }
-    } else if (data.type === 'task-complete') {
-      const agentsStore = useAgentsStore()
-      messages.value.push({
-        type: 'chat',
-        from: 'system',
-        to: 'user',
-        content: data.prUrl
-          ? `✓ ${agentsStore.workerDisplayName(data.workerId)} done — PR: ${data.prUrl}`
-          : `✓ ${agentsStore.workerDisplayName(data.workerId)} finished (no PR)`,
-        prUrl: data.prUrl || null,
-        createdAt: new Date().toISOString(),
-      })
-    } else if (data.type === 'needs-input') {
-      const agentsStore = useAgentsStore()
-      messages.value.push({
-        type: 'chat',
-        from: 'system',
-        to: 'user',
-        content: `⚠ ${agentsStore.workerDisplayName(data.workerId)} needs attention on: "${data.description}"`,
-        createdAt: new Date().toISOString(),
-      })
-    } else if (data.type === 'task-assigned') {
-      const agentsStore = useAgentsStore()
-      const taskName = (data.name || data.description || '').slice(0, 60)
-      messages.value.push({
-        type: 'chat',
-        from: 'system',
-        to: 'user',
-        content: `→ ${agentsStore.workerDisplayName(data.workerId)} assigned: ${taskName}`,
-        createdAt: new Date().toISOString(),
-      })
     } else if (data.type === 'foreman-poll-status') {
       const secs = typeof data.nextCheckIn === 'number' ? data.nextCheckIn : null
       nextPollAt.value = secs !== null ? Date.now() + secs * 1000 : null

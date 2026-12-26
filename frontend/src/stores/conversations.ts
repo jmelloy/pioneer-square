@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useGuildStore } from './guild'
 import { useUiStore } from './ui'
 import { api } from '../utils/api'
@@ -34,6 +34,12 @@ export const useConversationsStore = defineStore('conversations', () => {
   const uiStore = useUiStore()
   const conversations = ref<Conversation[]>([])
   let guildGeneration = 0
+  const guildConversation = computed(() => conversations.value.find((c) => c.kind === 'guild'))
+  // Set after sending a new top-level message: open the conversation it creates.
+  let openNextCreated = false
+  function expectNewConversation() {
+    openNextCreated = true
+  }
 
   function _upsertConversation(conversation: Conversation) {
     const idx = conversations.value.findIndex((c) => c.id === conversation.id)
@@ -174,8 +180,13 @@ export const useConversationsStore = defineStore('conversations', () => {
           status: data.status || 'active',
           created_at: data.createdAt || new Date().toISOString(),
           updated_at: data.createdAt || new Date().toISOString(),
+          kind: data.kind ?? 'user',
         }
         _upsertConversation(conversation)
+        if (openNextCreated && conversation.kind !== 'guild') {
+          openNextCreated = false
+          uiStore.selectConversation(conversation.id)
+        }
         break
       }
       case 'conversation-updated': {
@@ -215,6 +226,8 @@ export const useConversationsStore = defineStore('conversations', () => {
 
   return {
     conversations,
+    guildConversation,
+    expectNewConversation,
     fetchConversations,
     ensureIssueConversations,
     fetchConversation,

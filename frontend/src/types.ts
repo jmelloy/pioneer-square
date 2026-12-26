@@ -124,6 +124,8 @@ export type ConversationStatus = 'active' | 'archived' | 'closed'
 export interface Conversation {
   id: number
   user_id: string | null
+  // 'guild': the one shared conversation for guild-wide Foreman activity.
+  kind?: 'user' | 'guild'
   discord_thread_id: string | null
   name: string | null
   status: ConversationStatus
@@ -408,6 +410,7 @@ export interface ConversationCreatedWS {
   name?: string | null
   status?: ConversationStatus
   createdAt?: string
+  kind?: 'user' | 'guild'
 }
 
 export interface ConversationUpdatedWS {
@@ -552,7 +555,7 @@ export const WS_INBOUND_FIELDS: { [K in WSInbound['type']]: readonly string[] } 
     'numTurns',
     'stopReason',
   ],
-  'conversation-created': ['conversationId', 'userId', 'name', 'status', 'createdAt'],
+  'conversation-created': ['conversationId', 'userId', 'name', 'status', 'createdAt', 'kind'],
   'conversation-updated': ['conversationId', 'name', 'status', 'discordThreadId'],
 }
 

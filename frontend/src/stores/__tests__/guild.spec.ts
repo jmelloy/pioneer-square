@@ -187,52 +187,6 @@ describe('useGuildStore', () => {
       expect(consumer).not.toHaveBeenCalled()
     })
 
-    it('pushes a system message on task-complete with a PR', () => {
-      const store = useGuildStore()
-      store.connectWebSocket('g-1')
-      FakeWebSocket.instances[0].simulateMessage({
-        type: 'task-complete',
-        taskId: 't-1',
-        workerId: 'w-1',
-        prUrl: 'https://example.com/pr/1',
-      })
-
-      expect(store.messages).toHaveLength(1)
-      expect(store.messages[0]).toMatchObject({
-        type: 'chat',
-        from: 'system',
-        prUrl: 'https://example.com/pr/1',
-      })
-      expect(store.messages[0].content).toContain('https://example.com/pr/1')
-    })
-
-    it('pushes a system message on needs-input', () => {
-      const store = useGuildStore()
-      store.connectWebSocket('g-1')
-      FakeWebSocket.instances[0].simulateMessage({
-        type: 'needs-input',
-        workerId: 'w-1',
-        description: 'pick a branch name',
-      })
-
-      expect(store.messages).toHaveLength(1)
-      expect(store.messages[0].content).toContain('pick a branch name')
-    })
-
-    it('pushes a system message on task-assigned', () => {
-      const store = useGuildStore()
-      store.connectWebSocket('g-1')
-      FakeWebSocket.instances[0].simulateMessage({
-        type: 'task-assigned',
-        taskId: 't-1',
-        workerId: 'w-1',
-        name: 'Fix the thing',
-      })
-
-      expect(store.messages).toHaveLength(1)
-      expect(store.messages[0].content).toContain('Fix the thing')
-    })
-
     it('sets nextPollAt from foreman-poll-status', () => {
       const store = useGuildStore()
       store.connectWebSocket('g-1')
