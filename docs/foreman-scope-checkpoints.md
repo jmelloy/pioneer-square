@@ -100,6 +100,16 @@ original turns, not prior summaries. There is no artificial 16,000-token input c
 input-size chunk loop: the selected provider enforces its input limit. The summary output
 allowance remains 4,096 tokens.
 
+The `compaction-v3` prompt asks for material activity within the window, not a recap of
+injected `<state>` snapshots. It retains actual requests, decisions and rationale, changed
+constraints, work outcomes, and relevant unresolved failures. Reprinted task/issue/PR catalogs
+and routine worker reconnects are background context, not fresh completions or instructions.
+Next actions must be explicitly requested or agreed; facts belong in one section rather than
+being repeated across sections. An uneventful window uses one cited `completed` item saying
+`No material change.` and leaves the other sections empty. Original source is still sent
+unchanged and remains authoritative; this policy does not strip snapshot text or rewrite
+existing checkpoints. Prompt changes guide selection but do not prove semantic correctness.
+
 Only complete text responses with all six sections and in-scope original-turn citations
 are accepted. Each window allows at most two inference/validation attempts. Publication
 revalidates source, generation, suffix, and size reduction, including the existing estimator.
