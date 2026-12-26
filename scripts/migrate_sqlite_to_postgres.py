@@ -15,7 +15,7 @@ Environment variables (used when the corresponding flag is omitted):
     DATABASE_URL  PostgreSQL URL (postgresql+asyncpg://... scheme is accepted)
 
 This legacy importer does not support the current ULID schema. Import into
-a pre-ULID database first, then run `alembic upgrade head`.
+a pre-ULID database first, then follow docs/message-log-ulids.md for the upgrade.
 """
 
 from __future__ import annotations
@@ -659,7 +659,7 @@ def main() -> int:
     if id_type and id_type[0] in ("character varying", "text", "character"):
         print(
             "This legacy SQLite importer does not support ULID message/log IDs. "
-            "Import into a pre-ULID database first, then run alembic upgrade head.",
+            "Import into a pre-ULID database first, then follow docs/message-log-ulids.md.",
             file=sys.stderr,
         )
         sq.close()
