@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import time
 from typing import NoReturn
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 import anyio
 import httpx
@@ -48,7 +49,11 @@ def _fetch_directory(url: str) -> dict:
         timeout=10,
         trust_env=False,
     ) as client:
-        with client.stream("GET", url, headers={"Accept": _DIRECTORY_TYPE}) as response:
+        with client.stream(
+            "GET",
+            url,
+            headers={"Accept": _DIRECTORY_TYPE, "Accept-Encoding": "identity"},
+        ) as response:
             if sum(len(k) + len(v) for k, v in response.headers.raw) > _MAX_HEADERS:
                 _reject("WBA directory headers too large")
             if response.status_code != 200 or "content-encoding" in response.headers:
@@ -126,9 +131,12 @@ def _verify_key(raw: dict, algorithm: str, signature: bytes, message: bytes) -> 
         jose_alg, digest, scheme = algorithms[algorithm]
         if raw.get("alg", jose_alg) != jose_alg:
             _reject("Signature algorithm mismatch")
+        exponent, modulus = _decode(raw["e"]), _decode(raw["n"])
+        if len(exponent) > 4 or not 256 <= len(modulus) <= 1024:
+            _reject("RSA key outside verification limits")
         key = rsa.RSAPublicNumbers(
-            int.from_bytes(_decode(raw["e"]), "big"),
-            int.from_bytes(_decode(raw["n"]), "big"),
+            int.from_bytes(exponent, "big"),
+            int.from_bytes(modulus, "big"),
         ).public_key()
         if key.key_size < 2048:
             _reject("RSA key too small")
@@ -220,6 +228,19 @@ class WebBotAuthMiddleware:
 
     def __init__(self, app):
         self.app = app
+        self.public_origin = os.environ.get("PIONEER_WBA_PUBLIC_URL", "").rstrip("/")
+        if self.public_origin:
+            origin = urlsplit(self.public_origin)
+            if (
+                origin.scheme not in ("http", "https")
+                or not origin.netloc
+                or origin.path
+                or origin.query
+                or origin.fragment
+                or origin.username is not None
+                or origin.password is not None
+            ):
+                raise ValueError("PIONEER_WBA_PUBLIC_URL must be an HTTP(S) origin")
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -253,13 +274,17 @@ class WebBotAuthMiddleware:
                         )
                     body.extend(chunk)
             content = bytes(body)
-            await anyio.to_thread.run_sync(
-                verify_wba,
-                request.method,
-                str(request.url),
-                headers,
-                content,
+            origin = self.public_origin or f"{request.url.scheme}://{request.url.netloc}"
+            path = (
+                scope["raw_path"].decode("ascii")
+                if "raw_path" in scope
+                else quote(scope["path"], safe="/")
             )
+            query = scope.get("query_string", b"").decode("ascii")
+            url = origin + path + (f"?{query}" if query else "")
+            if self.public_origin:
+                headers["host"] = urlsplit(origin).netloc
+            await anyio.to_thread.run_sync(verify_wba, request.method, url, headers, content)
         except ImportError:
             return await JSONResponse({"detail": "WBA verification unavailable"}, 503)(
                 scope, receive, send

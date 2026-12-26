@@ -10,8 +10,10 @@ import time
 import httpx
 import pytest
 import wba
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import ed25519
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, ed25519, padding, rsa
+from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
 from fastapi import FastAPI, Request
 from helpers import insert_guild, make_auth_token
 from starlette.testclient import TestClient
@@ -59,17 +61,19 @@ def signer(monkeypatch):
         components=None,
         agent="https://bot.example/keys",
         algorithm="",
+        content_type="application/json",
+        origin="http://testserver",
     ):
         created = int(time.time()) if created is None else created
         headers = {"Authorization": f"Bearer {token}", "Signature-Agent": f'sig1="{agent}"'}
         values = {
             '"@method"': method,
-            '"@target-uri"': "http://testserver" + path,
+            '"@target-uri"': origin + path,
             '"authorization"': headers["Authorization"],
             '"signature-agent";key="sig1"': f'"{agent}"',
         }
         if body:
-            headers["Content-Type"] = "application/json"
+            headers["Content-Type"] = content_type
             headers["Content-Digest"] = (
                 "sha-256=:"
                 + base64.b64encode(
@@ -108,6 +112,10 @@ def echo_client():
     @app.api_route("/echo", methods=["GET", "POST"])
     async def echo(request: Request):
         return {"body": (await request.body()).decode()}
+
+    @app.post("/form")
+    async def form(request: Request):
+        return dict(await request.form())
 
     with TestClient(app) as client:
         yield client
@@ -189,7 +197,7 @@ def test_unsigned_requests_unchanged(echo_client, monkeypatch):
     assert echo_client.post("/echo", content=b"unsigned").json() == {"body": "unsigned"}
 
 
-@pytest.mark.parametrize("principal", ["guild", "worker"])
+@pytest.mark.parametrize("principal", ["guild", "worker", "worker-query"])
 def test_wba_keeps_bearer_authorization(client, signer, principal):
     test_client, db_url = client
     sign, _ = signer
@@ -206,8 +214,12 @@ def test_wba_keeps_bearer_authorization(client, signer, principal):
         worker = test_client.post(f"/guilds/{guild}/workers", json={"repos": []})
         assert worker.status_code == 200, worker.text
         token = worker.json()["auth_token"]
-        path = f"/guilds/{guild}/foreman/env-vars"
-        other_path = f"/guilds/{other}/foreman/env-vars"
+        if principal == "worker-query":
+            path = f"/auth/github/token?guild_id={guild}"
+            other_path = f"/auth/github/token?guild_id={other}"
+        else:
+            path = f"/guilds/{guild}/foreman/env-vars"
+            other_path = f"/guilds/{other}/foreman/env-vars"
         expected_denied = 401
     assert test_client.get(path, headers=sign(path, token)).status_code == 200
     # The same verified generic signer cannot grant access to another guild.
@@ -247,6 +259,7 @@ def test_directory_fetch(monkeypatch):
 
     def handle(request):
         urls.append(str(request.url))
+        assert request.headers["Accept-Encoding"] == "identity"
         return httpx.Response(200, stream=httpx.ByteStream(b'{"keys":[]}'))
 
     monkeypatch.setattr(
@@ -286,3 +299,126 @@ def test_directory_failures(monkeypatch, failure):
 def test_directory_blocks_private_addresses():
     with pytest.raises(httpx.ConnectError):
         wba._fetch_directory("https://127.0.0.1/keys")
+
+
+def test_signed_multipart_body_remains_readable(echo_client, signer):
+    sign, _ = signer
+    body = b'--test\r\nContent-Disposition: form-data; name="field"\r\n\r\nvalue\r\n--test--\r\n'
+    headers = sign(
+        "/form", method="POST", body=body, content_type="multipart/form-data; boundary=test"
+    )
+    response = echo_client.post("/form", content=body, headers=headers)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"field": "value"}
+
+
+@pytest.mark.parametrize("curve", [ec.SECP256R1(), ec.SECP384R1()], ids=["p256", "p384"])
+def test_generic_ecdsa_keys(curve):
+    key = ec.generate_private_key(curve)
+    numbers = key.public_key().public_numbers()
+    size = (curve.key_size + 7) // 8
+    raw = {
+        "kty": "EC",
+        "crv": "P-256" if size == 32 else "P-384",
+        "x": _b64(numbers.x.to_bytes(size, "big")),
+        "y": _b64(numbers.y.to_bytes(size, "big")),
+    }
+    digest = hashes.SHA256() if size == 32 else hashes.SHA384()
+    r, s = decode_dss_signature(key.sign(b"request", ec.ECDSA(digest)))
+    signature = r.to_bytes(size, "big") + s.to_bytes(size, "big")
+    algorithm = "ecdsa-p256-sha256" if size == 32 else "ecdsa-p384-sha384"
+    wba._verify_key(raw, algorithm, signature, b"request")
+    wba._verify_key(raw, "", signature, b"request")
+    with pytest.raises(InvalidSignature):
+        wba._verify_key(raw, algorithm, signature, b"tampered")
+    with pytest.raises(ValueError):
+        wba._verify_key(raw, "hmac-sha256", signature, b"request")
+
+
+@pytest.mark.parametrize("algorithm", ["rsa-pss-sha512", "rsa-v1_5-sha256"])
+def test_generic_rsa_keys(algorithm):
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    numbers = key.public_key().public_numbers()
+    raw = {"kty": "RSA", "n": _b64(numbers.n.to_bytes(256, "big")), "e": _b64(b"\x01\x00\x01")}
+    pss = algorithm == "rsa-pss-sha512"
+    scheme = (
+        padding.PSS(mgf=padding.MGF1(hashes.SHA512()), salt_length=64)
+        if pss
+        else padding.PKCS1v15()
+    )
+    digest = hashes.SHA512() if pss else hashes.SHA256()
+    signature = key.sign(b"request", scheme, digest)
+    wba._verify_key(raw, algorithm, signature, b"request")
+    raw["alg"] = "PS512" if pss else "RS256"
+    wba._verify_key(raw, "", signature, b"request")
+    with pytest.raises(InvalidSignature):
+        wba._verify_key(raw, algorithm, signature, b"tampered")
+    with pytest.raises(ValueError):
+        wba._verify_key(raw, "hmac-sha256", signature, b"request")
+
+
+def test_wba_missing_sdk_fails_closed(echo_client, signer, monkeypatch):
+    sign, _ = signer
+
+    def unavailable(*args):
+        raise ImportError("optional SDK not installed")
+
+    monkeypatch.setattr(wba, "verify_wba", unavailable)
+    assert echo_client.get("/echo", headers=sign("/echo")).status_code == 503
+
+
+def test_headers_limit(echo_client, signer, monkeypatch):
+    sign, _ = signer
+    monkeypatch.setattr(wba, "_MAX_HEADERS", 1)
+    assert echo_client.get("/echo", headers=sign("/echo")).status_code == 431
+
+
+def test_percent_encoded_target(echo_client, signer):
+    sign, _ = signer
+    path = "/%65cho?value=%2F%2B"
+    assert echo_client.get(path, headers=sign(path)).status_code == 200
+
+
+def test_trusted_public_origin(signer, monkeypatch):
+    sign, _ = signer
+    monkeypatch.setenv("PIONEER_WBA_PUBLIC_URL", "https://public.example")
+    app = FastAPI()
+    app.add_middleware(wba.WebBotAuthMiddleware)
+
+    @app.get("/echo")
+    async def echo():
+        return {"ok": True}
+
+    # Internal HTTP/Host differs from the signed public origin after ALB TLS termination.
+    with TestClient(app, base_url="http://internal:8000") as client:
+        headers = sign("/echo", origin="https://public.example")
+        headers["X-Forwarded-Host"] = "attacker.example"
+        headers["X-Forwarded-Proto"] = "http"
+        assert client.get("/echo", headers=headers).status_code == 200
+        assert (
+            client.get("/echo", headers=sign("/echo", origin="http://internal:8000")).status_code
+            == 401
+        )
+
+
+def test_forwarded_headers_not_trusted(echo_client, signer):
+    sign, _ = signer
+    headers = sign("/echo", origin="https://attacker.example")
+    headers["X-Forwarded-Host"] = "attacker.example"
+    headers["X-Forwarded-Proto"] = "https"
+    assert echo_client.get("/echo", headers=headers).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "origin", ["https://user@public.example", "https://public.example/path", "ftp://public.example"]
+)
+def test_invalid_public_origin(monkeypatch, origin):
+    monkeypatch.setenv("PIONEER_WBA_PUBLIC_URL", origin)
+    with pytest.raises(ValueError, match="HTTP\\(S\\) origin"):
+        wba.WebBotAuthMiddleware(None)
+
+
+def test_rsa_size_limit():
+    raw = {"kty": "RSA", "n": _b64(b"x" * 1025), "e": _b64(b"\x01\x00\x01")}
+    with pytest.raises(ValueError, match="verification limits"):
+        wba._verify_key(raw, "rsa-v1_5-sha256", b"invalid", b"request")

@@ -74,6 +74,7 @@ services:
       GITHUB_APP_GRAPHQL_RECONCILIATION: ${GITHUB_APP_GRAPHQL_RECONCILIATION:-true}
       WORKER_IMAGE: ${WORKER_IMAGE:-pioneer-square-worker}
       WORKER_BACKEND_URL: ${WORKER_BACKEND_URL:-http://backend:8000}
+      PIONEER_WBA_PUBLIC_URL: ${PIONEER_WBA_PUBLIC_URL:-}
       # When set (e.g. DEBUG), backend-spawned worker containers are launched
       # with PIONEER_WORKER_LOG_LEVEL=<this value>, raising worker verbosity.
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
