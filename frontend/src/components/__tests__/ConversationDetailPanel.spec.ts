@@ -37,6 +37,51 @@ const CONVERSATION = {
   updated_at: '2026-01-01T00:00:00Z',
 }
 
+function subagentWidget(label: string, state = 'running') {
+  return {
+    toolType: 'pi_json',
+    event: {
+      type: 'extension_ui_request',
+      method: 'setWidget',
+      widgetKey: 'subagent-async',
+      widgetLines: [
+        `PI_SUBAGENT_ASYNC_JSON:${JSON.stringify({
+          kind: 'pi-subagents.async-status-snapshot',
+          version: 1,
+          generatedAt: 123,
+          caps: {
+            maxRuns: 20,
+            maxChildrenPerNode: 8,
+            maxDepth: 3,
+            maxStringLength: 160,
+            maxSerializedBytes: 32768,
+          },
+          omitted: { runs: 0, children: 0, byteLimitExceeded: false },
+          runs: [
+            {
+              id: 'run-a',
+              kind: 'subagent',
+              label,
+              state,
+              children: [
+                {
+                  id: 'child-a',
+                  kind: 'step',
+                  label: 'Tests',
+                  state,
+                  agent: 'reviewer',
+                  progressText: 'Reviewing test results',
+                  activity: { state: 'needs_attention', currentTool: 'contact_supervisor' },
+                },
+              ],
+            },
+          ],
+        })}`,
+      ],
+    },
+  }
+}
+
 function mountPanel() {
   const guildStore = useGuildStore()
   guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
@@ -955,6 +1000,332 @@ describe('ConversationDetailPanel linked task', () => {
       'WORKER · a-1',
       'WORKER · a-2',
     ])
+  })
+
+  it('updates one worker tool panel in place and retains raw history across interleaved replies', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    let tick = 0
+    const send = (content: string, detail?: Record<string, unknown>) =>
+      guildStore.handleWebSocketMessage({
+        type: 'chat',
+        from: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        conversationId: 42,
+        createdAt: `2026-01-02T00:00:0${tick++}Z`,
+        content,
+        detail,
+      })
+    send('▶ bash: npm test', {
+      toolType: 'tool_use',
+      name: 'bash',
+      toolCallId: 'call-1',
+      input: { command: 'npm test' },
+    })
+    send('[pi] bash running', {
+      toolType: 'pi_json',
+      event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
+      output: 'old snapshot',
+    })
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'user',
+      conversationId: 42,
+      createdAt: '2026-01-02T00:00:01.500Z',
+      content: 'Keep going',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.pi-tool-card')).toHaveLength(1)
+    expect(wrapper.findAll('.chat-message')).toHaveLength(2)
+    await wrapper.get('.pi-tool-card .event-summary').trigger('click')
+    expect(wrapper.get('.pi-tool-output').text()).toBe('old snapshot')
+    send('[pi] bash running', {
+      toolType: 'pi_json',
+      event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
+      output: 'latest snapshot',
+    })
+    await flushPromises()
+    expect(wrapper.get('.pi-tool-output').text()).toBe('latest snapshot')
+    send('✓ bash', {
+      toolType: 'tool_result',
+      name: 'bash',
+      toolCallId: 'call-1',
+      output: 'tests passed',
+    })
+    send('[pi] bash running (late)', {
+      toolType: 'pi_json',
+      event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
+      output: 'stale progress',
+    })
+    await flushPromises()
+    expect(wrapper.get('.pi-tool-output').text()).toBe('tests passed')
+    expect(wrapper.get('.pi-tool-card .event-summary').text()).toContain('completed')
+    expect(wrapper.get('.pi-tool-raw summary').text()).toBe('Raw events (5)')
+    const raw = wrapper.get<HTMLDetailsElement>('.pi-tool-raw')
+    raw.element.open = true
+    await raw.trigger('toggle')
+    expect(wrapper.get('.pi-tool-raw pre').text()).toContain('old snapshot')
+    expect(wrapper.get('.pi-tool-raw pre').text()).toContain('stale progress')
+    expect(wrapper.findAll('.chat-message')).toHaveLength(2)
+    expect(wrapper.findAll('.chat-message')[1]!.text()).toContain('Keep going')
+    expect(wrapper.get('.msg-task-badge').text()).toContain('t1')
+    wrapper.unmount()
+  })
+
+  it('combines fetched worker history with live results in the same tool panel', async () => {
+    const guildStore = useGuildStore()
+    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    apiMock.mockResolvedValueOnce([
+      {
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        created_at: '2026-01-02T00:00:00Z',
+        content: '▶ bash: npm test',
+        detail: {
+          toolType: 'tool_use',
+          name: 'bash',
+          toolCallId: 'call-1',
+          input: { command: 'npm test' },
+        },
+      },
+      {
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        created_at: '2026-01-02T00:00:01Z',
+        content: '[pi] bash running',
+        detail: {
+          toolType: 'pi_json',
+          event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
+          output: 'working',
+        },
+      },
+    ])
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    await wrapper.get('.pi-tool-card .event-summary').trigger('click')
+    expect(wrapper.get('.pi-tool-output').text()).toBe('working')
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'a-1',
+      source: 'worker',
+      taskId: 't1',
+      conversationId: 42,
+      createdAt: '2026-01-02T00:00:02Z',
+      content: 'bash failed',
+      detail: {
+        toolType: 'tool_result',
+        name: 'bash',
+        toolCallId: 'call-1',
+        output: 'permission denied',
+        is_error: true,
+      },
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.pi-tool-card')).toHaveLength(1)
+    expect(wrapper.get('.pi-tool-output').text()).toBe('permission denied')
+    expect(wrapper.get('.pi-tool-card .event-summary').text()).toContain('failed')
+    wrapper.unmount()
+  })
+
+  it('keeps the same call expanded when loading an older run with a reused call ID', async () => {
+    const guildStore = useGuildStore()
+    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const run = (date: string, output: string) => [
+      {
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        created_at: `${date}T00:00:00Z`,
+        content: '▶ bash: npm test',
+        detail: {
+          toolType: 'tool_use',
+          name: 'bash',
+          toolCallId: 'reused',
+          input: { command: 'npm test' },
+        },
+      },
+      {
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        created_at: `${date}T00:00:01Z`,
+        content: 'bash finished',
+        detail: { toolType: 'tool_result', name: 'bash', toolCallId: 'reused', output },
+      },
+    ]
+    const recent = run('2026-01-02', 'recent output')
+    apiMock.mockResolvedValueOnce(recent)
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    await wrapper.get('.pi-tool-card .event-summary').trigger('click')
+    expect(wrapper.get('.pi-tool-output').text()).toBe('recent output')
+    apiMock.mockResolvedValueOnce([
+      ...run('2026-01-01', 'older output'),
+      {
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        created_at: '2026-01-01T23:59:59Z',
+        content: '[pi] Starting: new run',
+      },
+      ...recent,
+    ])
+    const loadAll = wrapper
+      .findAll('button')
+      .find((button) => button.text() === 'Load all activity')!
+    await loadAll.trigger('click')
+    await flushPromises()
+    const cards = wrapper.findAll('.pi-tool-card')
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.get('.event-summary').attributes('aria-expanded')).toBe('false')
+    expect(cards[1]!.get('.event-summary').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.get('.pi-tool-output').text()).toBe('recent output')
+    wrapper.unmount()
+  })
+
+  it('keeps calls separate across tasks, worker restarts and unidentified legacy events', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    for (const [taskId, content, detail] of [
+      [
+        't1',
+        '▶ bash: first',
+        { toolType: 'tool_use', name: 'bash', toolCallId: 'same', input: { command: 'first' } },
+      ],
+      [
+        't2',
+        '▶ bash: second',
+        { toolType: 'tool_use', name: 'bash', toolCallId: 'same', input: { command: 'second' } },
+      ],
+      ['t1', '[pi] Starting: new run', undefined],
+      [
+        't1',
+        '▶ bash: restarted',
+        { toolType: 'tool_use', name: 'bash', toolCallId: 'same', input: { command: 'restarted' } },
+      ],
+      ['t1', 'Legacy output', { toolType: 'tool_result', name: 'bash', output: 'legacy' }],
+    ] as const) {
+      guildStore.handleWebSocketMessage({
+        type: 'chat',
+        from: 'a-1',
+        source: 'worker',
+        taskId,
+        conversationId: 42,
+        createdAt: '2026-01-02T00:00:00Z',
+        content,
+        detail,
+      })
+    }
+    await flushPromises()
+    expect(wrapper.findAll('.pi-tool-card')).toHaveLength(3)
+    expect(wrapper.findAll('.pi-tool-card .event-summary').map((card) => card.text())).toEqual([
+      expect.stringContaining('first'),
+      expect.stringContaining('second'),
+      expect.stringContaining('restarted'),
+    ])
+    expect(wrapper.text()).toContain('Legacy output')
+    expect(wrapper.text()).toContain('[pi] Starting: new run')
+    wrapper.unmount()
+  })
+
+  it('renders subagent snapshots as one updating fleet with child activity and raw history', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    let tick = 0
+    const send = (detail: Record<string, unknown>) =>
+      guildStore.handleWebSocketMessage({
+        type: 'chat',
+        from: 'a-1',
+        source: 'worker',
+        taskId: 't1',
+        conversationId: 42,
+        createdAt: `2026-01-02T00:00:0${tick++}Z`,
+        content: '[pi-json] extension_ui_request',
+        detail,
+      })
+    send(subagentWidget('Old fleet'))
+    await flushPromises()
+    expect(wrapper.get('.pi-widgets').text()).toContain('Old fleet')
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'user',
+      conversationId: 42,
+      createdAt: '2026-01-02T00:00:00.500Z',
+      content: 'Please continue',
+    })
+    send(subagentWidget('Current fleet', 'complete'))
+    await flushPromises()
+    expect(wrapper.findAll('.pi-widgets')).toHaveLength(1)
+    for (const text of [
+      'Current fleet',
+      'Tests',
+      'complete',
+      'reviewer',
+      'Needs attention',
+      'contact_supervisor',
+      'Reviewing test results',
+    ]) {
+      expect(wrapper.get('.pi-widgets').text()).toContain(text)
+    }
+    expect(wrapper.get('.pi-widgets').text()).not.toContain('Old fleet')
+    expect(wrapper.findAll('.chat-message')).toHaveLength(2)
+    expect(wrapper.text()).toContain('Please continue')
+    expect(wrapper.get('.pi-widget-history summary').text()).toBe('Raw widget history (2)')
+    expect(wrapper.find('.pi-widget-history pre').exists()).toBe(false)
+    const raw = wrapper.get<HTMLDetailsElement>('.pi-widget-history')
+    raw.element.open = true
+    await raw.trigger('toggle')
+    expect(wrapper.get('.pi-widget-history pre').text()).toContain('Old fleet')
+    send({
+      toolType: 'pi_json',
+      event: { type: 'extension_ui_request', method: 'setWidget', widgetKey: 'subagent-async' },
+    })
+    await flushPromises()
+    expect(wrapper.find('.pi-widgets').exists()).toBe(false)
+    expect(wrapper.get('.pi-widget-history summary').text()).toBe('Raw widget history (3)')
+    wrapper.unmount()
+  })
+
+  it('isolates fetched subagent widgets by task and resets only the restarted stream', async () => {
+    const guildStore = useGuildStore()
+    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    apiMock.mockResolvedValueOnce(
+      ['t1', 't2'].map((taskId) => ({
+        from_agent: 'a-1',
+        source: 'worker',
+        taskId,
+        created_at: '2026-01-02T00:00:00Z',
+        content: '[pi-json] extension_ui_request',
+        detail: subagentWidget(`Fleet ${taskId}`),
+      })),
+    )
+    apiMock.mockResolvedValueOnce([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(wrapper.findAll('.pi-widgets')).toHaveLength(2)
+    guildStore.handleWebSocketMessage({
+      type: 'chat',
+      from: 'a-1',
+      source: 'worker',
+      taskId: 't1',
+      conversationId: 42,
+      createdAt: '2026-01-02T00:00:01Z',
+      content: '[pi] Starting: new run',
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.pi-widgets')).toHaveLength(1)
+    expect(wrapper.get('.pi-widgets').text()).toContain('Fleet t2')
+    expect(wrapper.get('.pi-widgets').text()).not.toContain('Fleet t1')
+    expect(wrapper.findAll('.pi-widget-history')).toHaveLength(2)
+    wrapper.unmount()
   })
 
   it('loads all activity without an ID cursor', async () => {
