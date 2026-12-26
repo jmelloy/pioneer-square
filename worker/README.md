@@ -210,7 +210,15 @@ curl -s localhost:9200/ | jq .
 ## Multiple workers
 
 Run more than one worker against the same guild by giving each its own
-config directory (so the sidecar state file doesn't collide):
+config directory, repo cache and worktree directory. In each TOML, use:
+
+```toml
+[paths]
+repos_dir = "repos"
+work_dir = "worktrees"
+```
+
+These paths are relative to each config file. Then launch from any shell directory:
 
 ```bash
 mkdir -p ~/.pioneer/builder ~/.pioneer/tester
