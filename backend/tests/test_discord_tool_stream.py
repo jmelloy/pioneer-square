@@ -2,9 +2,8 @@
 
 from unittest.mock import AsyncMock
 
-import pytest
-
 import discord_notifier as notifier
+import pytest
 
 
 def bash_entry(kind, output="", *, call_id="call-1", error=False):
@@ -40,7 +39,9 @@ async def test_ui_requests_never_enter_discord_buffer(monkeypatch, conversation_
     monkeypatch.setenv("DISCORD_STREAM_TASKS", "1")
     monkeypatch.setattr(notifier, "_stream_buffers", {})
     await notifier.notify_task_stream(
-        "guild", "task", "[pi-json] extension_ui_request",
+        "guild",
+        "task",
+        "[pi-json] extension_ui_request",
         {"toolType": "pi_json", "event": {"type": "extension_ui_request", "method": "confirm"}},
         conversation_id=conversation_id,
     )
@@ -71,8 +72,11 @@ async def test_bash_snapshots_edit_one_message(discord_requests, conversation_id
     assert ("Worker · `task`" in final["content"]) == bool(conversation_id)
 
 
-async def test_bash_update_is_bounded_deduplicated_and_keeps_failure(discord_requests):
-    buf = notifier._StreamBuffer("guild")
+@pytest.mark.parametrize("conversation_id", [None, 42])
+async def test_bash_update_is_bounded_deduplicated_and_keeps_failure(
+    discord_requests, conversation_id
+):
+    buf = notifier._StreamBuffer("guild", conversation_id=conversation_id)
     buf.lines = [bash_entry("start"), bash_entry("update", "old\n" + "x" * 5000 + "\nlatest")]
     await notifier._drain_and_post(buf, "task")
     content = discord_requests.call_args.args[2]["content"]
@@ -85,13 +89,58 @@ async def test_bash_update_is_bounded_deduplicated_and_keeps_failure(discord_req
     await notifier._drain_and_post(buf, "task")
     assert "✗" in discord_requests.call_args.args[2]["content"]
     assert "permission denied" in discord_requests.call_args.args[2]["content"]
+    assert not buf.tool_messages
 
 
 async def test_separate_tool_calls_do_not_overwrite_each_other(discord_requests):
     buf = notifier._StreamBuffer("guild")
+    discord_requests.side_effect = [{"id": "one"}, {"id": "two"}, {"id": "one"}]
     buf.lines = [bash_entry("start", call_id="one"), bash_entry("start", call_id="two")]
     await notifier._drain_and_post(buf, "task")
-    assert [call.args[0] for call in discord_requests.call_args_list] == ["post", "post"]
+    buf.lines = [bash_entry("end", "done", call_id="one")]
+    await notifier._drain_and_post(buf, "task")
+    assert [call.args[0] for call in discord_requests.call_args_list] == ["post", "post", "patch"]
+    assert discord_requests.call_args.args[1] == "/channels/thread/messages/one"
+    assert "two" in buf.tool_messages
+    assert "one" not in buf.tool_messages
+
+
+async def test_bash_preserves_surrounding_chat_order(discord_requests):
+    buf = notifier._StreamBuffer("guild")
+    buf.lines = [
+        notifier._StreamEntry("before"),
+        bash_entry("start"),
+        bash_entry("end", "done"),
+        notifier._StreamEntry("after"),
+    ]
+    await notifier._drain_and_post(buf, "task")
+    contents = [call.args[2]["content"] for call in discord_requests.call_args_list]
+    assert contents[0] == "before"
+    assert "done" in contents[1]
+    assert contents[2] == "after"
+    assert len(contents) == 3
+
+
+async def test_overlapping_flushes_do_not_create_duplicate_tool_messages(discord_requests):
+    import asyncio
+
+    entered, release = asyncio.Event(), asyncio.Event()
+
+    async def request(method, path, payload):
+        if method == "post":
+            entered.set()
+            await release.wait()
+        return {"id": "message"}
+
+    discord_requests.side_effect = request
+    buf = notifier._StreamBuffer("guild", lines=[bash_entry("start")])
+    first = asyncio.create_task(notifier._drain_and_post(buf, "task"))
+    await entered.wait()
+    buf.lines = [bash_entry("update", "new output")]
+    second = asyncio.create_task(notifier._drain_and_post(buf, "task"))
+    release.set()
+    await asyncio.gather(first, second)
+    assert [call.args[0] for call in discord_requests.call_args_list] == ["post", "patch"]
 
 
 async def test_failed_edit_falls_back_to_post(discord_requests):
