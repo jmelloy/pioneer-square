@@ -47,7 +47,8 @@ TOML filenames in the same config directory are deliberately rejected, not given
 new sidecars that would strand existing credentials.
 
 Relative `[paths].repos_dir` and `[paths].work_dir` are relative to the TOML file,
-not the shell's current directory. Absolute paths remain absolute. Defaults remain
+not the shell's current directory. Explicit CLI `--repos-dir` and `--work-dir`
+overrides remain relative to the shell directory. Absolute paths remain absolute. Defaults remain
 `/tmp/pioneer-repos` and `/tmp/pioneer-work`; choose distinct paths for multiple
 workers. Do not copy a credential sidecar or reuse the same explicit worker ID/token
 for independent workers; directory locks do not prevent the same backend identity

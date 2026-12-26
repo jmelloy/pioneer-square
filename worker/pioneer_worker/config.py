@@ -402,11 +402,15 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or os.environ.get("WORKER_USER")
         or os.environ.get("PIONEER_WORKER_USER"),
         github_token=token,
-        repos_dir=_resolve(
-            overrides.get("repos_dir") or paths_block.get("repos_dir", "/tmp/pioneer-repos")
+        repos_dir=(
+            os.path.abspath(overrides["repos_dir"])
+            if overrides.get("repos_dir")
+            else _resolve(paths_block.get("repos_dir", "/tmp/pioneer-repos"))
         ),
-        work_dir=_resolve(
-            overrides.get("work_dir") or paths_block.get("work_dir", "/tmp/pioneer-work")
+        work_dir=(
+            os.path.abspath(overrides["work_dir"])
+            if overrides.get("work_dir")
+            else _resolve(paths_block.get("work_dir", "/tmp/pioneer-work"))
         ),
         claude_path=overrides.get("claude_path") or paths_block.get("claude", "claude"),
         codex_path=overrides.get("codex_path") or paths_block.get("codex", "codex"),

@@ -87,6 +87,28 @@ def test_empty_toml_repository_settings_clear_environment_defaults(tmp_path, mon
     assert cfg.org is None
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_cli_storage_paths_keep_shell_relative_semantics(tmp_path, monkeypatch, absolute):
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    shell_dir = tmp_path / "shell"
+    shell_dir.mkdir()
+    monkeypatch.chdir(shell_dir)
+    path = config_dir / "pioneer-worker.toml"
+    path.write_text(
+        'backend_url = "https://backend.example"\nguild_id = "guild"\n'
+        '[paths]\nrepos_dir = "toml-repos"\nwork_dir = "toml-work"\n'
+    )
+    repos = str(tmp_path / "absolute-repos") if absolute else "cli-repos"
+    work = str(tmp_path / "absolute-work") if absolute else "cli-work"
+    cfg = load(str(path), overrides={"repos_dir": repos, "work_dir": work})
+    assert cfg.repos_dir == str(tmp_path / "absolute-repos" if absolute else shell_dir / repos)
+    assert cfg.work_dir == str(tmp_path / "absolute-work" if absolute else shell_dir / work)
+    from_toml = load(str(path))
+    assert from_toml.repos_dir == str(config_dir / "toml-repos")
+    assert from_toml.work_dir == str(config_dir / "toml-work")
+
+
 @pytest.fixture
 def config(tmp_path):
     return Config(
