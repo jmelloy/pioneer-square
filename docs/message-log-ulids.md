@@ -241,9 +241,11 @@ integer-key contract no longer exist.
 - Persisted message/log IDs and paging cursors are ULID strings, not JSON numbers.
 - Omit the log `cursor` parameter for the first page; subsequent pages use the
   returned `next_cursor`. Numeric cursors, **including `0`**, are rejected.
-- Conversation `before_id` is a message ULID or `log:<ULID>` for task-log-backed
-  activity. Preserve the prefix unchanged when paging; it replaces negative
-  numeric log IDs and distinguishes the two source tables.
+- Conversation history uses an exclusive timestamp `since` boundary, not
+  `before_id` or ID pagination. Preserve the exact returned timestamp string
+  when resuming. Message IDs are bare ULIDs; task-log-backed activity uses
+  `log:<ULID>` to distinguish the two source tables. See
+  [conversation timeline](conversation-timeline.md).
 - Deploy the matching web bundle and updated iOS app. Reload cached browsers
   and discard saved numeric cursors. Old iOS clients decoding integer IDs must
   update before using the phase-3 API.
