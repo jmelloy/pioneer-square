@@ -143,6 +143,28 @@ async def test_overlapping_flushes_do_not_create_duplicate_tool_messages(discord
     assert [call.args[0] for call in discord_requests.call_args_list] == ["post", "patch"]
 
 
+@pytest.mark.parametrize("output", ["````\ntext", "``````\ntext"])
+async def test_bash_output_cannot_close_its_code_fence(discord_requests, output):
+    buf = notifier._StreamBuffer("guild", lines=[bash_entry("end", output)])
+    await notifier._drain_and_post(buf, "task")
+    content = discord_requests.call_args.args[2]["content"]
+    assert content.count("```") == 2
+    assert "text" in content
+
+
+async def test_malformed_pi_event_does_not_drop_neighboring_lines(discord_requests):
+    buf = notifier._StreamBuffer(
+        "guild",
+        lines=[
+            notifier._StreamEntry("before"),
+            notifier._StreamEntry("unknown", {"toolType": "pi_json", "event": "unknown"}),
+            notifier._StreamEntry("after"),
+        ],
+    )
+    await notifier._drain_and_post(buf, "task")
+    assert discord_requests.call_args.args[2]["content"] == "before\nunknown\nafter"
+
+
 async def test_failed_edit_falls_back_to_post(discord_requests):
     buf = notifier._StreamBuffer("guild")
     buf.lines = [bash_entry("start")]

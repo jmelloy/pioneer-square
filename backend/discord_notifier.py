@@ -1533,7 +1533,9 @@ async def _post_task_stream(
 def _bash_stream_key(entry: _StreamEntry) -> str | None:
     detail = entry.detail or {}
     event = detail.get("event") or {}
-    if detail.get("toolType") == "pi_json" and event.get("type") == "tool_execution_update":
+    if detail.get("toolType") == "pi_json":
+        if not isinstance(event, dict) or event.get("type") != "tool_execution_update":
+            return None
         name, call_id = event.get("toolName"), event.get("toolCallId")
     elif detail.get("toolType") in ("tool_use", "tool_result"):
         name, call_id = detail.get("name"), detail.get("toolCallId")
@@ -1556,7 +1558,7 @@ async def _post_bash_stream(
     command = " ".join(message.command.split())[:240]
     header = f"{marker} bash: {command}\n"
     output = str(detail.get("output") or ("(no output)" if finished else "(running)"))
-    output = output.replace("```", "`\u200b``")
+    output = output.replace("`", "`\u200b")
     prefix = f"**Worker · `{task_id}`**\n" if buf.conversation_id is not None else ""
     limit = _MAX_MESSAGE_LENGTH - len(prefix) - len(header) - len("```\n\n```")
     if len(output) > limit:
