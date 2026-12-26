@@ -401,7 +401,7 @@ async def get_guild(
         result = await db.exec(
             select(Message)
             .where(col(Message.guild_id) == guild_pk)
-            # .id.desc() is a stable tiebreaker because message IDs are auto-increment integers.
+            # .id.desc() is a stable tiebreaker because message IDs are canonical ULID strings.
             .order_by(col(Message.created_at).desc(), col(Message.id).desc())
             .limit(100)
         )

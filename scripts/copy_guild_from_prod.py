@@ -235,7 +235,7 @@ def insert_sql(table: str, rows: list[dict]) -> list[str]:
         f"INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, "
         f"{lit(payload)}::json) ON CONFLICT DO NOTHING;"
     ]
-    if table not in ("tasks", "workers"):
+    if table not in ("tasks", "workers", "messages", "task_logs"):
         out.append(
             f"SELECT setval(pg_get_serial_sequence('{table}','id'), "
             f"GREATEST((SELECT max(id) FROM {table}), 1));"

@@ -131,7 +131,7 @@ async def message_payloads(
                 detail = None
             original = _message_dict(
                 Message(
-                    id=-message.id,
+                    id=f"log:{message.id}",
                     guild_id=guild_pk,
                     conversation_id=conversation_id,
                     task_id=message.task_id,

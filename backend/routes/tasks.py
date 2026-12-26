@@ -50,7 +50,7 @@ from ws_types import TaskCancelMsg, TaskUpdateMsg
 
 router = APIRouter()
 
-LogCursor = Annotated[int, Query(ge=0, le=9223372036854775807)]
+LogCursor = Annotated[str | None, Query(pattern=r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
 LogLimit = Annotated[int, Query(ge=1, le=1000)]
 
 
@@ -84,7 +84,7 @@ class NotificationsRead(BaseModel):
 
 
 async def _fetch_log_rows(
-    db: AsyncSession, task_id: str, cursor: int, limit: int, *, tail: bool = False
+    db: AsyncSession, task_id: str, cursor: str | None, limit: int, *, tail: bool = False
 ) -> dict:
     """Return one insertion-ordered page with decoded log details."""
     return await _fetch_log_page(
@@ -105,16 +105,16 @@ async def _fetch_log_rows(
 
 
 async def _fetch_log_page(
-    db: AsyncSession, stmt, cursor: int, limit: int, *, tail: bool = False
+    db: AsyncSession, stmt, cursor: str | None, limit: int, *, tail: bool = False
 ) -> dict:
     if tail:
         # Snapshot the newest entries without traversing the entire task history.
         result = await db.exec(stmt.order_by(col(TaskLog.id).desc()).limit(limit))
         fetched = list(reversed(result.all()))
     else:
-        result = await db.exec(
-            stmt.where(col(TaskLog.id) > cursor).order_by(col(TaskLog.id).asc()).limit(limit + 1)
-        )
+        if cursor is not None:
+            stmt = stmt.where(col(TaskLog.id) > cursor)
+        result = await db.exec(stmt.order_by(col(TaskLog.id).asc()).limit(limit + 1))
         fetched = result.all()
     rows = []
     for r in fetched[:limit]:
@@ -457,7 +457,7 @@ async def _inbox_rows(
 async def get_task_logs(
     guild_id: str,
     task_id: str,
-    cursor: LogCursor = 0,
+    cursor: LogCursor = None,
     limit: LogLimit = 1000,
     tail: bool = False,
     github_user_id: str = Depends(require_member()),
@@ -486,7 +486,7 @@ async def get_guild_logs(
     worker_id: str | None = None,
     agent_id: str | None = None,
     task_id: str | None = None,
-    cursor: LogCursor = 0,
+    cursor: LogCursor = None,
     limit: LogLimit = 1000,
     github_user_id: str = Depends(require_member()),
     db: AsyncSession = Depends(get_db_dep),
@@ -949,7 +949,7 @@ async def get_guild_tasks_tree(
 @router.get("/api/task/{task_id}/log")
 async def get_task_log_page(
     task_id: str,
-    cursor: LogCursor = 0,
+    cursor: LogCursor = None,
     limit: LogLimit = 1000,
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),

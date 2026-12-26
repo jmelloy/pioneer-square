@@ -405,7 +405,7 @@ private struct LogHistory: View {
     let workspace: GuildWorkspace
     let taskID: String
     @State private var page: LogPage?
-    @State private var cursors = [0]
+    @State private var cursors: [String?] = [nil]
     @State private var failed = false
 
     var body: some View {
@@ -439,14 +439,14 @@ private struct LogHistory: View {
                 if let cursor = page?.nextCursor { Button("Next") { cursors.append(cursor) } }
             }.buttonStyle(.borderless)
         }
-        .task(id: [cursors.last ?? 0, workspace.syncRevision]) { await load() }
+        .task(id: "\(cursors.last ?? nil ?? ""):\(workspace.syncRevision)") { await load() }
     }
 
     private func load() async {
         page = nil
         failed = false
         do {
-            let result = try await workspace.api.logs(taskID: taskID, cursor: cursors.last ?? 0)
+            let result = try await workspace.api.logs(taskID: taskID, cursor: cursors.last ?? nil)
             if !Task.isCancelled { page = result }
         } catch { if !Task.isCancelled { failed = true } }
     }

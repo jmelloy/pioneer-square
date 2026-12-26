@@ -244,7 +244,7 @@ async def test_worker_output_from_multiple_tasks_is_live_and_durable(client):
     assert all(m["level"] == "info" for m in response.json())
     for payload, live_call in zip(response.json(), broadcast.call_args_list, strict=False):
         live = live_call.args[1]
-        assert payload["id"] < 0
+        assert payload["id"].startswith("log:")
         assert payload["content"] == live.content
         assert payload["from_agent"] == live.from_
         assert payload["created_at"].replace("Z", "+00:00") == live.createdAt
@@ -543,7 +543,7 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
             db.add_all([log, message])
             await db.flush()
             expected.extend(
-                [(created_at, 0, log.id, -log.id), (created_at, 1, message.id, message.id)]
+                [(created_at, 0, log.id, f"log:{log.id}"), (created_at, 1, message.id, message.id)]
             )
         await db.commit()
     expected_ids = [entry[3] for entry in sorted(expected)]
@@ -565,11 +565,11 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
     ids = [row["id"] for page in pages for row in page]
     assert ids == expected_ids
     assert len(set(ids)) == 240
-    assert any(page[0]["id"] < 0 for page in pages)
-    positive_cursor = expected_ids[-20]
-    assert positive_cursor > 0
+    assert any(page[0]["id"].startswith("log:") for page in pages)
+    message_cursor = expected_ids[-20]
+    assert not message_cursor.startswith("log:")
     positive_page = test_client.get(
-        url, headers=headers, params={"before_id": positive_cursor}
+        url, headers=headers, params={"before_id": message_cursor}
     ).json()
     assert [row["id"] for row in positive_page] == expected_ids[-120:-20]
 
@@ -598,7 +598,7 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                 )
                 db.add(log)
                 await db.flush()
-                expected.append((log.timestamp, 0, log.id, -log.id))
+                expected.append((log.timestamp, 0, log.id, f"log:{log.id}"))
             # A mirror in another conversation must not suppress a visible log.
             db.add(
                 Message(
@@ -640,7 +640,7 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                 )
                 db.add(duplicate)
                 await db.flush()
-                suppressed.append(-duplicate.id)
+                suppressed.append(f"log:{duplicate.id}")
                 extra = TaskLog(
                     task_id=task_id,
                     timestamp=at,
@@ -650,9 +650,9 @@ async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(clie
                 db.add(extra)
                 await db.flush()
                 if source == "api":
-                    expected.append((at, 0, extra.id, -extra.id))
+                    expected.append((at, 0, extra.id, f"log:{extra.id}"))
                 else:
-                    suppressed.append(-extra.id)
+                    suppressed.append(f"log:{extra.id}")
                 db.add(
                     TaskLog(
                         task_id=task_id,
@@ -748,7 +748,7 @@ async def test_legacy_worker_messages_represent_logs_without_deleting_either(cli
         )
         db.add_all([log, legacy, orphan, unmatched, repeated])
         await db.commit()
-        expected_ids = [legacy.id, orphan.id, unmatched.id, -repeated.id]
+        expected_ids = [legacy.id, orphan.id, unmatched.id, f"log:{repeated.id}"]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     rows = test_client.get(url, headers=headers).json()
@@ -818,9 +818,15 @@ async def test_log_history_uses_primary_binding_and_filters_unsafe_or_orphan_log
     )
     for log in hidden:
         assert (
-            test_client.get(url, headers=headers, params={"before_id": -log.id}).status_code == 404
+            test_client.get(url, headers=headers, params={"before_id": f"log:{log.id}"}).status_code
+            == 404
         )
-    assert test_client.get(url, headers=headers, params={"before_id": -999999}).status_code == 404
+    assert (
+        test_client.get(
+            url, headers=headers, params={"before_id": "log:00000000000000000000999999"}
+        ).status_code
+        == 404
+    )
     assert (
         test_client.get(
             f"/api/guilds/{slug}/conversations/{foreign_id}/messages", headers=headers

@@ -10,6 +10,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    String,
     Text,
     UniqueConstraint,
     event,
@@ -203,6 +204,7 @@ class Agent(SQLModel, table=True):
 class Message(SQLModel, table=True):
     __tablename__ = "messages"  # type: ignore[assignment]
     __table_args__ = (
+        CheckConstraint("id ~ '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'", name="ck_messages_id_ulid"),
         Index("ix_messages_guild_id_created_at", "guild_id", "created_at"),
         Index(
             "ix_messages_conversation_content_fts",
@@ -223,7 +225,12 @@ class Message(SQLModel, table=True):
         ),
     )
 
-    id: int | None = Field(default=None, primary_key=True)
+    id: str | None = Field(
+        default=None,
+        sa_column=Column(
+            String(26, collation="C"), primary_key=True, server_default=text("pioneer_ulid()")
+        ),
+    )
     # guild_id is the integer FK to guilds.id (renamed from guild_pk).
     guild_id: int = Field(foreign_key="guilds.id")
     from_agent: str | None = None
@@ -406,7 +413,10 @@ class ExternalA2ARequest(SQLModel, table=True):
     verified_at: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     skill: str
     state: str = Field(default="accepted", sa_column_kwargs={"server_default": "'accepted'"})
-    message_id: int | None = Field(default=None, foreign_key="messages.id")
+    message_id: str | None = Field(
+        default=None,
+        sa_column=Column(String(26, collation="C"), ForeignKey("messages.id")),
+    )
     task_id: str | None = Field(default=None, foreign_key="tasks.id", index=True)
 
 
@@ -775,6 +785,7 @@ class GuildInvite(SQLModel, table=True):
 class TaskLog(SQLModel, table=True):
     __tablename__ = "task_logs"  # type: ignore[assignment]
     __table_args__ = (
+        CheckConstraint("id ~ '^[0-7][0-9A-HJKMNP-TV-Z]{25}$'", name="ck_task_logs_id_ulid"),
         Index("ix_task_logs_task_id_id", "task_id", "id"),
         Index("ix_task_logs_task_id_timestamp_id", "task_id", "timestamp", "id"),
         Index("ix_task_logs_worker_id_id", "worker_id", "id"),
@@ -787,7 +798,12 @@ class TaskLog(SQLModel, table=True):
         ),
     )
 
-    id: int | None = Field(default=None, primary_key=True)
+    id: str | None = Field(
+        default=None,
+        sa_column=Column(
+            String(26, collation="C"), primary_key=True, server_default=text("pioneer_ulid()")
+        ),
+    )
     task_id: str | None = Field(default=None, foreign_key="tasks.id")
     timestamp: datetime = Field(sa_column=Column(DateTime(timezone=True), nullable=False))
     line: str

@@ -75,7 +75,7 @@ struct Conversation: Identifiable, Decodable, Equatable {
 }
 
 struct ChatLine: Identifiable, Decodable {
-    let id: Int
+    let id: String
     let content: String
     let authorName: String?
     let fromAgent: String?
@@ -104,7 +104,7 @@ struct LogPage: Decodable {
         }
     }
     let logs: [Entry]
-    let nextCursor: Int?
+    let nextCursor: String?
 
     func unsaved(_ live: [Entry]) -> [Entry] {
         let saved = Set(logs.compactMap(\.key))
@@ -257,9 +257,9 @@ struct WorkspaceAPI {
         }
     }
 
-    func logs(taskID: String, cursor: Int? = nil) async throws -> LogPage {
+    func logs(taskID: String, cursor: String? = nil) async throws -> LogPage {
         let query =
-            cursor.map { URLQueryItem(name: "cursor", value: String($0)) }
+            cursor.map { URLQueryItem(name: "cursor", value: $0) }
             ?? URLQueryItem(name: "tail", value: "true")
         let url = base.appending(path: "tasks").appending(component: taskID).appending(path: "logs")
             .appending(queryItems: [
@@ -299,10 +299,10 @@ struct WorkspaceAPI {
         try await client.request(threads.appending(component: String(id)), token: token)
     }
 
-    func history(_ id: Int, before: Int? = nil) async throws -> [ChatLine] {
+    func history(_ id: Int, before: String? = nil) async throws -> [ChatLine] {
         var url = threads.appending(path: "\(id)/messages")
         if let before {
-            url = url.appending(queryItems: [URLQueryItem(name: "before_id", value: String(before))]
+            url = url.appending(queryItems: [URLQueryItem(name: "before_id", value: before)]
             )
         }
         return try await client.request(url, token: token)
