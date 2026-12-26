@@ -499,6 +499,75 @@ async def test_generation_submits_large_tool_exchange_whole(client, compaction_m
     ]
 
 
+@pytest.mark.parametrize("material_change", [False, True], ids=["idle", "explicit-constraint"])
+async def test_generation_delta_prompt_supports_idle_or_material_window(
+    client, compaction_model, material_change
+):
+    _, db_url = client
+    guild = f"generation-delta-{material_change}"
+    conversation, rows = seed(db_url, guild)
+    snapshot = (
+        "<state>Open issue #4379. PRs #4383 and #4393 are already merged. "
+        "Worker w-1 is online. No pending tasks.</state>"
+    )
+    events = [
+        "Worker w-1 reconnected; no pending work.",
+        "No pending tasks to assign.",
+        "Do not deploy until I approve." if material_change else "Worker w-1 reconnected again.",
+        "I will wait for approval." if material_change else "No pending tasks to assign.",
+    ]
+    with _sync_session(db_url) as db:
+        for index, row in enumerate(rows[:4]):
+            row.role = "user" if index % 2 == 0 else "assistant"
+            row.content_json = json.dumps(
+                [{"type": "text", "text": snapshot}, {"type": "text", "text": events[index]}]
+                if row.role == "user"
+                else events[index]
+            )
+            db.merge(row)
+        db.commit()
+    expected = {section: [] for section in SUMMARY_SECTIONS}
+    if material_change:
+        expected["constraints"] = [
+            {"text": "Do not deploy until the user approves.", "source_ids": [rows[2].id]}
+        ]
+    else:
+        expected["completed"] = [
+            {"text": "No material change.", "source_ids": [rows[0].id, rows[2].id]}
+        ]
+    provider, calls, complete = compaction_model
+
+    async def respond(*args, **kwargs):
+        assert kwargs["system_blocks"] == [{"type": "text", "text": SYSTEM_PROMPT}]
+        assert "not everything its state snapshots say" in SYSTEM_PROMPT
+        assert "next_actions only when explicitly requested or agreed" in SYSTEM_PROMPT
+        assert "Put each fact in its single best-fitting section" in SYSTEM_PROMPT
+        assert "No material change." in SYSTEM_PROMPT
+        result = await complete(*args, **kwargs)
+        result.response.content[0].text = json.dumps(expected)
+        result.response_dict["content"][0]["text"] = json.dumps(expected)
+        return result
+
+    provider.side_effect = respond
+    checkpoint = await generate_checkpoint(guild, conversation, cutoff_id=rows[3].id)
+
+    assert checkpoint.prompt_version == "compaction-v3"
+    assert json.loads(checkpoint.summary_json) == expected
+    assert checkpoint.source_count == 4
+    assert checkpoint.source_start_id == rows[0].id
+    assert checkpoint.source_end_id == rows[3].id
+    assert calls[0]["prior_summary"] is None
+    assert [turn["content"] for turn in calls[0]["new_source"]] == [
+        json.loads(row.content_json) for row in rows[:4]
+    ]
+    context = await read_checkpoint(guild, conversation)
+    assert [row.id for row in context.suffix] == [row.id for row in rows[4:]]
+    with _sync_session(db_url) as db:
+        assert [db.get(ForemanTurn, row.id).content_json for row in rows] == [
+            row.content_json for row in rows
+        ]
+
+
 async def test_generation_later_failure_is_bounded_and_keeps_previous(client, compaction_model):
     _, db_url = client
     guild = "generation-later-failure"
