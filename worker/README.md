@@ -52,6 +52,11 @@ cp pioneer-worker.toml.example pioneer-worker.toml
 $EDITOR pioneer-worker.toml
 ```
 
+TOML settings are loaded once at startup: CLI overrides > TOML > supported
+environment fallbacks. Restart to apply edits; saved worker credentials do not
+cache configuration. See [configuration ownership and directory constraints](../docs/worker-configuration.md)
+for the DB audit and upgrade notes.
+
 Required keys:
 
 - `backend_url` — `http://host:port` (or `ws://...`); the worker derives the
@@ -91,6 +96,10 @@ Optional:
   unset any initial bootstrap token afterward. Saved state must match the
   backend, guild and any configured ID; mismatches fail instead of registering
   another worker. Never commit the state file or put a bearer token in logs.
+  Each independent worker needs separate config, work and repo directories.
+  Concurrent use of any of these directories fails before registration; different
+  TOML filenames in one config directory still share a single credential sidecar.
+  Relative storage paths resolve from the TOML directory, not the shell directory.
 - `pre_agents_prompt` — text prepended to every task description (all runners,
   follow-ups, reviews) so the agent sees it before reading `AGENTS.md`.
   Precedence: `pre_agents_prompt` in the task payload > this TOML key >
@@ -201,7 +210,15 @@ curl -s localhost:9200/ | jq .
 ## Multiple workers
 
 Run more than one worker against the same guild by giving each its own
-config directory (so the sidecar state file doesn't collide):
+config directory, repo cache and worktree directory. In each TOML, use:
+
+```toml
+[paths]
+repos_dir = "repos"
+work_dir = "worktrees"
+```
+
+These paths are relative to each config file. Then launch from any shell directory:
 
 ```bash
 mkdir -p ~/.pioneer/builder ~/.pioneer/tester

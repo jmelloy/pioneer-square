@@ -111,3 +111,22 @@ def test_cli_passes_codex_args(tmp_path, monkeypatch):
     assert rc == 0
     assert captured["codex_args"] == ["--sandbox", "workspace-write"]
     assert captured["codex_doctor"] is False
+
+
+def test_cli_reports_shared_directory_without_starting_worker(tmp_path, monkeypatch, capsys):
+    from unittest.mock import AsyncMock
+
+    from pioneer_worker.config import load
+    from pioneer_worker.instance_lock import lock_worker_directories
+
+    toml_path = _write_toml(
+        tmp_path,
+        'backend_url = "ws://x:1"\nguild_id = "g"\n[github]\nrepos = ["owner/repo"]\n'
+        '[paths]\nrepos_dir = "repos"\nwork_dir = "work"\n',
+    )
+    run = AsyncMock(side_effect=AssertionError("Must not start while directories are in use"))
+    monkeypatch.setattr(cli.Worker, "_run", run)
+    with lock_worker_directories(load(str(toml_path))):
+        assert cli.main(["--config", str(toml_path)]) == 2
+    assert "Another worker is using" in capsys.readouterr().err
+    run.assert_not_called()

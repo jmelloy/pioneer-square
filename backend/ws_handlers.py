@@ -738,6 +738,9 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
         "tool": tool,
         "hostname": hostname,
     }
+    # Older workers omit org; new workers also send null to clear a removed TOML setting.
+    if "org" in msg.model_fields_set:
+        update_vals["org"] = msg.org or None
     if user_ident:
         resolved = await _resolve_user_identifier(ctx.db, user_ident)
         if resolved:

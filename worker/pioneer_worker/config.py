@@ -354,6 +354,13 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
     if not _dnsid_server:
         raise ValueError("dnsid_server must not be empty")
 
+    _repos = overrides.get("repos")
+    if _repos is None:
+        _repos = github_block.get("repos", raw.get("repos", _repos_from_env))
+    _org = overrides.get("org")
+    if _org is None:
+        _org = github_block.get("org", os.environ.get("PIONEER_ORG"))
+
     return Config(
         backend_url=backend_url.rstrip("/"),
         guild_id=guild_id,
@@ -362,16 +369,8 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or os.environ.get("PIONEER_PROVIDER")
         or None,
         tool=overrides.get("tool") or raw.get("tool") or os.environ.get("PIONEER_TOOL") or None,
-        repos=list(
-            overrides.get("repos")
-            or github_block.get("repos")
-            or raw.get("repos")
-            or _repos_from_env
-        ),
-        org=overrides.get("org")
-        or github_block.get("org")
-        or os.environ.get("PIONEER_ORG")
-        or None,
+        repos=list(_repos),
+        org=_org or None,
         worker_id=overrides.get("worker_id")
         or raw.get("worker_id")
         or os.environ.get("PIONEER_WORKER_ID")
@@ -403,11 +402,15 @@ def load(explicit_path: str | None = None, overrides: dict | None = None) -> Con
         or os.environ.get("WORKER_USER")
         or os.environ.get("PIONEER_WORKER_USER"),
         github_token=token,
-        repos_dir=os.path.abspath(
-            overrides.get("repos_dir") or paths_block.get("repos_dir", "/tmp/pioneer-repos")
+        repos_dir=(
+            os.path.abspath(overrides["repos_dir"])
+            if overrides.get("repos_dir")
+            else _resolve(paths_block.get("repos_dir", "/tmp/pioneer-repos"))
         ),
-        work_dir=os.path.abspath(
-            overrides.get("work_dir") or paths_block.get("work_dir", "/tmp/pioneer-work")
+        work_dir=(
+            os.path.abspath(overrides["work_dir"])
+            if overrides.get("work_dir")
+            else _resolve(paths_block.get("work_dir", "/tmp/pioneer-work"))
         ),
         claude_path=overrides.get("claude_path") or paths_block.get("claude", "claude"),
         codex_path=overrides.get("codex_path") or paths_block.get("codex", "codex"),

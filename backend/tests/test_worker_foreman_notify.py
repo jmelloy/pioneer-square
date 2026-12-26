@@ -73,15 +73,21 @@ def _make_trigger_spy():
     return triggered, fake_trigger
 
 
-def test_worker_online_notifies_foreman(client):
+@pytest.mark.parametrize(
+    "suffix,org_fields,expected_org",
+    [("a", {}, "old-org"), ("b", {"org": "new-org"}, "new-org"), ("c", {"org": None}, None)],
+)
+def test_worker_online_notifies_foreman(client, suffix, org_fields, expected_org):
     """worker-register triggers [worker-online] with worker_id, repos, agent_count, and tools."""
     test_client, db_url = client
-    guild_id = "nfy001"
-    worker_id = "w-nfy001"
-    agent_id = "a-nfy001"
+    guild_id = f"nfy01{suffix}"
+    worker_id = f"w-nfy01{suffix}"
+    agent_id = f"a-nfy01{suffix}"
 
     insert_guild(db_url, guild_id, owner_user_id=None)
     insert_worker(db_url, guild_id, worker_id, state="online")
+    with raw_conn(db_url) as (_conn, cur):
+        cur.execute("UPDATE workers SET org = 'old-org' WHERE id = %s", (worker_id,))
 
     triggered, fake_trigger = _make_trigger_spy()
 
@@ -105,6 +111,7 @@ def test_worker_online_notifies_foreman(client):
                     "repos": ["org/repo1", "org/repo2"],
                     "tools": ["claude", "codex", "pi"],
                     "models": {"pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]},
+                    **org_fields,
                 }
             )
             # Sync: ping/pong ensures the server has fully processed
@@ -131,6 +138,10 @@ def test_worker_online_notifies_foreman(client):
         assert cur.fetchone()["available_models"] == {
             "pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]
         }
+        cur.execute("SELECT org, state FROM workers WHERE id = %s", (worker_id,))
+        row = cur.fetchone()
+        assert row["org"] == expected_org
+        assert row["state"] == "offline"
 
 
 def test_worker_graceful_offline_notifies_foreman(client):

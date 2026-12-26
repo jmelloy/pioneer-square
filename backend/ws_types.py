@@ -522,6 +522,7 @@ class WorkerRegisterMsg(_WS):
     type: Literal["worker-register"] = "worker-register"
     workerId: str | None = None
     repos: list[str] | None = None
+    org: str | None = None
     user: str | None = None
     hostname: str | None = None
     tools: list[str] | None = None
