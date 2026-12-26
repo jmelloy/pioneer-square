@@ -91,6 +91,20 @@ model limits. Deployments must keep the normal-request ceiling below their confi
 actual context limit. No live calibration or production savings is claimed.
 See `backend/foreman/checkpoints.py`, `backend/foreman/history.py`, and their tests.
 
+### History validation failures are not context limits
+
+Foreman reports budget exhaustion separately from invalid saved history. Validation errors
+include the reason; split tool batches identify the tool-call turn and the next unexpected
+turn. Logs include the guild and conversation IDs. Neither path discards summary memory or
+recommends clearing the conversation; a new conversation leaves the original available.
+
+A backend shutdown can leave an assistant tool call committed without its result. The next
+initiating user turn then makes that batch invalid. Conversation 1971 showed this on
+2026-12-26: turn 299994 saved `get_pr_status` at 08:13:14 UTC, the backend shut down at
+08:13:15–17, and turn 300003 started the next run at 08:13:38 without a matching result.
+Reads fail closed; automatic recovery of interrupted exchanges is not implemented. Replaying
+arbitrary tools is unsafe because their external side effects may already have happened.
+
 ### Source-backed summary generation (#1759 / #1763)
 
 `foreman.compaction.generate_checkpoint(guild_id, conversation_id, cutoff_id=...)`

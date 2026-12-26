@@ -35,6 +35,7 @@ from foreman.checkpoints import (
     CheckpointError,
     CheckpointMode,
     CheckpointNotReduced,
+    ContextBudgetError,
     _scope,
     _source_rows,
     read_checkpoint,
@@ -381,7 +382,7 @@ class ConversationHistory:
                 messages.pop(0)
         if conversation_id is not None and self._checkpoint_mode == "auto":
             if estimate_tokens(messages) > token_budget:
-                raise CheckpointError("Intact conversation history exceeds the message budget")
+                raise ContextBudgetError("Intact conversation history exceeds the message budget")
             return messages
         if window.checkpoint_context is not None:
             return messages

@@ -22,7 +22,7 @@ from typing import Any, Protocol
 
 import sentry_sdk
 from foreman.checkins import CHECK_IN_TRIGGER, NO_CHANGE
-from foreman.checkpoints import CheckpointError
+from foreman.checkpoints import CheckpointError, ContextBudgetError
 from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.github_url_parser import annotate_message as _annotate_github_urls
 from foreman.history import History
@@ -147,14 +147,27 @@ class ForemanRun:
                         state_preamble=state_preamble,
                         audit_system=audit_system,
                     )
-                except CheckpointError:
+                except CheckpointError as exc:
                     logger.exception(
-                        "guild=%s Foreman context cannot safely fit", self._cfg.guild_id
+                        "guild=%s conversation=%s Foreman stopped: %s",
+                        self._cfg.guild_id,
+                        self._cfg.conversation_id,
+                        exc,
                     )
-                    await self._journal.text(
-                        "Foreman stopped: valid conversation context could not fit safely. "
-                        "No summary memory was discarded. Please retry or clear context."
-                    )
+                    if isinstance(exc, ContextBudgetError):
+                        message = (
+                            "Foreman stopped: the conversation, system instructions, and tools "
+                            "exceed the configured context limit. No summary memory was discarded. "
+                            "Start a new conversation to continue without clearing this one."
+                        )
+                    else:
+                        message = (
+                            "Foreman stopped: saved conversation history failed validation "
+                            f"({exc}). This is not a context-size limit. "
+                            "No summary memory was discarded. Start a new conversation to continue "
+                            "while this history is investigated."
+                        )
+                    await self._journal.text(message)
 
     async def _execute(
         self,
@@ -226,7 +239,7 @@ class ForemanRun:
         overhead = estimate_tokens([{"system": system_blocks, "tools": tools}]) + 1024 + 2048
         budget = FOREMAN_CONTEXT_TOKEN_BUDGET - overhead
         if budget <= 0:
-            raise CheckpointError("System and tools exhaust the context budget")
+            raise ContextBudgetError("System and tools exhaust the context budget")
         return budget
 
     async def _fit_context(self, messages: list[dict], budget: int, *, reload: bool) -> list[dict]:
@@ -245,7 +258,7 @@ class ForemanRun:
                 token_budget=budget,
             )
         if estimate_tokens(messages) > budget:
-            raise CheckpointError("Intact conversation context exceeds the request budget")
+            raise ContextBudgetError("Intact conversation context exceeds the request budget")
         return messages
 
     async def _one_round(

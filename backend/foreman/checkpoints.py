@@ -44,6 +44,10 @@ class CheckpointError(ValueError):
     """Source, generation, summary or context is unsafe to activate."""
 
 
+class ContextBudgetError(CheckpointError):
+    """Validated context exceeds the configured request budget."""
+
+
 class CheckpointNotReduced(CheckpointError):
     """A sparse window needs more original source, not a summary of summaries."""
 
@@ -205,7 +209,10 @@ def _check_pairs(rows: list[ForemanTurn], *, allow_pending: bool = False) -> Non
                 or set(results) != pending
                 or uses
             ):
-                raise CheckpointError("Incomplete or split tool batch")
+                raise CheckpointError(
+                    f"Incomplete or split tool batch: tool-call turn {parent} is not followed "
+                    f"by its matching results (next turn {row.id})"
+                )
             pending = set()
         elif results or row.is_tool_response:
             raise CheckpointError("Orphaned tool results")
@@ -436,7 +443,7 @@ async def publish_checkpoint(
         ) >= estimate_tokens(original_messages):
             raise CheckpointNotReduced("Summary does not reduce covered source size")
         if estimate_tokens([summary_message(checkpoint)]) > FOREMAN_CONTEXT_TOKEN_BUDGET:
-            raise CheckpointError("Summary exceeds context budget")
+            raise ContextBudgetError("Summary exceeds context budget")
         db.add(checkpoint)
         await db.commit()
         return checkpoint
@@ -464,7 +471,7 @@ async def read_checkpoint(
             if row.role != "system"
         ]
         if enforce_budget and estimate_tokens(messages) > FOREMAN_CONTEXT_TOKEN_BUDGET:
-            raise CheckpointError("Checkpoint plus exact suffix exceeds context budget")
+            raise ContextBudgetError("Checkpoint plus exact suffix exceeds context budget")
         return CheckpointContext(
             checkpoint=checkpoint,
             checkpoints=checkpoints,
