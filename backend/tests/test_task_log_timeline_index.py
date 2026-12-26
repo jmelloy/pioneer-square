@@ -1,5 +1,6 @@
 """Keep timeline and insertion-order replay indexes in sync with the schema."""
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import database
@@ -47,7 +48,7 @@ def test_task_log_timeline_index_migration_round_trip(client):
     assert _TASK_INDEX not in model_indexes
 
 
-async def test_timeline_reads_indexed_top_100_per_task(client, monkeypatch):
+async def test_timeline_reads_indexed_timestamp_window(client, monkeypatch):
     _, db_url = client
     slug = "g-timeline-plan"
     insert_guild(db_url, slug)
@@ -73,13 +74,14 @@ async def test_timeline_reads_indexed_top_100_per_task(client, monkeypatch):
         original_exec = db.exec
 
         async def capture(statement, *args, **kwargs):
-            if "JOIN LATERAL" in str(statement):
+            if "SELECT task_logs.id" in str(statement):
                 statements.append(statement)
             return await original_exec(statement, *args, **kwargs)
 
         monkeypatch.setattr(db, "exec", capture)
-        rows = await list_conversation_messages(slug, conversation_id, "unused", db)
-    assert len(rows) == 100
+        since = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=1970)
+        rows = await list_conversation_messages(slug, conversation_id, "unused", db, since=since)
+    assert len(rows) == 120
     assert len(statements) == 1
     with _sync_session(db_url) as session:
         sql = str(statements[0].compile(session.get_bind(), compile_kwargs={"literal_binds": True}))
@@ -92,8 +94,7 @@ async def test_timeline_reads_indexed_top_100_per_task(client, monkeypatch):
 
     query_nodes = list(nodes(plan["Plan"]))
     assert any(node.get("Index Name") == _TIMELINE_INDEX for node in query_nodes)
-    assert any(
-        node["Node Type"] == "Limit" and node["Actual Loops"] == 4 and node["Actual Rows"] == 100
-        for node in query_nodes
-    )
-    assert plan["Plan"]["Actual Rows"] == 100
+    assert any('timestamp" >' in node.get("Index Cond", "") for node in query_nodes)
+    assert statements[0]._limit_clause is None
+    assert "JOIN LATERAL" not in sql
+    assert plan["Plan"]["Actual Rows"] == 120

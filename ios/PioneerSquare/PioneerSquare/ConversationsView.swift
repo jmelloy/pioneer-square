@@ -189,7 +189,8 @@ final class ThreadModel {
     private(set) var id: Int?
     private(set) var conversation: Conversation?
     private(set) var messages: [ChatLine] = []
-    private(set) var hasEarlier = false
+    private(set) var hasEarlier = true
+    private var resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
     private(set) var sending = false
     private(set) var loadingEarlier = false
     private(set) var loadError: String?
@@ -226,28 +227,25 @@ final class ThreadModel {
             if conversation == nil {
                 conversation = try await workspace.api.conversation(id)
             }
-            let page = try await workspace.api.history(
-                id, before: earlier ? messages.first?.id : nil)
+            let page = try await workspace.api.history(id, since: earlier ? nil : resumeSince)
             try Task.checkCancellation()
             let seen = Set(messages.map(\.id))
             let added = page.filter { !seen.contains($0.id) }
             if earlier {
-                hasEarlier = page.count == 100
-                messages.insert(contentsOf: added, at: 0)
-            } else if messages.isEmpty || (page.count == 100 && added.count == page.count) {
-                // A whole page may have arrived during sleep. Keep older history reachable by cursor.
-                hasEarlier = page.count == 100
+                hasEarlier = false
                 messages = page
             } else {
                 messages += added
             }
+            if let latest = page.last { resumeSince = latest.createdAt }
             loadError = nil
         } catch {
             if Task.isCancelled { return }
             if error is PioneerClient.Unavailable || error is PioneerClient.Unauthorized {
                 messages = []
                 conversation = nil
-                hasEarlier = false
+                resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
+                hasEarlier = true
                 loadError = "Conversation unavailable. Check your access."
             } else {
                 loadError = "Couldn’t load messages."
@@ -288,7 +286,7 @@ struct ThreadView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if model.hasEarlier {
-                        Button("Load earlier messages") { Task { await model.load(earlier: true) } }
+                        Button("Load all messages") { Task { await model.load(earlier: true) } }
                             .disabled(model.loadingEarlier)
                     }
                     if model.messages.isEmpty && model.id == nil {

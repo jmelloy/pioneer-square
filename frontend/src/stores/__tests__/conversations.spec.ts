@@ -17,6 +17,19 @@ describe('useConversationsStore', () => {
     setActivePinia(createPinia())
   })
 
+  it.each([undefined, '2026-01-02T01:00:00.123456+01:00'])(
+    'requests timeline history with the exact optional timestamp %s',
+    async (since) => {
+      const store = useConversationsStore()
+      apiMock.mockResolvedValueOnce([])
+      await store.fetchConversationMessages('g1', 42, since)
+      const [path] = apiMock.mock.lastCall!
+      const url = new URL(path, 'https://example.com')
+      expect(url.pathname).toBe('/api/guilds/g1/conversations/42/messages')
+      expect(Object.fromEntries(url.searchParams)).toEqual(since ? { since } : {})
+    },
+  )
+
   it('resolves issue conversations using the explicit repo and issue number', async () => {
     const store = useConversationsStore()
     apiMock.mockResolvedValueOnce([])
