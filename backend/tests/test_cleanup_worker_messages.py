@@ -116,7 +116,7 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
     assert await _snapshot(factory, TaskLog) == logs
     after = test_client.get(endpoint, headers=headers).json()
     assert [row["id"] for row in after] == [
-        -row["id"] for row in logs if row["task_id"] == "t-cleanup"
+        f"log:{row['id']}" for row in logs if row["task_id"] == "t-cleanup"
     ]
     # Storage identifiers/meta serialization change, not visible conversation semantics.
     keys = [
@@ -563,7 +563,8 @@ async def test_guarded_delete_uses_primary_key_lookup(seeded, monkeypatch):
             ]
             assert target_scans
             assert all(
-                f"id = {message_id}" in node.get("Index Cond", "") for node in target_scans
+                f"id = '{message_id}'" in node.get("Index Cond", "").replace("(id)::text", "id")
+                for node in target_scans
             ), target_scans
             return await original_exec(statement)
 

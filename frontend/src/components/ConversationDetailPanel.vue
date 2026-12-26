@@ -564,7 +564,7 @@ function openTask(taskId: string) {
 // may have already scrolled this conversation's older messages out.
 const history = ref<ChatMessage[]>([])
 const hasOlder = ref(false)
-const oldestId = ref<number>()
+const oldestId = ref<string>()
 const loadingOlder = ref(false)
 
 async function loadOlder() {
@@ -583,7 +583,7 @@ async function loadOlder() {
     if (props.id !== conversationId) return
     history.value = [...page, ...history.value]
     hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    oldestId.value = typeof page[0]?.id === 'string' ? page[0].id : undefined
     await nextTick()
     if (el) el.scrollTop += el.scrollHeight - height
   } finally {
@@ -717,7 +717,7 @@ async function load() {
     if (props.id !== conversationId) return
     history.value = page
     hasOlder.value = page.length === 100
-    oldestId.value = typeof page[0]?.id === 'number' ? page[0].id : undefined
+    oldestId.value = typeof page[0]?.id === 'string' ? page[0].id : undefined
   } finally {
     loadingMessages.value = false
     await Promise.all([tasksLoad, metadataLoad])

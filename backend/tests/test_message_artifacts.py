@@ -74,7 +74,7 @@ async def test_history_migrates_once_and_keeps_image_out_of_raw_meta(storage):
     db = MagicMock()
     db.commit = AsyncMock()
     message = Message(
-        id=1,
+        id="00000000000000000000000001",
         guild_id=1,
         content="Screenshot",
         from_agent="worker",
@@ -93,7 +93,13 @@ async def test_storage_failure_preserves_historical_bytes(storage):
     db = MagicMock()
     db.commit = AsyncMock()
     original = json.dumps([IMAGE])
-    message = Message(id=1, guild_id=1, content=original, from_agent="worker", to_agent="user")
+    message = Message(
+        id="00000000000000000000000001",
+        guild_id=1,
+        content=original,
+        from_agent="worker",
+        to_agent="user",
+    )
     result = await message_payloads([message], db, "guild", 1)
     assert DATA not in json.dumps(result)
     assert "image unavailable" in result[0]["content"]
@@ -151,7 +157,12 @@ async def test_conversation_route_returns_links_for_legacy_images(storage, monke
     )
     db = MagicMock()
     db.commit = AsyncMock()
-    message = Message(id=1, guild_id=1, content=json.dumps([IMAGE]), created_at=datetime.now(UTC))
+    message = Message(
+        id="00000000000000000000000001",
+        guild_id=1,
+        content=json.dumps([IMAGE]),
+        created_at=datetime.now(UTC),
+    )
     result = MagicMock()
     result.all.return_value = [message]
     logs = MagicMock()
@@ -181,7 +192,7 @@ async def test_task_log_history_externalizes_images_without_losing_recoverable_b
     db.commit = AsyncMock()
     original = json.dumps([IMAGE])
     log = TaskLog(
-        id=7,
+        id="00000000000000000000000007",
         task_id="t-image",
         timestamp=datetime.now(UTC),
         line=original,
@@ -190,7 +201,7 @@ async def test_task_log_history_externalizes_images_without_losing_recoverable_b
         level="claude",
     )
     payload = (await message_payloads([log], db, "guild", 1, conversation_id=42))[0]
-    assert payload["id"] == -7
+    assert payload["id"] == "log:00000000000000000000000007"
     assert payload["conversationId"] == 42
     assert payload["taskId"] == "t-image"
     assert payload["from_agent"] == "a-image"
@@ -208,7 +219,9 @@ async def test_task_log_history_externalizes_images_without_losing_recoverable_b
 async def test_task_log_history_tolerates_malformed_detail(storage):
     db = MagicMock()
     db.commit = AsyncMock()
-    log = TaskLog(id=8, timestamp=datetime.now(UTC), line="Output", data="{broken")
+    log = TaskLog(
+        id="00000000000000000000000008", timestamp=datetime.now(UTC), line="Output", data="{broken"
+    )
     payload = (await message_payloads([log], db, "guild", 1, conversation_id=42))[0]
     assert payload["detail"] is None
     assert payload["from_agent"] == "worker"

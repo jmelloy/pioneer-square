@@ -103,7 +103,10 @@ def test_task_stream_starts_with_the_latest_lines_in_insertion_order(client):
     page = test_client.get(url, headers=headers).json()
     assert [row["line"] for row in page["logs"]] == ["second line", "first line", "second line"]
     assert page["next_cursor"] is None
-    assert test_client.get(url + "&cursor=1", headers=headers).status_code == 400
+    assert (
+        test_client.get(url + "&cursor=00000000000000000000000001", headers=headers).status_code
+        == 400
+    )
     assert test_client.get(url).status_code == 401
 
 

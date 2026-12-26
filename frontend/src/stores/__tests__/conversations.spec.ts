@@ -304,7 +304,7 @@ describe('useConversationsStore', () => {
   describe('postConversationMessage', () => {
     it('posts to the messages endpoint and returns a ChatMessage-shaped result', async () => {
       apiMock.mockResolvedValueOnce({
-        id: 5,
+        id: '00000000000000000000000005',
         conversationId: 42,
         content: 'hello there',
         createdAt: '2026-01-01T00:00:00Z',

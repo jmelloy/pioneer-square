@@ -138,12 +138,10 @@ def test_message_log_ulids_current_orm_defaults(client):
         )
         message = Message(guild_id=guild_pk, content="ULID", message_type="chat", created_at=now)
         log = TaskLog(line="ULID", timestamp=now)
-        assert message.ulid is log.ulid is None
+        assert message.id is log.id is None
         session.add_all([message, log])
         session.flush()
-        assert isinstance(message.id, int)
-        assert isinstance(log.id, int)
-        assert ULID.fullmatch(message.ulid)
-        assert ULID.fullmatch(log.ulid)
-        assert message.ulid != log.ulid
+        assert ULID.fullmatch(message.id)
+        assert ULID.fullmatch(log.id)
+        assert message.id != log.id
         session.rollback()

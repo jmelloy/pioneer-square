@@ -93,12 +93,12 @@ export const useConversationsStore = defineStore('conversations', () => {
   async function fetchConversationMessages(
     guildId: string,
     conversationId: number,
-    beforeId?: number,
+    beforeId?: string,
   ): Promise<ChatMessage[]> {
     try {
       return await api<ChatMessage[]>(
         `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
-          (beforeId != null ? `?before_id=${beforeId}` : ''),
+          (beforeId != null ? `?before_id=${encodeURIComponent(beforeId)}` : ''),
       )
     } catch (e) {
       console.error('Failed to fetch conversation messages', e)
@@ -136,7 +136,7 @@ export const useConversationsStore = defineStore('conversations', () => {
     content: string,
   ): Promise<ChatMessage> {
     const created = await api<{
-      id: number
+      id: string
       conversationId: number
       content: string
       createdAt: string
