@@ -439,7 +439,7 @@ private struct LogHistory: View {
                 if let cursor = page?.nextCursor { Button("Next") { cursors.append(cursor) } }
             }.buttonStyle(.borderless)
         }
-        .task(id: "\(cursors.last ?? nil ?? ""):\(workspace.syncRevision)") { await load() }
+        .task(id: "\((cursors.last ?? nil) ?? ""):\(workspace.syncRevision)") { await load() }
     }
 
     private func load() async {

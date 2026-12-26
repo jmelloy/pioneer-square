@@ -16,13 +16,14 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(__file__))
-from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from helpers import _sync_session, insert_conversation, insert_guild
 from models import Conversation, Thread
 
 _REVISION = "20260904_020000_add_ui_lifecycle_fields_to_conversations"
-_PARENT_REVISION = "20260904_000001_add_foreman_turns_conversation_id_index"
 
 
 def _alembic_config(db_url: str) -> AlembicConfig:
@@ -36,8 +37,13 @@ def _rerun_migration(db_url: str) -> None:
     """Undo and redo just this migration, re-running its backfill against
     whatever thread rows currently exist."""
     cfg = _alembic_config(db_url)
-    command.downgrade(cfg, _PARENT_REVISION)
-    command.upgrade(cfg, "head")
+    migration = ScriptDirectory.from_config(cfg).get_revision(_REVISION).module
+    # Later migrations can be forward-only; exercise this revision in isolation.
+    with _sync_session(db_url) as session:
+        with Operations.context(MigrationContext.configure(session.connection())):
+            migration.downgrade()
+            migration.upgrade()
+        session.commit()
 
 
 def test_backfill_prefers_active_thread_over_more_recently_touched_one(client):

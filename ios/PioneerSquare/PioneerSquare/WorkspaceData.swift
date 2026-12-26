@@ -257,13 +257,13 @@ struct WorkspaceAPI {
         }
     }
 
-    func logs(taskID: String, cursor: String? = nil) async throws -> LogPage {
+    func logs(taskID: String, cursor: String? = nil, tail: Bool = false) async throws -> LogPage {
         let query =
             cursor.map { URLQueryItem(name: "cursor", value: $0) }
-            ?? URLQueryItem(name: "tail", value: "true")
+            ?? URLQueryItem(name: "tail", value: String(tail))
         let url = base.appending(path: "tasks").appending(component: taskID).appending(path: "logs")
             .appending(queryItems: [
-                query, URLQueryItem(name: "limit", value: cursor == nil ? "50" : "100"),
+                query, URLQueryItem(name: "limit", value: tail ? "50" : "100"),
             ])
         return try await client.request(url, token: token)
     }

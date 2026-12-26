@@ -568,10 +568,10 @@ async def test_mixed_history_pages_keep_disjoint_ids_and_timestamp_ties(client, 
     assert any(page[0]["id"].startswith("log:") for page in pages)
     message_cursor = expected_ids[-20]
     assert not message_cursor.startswith("log:")
-    positive_page = test_client.get(
+    message_page = test_client.get(
         url, headers=headers, params={"before_id": message_cursor}
     ).json()
-    assert [row["id"] for row in positive_page] == expected_ids[-120:-20]
+    assert [row["id"] for row in message_page] == expected_ids[-120:-20]
 
 
 async def test_per_task_pages_filter_hidden_and_legacy_rows_before_limiting(client):
@@ -966,3 +966,27 @@ async def test_worker_logs_remain_searchable_and_preserve_participants_without_t
     assert response.json()[0]["participants"] == ["w-search"]
     for query in ["confidential", "deploym", "the"]:
         assert test_client.get(url, params={"q": query}, headers=headers).json() == []
+
+
+@pytest.mark.parametrize(
+    "before_id",
+    [
+        "-1",
+        "1",
+        "log:-1",
+        "log:",
+        "message:" + "0" * 26,
+        "8" + "0" * 25,
+        "0" * 25 + "I",
+        "0" * 25 + "a",
+    ],
+)
+def test_history_rejects_noncanonical_cursor(client, before_id):
+    test_client, db_url = client
+    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    response = test_client.get(
+        "/api/guilds/missing/conversations/1/messages",
+        params={"before_id": before_id},
+        headers=headers,
+    )
+    assert response.status_code == 422

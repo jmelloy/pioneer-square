@@ -3,6 +3,7 @@
 import importlib.util
 import re
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -45,7 +46,14 @@ def test_ulid_migration_preserves_rows_references_and_order():
                 INSERT INTO external_a2a_requests VALUES (1, 32), (2, NULL);
             """)
             )
-            with Operations.context(MigrationContext.configure(connection)):
+            with (
+                Operations.context(MigrationContext.configure(connection)),
+                patch.object(migration.context, "get_x_argument", return_value={}) as arguments,
+            ):
+                with pytest.raises(RuntimeError, match="requires stopped old replicas"):
+                    migration.upgrade()
+                assert connection.scalar(text("SELECT count(*) FROM messages")) == 3
+                arguments.return_value = {"ulid_maintenance": "1"}
                 migration.upgrade()
                 messages = connection.execute(
                     text("SELECT id, content FROM messages ORDER BY id")

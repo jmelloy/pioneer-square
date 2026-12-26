@@ -14,8 +14,8 @@ Environment variables (used when the corresponding flag is omitted):
     SQLITE_PATH   path to the SQLite database file
     DATABASE_URL  PostgreSQL URL (postgresql+asyncpg://... scheme is accepted)
 
-Run `alembic upgrade head` in the backend before executing this script so
-that the target PostgreSQL schema is fully up-to-date.
+This legacy importer does not support the current ULID schema. Import into
+a pre-ULID database first, then run `alembic upgrade head`.
 """
 
 from __future__ import annotations
@@ -648,6 +648,22 @@ def main() -> int:
         pg = psycopg2.connect(pg_url)
     except psycopg2.OperationalError as exc:
         print(f"Cannot connect to PostgreSQL: {exc}", file=sys.stderr)
+        return 1
+
+    with pg.cursor() as cur:
+        cur.execute(
+            "SELECT data_type FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'messages' AND column_name = 'id'"
+        )
+        id_type = cur.fetchone()
+    if id_type and id_type[0] in ("character varying", "text", "character"):
+        print(
+            "This legacy SQLite importer does not support ULID message/log IDs. "
+            "Import into a pre-ULID database first, then run alembic upgrade head.",
+            file=sys.stderr,
+        )
+        sq.close()
+        pg.close()
         return 1
 
     print("Migrating tables...")

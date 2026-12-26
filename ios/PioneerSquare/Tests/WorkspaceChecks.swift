@@ -127,8 +127,14 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             precondition(url.query?.contains("limit=50") == true)
             json = #"{"logs":[{"line":"saved","timestamp":"2026-12-22T10:00:00Z"}]}"#
         case ("GET", "/guilds/a/tasks/t1/logs"):
-            precondition(url.query?.contains("cursor=00000000000000000000000012") == true)
-            json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
+            if url.query?.contains("cursor=") == true {
+                precondition(url.query?.contains("cursor=00000000000000000000000012") == true)
+                json = #"{"logs":[{"line":"next"}],"next_cursor":null}"#
+            } else {
+                precondition(url.query?.contains("tail=false") == true)
+                precondition(url.query?.contains("limit=100") == true)
+                json = #"{"logs":[{"line":"first"}],"next_cursor":"00000000000000000000000012"}"#
+            }
         case ("GET", "/api/guilds/a/conversations"):
             Self.conversationRequests.withLock { $0.append(url.query) }
             let filters = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems ?? []
@@ -323,6 +329,9 @@ func checkWorkspace() async throws {
     await composer.send()
     await send.value
     precondition(composer.id == 7 && WorkspaceServer.starts.withLock { $0 } == 1)
+    let firstPage = try await first.api.logs(taskID: "t1")
+    precondition(firstPage.logs.first?.line == "first"
+        && firstPage.nextCursor == "00000000000000000000000012")
     let page = try await first.api.logs(taskID: "t1", cursor: "00000000000000000000000012")
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
@@ -334,7 +343,7 @@ func checkWorkspace() async throws {
     precondition(first.liveOutput["t1"]?.map(\.line) == ["output", "next"])
     precondition(first.liveOutput["t1"]?.first?.detail?.toolType == "tool_result")
 
-    let snapshot = try await first.api.logs(taskID: "t1")
+    let snapshot = try await first.api.logs(taskID: "t1", tail: true)
     let overlap = LogPage.Entry(line: "saved", timestamp: "2026-12-22T10:00:00+00:00")
     let merged = snapshot.latest(with: [overlap] + (first.liveOutput["t1"] ?? []))
     precondition(merged.map(\.line) == ["saved", "output", "next"])

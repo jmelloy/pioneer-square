@@ -188,10 +188,7 @@ def test_collect_pages_scrubs_and_orders(monkeypatch):
     worker = data["workers"][0]
     assert worker["auth_token"] is None and worker["container_id"] is None
     assert worker["state"] == "offline" and worker["disabled"] is True
-    assert [r["id"] for r in data["conversation_tasks"]] == [
-        "00000000000000000000000001",
-        "00000000000000000000000003",
-    ]
+    assert [r["id"] for r in data["conversation_tasks"]] == [1, 3]
     messages = copier.scrub_messages(
         [
             {"id": "00000000000000000000000010", "conversation_id": 1, "task_id": "t-a"},

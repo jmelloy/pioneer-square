@@ -7,7 +7,7 @@ This migration requires a maintenance window; both tables and their FK are rewri
 import secrets
 
 import sqlalchemy as sa
-from alembic import op
+from alembic import context, op
 
 revision = "20261226_000000"
 down_revision = "20261225_000000"
@@ -16,6 +16,11 @@ depends_on = None
 
 
 def upgrade() -> None:
+    if context.get_x_argument(as_dictionary=True).get("ulid_maintenance") != "1":
+        raise RuntimeError(
+            "ULID migration requires stopped old replicas and writers. See docs/message-log-ulids.md; "
+            "after stopping them, run alembic -x ulid_maintenance=1 upgrade head."
+        )
     # Lock the referencing table too so no writer can race the FK conversion.
     op.execute("LOCK TABLE messages, task_logs, external_a2a_requests IN ACCESS EXCLUSIVE MODE")
     op.execute("""

@@ -71,8 +71,13 @@ Backfilling from those timestamps would reorder existing ID-paged logs.
    standalone proxies and workers, and block incoming HTTP/WebSocket traffic.
    The usual ECS migration-before-service-roll alone is **not sufficient**:
    old replicas must not continue reading/writing this incompatible schema.
-3. Run `alembic upgrade head` once from `backend/` with the migration role. This
-   revision takes ACCESS EXCLUSIVE locks on both tables and the referencing
+3. Run `alembic -x ulid_maintenance=1 upgrade head` once from `backend/` with the
+   migration role. The explicit flag confirms that writers and old replicas are
+   stopped; without it this revision fails before changing data. Do not add this
+   flag to normal automated deployments. The usual pipeline will fail safely at
+   this revision until an operator performs the maintenance migration. After it
+   succeeds, normal deployments can resume. This revision takes ACCESS EXCLUSIVE
+   locks on both tables and the referencing
    table. Use an operator-chosen lock/statement timeout based on rehearsal; an
    error rolls this revision back transactionally. Do not cancel just because a
    large rewrite takes time. Earlier migrations may have their own autocommit
