@@ -74,6 +74,8 @@ resource "aws_ecs_task_definition" "backend" {
         # Spawned workers run as separate ECS tasks, so "localhost" would never
         # reach the backend — they connect back through the ALB.
         { name = "WORKER_BACKEND_URL", value = "${local.has_certificate ? "https" : "http"}://${var.domain_name != "" ? var.domain_name : aws_lb.main.dns_name}" },
+        # Verify the external HTTPS target, not the ALB's internal HTTP hop.
+        { name = "PIONEER_WBA_PUBLIC_URL", value = "${local.has_certificate ? "https" : "http"}://${var.domain_name != "" ? var.domain_name : aws_lb.main.dns_name}" },
         { name = "LOG_LEVEL", value = var.log_level },
         { name = "SENTRY_DSN", value = var.sentry_dsn },
         { name = "SENTRY_ENVIRONMENT", value = var.environment },

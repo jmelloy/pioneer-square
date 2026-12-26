@@ -36,6 +36,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 from util.tasks import spawn
+from wba import WebBotAuthMiddleware
 from worker_lifecycle import idle_worker_reaper
 from ws_types import WorkerPingMsg
 
@@ -504,6 +505,7 @@ class _AccessLogMiddleware(BaseHTTPMiddleware):
 
 app = FastAPI(title="Pioneer Square", lifespan=lifespan)
 
+app.add_middleware(WebBotAuthMiddleware)
 app.add_middleware(_AccessLogMiddleware)
 app.add_middleware(
     CORSMiddleware,
