@@ -71,17 +71,22 @@ def export_fixtures(directory: Path, fetch, count: int = 10) -> list[dict]:
         task_id, high_water = task["id"], task["max_log_id"]
         if not isinstance(task_id, str) or not re.fullmatch(r"t-[a-z0-9-]+", task_id):
             raise ValueError("Invalid task ID returned by the backend")
-        if type(high_water) is not int or high_water < 1:
+        if not isinstance(high_water, str) or not re.fullmatch(
+            r"[0-7][0-9A-HJKMNP-TV-Z]{25}", high_water
+        ):
             raise ValueError("Invalid log high-water mark returned by the backend")
-        rows, after = [], 0
+        rows, after = [], ""
         while True:
             page = fetch(
                 "SELECT id,timestamp,line,level,data FROM task_logs "
-                f"WHERE task_id='{task_id}' AND id>{after} AND id<={high_water} "
+                f"WHERE task_id='{task_id}' AND id>'{after}' AND id<='{high_water}' "
                 f"ORDER BY id LIMIT {PAGE_SIZE}"
             )
             if any(
-                type(row["id"]) is not int or not after < row["id"] <= high_water for row in page
+                not isinstance(row["id"], str)
+                or not re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", row["id"])
+                or not after < row["id"] <= high_water
+                for row in page
             ):
                 raise ValueError("Backend returned rows outside the requested log snapshot")
             if any(a["id"] >= b["id"] for a, b in zip(page, page[1:], strict=False)):

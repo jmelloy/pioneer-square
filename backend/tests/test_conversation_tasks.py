@@ -5,8 +5,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from alembic import command
 from alembic.config import Config
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from foreman import tools
 from helpers import _sync_session, insert_conversation, insert_guild, insert_task, insert_worker
 from models import (
@@ -125,17 +127,27 @@ def test_migration_round_trip_preserves_links(client):
 
     cfg = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     cfg.set_main_option("sqlalchemy.url", db_url)
-    try:
-        command.downgrade(cfg, "20261111_000000")
-        with _sync_session(db_url) as session:
+    migration = ScriptDirectory.from_config(cfg).get_revision("20261111_000001").module
+    # Later revisions can be forward-only; roll back this isolated round trip.
+    with _sync_session(db_url) as session:
+        with Operations.context(MigrationContext.configure(session.connection())):
+            migration.downgrade()
             rows = dict(
                 session.execute(
                     text("SELECT id, conversation_id FROM tasks WHERE id LIKE 't-mig%'")
                 ).all()
             )
-        # Downgrade keeps each task's earliest (primary) conversation.
-        assert rows == {"t-mig": conv_a, "t-mig-none": None}
-    finally:
-        command.upgrade(cfg, "head")
-    assert _links(db_url, "t-mig") == {conv_a}
+            # Downgrade keeps each task's earliest (primary) conversation.
+            assert rows == {"t-mig": conv_a, "t-mig-none": None}
+            migration.upgrade()
+            links = set(
+                session.scalars(
+                    select(ConversationTask.conversation_id).where(
+                        ConversationTask.task_id == "t-mig"
+                    )
+                )
+            )
+            assert links == {conv_a}
+        session.rollback()
+    assert _links(db_url, "t-mig") == {conv_a, conv_b}
     assert _links(db_url, "t-mig-none") == set()

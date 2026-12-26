@@ -231,11 +231,17 @@ def scrub_messages(rows: list[dict], data: dict[str, list[dict]]) -> list[dict]:
 
 def insert_sql(table: str, rows: list[dict]) -> list[str]:
     payload = json.dumps(rows, ensure_ascii=False)
+    columns, projection = "", "*"
+    if table in ("messages", "task_logs"):
+        # Legacy integers are local database state, not portable identities.
+        keys = dict.fromkeys(key for row in rows for key in row if key != "legacy_id")
+        projection = ",".join('"' + key.replace('"', '""') + '"' for key in keys)
+        columns = f" ({projection})"
     out = [
-        f"INSERT INTO {table} SELECT * FROM json_populate_recordset(NULL::{table}, "
+        f"INSERT INTO {table}{columns} SELECT {projection} FROM json_populate_recordset(NULL::{table}, "
         f"{lit(payload)}::json) ON CONFLICT DO NOTHING;"
     ]
-    if table not in ("tasks", "workers"):
+    if table not in ("tasks", "workers", "messages", "task_logs"):
         out.append(
             f"SELECT setval(pg_get_serial_sequence('{table}','id'), "
             f"GREATEST((SELECT max(id) FROM {table}), 1));"

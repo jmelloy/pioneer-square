@@ -16,13 +16,15 @@ import sys
 from datetime import UTC, datetime, timedelta
 
 sys.path.insert(0, os.path.dirname(__file__))
-from alembic import command
 from alembic.config import Config as AlembicConfig
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from helpers import _sync_session, insert_conversation, insert_guild
 from models import Conversation, Thread
+from sqlalchemy import inspect
 
 _REVISION = "20260904_020000_add_ui_lifecycle_fields_to_conversations"
-_PARENT_REVISION = "20260904_000001_add_foreman_turns_conversation_id_index"
 
 
 def _alembic_config(db_url: str) -> AlembicConfig:
@@ -32,12 +34,25 @@ def _alembic_config(db_url: str) -> AlembicConfig:
     return cfg
 
 
-def _rerun_migration(db_url: str) -> None:
-    """Undo and redo just this migration, re-running its backfill against
-    whatever thread rows currently exist."""
+def _rerun_migration(db_url: str, conversation_id: int) -> dict:
+    """Observe the backfill without persisting changes to the current schema."""
     cfg = _alembic_config(db_url)
-    command.downgrade(cfg, _PARENT_REVISION)
-    command.upgrade(cfg, "head")
+    migration = ScriptDirectory.from_config(cfg).get_revision(_REVISION).module
+    # Later migrations can be forward-only; exercise this revision in isolation.
+    with _sync_session(db_url) as session:
+        indexes = {
+            index["name"] for index in inspect(session.connection()).get_indexes("conversations")
+        }
+        with Operations.context(MigrationContext.configure(session.connection())):
+            migration.downgrade()
+            migration.upgrade()
+        result = session.get(Conversation, conversation_id).model_dump()
+        # Dropping old columns also drops indexes added by later revisions.
+        session.rollback()
+        assert indexes == {
+            index["name"] for index in inspect(session.connection()).get_indexes("conversations")
+        }
+        return result
 
 
 def test_backfill_prefers_active_thread_over_more_recently_touched_one(client):
@@ -75,14 +90,11 @@ def test_backfill_prefers_active_thread_over_more_recently_touched_one(client):
         )
         session.commit()
 
-    _rerun_migration(db_url)
+    conversation = _rerun_migration(db_url, conversation_id)
 
-    with _sync_session(db_url) as session:
-        conversation = session.get(Conversation, conversation_id)
-
-    assert conversation.status == "active"
-    assert conversation.name == "active session"
-    assert conversation.discord_thread_id == "discord-active"
+    assert conversation["status"] == "active"
+    assert conversation["name"] == "active session"
+    assert conversation["discord_thread_id"] == "discord-active"
 
 
 def test_backfill_falls_back_to_most_recently_updated_when_none_active(client):
@@ -116,11 +128,8 @@ def test_backfill_falls_back_to_most_recently_updated_when_none_active(client):
         )
         session.commit()
 
-    _rerun_migration(db_url)
+    conversation = _rerun_migration(db_url, conversation_id)
 
-    with _sync_session(db_url) as session:
-        conversation = session.get(Conversation, conversation_id)
-
-    assert conversation.status == "closed"
-    assert conversation.name == "newer closed session"
-    assert conversation.discord_thread_id == "discord-closed-new"
+    assert conversation["status"] == "closed"
+    assert conversation["name"] == "newer closed session"
+    assert conversation["discord_thread_id"] == "discord-closed-new"

@@ -2,11 +2,11 @@ import { api } from './api'
 
 export interface LogPage<T> {
   logs: T[]
-  next_cursor: number | null
+  next_cursor: string | null
 }
 
 export async function* logPages<T>(url: string) {
-  let cursor: number | null = null
+  let cursor: string | null = null
   do {
     const page: LogPage<T> = await api<LogPage<T>>(
       cursor === null ? url : `${url}${url.includes('?') ? '&' : '?'}cursor=${cursor}`,
