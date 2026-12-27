@@ -210,7 +210,7 @@ def test_persists_message_and_triggers_foreman(client):
         headers={"Authorization": f"Bearer {token}"},
     )
     assert list_resp.status_code == 200
-    assert list_resp.json()[0]["conversationId"] == conv_id
+    assert list_resp.json()["messages"][0]["conversationId"] == conv_id
 
     assert len(triggered) == 1
     guild_id_arg, event, message, kwargs = triggered[0]
@@ -314,7 +314,7 @@ def test_broadcasts_to_websocket(client, avatar_url):
     assert data["userId"] == "gh-user-test"
     history = test_client.get(_url(guild_id, conv_id), headers={"Authorization": f"Bearer {token}"})
     assert history.status_code == 200
-    for message in (data, resp.json(), history.json()[0]):
+    for message in (data, resp.json(), history.json()["messages"][0]):
         assert message["authorName"] == "Octocat"
         assert message["authorAvatar"] == "https://avatars.githubusercontent.com/u/42?v=4"
 
@@ -396,7 +396,7 @@ def test_history_resolves_incomplete_authors(client, monkeypatch):
 
     response = api.get(_url(guild_id, conv_id), headers={"Authorization": f"Bearer {token}"})
     assert response.status_code == 200
-    messages = {message["content"]: message for message in response.json()}
+    messages = {message["content"]: message for message in response.json()["messages"]}
     for index, (*_, name, avatar) in enumerate(cases):
         assert messages[str(index)]["authorName"] == name
         assert messages[str(index)]["authorAvatar"] == avatar

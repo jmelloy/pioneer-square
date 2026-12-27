@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { useConversationsStore, type ConversationListOptions } from '../conversations'
+import {
+  useConversationsStore,
+  type ConversationHistoryOptions,
+  type ConversationListOptions,
+} from '../conversations'
 import { useUiStore } from '../ui'
 import { api } from '../../utils/api'
 import type { Conversation } from '../../types'
@@ -17,18 +21,23 @@ describe('useConversationsStore', () => {
     setActivePinia(createPinia())
   })
 
-  it.each([undefined, '2026-01-02T01:00:00.123456+01:00'])(
-    'requests timeline history with the exact optional timestamp %s',
-    async (since) => {
-      const store = useConversationsStore()
-      apiMock.mockResolvedValueOnce([])
-      await store.fetchConversationMessages('g1', 42, since)
-      const [path] = apiMock.mock.lastCall!
-      const url = new URL(path, 'https://example.com')
-      expect(url.pathname).toBe('/api/guilds/g1/conversations/42/messages')
-      expect(Object.fromEntries(url.searchParams)).toEqual(since ? { since } : {})
-    },
-  )
+  it.each<[ConversationHistoryOptions | undefined, Record<string, string>]>([
+    [undefined, {}],
+    [{ since: '2026-01-02T01:00:00.123456+01:00' }, { since: '2026-01-02T01:00:00.123456+01:00' }],
+    [
+      { before: '2026-01-02T00:00:00.123456Z', beforeId: '01JTEST', limit: 100 },
+      { before: '2026-01-02T00:00:00.123456Z', before_id: '01JTEST', limit: '100' },
+    ],
+  ])('requests bounded history preserving exact timestamps %j', async (options, expected) => {
+    const store = useConversationsStore()
+    const page = { messages: [], has_previous: true }
+    apiMock.mockResolvedValueOnce(page)
+    expect(await store.fetchConversationMessages('g1', 42, options)).toEqual(page)
+    const [path] = apiMock.mock.lastCall!
+    const url = new URL(path, 'https://example.com')
+    expect(url.pathname).toBe('/api/guilds/g1/conversations/42/messages')
+    expect(Object.fromEntries(url.searchParams)).toEqual(expected)
+  })
 
   it.each<[ConversationListOptions | undefined, Record<string, string>]>([
     [undefined, { status: 'active' }],
@@ -366,6 +375,7 @@ describe('useConversationsStore', () => {
         json: { content: 'hello there' },
       })
       expect(result).toMatchObject({
+        id: '00000000000000000000000005',
         from: 'user',
         to: 'foreman',
         content: 'hello there',

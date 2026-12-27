@@ -66,10 +66,13 @@ private final class PiStreamViewServer: URLProtocol, @unchecked Sendable {
                 "detail": detail,
             ]
         }
-        return try! JSONSerialization.data(withJSONObject: messages)
+        return try! JSONSerialization.data(withJSONObject: [
+            "messages": messages, "has_previous": false,
+        ])
     }()
     static let logs: Data = {
-        let messages = try! JSONSerialization.jsonObject(with: history) as! [[String: Any]]
+        let page = try! JSONSerialization.jsonObject(with: history) as! [String: Any]
+        let messages = page["messages"] as! [[String: Any]]
         let entries = messages.map { message in
             [
                 "line": message["content"]!,

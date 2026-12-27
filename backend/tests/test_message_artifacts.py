@@ -170,7 +170,9 @@ async def test_conversation_route_returns_links_for_legacy_images(storage, monke
     db.exec = AsyncMock(side_effect=[result, logs])
     payload = await conversations.list_conversation_messages("guild", 1, "user", db)
     assert DATA not in json.dumps(payload, default=str)
-    assert "https://pioneer.example/api/artifacts/image-id/public" in payload[0]["content"]
+    assert (
+        "https://pioneer.example/api/artifacts/image-id/public" in payload["messages"][0]["content"]
+    )
     assert "https://pioneer.example/api/artifacts/image-id/public" in message.content
 
 

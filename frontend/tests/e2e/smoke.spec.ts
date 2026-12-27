@@ -317,28 +317,31 @@ describeIfBrowser('browser smoke', () => {
         else if (url.pathname.endsWith('/conversations')) data = [conversation]
         else if (url.pathname.endsWith('/conversations/1')) data = conversation
         else if (url.pathname.endsWith('/conversations/1/messages'))
-          data = [
-            { id: 1, from: 'foreman', conversationId: 1, content: 'Chat stays visible' },
-            {
-              id: 2,
-              from: 'github',
-              source: 'github',
-              conversationId: 1,
-              content: 'Pull request opened',
-              authorName: 'pioneer-square[bot]',
-              authorAvatar: '/test-bot-avatar.svg',
-            },
-            {
-              id: 3,
-              from: 'github',
-              source: 'github',
-              conversationId: 1,
-              content: 'Check completed',
-              authorName: 'checks[bot]',
-              authorAvatar: '/broken-avatar.png',
-            },
-            { id: 4, from: 'user', conversationId: 1, content: 'Thanks', authorName: 'Tester' },
-          ]
+          data = {
+            has_previous: false,
+            messages: [
+              { id: 1, from: 'foreman', conversationId: 1, content: 'Chat stays visible' },
+              {
+                id: 2,
+                from: 'github',
+                source: 'github',
+                conversationId: 1,
+                content: 'Pull request opened',
+                authorName: 'pioneer-square[bot]',
+                authorAvatar: '/test-bot-avatar.svg',
+              },
+              {
+                id: 3,
+                from: 'github',
+                source: 'github',
+                conversationId: 1,
+                content: 'Check completed',
+                authorName: 'checks[bot]',
+                authorAvatar: '/broken-avatar.png',
+              },
+              { id: 4, from: 'user', conversationId: 1, content: 'Thanks', authorName: 'Tester' },
+            ],
+          }
         else if (url.pathname === '/test-bot-avatar.svg') {
           await route.fulfill({
             contentType: 'image/svg+xml',
@@ -465,7 +468,7 @@ describeIfBrowser('browser smoke', () => {
           data =
             route.request().method() === 'POST'
               ? { id: 46, conversationId: 1, content: 'Phone reply', createdAt: now }
-              : messages
+              : { messages, has_previous: false }
         } else if (url.pathname.endsWith('/conversations/1')) data = conversation
         else if (url.pathname.endsWith('/conversations')) data = [conversation]
         else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }
@@ -568,7 +571,8 @@ describeIfBrowser('browser smoke', () => {
       let data: unknown
       if (url.pathname === '/guilds') data = [guild]
       else if (url.pathname === '/guilds/type') data = guild
-      else if (url.pathname.endsWith('/conversations/1/messages')) data = messages
+      else if (url.pathname.endsWith('/conversations/1/messages'))
+        data = { messages, has_previous: false }
       else if (url.pathname.endsWith('/conversations/1')) data = conversation
       else if (url.pathname.endsWith('/conversations')) data = [conversation]
       else if (url.pathname.endsWith('/tasks/tree')) data = { conversations: [], ungrouped: [] }

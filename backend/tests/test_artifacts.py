@@ -255,11 +255,11 @@ def test_task_upload_persists_and_broadcasts_link(client, monkeypatch):
     assert message.timestamp
     messages = c.get(f"/api/guilds/art-task/conversations/{conversation_id}/messages", headers=h)
     assert messages.status_code == 200, messages.text
-    assert [m["content"] for m in messages.json()] == [message.line]
-    assert messages.json()[0]["taskId"] == "t-art-task"
-    assert messages.json()[0]["source"] == "worker"
-    assert messages.json()[0]["from_agent"] == "user:m-art-task"
-    assert messages.json()[0]["id"].startswith("log:")
+    assert [m["content"] for m in messages.json()["messages"]] == [message.line]
+    assert messages.json()["messages"][0]["taskId"] == "t-art-task"
+    assert messages.json()["messages"][0]["source"] == "worker"
+    assert messages.json()["messages"][0]["from_agent"] == "user:m-art-task"
+    assert messages.json()["messages"][0]["id"].startswith("log:")
     with _sync_session(db) as session:
         assert session.execute(select(Message).where(Message.task_id == "t-art-task")).all() == []
     conversations = c.get("/api/guilds/art-task/conversations", headers=h).json()
@@ -334,10 +334,13 @@ def test_worker_artifact_api_returns_public_url(client, monkeypatch, with_task):
             headers=member_headers,
         )
         assert history.status_code == 200, history.text
-        assert len(history.json()) == 1
-        assert history.json()[0]["id"].startswith("log:")
-        assert history.json()[0]["from_agent"] == worker_id
-        assert history.json()[0]["content"] == f"Artifact: [report.txt]({public_url}?type=text)"
+        assert len(history.json()["messages"]) == 1
+        assert history.json()["messages"][0]["id"].startswith("log:")
+        assert history.json()["messages"][0]["from_agent"] == worker_id
+        assert (
+            history.json()["messages"][0]["content"]
+            == f"Artifact: [report.txt]({public_url}?type=text)"
+        )
         with _sync_session(db) as session:
             assert session.execute(select(Message).where(Message.task_id == task_id)).all() == []
 

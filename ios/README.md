@@ -84,9 +84,13 @@ clears local credentials but cannot revoke the server session.
   guild, enter a first message and optionally name the thread (up to 48 characters).
   Cancel creates nothing. Send opens the new thread. If delivery cannot be confirmed,
   check history before resending the retained draft.
-- Conversation threads initially load the last hour. **Load all messages** retrieves
-  full history. Refresh resumes from the last fetched timestamp without rounding its
-  fractional seconds. See [timeline API semantics](../docs/conversation-timeline.md).
+- Conversation threads initially load the latest 50 chat messages, with interleaved worker
+  logs. **Show more** loads up to 100 older chat messages at a time until history is exhausted.
+  Older pages use the oldest chat message’s timestamp and ID, not an interleaved log’s ID.
+  Refresh resumes from the last fetched timestamp without rounding its fractional seconds;
+  bounded refresh pages are fetched back to that timestamp before merging, so reconnects
+  do not hide gaps or discard previously loaded history.
+  See [timeline API semantics](../docs/conversation-timeline.md).
 - **Conversations** loads active threads first. Archived and closed conversations load when
   you select **All** or search, without blocking workspace startup or refresh. Search includes
   archived and closed conversations even from **Active**; clearing it restores your browsing filter.
@@ -110,7 +114,7 @@ clears local credentials but cannot revoke the server session.
   the raw line buffer is trimmed, with up to 50 tool cards and 32 widget keys per task.
   Reconnect rebuilds from fetched logs: a snapshot outside the fetched window is not
   available until the producer sends another update. Task logs show state from the loaded
-  page plus live events; **Load all messages** gives conversations their full saved context.
+  page plus live events; **Show more** progressively loads conversations’ saved context.
 - **Review pull request** appears on tasks with a linked PR. It shows state, base and head
   branches, checks for the current head and changed files. Open a file for its diff and review
   comments. Binary, truncated and oversized diffs and unreadable checks are labelled. The
@@ -214,7 +218,7 @@ The offline Mac checks cannot exercise that iOS system callback.
 | --- | --- | --- |
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
-| Conversations (#1704) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | Optional `task_id` on posts binds a new thread or identifies an already linked task. |
+| Conversations (#1704, #1861) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | History requires `{messages, has_previous}` pages (default 50, older pages 100) with exclusive `since`/`before` timezone dates and a bare Message `before_id` paired with `before`. Optional `task_id` on posts binds a new thread or identifies an already linked task. |
 | Inbox and Work | `GET /guilds/{guild}?include_messages=false`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
 | Pull request review (#1738) | `GET /guilds/{guild}/tasks/{task}/pull-request`, `GET …/pull-request/file?path=…&head_sha=…` | Guild members only, using the caller's stored GitHub token; nothing is cached. 424 means GitHub access or authorization failed, 429 rate limited, 409 the head or file moved. |
 | Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |

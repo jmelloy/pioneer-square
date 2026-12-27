@@ -873,7 +873,8 @@ class TestListConversationMessagesRoute:
         async with database_module.AsyncSessionLocal() as db:
             out = await list_conversation_messages("g-conv-msgs", conv_id, "user-1", db)
 
-        assert [m["content"] for m in out] == ["first", "second"]
+        assert [m["content"] for m in out["messages"]] == ["first", "second"]
+        assert out["has_previous"] is False
 
     async def test_404_for_unknown_conversation(self, db_session):
         insert_guild(db_session, "g-conv-msgs-missing")

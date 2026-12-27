@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import ConversationDetailPanel from '../ConversationDetailPanel.vue'
 import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore } from '../../stores/conversations'
@@ -11,6 +11,8 @@ vi.mock('../../utils/api', async () => {
   const actual = await vi.importActual<typeof import('../../utils/api')>('../../utils/api')
   return { ...actual, api: vi.fn() }
 })
+
+enableAutoUnmount(afterEach)
 
 const apiMock = vi.mocked(api)
 
@@ -86,7 +88,7 @@ function mountPanel() {
   const conversationsStore = useConversationsStore()
   conversationsStore.conversations = [{ ...CONVERSATION }]
 
-  apiMock.mockResolvedValueOnce([]) // fetchConversationMessages on mount
+  apiMock.mockResolvedValueOnce({ messages: [], has_previous: false }) // fetchConversationMessages on mount
 
   const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
   return { wrapper, guildStore, conversationsStore }
@@ -107,7 +109,7 @@ describe('ConversationDetailPanel reply', () => {
       const guild = useGuildStore()
       guild.currentGuild = { id: 'g1', name: 'Guild 1' }
       useConversationsStore().conversations = [{ ...CONVERSATION, linked_issues }]
-      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
       apiMock.mockResolvedValueOnce({
         ...CONVERSATION,
         linked_issues: [{ repo: 'test/repo', issue_number: 188 }],
@@ -128,7 +130,9 @@ describe('ConversationDetailPanel reply', () => {
       const guild = useGuildStore()
       if (readyOnMount) guild.currentGuild = { id: 'g1', name: 'Guild 1' }
       apiMock.mockImplementation(async (path) =>
-        path === '/api/guilds/g1/conversations/42' ? { ...CONVERSATION } : [],
+        path === '/api/guilds/g1/conversations/42'
+          ? { ...CONVERSATION }
+          : { messages: [], has_previous: false },
       )
       const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
       await flushPromises()
@@ -138,9 +142,7 @@ describe('ConversationDetailPanel reply', () => {
         await flushPromises()
       }
       expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42')
-      expect(apiMock).toHaveBeenCalledWith(
-        expect.stringMatching(/^\/api\/guilds\/g1\/conversations\/42\/messages\?since=/),
-      )
+      expect(apiMock).toHaveBeenCalledWith('/api/guilds/g1/conversations/42/messages')
       expect(apiMock).not.toHaveBeenCalledWith('/api/guilds/g1/conversations')
       expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
       expect(useConversationsStore().conversations).toEqual([CONVERSATION])
@@ -170,7 +172,7 @@ describe('ConversationDetailPanel reply', () => {
     expect(title.element.tagName).toBe('SPAN')
     expect(title.attributes('aria-expanded')).toBeUndefined()
 
-    apiMock.mockResolvedValue([])
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
     await wrapper.setProps({ id: 43 })
     await flushPromises()
     expect(wrapper.get('.title-text').text()).toBe(CONVERSATION.name)
@@ -258,7 +260,7 @@ describe('ConversationDetailPanel reply', () => {
     expect(wrapper.find('.title-editor').exists()).toBe(false)
     await wrapper.get('[aria-label="Edit conversation title"]').trigger('click')
     conversationsStore.conversations.push({ ...CONVERSATION, id: 43 })
-    apiMock.mockResolvedValue([])
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
     await wrapper.setProps({ id: 43 })
     expect(wrapper.find('.title-editor').exists()).toBe(false)
     wrapper.unmount()
@@ -294,6 +296,97 @@ describe('ConversationDetailPanel reply', () => {
     expect((wrapper.find('.reply-input').element as HTMLTextAreaElement).value).toBe('')
   })
 
+  it('shows a posted reply only once when reconnect refresh returns the same message ID', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    const reply = {
+      id: '00000000000000000000000001',
+      conversationId: 42,
+      content: 'sounds good',
+      createdAt: '2026-01-02T00:00:00.123456Z',
+    }
+    apiMock.mockResolvedValueOnce(reply)
+    await wrapper.get('.reply-input').setValue(reply.content)
+    await wrapper.get('.send-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          id: reply.id,
+          from_agent: 'user',
+          content: reply.content,
+          created_at: '2026-01-02T00:00:00.123456+00:00',
+        },
+      ],
+      has_previous: false,
+    })
+    guildStore.isConnected = true
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages')
+    expect(wrapper.findAll('.chat-message').map((cell) => cell.get('.msg-content').text())).toEqual(
+      [reply.content],
+    )
+  })
+
+  it('drains a multi-page reconnect gap after posting into initially empty history without a since cursor', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    expect(wrapper.findAll('.chat-message')).toHaveLength(0)
+    expect(guildStore.isConnected).toBe(false)
+    const messages = Array.from({ length: 152 }, (_, index) => ({
+      id: String(index + 1).padStart(26, '0'),
+      from_agent: 'user',
+      content: `M${index + 1}`,
+      created_at: `2026-01-02T00:00:00.${String(123456 + index)}+00:00`,
+    }))
+    apiMock.mockResolvedValueOnce({
+      id: messages[0]!.id,
+      conversationId: 42,
+      content: messages[0]!.content,
+      createdAt: messages[0]!.created_at,
+    })
+    await wrapper.get('.reply-input').setValue(messages[0]!.content)
+    await wrapper.get('.send-btn').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.chat-message')).toHaveLength(1)
+
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(102), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(2, 102), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(0, 2), has_previous: false })
+    guildStore.isConnected = true
+    await flushPromises()
+
+    expect(
+      apiMock.mock.calls.filter(
+        ([path, options]) => path.includes('/messages') && options?.method !== 'POST',
+      ),
+    ).toEqual([
+      ['/api/guilds/g1/conversations/42/messages'],
+      ['/api/guilds/g1/conversations/42/messages'],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          before: messages[102]!.created_at,
+          before_id: messages[102]!.id,
+          limit: '100',
+        })}`,
+      ],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          before: messages[2]!.created_at,
+          before_id: messages[2]!.id,
+          limit: '100',
+        })}`,
+      ],
+    ])
+    expect(wrapper.findAll('.chat-message').map((cell) => cell.get('.msg-content').text())).toEqual(
+      messages.map((message) => message.content),
+    )
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+  })
+
   it.each(['live', 'history'])('preserves human attribution across %s cells', async (delivery) => {
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
@@ -316,12 +409,14 @@ describe('ConversationDetailPanel reply', () => {
       { from: 'user', content: 'Unknown author' },
       { from: 'system', content: 'System event' },
     ].map((message) => ({ type: 'chat' as const, conversationId: 42, ...message }))
-    apiMock.mockResolvedValueOnce(
-      delivery === 'history'
-        ? messages.map(({ from, ...message }) => ({ ...message, from_agent: from }))
-        : [],
-    )
-    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({
+      messages:
+        delivery === 'history'
+          ? messages.map(({ from, ...message }) => ({ ...message, from_agent: from }))
+          : [],
+      has_previous: false,
+    })
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     if (delivery === 'live') {
@@ -348,22 +443,25 @@ describe('ConversationDetailPanel reply', () => {
   it('uses backend author fields for Foreman and worker history', async () => {
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce([
-      {
-        from_agent: 'foreman',
-        content: 'Checking now',
-        authorName: 'Backend Foreman',
-        authorAvatar: 'https://pioneer.example/assets/foreman.jpg',
-      },
-      {
-        from_agent: 'a-worker',
-        source: 'worker',
-        content: 'Working now',
-        authorName: 'Backend worker',
-        authorAvatar: null,
-      },
-    ])
-    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          from_agent: 'foreman',
+          content: 'Checking now',
+          authorName: 'Backend Foreman',
+          authorAvatar: 'https://pioneer.example/assets/foreman.jpg',
+        },
+        {
+          from_agent: 'a-worker',
+          source: 'worker',
+          content: 'Working now',
+          authorName: 'Backend worker',
+          authorAvatar: null,
+        },
+      ],
+      has_previous: false,
+    })
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     expect(wrapper.findAll('.msg-from').map((label) => label.text())).toEqual([
@@ -486,8 +584,11 @@ describe('ConversationDetailPanel reply', () => {
       }
       useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
       useConversationsStore().conversations = [{ ...CONVERSATION }]
-      apiMock.mockResolvedValueOnce(source === 'history' ? [message] : [])
-      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce({
+        messages: source === 'history' ? [message] : [],
+        has_previous: false,
+      })
+      apiMock.mockResolvedValueOnce({ ...CONVERSATION })
       const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
       await flushPromises()
       if (source === 'live') useGuildStore().messages.push(message)
@@ -529,8 +630,11 @@ describe('ConversationDetailPanel reply', () => {
       }
       useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
       useConversationsStore().conversations = [{ ...CONVERSATION }]
-      apiMock.mockResolvedValueOnce(source === 'history' ? [check, failed] : [])
-      apiMock.mockResolvedValueOnce([])
+      apiMock.mockResolvedValueOnce({
+        messages: source === 'history' ? [check, failed] : [],
+        has_previous: false,
+      })
+      apiMock.mockResolvedValueOnce({ ...CONVERSATION })
       const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
       await flushPromises()
       if (source === 'live') useGuildStore().messages.push(check, failed)
@@ -578,8 +682,7 @@ describe('ConversationDetailPanel reply', () => {
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     const conversationsStore = useConversationsStore()
     conversationsStore.conversations = [{ ...CONVERSATION, status: 'closed' }]
-    apiMock.mockResolvedValueOnce([])
-    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
 
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
@@ -590,7 +693,7 @@ describe('ConversationDetailPanel reply', () => {
   it('offers no Close button on the shared Guild conversation', async () => {
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION, kind: 'guild', user_id: null }]
-    apiMock.mockResolvedValue([])
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     expect(wrapper.find('.close-btn').exists()).toBe(false)
@@ -775,34 +878,37 @@ describe('ConversationDetailPanel worker activity', () => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce([
-      {
-        from_agent: 'a-1',
-        source: 'worker',
-        taskId: 't1',
-        created_at: '2026-01-02T00:00:00Z',
-        content: '▶ bash: npm test',
-        detail: {
-          toolType: 'tool_use',
-          name: 'bash',
-          toolCallId: 'call-1',
-          input: { command: 'npm test' },
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          from_agent: 'a-1',
+          source: 'worker',
+          taskId: 't1',
+          created_at: '2026-01-02T00:00:00Z',
+          content: '▶ bash: npm test',
+          detail: {
+            toolType: 'tool_use',
+            name: 'bash',
+            toolCallId: 'call-1',
+            input: { command: 'npm test' },
+          },
         },
-      },
-      {
-        from_agent: 'a-1',
-        source: 'worker',
-        taskId: 't1',
-        created_at: '2026-01-02T00:00:01Z',
-        content: '[pi] bash running',
-        detail: {
-          toolType: 'pi_json',
-          event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
-          output: 'working',
+        {
+          from_agent: 'a-1',
+          source: 'worker',
+          taskId: 't1',
+          created_at: '2026-01-02T00:00:01Z',
+          content: '[pi] bash running',
+          detail: {
+            toolType: 'pi_json',
+            event: { type: 'tool_execution_update', toolName: 'bash', toolCallId: 'call-1' },
+            output: 'working',
+          },
         },
-      },
-    ])
-    apiMock.mockResolvedValueOnce([])
+      ],
+      has_previous: false,
+    })
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     await wrapper.get('.pi-tool-card .event-summary').trigger('click')
@@ -857,28 +963,31 @@ describe('ConversationDetailPanel worker activity', () => {
         detail: { toolType: 'tool_result', name: 'bash', toolCallId: 'reused', output },
       },
     ]
-    const recent = run('2026-01-02', 'recent output')
-    apiMock.mockResolvedValueOnce(recent)
-    apiMock.mockResolvedValueOnce([])
+    const recent = run('2026-01-02', 'recent output').map((message, index) => ({
+      ...message,
+      id: String(index + 3).padStart(26, '0'),
+    }))
+    apiMock.mockResolvedValueOnce({ messages: recent, has_previous: true })
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     await wrapper.get('.pi-tool-card .event-summary').trigger('click')
     expect(wrapper.get('.pi-tool-output').text()).toBe('recent output')
-    apiMock.mockResolvedValueOnce([
-      ...run('2026-01-01', 'older output'),
-      {
-        from_agent: 'a-1',
-        source: 'worker',
-        taskId: 't1',
-        created_at: '2026-01-01T23:59:59Z',
-        content: '[pi] Starting: new run',
-      },
-      ...recent,
-    ])
-    const loadAll = wrapper
-      .findAll('button')
-      .find((button) => button.text() === 'Load all activity')!
-    await loadAll.trigger('click')
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        ...run('2026-01-01', 'older output'),
+        {
+          from_agent: 'a-1',
+          source: 'worker',
+          taskId: 't1',
+          created_at: '2026-01-01T23:59:59Z',
+          content: '[pi] Starting: new run',
+        },
+        ...recent,
+      ],
+      has_previous: false,
+    })
+    await wrapper.get('.body > button').trigger('click')
     await flushPromises()
     const cards = wrapper.findAll('.pi-tool-card')
     expect(cards).toHaveLength(2)
@@ -995,8 +1104,8 @@ describe('ConversationDetailPanel worker activity', () => {
     const guildStore = useGuildStore()
     guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce(
-      ['t1', 't2'].map((taskId) => ({
+    apiMock.mockResolvedValueOnce({
+      messages: ['t1', 't2'].map((taskId) => ({
         from_agent: 'a-1',
         source: 'worker',
         taskId,
@@ -1004,8 +1113,9 @@ describe('ConversationDetailPanel worker activity', () => {
         content: '[pi-json] extension_ui_request',
         detail: subagentWidget(`Fleet ${taskId}`),
       })),
-    )
-    apiMock.mockResolvedValueOnce([])
+      has_previous: false,
+    })
+    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     expect(wrapper.findAll('.pi-widgets')).toHaveLength(2)
@@ -1026,55 +1136,148 @@ describe('ConversationDetailPanel worker activity', () => {
     wrapper.unmount()
   })
 
-  it('loads all activity without an ID cursor', async () => {
-    const guildStore = useGuildStore()
-    guildStore.currentGuild = { id: 'g1', name: 'Guild 1' }
+  it('hides Load earlier activity when the initial page has no previous messages', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce(
-      Array.from({ length: 100 }, (_, i) => ({
-        id: `log:${String(i + 2).padStart(26, '0')}`,
-        from_agent: 'worker',
-        content: `Output ${i}`,
-        conversationId: 42,
-        created_at: '2026-01-02T00:00:00Z',
-        source: 'worker',
-      })),
-    )
-    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '1', content: 'Complete history', from_agent: 'user' }],
+      has_previous: false,
+    })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
-    apiMock.mockResolvedValueOnce([
-      {
-        id: '00000000000000000000000001',
-        from_agent: 'user',
-        content: 'Original request',
-        created_at: '2026-01-01T00:00:00Z',
-      },
+
+    expect(wrapper.text()).toContain('Complete history')
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages'))).toEqual([
+      ['/api/guilds/g1/conversations/42/messages'],
     ])
-    const button = wrapper.find('.body button')
-    expect(button.text()).toBe('Load all activity')
-    await button.trigger('click')
-    await flushPromises()
-    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages')
-    expect(wrapper.findAll('.chat-message')[0].text()).toContain('Original request')
-    expect(wrapper.find('.body button').exists()).toBe(false)
   })
 
-  it('loads the last hour and reconnects using the exact fetched timestamp, not live messages', async () => {
-    vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-01-02T01:00:00Z'))
+  it('merges repeated earlier pages with stable timestamp ties, deduplication and worker logs', async () => {
     const guild = useGuildStore()
     guild.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
     const timestamp = '2026-01-02T00:00:00.123456+00:00'
-    apiMock.mockResolvedValueOnce([
-      { id: 1, content: 'Cached', created_at: timestamp, from_agent: 'user' },
-    ])
-    apiMock.mockResolvedValueOnce({ ...CONVERSATION })
+    const id = (number: number) => String(number).padStart(26, '0')
+    const message = (number: number) => ({
+      id: id(number),
+      from_agent: 'user',
+      content: `Reply ${number}`,
+      created_at: timestamp,
+    })
+    const log = (number: number) => ({
+      id: `log:${id(number)}`,
+      from_agent: 'a-1',
+      source: 'worker',
+      taskId: 't1',
+      content: `Output ${number}`,
+      created_at: timestamp,
+    })
+    apiMock.mockResolvedValueOnce({
+      messages: [log(3), message(4), message(5)],
+      has_previous: true,
+    })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
-    expect(apiMock).toHaveBeenCalledWith(
-      '/api/guilds/g1/conversations/42/messages?since=2026-01-02T00%3A00%3A00.000Z',
+    guild.handleWebSocketMessage({
+      type: 'chat',
+      from: 'user',
+      content: 'Reply 5',
+      conversationId: 42,
+      createdAt: timestamp,
+    })
+    await flushPromises()
+    expect(wrapper.findAll('.chat-message')).toHaveLength(3)
+
+    apiMock.mockResolvedValueOnce({
+      messages: [log(1), message(2), message(3), log(3), message(4)],
+      has_previous: true,
+    })
+    await wrapper.get('.body > button').trigger('click')
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+        before: timestamp,
+        before_id: id(4),
+        limit: '100',
+      })}`,
     )
+    expect(wrapper.get('.body > button').text()).toBe('Load earlier activity')
+    expect(wrapper.findAll('.chat-message')).toHaveLength(6)
+
+    apiMock.mockResolvedValueOnce({
+      messages: [{ ...message(1), created_at: '2026-01-01T00:00:00Z' }, log(1), message(2)],
+      has_previous: false,
+    })
+    await wrapper.get('.body > button').trigger('click')
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+        before: timestamp,
+        before_id: id(2),
+        limit: '100',
+      })}`,
+    )
+    expect(
+      wrapper.findAll('.chat-message').map((cell) => cell.get('.log-text, .msg-content').text()),
+    ).toEqual(['Reply 1', 'Output 1', 'Output 3', 'Reply 2', 'Reply 3', 'Reply 4', 'Reply 5'])
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+  })
+
+  it('loads earlier activity without using synthetic log IDs as message cursors', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          id: 'log:00000000000000000000000002',
+          from_agent: 'a-1',
+          source: 'worker',
+          content: 'Worker output',
+          created_at: '2026-01-02T00:00:00Z',
+        },
+      ],
+      has_previous: true,
+    })
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          id: '00000000000000000000000001',
+          from_agent: 'user',
+          content: 'Original request',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+      ],
+      has_previous: false,
+    })
+    await wrapper.get('.body > button').trigger('click')
+    await flushPromises()
+
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages?limit=100')
+    expect(
+      wrapper.findAll('.chat-message').map((cell) => cell.get('.log-text, .msg-content').text()),
+    ).toEqual(['Original request', 'Worker output'])
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+  })
+
+  it('loads a bounded initial page and reconnects from the exact fetched timestamp, not live messages', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const timestamp = '2026-01-02T00:00:00.123456+00:00'
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '1', content: 'Cached', created_at: timestamp, from_agent: 'user' }],
+      has_previous: false,
+    })
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages'))).toEqual([
+      ['/api/guilds/g1/conversations/42/messages'],
+    ])
     guild.messages.push({
       type: 'chat',
       content: 'Live',
@@ -1082,9 +1285,10 @@ describe('ConversationDetailPanel worker activity', () => {
       conversationId: 42,
       createdAt: '2026-01-02T01:00:00Z',
     })
-    apiMock.mockResolvedValueOnce([
-      { id: 2, content: 'Missed while offline', created_at: '2026-01-02T00:30:00Z' },
-    ])
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '2', content: 'Missed while offline', created_at: '2026-01-02T00:30:00Z' }],
+      has_previous: false,
+    })
     guild.isConnected = true
     await flushPromises()
     expect(apiMock).toHaveBeenLastCalledWith(
@@ -1093,11 +1297,141 @@ describe('ConversationDetailPanel worker activity', () => {
     expect(wrapper.text()).toContain('Cached')
     expect(wrapper.text()).toContain('Missed while offline')
     expect(wrapper.text()).toContain('Live')
-    wrapper.unmount()
-    vi.restoreAllMocks()
   })
 
-  it('queues reconnect during initial loading and disables full-history loading until it settles', async () => {
+  it('drains a reconnect gap larger than one page before advancing the resume timestamp', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const since = '2026-01-02T00:00:00.123456+00:00'
+    const missed = Array.from({ length: 151 }, (_, index) => ({
+      id: String(index + 1).padStart(26, '0'),
+      from_agent: 'user',
+      content: `Missed ${index + 1}`,
+      created_at: `2026-01-02T00:00:00.${String(123457 + index)}+00:00`,
+    }))
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: 'cached', from_agent: 'user', content: 'Cached', created_at: since }],
+      has_previous: true,
+    })
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    guild.handleWebSocketMessage({
+      type: 'chat',
+      from: 'user',
+      content: missed[150]!.content,
+      conversationId: 42,
+      createdAt: missed[150]!.created_at,
+    })
+    apiMock.mockResolvedValueOnce({ messages: missed.slice(101), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: missed.slice(1, 101), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: missed.slice(0, 1), has_previous: false })
+    guild.isConnected = true
+    await flushPromises()
+
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages')).slice(1)).toEqual([
+      [`/api/guilds/g1/conversations/42/messages?${new URLSearchParams({ since })}`],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          since,
+          before: missed[101]!.created_at,
+          before_id: missed[101]!.id,
+          limit: '100',
+        })}`,
+      ],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          since,
+          before: missed[1]!.created_at,
+          before_id: missed[1]!.id,
+          limit: '100',
+        })}`,
+      ],
+    ])
+    expect(wrapper.findAll('.chat-message').map((cell) => cell.get('.msg-content').text())).toEqual(
+      ['Cached', ...missed.map((message) => message.content)],
+    )
+    expect(wrapper.get('.body > button').text()).toBe('Load earlier activity')
+
+    guild.isConnected = false
+    await flushPromises()
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
+    guild.isConnected = true
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({ since: missed[150]!.created_at })}`,
+    )
+    expect(wrapper.findAll('.chat-message')).toHaveLength(152)
+    expect(wrapper.find('.body > button').exists()).toBe(true)
+  })
+
+  it('resumes from recovered history and drains a multi-page reconnect gap after initial loading fails', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const messages = Array.from({ length: 251 }, (_, index) => ({
+      id: String(index + 1).padStart(26, '0'),
+      from_agent: 'user',
+      content: `M${index + 1}`,
+      created_at: `2026-01-02T00:00:00.${String(123456 + index)}+00:00`,
+    }))
+    apiMock.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(guild.isConnected).toBe(false)
+    expect(wrapper.text()).toContain('Could not load messages')
+
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(0, 100), has_previous: false })
+    await wrapper.get('.body > button').trigger('click')
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith('/api/guilds/g1/conversations/42/messages?limit=100')
+    expect(wrapper.findAll('.chat-message')).toHaveLength(100)
+    expect(wrapper.text()).not.toContain('Could not load messages')
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(201), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(101, 201), has_previous: true })
+    apiMock.mockResolvedValueOnce({ messages: messages.slice(100, 101), has_previous: false })
+    guild.isConnected = true
+    await flushPromises()
+
+    const since = messages[99]!.created_at
+    expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages')).slice(2)).toEqual([
+      [`/api/guilds/g1/conversations/42/messages?${new URLSearchParams({ since })}`],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          since,
+          before: messages[201]!.created_at,
+          before_id: messages[201]!.id,
+          limit: '100',
+        })}`,
+      ],
+      [
+        `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({
+          since,
+          before: messages[101]!.created_at,
+          before_id: messages[101]!.id,
+          limit: '100',
+        })}`,
+      ],
+    ])
+    expect(wrapper.findAll('.chat-message').map((cell) => cell.get('.msg-content').text())).toEqual(
+      messages.map((message) => message.content),
+    )
+    expect(wrapper.find('.body > button').exists()).toBe(false)
+
+    guild.isConnected = false
+    await flushPromises()
+    apiMock.mockResolvedValueOnce({ messages: [], has_previous: false })
+    guild.isConnected = true
+    await flushPromises()
+    expect(apiMock).toHaveBeenLastCalledWith(
+      `/api/guilds/g1/conversations/42/messages?${new URLSearchParams({ since: messages[250]!.created_at })}`,
+    )
+    expect(wrapper.findAll('.chat-message')).toHaveLength(251)
+  })
+
+  it('queues reconnect during initial loading and disables earlier loading until it settles', async () => {
     const guild = useGuildStore()
     guild.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
@@ -1108,18 +1442,21 @@ describe('ConversationDetailPanel worker activity', () => {
           resolveHistory = resolve
         }),
     )
-    apiMock.mockResolvedValueOnce([])
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
-    const button = wrapper.get('.body button')
+    const button = wrapper.get('.body > button')
     expect(button.attributes('disabled')).toBeDefined()
     guild.isConnected = true
     await flushPromises()
     expect(apiMock.mock.calls.filter(([path]) => path.includes('/messages'))).toHaveLength(1)
-    apiMock.mockResolvedValueOnce([
-      { id: 2, content: 'Missed', created_at: '2026-01-02T00:30:00Z' },
-    ])
-    resolveHistory([{ id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00.123456Z' }])
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '2', content: 'Missed', created_at: '2026-01-02T00:30:00Z' }],
+      has_previous: false,
+    })
+    resolveHistory({
+      messages: [{ id: '1', content: 'Cached', created_at: '2026-01-02T00:00:00.123456Z' }],
+      has_previous: true,
+    })
     await flushPromises()
     expect(apiMock).toHaveBeenLastCalledWith(
       '/api/guilds/g1/conversations/42/messages?since=2026-01-02T00%3A00%3A00.123456Z',
@@ -1127,34 +1464,33 @@ describe('ConversationDetailPanel worker activity', () => {
     expect(wrapper.text()).toContain('Cached')
     expect(wrapper.text()).toContain('Missed')
     expect(button.attributes('disabled')).toBeUndefined()
-    wrapper.unmount()
   })
 
-  it('preserves cached history and offers retry when full-history loading fails', async () => {
+  it('preserves cached history and offers retry when loading earlier activity fails', async () => {
     const guild = useGuildStore()
     guild.currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [{ ...CONVERSATION }]
-    apiMock.mockResolvedValueOnce([
-      { id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00Z' },
-    ])
-    apiMock.mockResolvedValueOnce([])
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '1', content: 'Cached', created_at: '2026-01-02T00:00:00Z' }],
+      has_previous: true,
+    })
     const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
     await flushPromises()
     apiMock.mockRejectedValueOnce(new Error('offline'))
-    await wrapper.get('.body button').trigger('click')
+    await wrapper.get('.body > button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Cached')
-    expect(wrapper.text()).toContain('Could not load full history')
-    expect(wrapper.get('.body button').attributes('disabled')).toBeUndefined()
-    apiMock.mockResolvedValueOnce([
-      { id: 0, content: 'Older', created_at: '2026-01-01T00:00:00Z' },
-      { id: 1, content: 'Cached', created_at: '2026-01-02T00:00:00Z' },
-    ])
-    await wrapper.get('.body button').trigger('click')
+    expect(wrapper.text()).toContain('Could not load earlier activity')
+    expect(wrapper.get('.body > button').attributes('disabled')).toBeUndefined()
+    apiMock.mockResolvedValueOnce({
+      messages: [{ id: '0', content: 'Older', created_at: '2026-01-01T00:00:00Z' }],
+      has_previous: false,
+    })
+    await wrapper.get('.body > button').trigger('click')
     await flushPromises()
     expect(wrapper.text()).toContain('Older')
     expect(wrapper.text()).toContain('Cached')
-    expect(wrapper.find('.body button').exists()).toBe(false)
-    wrapper.unmount()
+    expect(wrapper.text()).not.toContain('Could not load earlier activity')
+    expect(wrapper.find('.body > button').exists()).toBe(false)
   })
 })

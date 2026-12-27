@@ -30,7 +30,10 @@ describe('IssueForemanPane', () => {
     guild = useGuildStore()
     guild.currentGuild = { id: 'g1' }
     convs = useConversationsStore()
-    vi.spyOn(convs, 'fetchConversationMessages').mockResolvedValue([])
+    vi.spyOn(convs, 'fetchConversationMessages').mockResolvedValue({
+      messages: [],
+      has_previous: false,
+    })
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -92,6 +95,30 @@ describe('IssueForemanPane', () => {
     const openTab = vi.spyOn(ui, 'openConversationTab')
     await w.findAll('.ifp-open')[1]!.trigger('click')
     expect(openTab).toHaveBeenCalledWith(3)
+  })
+
+  it('shows recent history from a bounded page even when the conversation is older than an hour', async () => {
+    vi.spyOn(convs, 'ensureIssueConversations').mockResolvedValue([
+      conv(12, 'old conversation', '2024-01-01T00:00:00Z'),
+    ])
+    vi.mocked(convs.fetchConversationMessages).mockResolvedValue({
+      messages: [
+        {
+          type: 'chat',
+          from: 'foreman',
+          content: 'An older reply',
+          created_at: '2024-01-01T00:00:00Z',
+        },
+      ],
+      has_previous: true,
+    })
+    const w = render()
+    await w.find('.ifp-head').trigger('click')
+    await flushPromises()
+    expect(convs.fetchConversationMessages).toHaveBeenCalledExactlyOnceWith('g1', 12, {
+      limit: 50,
+    })
+    expect(w.find('.ifp-msg-text').text()).toBe('An older reply')
   })
 
   it('discards a previous issue lookup that finishes after switching issues', async () => {

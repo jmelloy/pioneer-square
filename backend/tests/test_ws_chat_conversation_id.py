@@ -161,7 +161,7 @@ def test_first_ai_response_appears_when_fetching_the_conversation(client, monkey
         headers={"Authorization": f"Bearer {token}"},
     )
     assert resp.status_code == 200
-    contents = [m["content"] for m in resp.json()]
+    contents = [m["content"] for m in resp.json()["messages"]]
 
     assert "hello foreman, this is my first message" in contents
     assert "Hello! I am the foreman's reply." in contents

@@ -103,7 +103,7 @@ async def test_dry_run_apply_removes_duplicate_entries_and_is_idempotent(seeded,
     token = make_auth_token(url)
     endpoint = f"/api/guilds/g-cleanup/conversations/{conversation}/messages"
     headers = {"Authorization": f"Bearer {token}"}
-    before = test_client.get(endpoint, headers=headers).json()
+    before = test_client.get(endpoint, headers=headers).json()["messages"]
 
     await cleanup.main("g-cleanup", False)
     assert "would delete 3" in capsys.readouterr().out
@@ -114,7 +114,7 @@ async def test_dry_run_apply_removes_duplicate_entries_and_is_idempotent(seeded,
         assert await cleanup.cleanup_guild(db, guild, apply=True, batch_size=1) == (3, 3)
     assert await _snapshot(factory, Message) == [m for m in messages if m["guild_id"] != guild]
     assert await _snapshot(factory, TaskLog) == logs
-    after = test_client.get(endpoint, headers=headers).json()
+    after = test_client.get(endpoint, headers=headers).json()["messages"]
     assert [row["id"] for row in after] == [
         f"log:{row['id']}" for row in logs if row["task_id"] == "t-cleanup"
     ]
@@ -141,7 +141,7 @@ async def test_dry_run_apply_removes_duplicate_entries_and_is_idempotent(seeded,
     assert (
         test_client.get(
             endpoint, headers=headers, params={"since": before[-1]["created_at"]}
-        ).json()
+        ).json()["messages"]
         == []
     )
     async with factory() as db:
