@@ -70,15 +70,27 @@
         </ul>
       </section>
 
-      <section v-if="files.length" class="ctx-section">
+      <section v-if="files.length || hasPrevious" class="ctx-section">
         <h3 class="ctx-label">Files · {{ files.length }}</h3>
         <ul v-artifacts class="ctx-list">
           <li v-for="file in files" :key="file.url">
             <a class="file-link" :href="file.url" target="_blank" rel="noopener">{{ file.name }}</a>
           </li>
         </ul>
-        <p class="ctx-empty">The Foreman sees these as links, not their contents.</p>
+        <p v-if="files.length" class="ctx-empty">
+          The Foreman sees these as links, not their contents.
+        </p>
+        <button
+          v-if="hasPrevious"
+          type="button"
+          class="ctx-action earlier-files"
+          :disabled="historyLoading"
+          @click="loadHistory(true)"
+        >
+          {{ historyLoading ? 'Loading…' : 'Load earlier files' }}
+        </button>
       </section>
+      <p v-if="historyError" class="ctx-empty" role="alert">{{ historyError }}</p>
     </template>
 
     <template v-if="!conversation || isGuild">
@@ -112,6 +124,7 @@ import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useGitHubStore } from '../../stores/github'
 import { api } from '../../utils/api'
+import { mergeConversationMessages, previousMessagePage } from '../../utils/conversationHistory'
 import DebugSidebar from '../DebugSidebar.vue'
 import TaskTreeRow from '../sidebar/TaskTreeRow.vue'
 import { vArtifacts } from '../../utils/artifacts'
@@ -269,6 +282,10 @@ async function loadTasks() {
 // Uploads are posted as markdown links to /api/artifacts/…; images use ![name](url).
 const ARTIFACT_LINK = /!?\[([^\]]*)\]\(([^)\s]*\/api\/artifacts\/[^)\s]*)\)/g
 const history = ref<ChatMessage[]>([])
+const hasPrevious = ref(false)
+const historyLoading = ref(false)
+const historyError = ref('')
+let historyRequest = 0
 const files = computed(() => {
   const live = guildStore.messages.filter(
     (msg) => (msg as ChatMessage).conversationId === conversationId.value,
@@ -280,16 +297,26 @@ const files = computed(() => {
   return [...found].map(([url, name]) => ({ url, name }))
 })
 
-async function loadHistory() {
+async function loadHistory(earlier = false) {
   const guildId = guildStore.currentGuild?.id
   const id = conversationId.value
-  history.value = []
-  if (!guildId || id == null) return
+  if (!guildId || id == null || historyLoading.value) return
+  const mine = historyRequest
+  const cursor = earlier ? previousMessagePage(history.value) : {}
+  historyLoading.value = true
+  historyError.value = ''
   try {
-    const page = await conversationsStore.fetchConversationMessages(guildId, id)
-    if (id === conversationId.value) history.value = page
+    const page = await conversationsStore.fetchConversationMessages(guildId, id, {
+      ...cursor,
+      limit: cursor.before ? 100 : 50,
+    })
+    if (mine !== historyRequest) return
+    history.value = mergeConversationMessages(history.value, page.messages)
+    hasPrevious.value = page.has_previous
   } catch {
-    // The list is extra; the conversation panel reports message load errors.
+    if (mine === historyRequest) historyError.value = 'Could not load files. Try again.'
+  } finally {
+    if (mine === historyRequest) historyLoading.value = false
   }
 }
 
@@ -312,7 +339,12 @@ async function loadUsage() {
 
 watch(
   [conversationId, () => guildStore.currentGuild?.id],
-  () => {
+  (_, __, onCleanup) => {
+    onCleanup(() => historyRequest++)
+    history.value = []
+    hasPrevious.value = false
+    historyLoading.value = false
+    historyError.value = ''
     usage.value = null
     void loadUsage()
     void loadHistory()

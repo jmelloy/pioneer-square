@@ -1,6 +1,6 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { flushPromises, mount } from '@vue/test-utils'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import ConversationContext from '../chat-pane/ConversationContext.vue'
 import { useConversationsStore } from '../../stores/conversations'
 import { useGuildStore } from '../../stores/guild'
@@ -8,7 +8,9 @@ import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
 import { useGitHubStore } from '../../stores/github'
 import { api } from '../../utils/api'
-import type { Task } from '../../types'
+import type { ChatMessage, Task } from '../../types'
+
+enableAutoUnmount(afterEach)
 
 vi.mock('../../utils/api', async () => {
   const actual = await vi.importActual<typeof import('../../utils/api')>('../../utils/api')
@@ -16,17 +18,19 @@ vi.mock('../../utils/api', async () => {
 })
 
 let messages: unknown[] = []
+let messagePages: { messages: unknown[]; has_previous: boolean }[] = []
 let finishedTasks: unknown[] = []
 
 describe('ConversationContext', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     messages = []
+    messagePages = []
     finishedTasks = []
     vi.mocked(api).mockReset()
     vi.mocked(api).mockImplementation(async (url: string) =>
-      url.endsWith('/messages')
-        ? messages
+      url.includes('/messages')
+        ? (messagePages.shift() ?? { messages, has_previous: false })
         : url.includes('/tasks?')
           ? finishedTasks
           : { tokens: 90_000, budget: 120_000 },
@@ -48,6 +52,8 @@ describe('ConversationContext', () => {
       { id: 't-2', name: 'other', state: 'pending', conversation_ids: [8] },
     ] as Task[]
   })
+
+  afterEach(() => vi.restoreAllMocks())
 
   it('shows the guild queue on the Factory Floor', () => {
     const wrapper = mount(ConversationContext)
@@ -141,7 +147,196 @@ describe('ConversationContext', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Files · 2')
     expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['plan.pdf', 'shot.png'])
+    expect(api).toHaveBeenCalledWith('/api/guilds/g1/conversations/7/messages?limit=50')
   })
+
+  it('loads only the latest 50 initially and discovers older files on demand', async () => {
+    const timestamp = '2026-03-01T00:00:00.123456Z'
+    messagePages = [
+      {
+        messages: [
+          {
+            id: 'm-2',
+            created_at: timestamp,
+            content: '[new.pdf](https://x.test/api/artifacts/new/public)',
+          },
+        ],
+        has_previous: true,
+      },
+      {
+        messages: [
+          {
+            id: 'm-1',
+            created_at: timestamp,
+            content: '[old.pdf](https://x.test/api/artifacts/old/public)',
+          },
+        ],
+        has_previous: false,
+      },
+    ]
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['new.pdf'])
+    expect(vi.mocked(api).mock.calls.filter(([url]) => url.includes('/messages'))).toHaveLength(1)
+    expect(wrapper.get('.earlier-files').text()).toBe('Load earlier files')
+    await wrapper.get('.earlier-files').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['old.pdf', 'new.pdf'])
+    expect(wrapper.find('.earlier-files').exists()).toBe(false)
+    const requests = vi.mocked(api).mock.calls.filter(([url]) => url.includes('/messages'))
+    expect(requests).toHaveLength(2)
+    expect(requests[0]![0]).toBe('/api/guilds/g1/conversations/7/messages?limit=50')
+    expect(Object.fromEntries(new URL(requests[1]![0], 'https://x.test').searchParams)).toEqual({
+      before: timestamp,
+      before_id: 'm-2',
+      limit: '100',
+    })
+  })
+
+  it('offers earlier files even when the latest page has no attachments', async () => {
+    messagePages = [
+      {
+        messages: [{ id: 'm-2', created_at: '2026-03-01T00:00:00Z', content: 'No files here' }],
+        has_previous: true,
+      },
+      {
+        messages: [{ content: '[old.pdf](https://x.test/api/artifacts/old/public)' }],
+        has_previous: false,
+      },
+    ]
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Files · 0')
+    await wrapper.get('.earlier-files').trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['old.pdf'])
+  })
+
+  it('retains discovered files and retries the same cursor after an older page fails', async () => {
+    const history = vi.spyOn(useConversationsStore(), 'fetchConversationMessages')
+    history.mockResolvedValueOnce({
+      messages: [
+        {
+          type: 'chat',
+          from: 'user',
+          id: 'm-2',
+          created_at: '2026-03-01T00:00:00Z',
+          content: '[new.pdf](https://x.test/api/artifacts/new/public)',
+        },
+      ],
+      has_previous: true,
+    })
+    history.mockRejectedValueOnce(new Error('Offline'))
+    history.mockResolvedValueOnce({ messages: [], has_previous: false })
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    await wrapper.get('.earlier-files').trigger('click')
+    await flushPromises()
+    expect(history).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['new.pdf'])
+    expect(wrapper.get('[role="alert"]').text()).toBe('Could not load files. Try again.')
+    expect(wrapper.get('.earlier-files').attributes('disabled')).toBeUndefined()
+    await wrapper.get('.earlier-files').trigger('click')
+    await flushPromises()
+    expect(history).toHaveBeenCalledTimes(3)
+    expect(history.mock.calls[2]).toEqual(history.mock.calls[1])
+    expect(history.mock.calls[2]).toEqual([
+      'g1',
+      7,
+      { before: '2026-03-01T00:00:00Z', beforeId: 'm-2', limit: 100 },
+    ])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['new.pdf'])
+  })
+
+  it('discards a stale initial history page when the conversation changes', async () => {
+    let resolve!: (page: { messages: ChatMessage[]; has_previous: boolean }) => void
+    const history = vi.spyOn(useConversationsStore(), 'fetchConversationMessages')
+    history.mockReturnValueOnce(new Promise((done) => (resolve = done)))
+    const wrapper = mount(ConversationContext)
+    const ui = useUiStore()
+    ui.openConversationTab(7)
+    await flushPromises()
+    ui.activeTab = 'factory'
+    await flushPromises()
+    resolve({
+      messages: [
+        {
+          type: 'chat',
+          from: 'user',
+          id: 'm-1',
+          created_at: '2026-03-01T00:00:00Z',
+          content: '[stale.pdf](https://x.test/api/artifacts/stale/public)',
+        },
+      ],
+      has_previous: true,
+    })
+    await flushPromises()
+    expect(history).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.file-link')).toHaveLength(0)
+  })
+
+  it.each(['conversation', 'guild'])(
+    'discards stale earlier-file requests after changing %s',
+    async (scope) => {
+      let resolve!: (page: { messages: ChatMessage[]; has_previous: boolean }) => void
+      const history = vi.spyOn(useConversationsStore(), 'fetchConversationMessages')
+      history.mockResolvedValueOnce({
+        messages: [
+          {
+            type: 'chat',
+            from: 'user',
+            id: 'm-2',
+            created_at: '2026-03-01T00:00:00Z',
+            content: 'No files',
+          },
+        ],
+        has_previous: true,
+      })
+      history.mockReturnValueOnce(new Promise((done) => (resolve = done)))
+      history.mockResolvedValueOnce({ messages: [], has_previous: false })
+      const wrapper = mount(ConversationContext)
+      const ui = useUiStore()
+      ui.openConversationTab(7)
+      await flushPromises()
+      await wrapper.get('.earlier-files').trigger('click')
+      expect(wrapper.get('.earlier-files').attributes('disabled')).toBeDefined()
+      await wrapper.get('.earlier-files').trigger('click')
+      expect(history).toHaveBeenCalledTimes(2)
+      if (scope === 'guild') useGuildStore().currentGuild = { id: 'g2' }
+      else {
+        useConversationsStore().conversations.push({
+          ...useConversationsStore().conversations[0]!,
+          id: 8,
+        })
+        ui.openConversationTab(8)
+      }
+      await flushPromises()
+      expect(history).toHaveBeenLastCalledWith(
+        scope === 'guild' ? 'g2' : 'g1',
+        scope === 'guild' ? 7 : 8,
+        { limit: 50 },
+      )
+      resolve({
+        messages: [
+          {
+            type: 'chat',
+            from: 'user',
+            content: '[stale.pdf](https://x.test/api/artifacts/stale/public)',
+          },
+        ],
+        has_previous: true,
+      })
+      await flushPromises()
+      expect(history).toHaveBeenCalledTimes(3)
+      expect(wrapper.findAll('.file-link')).toHaveLength(0)
+      expect(wrapper.find('.earlier-files').exists()).toBe(false)
+      expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    },
+  )
 
   it('links issues with title and state, and PRs including finished tasks', async () => {
     useConversationsStore().conversations[0]!.linked_issues = [

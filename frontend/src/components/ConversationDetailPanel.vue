@@ -87,7 +87,7 @@
           :disabled="loadingOlder || loadingMessages || syncingMessages"
           @click="loadOlder"
         >
-          {{ loadingOlder ? 'Loading…' : 'Load all activity' }}
+          {{ loadingOlder ? 'Loading…' : 'Load earlier activity' }}
         </button>
         <div v-if="messagesError" class="chat-empty">{{ messagesError }}</div>
         <div v-if="loadingMessages" class="chat-empty">Loading messages…</div>
@@ -250,6 +250,11 @@ import { formatClock, formatRelative } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
 import { vArtifacts } from '../utils/artifacts'
 import { ApiError } from '../utils/api'
+import {
+  mergeConversationMessages,
+  messageDate,
+  previousMessagePage,
+} from '../utils/conversationHistory'
 import { useChatGrouping, isToolUseGroup, msgSender } from '../composables/useChatGrouping'
 import type { GroupedMessage } from '../composables/useChatGrouping'
 import LogLine from './log-pane/LogLine.vue'
@@ -351,17 +356,22 @@ async function loadOlder() {
   const el = messagesEl.value
   const height = el?.scrollHeight || 0
   try {
-    const page = await conversationsStore.fetchConversationMessages(guildId, conversationId)
+    const page = await conversationsStore.fetchConversationMessages(guildId, conversationId, {
+      ...previousMessagePage(history.value),
+      limit: 100,
+    })
     if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
-    history.value = page
-    const latest = page.at(-1)
-    resumeSince.value = latest?.createdAt || latest?.created_at || resumeSince.value
-    hasOlder.value = false
+    history.value = mergeConversationMessages(page.messages, history.value)
+    if (!resumeSince.value) {
+      const latest = history.value.at(-1)
+      resumeSince.value = latest ? messageDate(latest) : undefined
+    }
+    hasOlder.value = page.has_previous
     messagesError.value = null
     await nextTick()
     if (el) el.scrollTop += el.scrollHeight - height
   } catch {
-    messagesError.value = 'Could not load full history. Try again.'
+    messagesError.value = 'Could not load earlier activity. Try again.'
   } finally {
     loadingOlder.value = false
   }
@@ -382,21 +392,9 @@ function _msgKey(m: ChatMessage): string {
 
 // Merge fetched history with the live feed, deduping messages the live feed
 // already delivered before/after the REST fetch landed.
-const messages = computed<ChatMessage[]>(() => {
-  const seen = new Set(history.value.map(_msgKey))
-  const merged = [...history.value]
-  for (const m of liveMessages.value) {
-    const key = _msgKey(m)
-    if (!seen.has(key)) {
-      seen.add(key)
-      merged.push(m)
-    }
-  }
-  return merged.sort(
-    (a, b) =>
-      Date.parse(a.createdAt || a.created_at || '') - Date.parse(b.createdAt || b.created_at || ''),
-  )
-})
+const messages = computed<ChatMessage[]>(() =>
+  mergeConversationMessages(history.value, liveMessages.value),
+)
 
 const toolGroupedMessages = useChatGrouping(messages)
 const groupedMessages = computed(() => {
@@ -523,9 +521,8 @@ async function load() {
   messagesError.value = null
   hasOlder.value = true
   loadingMessages.value = true
-  const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
-  resumeSince.value = since
-  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId, since)
+  resumeSince.value = undefined
+  const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId)
   // Bindings can change after the list was fetched, without a conversation update event.
   const metadataLoad = conversationsStore.fetchConversation(guildId, conversationId).catch((e) => {
     console.error('Failed to fetch conversation', e)
@@ -533,11 +530,12 @@ async function load() {
   try {
     const page = await messagesLoad
     if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
-    history.value = page
-    const latest = page.at(-1)
-    resumeSince.value = latest?.createdAt || latest?.created_at || since
+    history.value = page.messages
+    hasOlder.value = page.has_previous
+    const latest = page.messages.at(-1)
+    resumeSince.value = latest ? messageDate(latest) : undefined
   } catch {
-    messagesError.value = 'Could not load messages. Try loading all activity.'
+    messagesError.value = 'Could not load messages. Try loading earlier activity.'
   } finally {
     loadingMessages.value = false
     await metadataLoad
@@ -597,19 +595,35 @@ async function refreshMessages() {
   // Resume from REST history, not live events that can arrive during reconnect.
   const since = resumeSince.value
   try {
-    const page = await conversationsStore.fetchConversationMessages(
-      guildId,
-      conversationId,
-      since ?? new Date(Date.now() - 60 * 60 * 1000).toISOString(),
-    )
+    let page = await conversationsStore.fetchConversationMessages(guildId, conversationId, {
+      since,
+    })
+    const fillGap = since != null || history.value.length > 0
+    let fetched = page.messages
+    let previousId: string | undefined
+    // Drain a reconnect gap before advancing the cursor, even if it spans multiple pages.
+    while (fillGap && page.has_previous) {
+      if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+      const cursor = previousMessagePage(page.messages)
+      if (!cursor.beforeId || cursor.beforeId === previousId)
+        throw new Error('Invalid history cursor')
+      previousId = cursor.beforeId
+      page = await conversationsStore.fetchConversationMessages(guildId, conversationId, {
+        since,
+        ...cursor,
+        limit: 100,
+      })
+      fetched = mergeConversationMessages(page.messages, fetched)
+      if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    }
     if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
-    const seen = new Set(history.value.map(_msgKey))
-    history.value = [...history.value, ...page.filter((m) => !seen.has(_msgKey(m)))]
-    const latest = page.at(-1)
-    resumeSince.value = latest?.createdAt || latest?.created_at || since
+    history.value = mergeConversationMessages(history.value, fetched)
+    if (!since) hasOlder.value = page.has_previous
+    const latest = fetched.at(-1)
+    resumeSince.value = latest ? messageDate(latest) : since
     messagesError.value = null
   } catch {
-    messagesError.value = 'Could not refresh messages. Reconnect or load all activity to retry.'
+    messagesError.value = 'Could not refresh messages. Reconnect or load earlier activity to retry.'
   } finally {
     syncingMessages.value = false
     if (refreshPending) void refreshMessages()

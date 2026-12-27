@@ -191,7 +191,8 @@ final class ThreadModel {
     private(set) var messages: [ChatLine] = []
     private(set) var rows: [PiConversationRow] = []
     private(set) var hasEarlier = true
-    private var resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
+    private var resumeSince: String?
+    private var historyLoad: Task<Void, Never>?
     private(set) var sending = false
     private(set) var loadingEarlier = false
     private(set) var loadError: String?
@@ -218,28 +219,59 @@ final class ThreadModel {
     }
 
     func load(earlier: Bool = false) async {
-        guard let id else { return }
+        guard id != nil else { return }
         if earlier {
             guard !loadingEarlier else { return }
             loadingEarlier = true
         }
         defer { if earlier { loadingEarlier = false } }
+        // Derive each cursor after the previous load, never from overlapping snapshots.
+        let previous = historyLoad
+        let next = Task {
+            await previous?.value
+            if !Task.isCancelled { await loadPage(earlier: earlier) }
+        }
+        historyLoad = next
+        await withTaskCancellationHandler {
+            await next.value
+        } onCancel: {
+            next.cancel()
+        }
+    }
+
+    private func loadPage(earlier: Bool) async {
+        guard let id else { return }
+        let cursor = earlier ? messages.first { !$0.isLog } : nil
+        if earlier && (!hasEarlier || cursor == nil) { return }
         do {
             if conversation == nil {
                 conversation = try await workspace.api.conversation(id)
             }
-            let page = try await workspace.api.history(id, since: earlier ? nil : resumeSince)
-            try Task.checkCancellation()
-            let seen = Set(messages.map(\.id))
-            let added = page.filter { !seen.contains($0.id) }
-            if earlier {
-                hasEarlier = false
-                messages = page
-            } else {
-                messages += added
+            let since = earlier ? nil : resumeSince
+            var page = try await workspace.api.history(
+                id, since: since, before: cursor?.createdAt, beforeID: cursor?.id,
+                limit: earlier ? 100 : nil)
+            let hasPrevious = page.hasPrevious
+            var fetched = page.messages
+            // A bounded refresh can skip replies; fill the gap before advancing since.
+            if since != nil {
+                var before: ChatLine?
+                while page.hasPrevious {
+                    guard let oldest = page.oldestMessage, oldest.id != before?.id else {
+                        throw URLError(.badServerResponse)
+                    }
+                    before = oldest
+                    page = try await workspace.api.history(
+                        id, since: since, before: oldest.createdAt, beforeID: oldest.id, limit: 100)
+                    fetched += page.messages
+                    try Task.checkCancellation()
+                }
             }
+            try Task.checkCancellation()
+            messages = ChatLine.merged(messages, with: fetched)
+            if earlier || since == nil { hasEarlier = hasPrevious }
             rows = PiConversationRow.project(messages, preserving: rows)
-            if let latest = page.last { resumeSince = latest.createdAt }
+            if let latest = messages.last { resumeSince = latest.createdAt }
             loadError = nil
         } catch {
             if Task.isCancelled { return }
@@ -247,7 +279,7 @@ final class ThreadModel {
                 messages = []
                 rows = []
                 conversation = nil
-                resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
+                resumeSince = nil
                 hasEarlier = true
                 loadError = "Conversation unavailable. Check your access."
             } else {
@@ -290,7 +322,7 @@ struct ThreadView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     if model.hasEarlier {
-                        Button("Load all messages") { Task { await model.load(earlier: true) } }
+                        Button("Show more") { Task { await model.load(earlier: true) } }
                             .disabled(model.loadingEarlier)
                     }
                     if model.messages.isEmpty && model.id == nil {

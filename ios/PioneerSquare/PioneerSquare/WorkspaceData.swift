@@ -86,6 +86,31 @@ struct ChatLine: Identifiable, Decodable {
     var level: String? = nil
     var detail: LogPage.Entry.Detail? = nil
     var taskId: String? = nil
+
+    var isLog: Bool { id.hasPrefix("log:") }
+
+    var timestamp: Date {
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: createdAt.contains("."))
+        return (try? format.parse(createdAt)) ?? .distantPast
+    }
+
+    static func merged(_ existing: [ChatLine], with page: [ChatLine]) -> [ChatLine] {
+        var unique = Dictionary(uniqueKeysWithValues: existing.map { ($0.id, $0) })
+        for line in page { unique[line.id] = line }
+        return unique.values.map { (line: $0, timestamp: $0.timestamp) }.sorted {
+            if $0.timestamp != $1.timestamp { return $0.timestamp < $1.timestamp }
+            if $0.line.isLog != $1.line.isLog { return $0.line.isLog }
+            return $0.line.id < $1.line.id
+        }.map(\.line)
+    }
+}
+
+struct ConversationPage: Decodable {
+    let messages: [ChatLine]
+    let hasPrevious: Bool
+
+    // Pages count chat Messages, not the interleaved TaskLogs.
+    var oldestMessage: ChatLine? { messages.first { !$0.isLog } }
 }
 
 struct LogPage: Decodable {
@@ -310,12 +335,19 @@ struct WorkspaceAPI {
     }
 
     // Preserve the server's timestamp string: Date round-trips can lose cursor precision.
-    func history(_ id: Int, since: String? = nil) async throws -> [ChatLine] {
-        var url = threads.appending(path: "\(id)/messages")
-        if let since {
-            url = url.appending(queryItems: [URLQueryItem(name: "since", value: since)])
-        }
-        return try await client.request(url, token: token)
+    func history(
+        _ id: Int, since: String? = nil, before: String? = nil, beforeID: String? = nil,
+        limit: Int? = nil
+    ) async throws -> ConversationPage {
+        let query = [
+            URLQueryItem(name: "since", value: since),
+            URLQueryItem(name: "before", value: before),
+            URLQueryItem(name: "before_id", value: beforeID),
+            URLQueryItem(name: "limit", value: limit.map(String.init)),
+        ].filter { $0.value != nil }
+        let url = threads.appending(path: "\(id)/messages")
+        return try await client.request(
+            query.isEmpty ? url : url.appending(queryItems: query), token: token)
     }
 
     func post(_ content: String, to id: Int?, taskID: String?, name: String = "") async throws

@@ -30,6 +30,18 @@ export interface ConversationListOptions {
   signal?: AbortSignal
 }
 
+export interface ConversationHistoryOptions {
+  since?: string
+  before?: string
+  beforeId?: string
+  limit?: number
+}
+
+export interface ConversationHistoryPage {
+  messages: ChatMessage[]
+  has_previous: boolean
+}
+
 export const useConversationsStore = defineStore('conversations', () => {
   const uiStore = useUiStore()
   const conversations = ref<Conversation[]>([])
@@ -97,18 +109,20 @@ export const useConversationsStore = defineStore('conversations', () => {
     return conversation
   }
 
-  // Exclusive ISO timestamp (with timezone), kept verbatim for microsecond cursors.
-  // Omit since for full history. Results are oldest first, separate from
-  // the guild-wide `guildStore.messages` feed so ConversationDetailPanel can
-  // show just this conversation instead of the flat comms pane.
+  // Preserve exact timestamp strings for PostgreSQL microsecond cursors.
   async function fetchConversationMessages(
     guildId: string,
     conversationId: number,
-    since?: string,
-  ): Promise<ChatMessage[]> {
-    return api<ChatMessage[]>(
+    options: ConversationHistoryOptions = {},
+  ): Promise<ConversationHistoryPage> {
+    const params = new URLSearchParams()
+    if (options.since != null) params.set('since', options.since)
+    if (options.before != null) params.set('before', options.before)
+    if (options.beforeId != null) params.set('before_id', options.beforeId)
+    if (options.limit != null) params.set('limit', String(options.limit))
+    return api<ConversationHistoryPage>(
       `/api/guilds/${guildId}/conversations/${conversationId}/messages` +
-        (since != null ? `?${new URLSearchParams({ since })}` : ''),
+        (params.size ? `?${params}` : ''),
     )
   }
 
@@ -153,6 +167,7 @@ export const useConversationsStore = defineStore('conversations', () => {
       json: { content },
     })
     return {
+      id: created.id,
       type: 'chat',
       from: 'user',
       to: 'foreman',

@@ -58,7 +58,7 @@ from models import (
 )
 from pydantic import AwareDatetime, BaseModel, Field, field_validator, model_validator
 from routes.tasks import conversation_task_trees
-from sqlalchemy import delete, func, literal_column
+from sqlalchemy import delete, func, literal_column, tuple_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
@@ -815,13 +815,18 @@ async def list_conversation_messages(
     db: AsyncSession = Depends(get_db_dep),
     *,
     since: Annotated[AwareDatetime | None, Query()] = None,
+    before: Annotated[AwareDatetime | None, Query()] = None,
+    before_id: Annotated[str | None, Query(pattern=r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ):
-    """Return all entries strictly newer than ``since``, oldest first.
+    """Page Messages newest first, then merge visible logs and return oldest first.
 
-    ``since`` must include a timezone; comparison retains microsecond precision.
-    Omit it for full history. Equal timestamps sort logs before messages, then by
-    the source's native id.
+    Date bounds are exclusive. Pair ``before`` with a Message ``before_id`` to
+    traverse timestamp ties; logs at that boundary overlap for client deduplication.
+    The limit counts Messages, not logs. The final page includes remaining older logs.
     """
+    if before_id is not None and before is None:
+        raise HTTPException(status_code=422, detail="before_id requires before")
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
     message_query = select(Message).where(
         col(Message.conversation_id) == conversation.id,
@@ -838,7 +843,27 @@ async def list_conversation_messages(
     if since is not None:
         message_query = message_query.where(col(Message.created_at) > since)
         log_query = log_query.where(col(TaskLog.timestamp) > since)
-    messages = (await db.exec(message_query)).all()
+    if before is not None:
+        if before_id is None:
+            message_query = message_query.where(col(Message.created_at) < before)
+            log_query = log_query.where(col(TaskLog.timestamp) < before)
+        else:
+            message_query = message_query.where(
+                tuple_(col(Message.created_at), col(Message.id)) < tuple_(before, before_id)
+            )
+            # Logs precede all Messages at a tie; replay them rather than lose any.
+            log_query = log_query.where(col(TaskLog.timestamp) <= before)
+    messages = (
+        await db.exec(
+            message_query.order_by(col(Message.created_at).desc(), col(Message.id).desc()).limit(
+                limit + 1
+            )
+        )
+    ).all()
+    has_previous = len(messages) > limit
+    messages = messages[:limit]
+    if has_previous:
+        log_query = log_query.where(col(TaskLog.timestamp) >= messages[-1].created_at)
     logs = (await db.exec(log_query)).all()
     entries = sorted(
         [*messages, *logs],
@@ -848,6 +873,9 @@ async def list_conversation_messages(
             row.id,
         ),
     )
-    return await message_payloads(
-        entries, db, guild_id, conversation.guild_id, conversation_id=conversation.id
-    )
+    return {
+        "messages": await message_payloads(
+            entries, db, guild_id, conversation.guild_id, conversation_id=conversation.id
+        ),
+        "has_previous": has_previous,
+    }

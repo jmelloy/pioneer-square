@@ -94,7 +94,8 @@ async def test_timeline_reads_indexed_timestamp_window(client, monkeypatch):
         monkeypatch.setattr(db, "exec", capture)
         since = datetime(2026, 1, 1, tzinfo=UTC) + timedelta(seconds=1970)
         rows = await list_conversation_messages(slug, conversation_id, "unused", db, since=since)
-    assert len(rows) == 120
+    assert len(rows["messages"]) == 120
+    assert rows["has_previous"] is False
     assert len(statements) == 1
     with _sync_session(db_url) as session:
         sql = str(statements[0].compile(session.get_bind(), compile_kwargs={"literal_binds": True}))
