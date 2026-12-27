@@ -24,7 +24,7 @@
         </p>
       </section>
 
-      <section class="ctx-section">
+      <section v-if="!isGuild" class="ctx-section">
         <h3 class="ctx-label">Tasks · {{ tasks.length }}</h3>
         <p v-if="!tasks.length" class="ctx-empty">No open tasks.</p>
         <ul v-else class="ctx-list">
@@ -53,7 +53,7 @@
       </section>
     </template>
 
-    <template v-else>
+    <template v-if="!conversation || isGuild">
       <section class="ctx-section">
         <h3 class="ctx-label">Guild</h3>
         <ul class="ctx-list">
@@ -64,7 +64,7 @@
         </ul>
         <p v-if="!queue.length" class="ctx-empty">No open tasks.</p>
         <button
-          v-if="conversationsStore.guildConversation"
+          v-if="conversationsStore.guildConversation && !conversation"
           type="button"
           class="guild-link"
           @click="openGuild"
@@ -101,6 +101,8 @@ const conversationId = computed(() => {
 const conversation = computed(() =>
   conversationsStore.conversations.find((c) => c.id === conversationId.value),
 )
+
+const isGuild = computed(() => conversation.value?.kind === 'guild')
 
 const tasks = computed(() =>
   tasksStore.liveTasks.filter((task) => {
@@ -150,7 +152,7 @@ async function loadUsage() {
 }
 
 watch(
-  conversationId,
+  [conversationId, () => guildStore.currentGuild?.id],
   () => {
     usage.value = null
     void loadUsage()

@@ -53,4 +53,34 @@ describe('ConversationContext', () => {
     expect(wrapper.text()).toContain('users table')
     expect(wrapper.text()).not.toContain('other')
   })
+
+  it('shows the guild queue, not a task list, on the Guild conversation', async () => {
+    const conversations = useConversationsStore()
+    conversations.conversations.push({
+      ...conversations.conversations[0],
+      id: 9,
+      kind: 'guild',
+      user_id: null,
+      name: 'Guild',
+    })
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(9)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/guilds/g1/conversations/9/context')
+    expect(wrapper.text()).not.toContain('Tasks ·')
+    expect(wrapper.text()).toContain('pending')
+    expect(wrapper.text()).not.toContain('Open Guild conversation')
+  })
+
+  it('loads context use once the guild arrives after a direct link', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = null
+    useUiStore().openConversationTab(7)
+    const wrapper = mount(ConversationContext)
+    await flushPromises()
+    expect(api).not.toHaveBeenCalled()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    await flushPromises()
+    expect(wrapper.text()).toContain('75% full')
+  })
 })

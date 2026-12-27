@@ -557,8 +557,7 @@ onUnmounted(
   border: 1px solid var(--color-brass-dark);
   border-radius: 3px;
   color: var(--color-text);
-  font: inherit;
-  font-size: var(--text-small);
+  font: var(--text-input) / 1.5 var(--font-ui);
 }
 
 .ask-send {
@@ -573,6 +572,13 @@ onUnmounted(
 .ask-send:disabled {
   opacity: 0.45;
   cursor: default;
+}
+
+@media (max-width: 700px) {
+  .ask-send {
+    min-width: 44px;
+    min-height: 44px;
+  }
 }
 
 .ask-error {
