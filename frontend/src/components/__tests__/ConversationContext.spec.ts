@@ -6,6 +6,7 @@ import { useConversationsStore } from '../../stores/conversations'
 import { useGuildStore } from '../../stores/guild'
 import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
+import { useGitHubStore } from '../../stores/github'
 import { api } from '../../utils/api'
 import type { Task } from '../../types'
 
@@ -15,14 +16,20 @@ vi.mock('../../utils/api', async () => {
 })
 
 let messages: unknown[] = []
+let finishedTasks: unknown[] = []
 
 describe('ConversationContext', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     messages = []
+    finishedTasks = []
     vi.mocked(api).mockReset()
     vi.mocked(api).mockImplementation(async (url: string) =>
-      url.endsWith('/messages') ? messages : { tokens: 90_000, budget: 120_000 },
+      url.endsWith('/messages')
+        ? messages
+        : url.includes('/tasks?')
+          ? finishedTasks
+          : { tokens: 90_000, budget: 120_000 },
     )
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [
@@ -134,5 +141,54 @@ describe('ConversationContext', () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Files · 2')
     expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['plan.pdf', 'shot.png'])
+  })
+
+  it('links issues with title and state, and PRs including finished tasks', async () => {
+    useConversationsStore().conversations[0]!.linked_issues = [
+      { repo: 'acme/app', issue_number: 5 },
+    ]
+    useGitHubStore().issues = [
+      { id: 1, number: 5, title: 'Clean up tables', state: 'open', repo: 'acme/app' },
+    ] as never
+    useTasksStore().tasks = [
+      {
+        id: 't-1',
+        name: 'users table',
+        state: 'awaiting-review',
+        conversation_ids: [7],
+        pr_url: 'https://github.com/acme/app/pull/12',
+        issue_repo: 'acme/app',
+        issue_number: 9,
+        issue_state: 'closed',
+      },
+    ] as Task[]
+    finishedTasks = [
+      { id: 't-1', conversation_id: 7, issue_title: 'Index the orders table' },
+      {
+        id: 't-2',
+        name: 'orders table',
+        state: 'done',
+        conversation_id: 7,
+        finished_at: '2026-03-01T00:00:00Z',
+        pr_url: 'https://github.com/acme/app/pull/11',
+        completion_reason: 'pr_merged',
+      },
+    ]
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/guilds/g1/tasks?conversation_id=7')
+    const rows = wrapper.findAll('.link-row').map((row) =>
+      row
+        .findAll('span, a')
+        .map((el) => el.text())
+        .join(' '),
+    )
+    expect(rows).toEqual([
+      '○ app#5 Clean up tables',
+      '✓ app#9 Index the orders table',
+      '⇄ PR #12 open · users table',
+      '⇄ PR #11 merged · orders table',
+    ])
   })
 })

@@ -38,17 +38,34 @@
         </div>
       </section>
 
-      <section v-if="conversation.linked_issues?.length" class="ctx-section">
+      <section v-if="issues.length || pulls.length" class="ctx-section">
         <h3 class="ctx-label">Linked</h3>
         <ul class="ctx-list">
-          <li v-for="issue in conversation.linked_issues" :key="issue.repo + issue.issue_number">
-            <a
-              class="mono"
-              :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
-              target="_blank"
-              rel="noopener"
-              >{{ issue.repo }}#{{ issue.issue_number }} ↗</a
+          <li v-for="issue in issues" :key="issue.url" class="link-row">
+            <span
+              class="link-state"
+              :class="'link-' + issue.state"
+              role="img"
+              :aria-label="`Issue ${issue.state}`"
+              >{{ issue.state === 'closed' ? '✓' : '○' }}</span
             >
+            <a class="mono" :href="issue.url" :title="issue.ref" target="_blank" rel="noopener">{{
+              issue.label
+            }}</a>
+            <span v-if="issue.title" class="link-title" :title="issue.title">{{
+              issue.title
+            }}</span>
+          </li>
+          <li v-for="pr in pulls" :key="pr.url" class="link-row">
+            <span
+              class="link-state"
+              :class="'link-' + pr.state"
+              role="img"
+              :aria-label="`Pull request ${pr.state}`"
+              >⇄</span
+            >
+            <a class="mono" :href="pr.url" target="_blank" rel="noopener">{{ pr.label }}</a>
+            <span class="link-title" :title="pr.taskName">{{ pr.state }} · {{ pr.taskName }}</span>
           </li>
         </ul>
       </section>
@@ -93,6 +110,7 @@ import { useConversationsStore } from '../../stores/conversations'
 import { useGuildStore } from '../../stores/guild'
 import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
+import { useGitHubStore } from '../../stores/github'
 import { api } from '../../utils/api'
 import DebugSidebar from '../DebugSidebar.vue'
 import TaskTreeRow from '../sidebar/TaskTreeRow.vue'
@@ -108,6 +126,7 @@ const uiStore = useUiStore()
 const guildStore = useGuildStore()
 const tasksStore = useTasksStore()
 const conversationsStore = useConversationsStore()
+const githubStore = useGitHubStore()
 
 const conversationId = computed(() => {
   const match = /^conversation-(\d+)$/.exec(uiStore.activeTab)
@@ -174,6 +193,79 @@ const foremanReplies = computed(
     ).length,
 )
 
+// Finished tasks (often the ones with merged PRs) leave the live store, so fetch them too.
+const conversationTasks = ref<Task[]>([])
+const linkedTasks = computed(() => {
+  const id = conversationId.value
+  if (id == null) return []
+  const byId = new Map(conversationTasks.value.map((task) => [task.id, task]))
+  // Live rows win, but they lack issue_title, which only the fetched rows carry.
+  for (const task of tasksStore.tasks)
+    if (inConversation(task, id))
+      byId.set(task.id, {
+        ...task,
+        issue_title: task.issue_title ?? byId.get(task.id)?.issue_title,
+      })
+  return [...byId.values()]
+})
+
+const issues = computed(() => {
+  const refs = new Map<string, { repo: string; number: number }>()
+  for (const i of conversation.value?.linked_issues ?? [])
+    refs.set(`${i.repo}#${i.issue_number}`, { repo: i.repo, number: i.issue_number })
+  for (const t of linkedTasks.value)
+    if (t.issue_repo && t.issue_number != null)
+      refs.set(`${t.issue_repo}#${t.issue_number}`, { repo: t.issue_repo, number: t.issue_number })
+  return [...refs].map(([ref, { repo, number }]) => {
+    const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
+    // The GitHub cache can be empty; tasks carry webhook-fed issue state and title.
+    const task = linkedTasks.value.find((t) => t.issue_repo === repo && t.issue_number === number)
+    const known = cached?.state ?? task?.issue_state
+    return {
+      ref,
+      url: `https://github.com/${repo}/issues/${number}`,
+      // ponytail: short repo name; the full name is in the tooltip.
+      label: `${repo.split('/').pop()}#${number}`,
+      title: cached?.title ?? task?.issue_title ?? undefined,
+      state: known === 'open' || known === 'closed' ? known : 'unknown',
+    }
+  })
+})
+
+const pulls = computed(() => {
+  const seen = new Map<string, { url: string; label: string; state: string; taskName: string }>()
+  for (const task of linkedTasks.value) {
+    if (!task.pr_url || seen.has(task.pr_url)) continue
+    const state =
+      task.pr_state === 'merged' || task.completion_reason === 'pr_merged'
+        ? 'merged'
+        : task.completion_reason === 'pr_closed_unmerged'
+          ? 'closed'
+          : (task.pr_state ?? 'open')
+    const number = task.pr_url.match(/\/pull\/(\d+)/)?.[1]
+    seen.set(task.pr_url, {
+      url: task.pr_url,
+      label: number ? `PR #${number}` : 'PR',
+      state,
+      taskName: task.name || task.id,
+    })
+  }
+  return [...seen.values()]
+})
+
+async function loadTasks() {
+  const guildId = guildStore.currentGuild?.id
+  const id = conversationId.value
+  conversationTasks.value = []
+  if (!guildId || id == null) return
+  try {
+    const tasks = await api<Task[]>(`/guilds/${guildId}/tasks?conversation_id=${id}`)
+    if (id === conversationId.value) conversationTasks.value = tasks
+  } catch {
+    // Live tasks still show; finished ones are extra.
+  }
+}
+
 // Uploads are posted as markdown links to /api/artifacts/…; images use ![name](url).
 const ARTIFACT_LINK = /!?\[([^\]]*)\]\(([^)\s]*\/api\/artifacts\/[^)\s]*)\)/g
 const history = ref<ChatMessage[]>([])
@@ -224,6 +316,7 @@ watch(
     usage.value = null
     void loadUsage()
     void loadHistory()
+    void loadTasks()
   },
   { immediate: true },
 )
@@ -264,6 +357,31 @@ function formatK(tokens: number): string {
   font-weight: 600;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  color: var(--color-text-dim);
+}
+
+.link-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.link-state {
+  flex-shrink: 0;
+  width: 1em;
+  color: var(--color-text-dim);
+}
+.link-open {
+  color: var(--color-green);
+}
+.link-merged {
+  color: var(--color-gem);
+}
+.link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--color-text-dim);
 }
 

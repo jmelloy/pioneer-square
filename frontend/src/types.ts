@@ -92,6 +92,7 @@ export interface Task {
   issue_number?: number | null
   // Conversation-filtered task list only; kept current by issue webhooks.
   issue_state?: string | null
+  issue_title?: string | null
   issue_repo?: string | null
   created_at?: string
   finished_at?: string | null
