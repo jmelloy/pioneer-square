@@ -40,6 +40,12 @@ private final class AuthServer: URLProtocol, @unchecked Sendable {
                 auth == "Bearer one"
                 ? #"[{"id":"a","name":"A"},{"id":"b","name":null},{"id":"abc123"}]"#
                 : #"[{"id":"c","name":"C"},{"id":"abc123"}]"#
+        case ("GET", "/guilds/a"), ("GET", "/guilds/b"):
+            json = #"{"agents":[]}"#
+        case ("GET", "/guilds/a/tasks/inbox"):
+            json = #"[{"id":"t-a","description":"Saved task","state":"working"}]"#
+        case ("GET", "/api/guilds/a/conversations"):
+            json = #"[{"id":1,"name":"Saved conversation","status":"active"}]"#
         case ("GET", "/guilds/abc123/tasks/t-example/alert"):
             if auth == "Bearer one" {
                 json =
@@ -100,6 +106,14 @@ func checkSession() async {
     await session.signIn { _ in URL(string: "pioneersquare://oauth/callback?state=test&code=abc")! }
     precondition(session.account?.githubUsername == "first" && session.guildID == "a")
     precondition(session.message == nil)
+    let firstWorkspace = session.workspace!
+    await firstWorkspace.refresh()
+    precondition(!firstWorkspace.loading && firstWorkspace.runs.count == 1)
+    session.selectGuild("b")
+    precondition(session.workspace?.runs.isEmpty == true, "Never show another guild's content")
+    session.selectGuild("a")
+    precondition(session.workspace === firstWorkspace, "Returning to a guild must retain its snapshot")
+    precondition(session.workspace?.runs.first?.id == "t-a" && session.workspace?.loading == false)
     session.selectGuild("b")
     session.selectGuild("unknown")
     let restored = WorkspaceSession(client: client, keychain: storage)
@@ -149,6 +163,10 @@ func checkSession() async {
     await restored.signOut()
     precondition(alerts.status == .off && device.stopped)
     precondition(restored.guilds.isEmpty && restored.account == nil && storage.token == nil)
+    await session.signOut()
+    await session.signIn { _ in URL(string: "pioneersquare://oauth/callback?state=test&code=abc")! }
+    precondition(session.workspace !== firstWorkspace && session.workspace?.runs.isEmpty == true,
+        "Signing out must discard cached guild content")
     storage.token = "two"
     let second = WorkspaceSession(client: client, keychain: storage)
     second.alerts = alerts

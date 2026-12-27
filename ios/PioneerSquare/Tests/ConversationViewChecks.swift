@@ -147,6 +147,10 @@ func checkConversationView() async throws {
                 GuildEvent.self, from: Data("{\"type\":\"\(type)\"}".utf8)))
         let expected = type == "chat" ? 4 : 3
         try await until { ConversationViewServer.requests.withLock { $0.count } == expected }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(
+            lists(host.view).first?.numberOfRows == 1,
+            "Refreshing the same search must keep loaded rows visible while the backend waits")
         ConversationViewServer.finish()
         try await until { lists(host.view).first?.numberOfRows == 1 }
         precondition(
