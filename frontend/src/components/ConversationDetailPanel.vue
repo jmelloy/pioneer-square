@@ -69,7 +69,7 @@
               >updated {{ formatRelative(conversation.updated_at) }}</span
             >
             <button
-              v-if="conversation.status !== 'closed'"
+              v-if="conversation.status !== 'closed' && conversation.kind !== 'guild'"
               class="header-btn close-btn"
               :disabled="acting"
               @click="onClose"

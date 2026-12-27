@@ -191,4 +191,29 @@ describe('ConversationContext', () => {
       '⇄ PR #11 merged · orders table',
     ])
   })
+
+  it('asks before clearing the Foreman history', async () => {
+    const wrapper = mount(ConversationContext, { attachTo: document.body })
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    await wrapper.get('.ctx-action').trigger('click')
+    await flushPromises()
+    const confirm = vi.fn(() => false)
+    vi.stubGlobal('confirm', confirm)
+    document.body.querySelector<HTMLButtonElement>('.debug-sidebar .clear-btn')!.click()
+    await flushPromises()
+    expect(confirm).toHaveBeenCalled()
+    expect(api).not.toHaveBeenCalledWith(
+      '/api/guilds/g1/conversations/7/clear-history',
+      expect.anything(),
+    )
+    confirm.mockReturnValue(true)
+    document.body.querySelector<HTMLButtonElement>('.debug-sidebar .clear-btn')!.click()
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/guilds/g1/conversations/7/clear-history', {
+      method: 'POST',
+    })
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
 })

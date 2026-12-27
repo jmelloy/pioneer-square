@@ -165,6 +165,12 @@ async function refreshDebug() {
 async function clearContext() {
   const guildId = guildStore.currentGuild?.id
   if (!guildId) return
+  if (
+    !window.confirm(
+      "Delete the Foreman's history for this conversation? Chat messages stay. This cannot be undone.",
+    )
+  )
+    return
   debugClearing.value = true
   try {
     await api(`/api/guilds/${guildId}/conversations/${props.conversationId}/clear-history`, {

@@ -477,4 +477,19 @@ function formatK(tokens: number): string {
 a.mono:hover {
   color: var(--color-brass-light);
 }
+
+@media (max-width: 1024px) {
+  .link-row a,
+  .file-link,
+  .ctx-action,
+  .guild-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .ctx-action,
+  .guild-link {
+    margin-top: 0;
+  }
+}
 </style>

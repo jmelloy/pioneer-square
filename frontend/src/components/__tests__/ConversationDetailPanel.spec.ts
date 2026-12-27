@@ -586,6 +586,16 @@ describe('ConversationDetailPanel reply', () => {
 
     expect(wrapper.find('.reply-row').exists()).toBe(false)
   })
+
+  it('offers no Close button on the shared Guild conversation', async () => {
+    useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION, kind: 'guild', user_id: null }]
+    apiMock.mockResolvedValue([])
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    expect(wrapper.find('.close-btn').exists()).toBe(false)
+    expect(wrapper.find('.reply-row').exists()).toBe(true)
+  })
 })
 
 describe('ConversationDetailPanel worker activity', () => {
