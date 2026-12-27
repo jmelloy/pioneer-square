@@ -676,13 +676,13 @@ describeIfBrowser('browser smoke', () => {
       )
 
       if (width <= 1024)
-        await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
-      const input = page.locator('.chat-input')
+        await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
+      const input = page.locator('.ask-input')
       expect(
         await input.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)),
       ).toBeGreaterThanOrEqual(16)
       if (width <= 700) {
-        const send = await page.locator('.chat-input-row .send-btn').boundingBox()
+        const send = await page.locator('.ask-send').boundingBox()
         expect(send!.height).toBeGreaterThanOrEqual(44)
       }
     }
@@ -762,7 +762,7 @@ describeIfBrowser('browser smoke', () => {
       await expectReadableDialog(width)
       await page.keyboard.press('Escape')
       if (width <= 1024)
-        await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
+        await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Context' }).click()
       await page.getByTitle('Launch a new worker container', { exact: true }).click()
       for (const tab of ['General', 'Tools', 'Environment']) {
         await page.locator('.settings-tabs').getByRole('button', { name: tab, exact: true }).click()
@@ -1241,7 +1241,7 @@ describeIfBrowser('browser smoke', () => {
       await page.locator('.issue-tab-content').evaluate((el) => el.clientHeight),
     ).toBeGreaterThan(0)
     await page.getByRole('button', { name: /Tasks \/ Work/ }).click()
-    await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Chat' }).click()
+    await page.locator('.mobile-tab-bar').getByRole('button', { name: 'Context' }).click()
     const thumbnail = page.locator('.artifact-thumb')
     await thumbnail.focus()
     await page.keyboard.press('Enter')

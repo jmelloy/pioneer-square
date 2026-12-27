@@ -2,7 +2,7 @@
   <div class="conversation-item">
     <div
       class="conversation-row"
-      :class="{ selected: isSelected }"
+      :class="{ selected: isSelected, pinned }"
       :aria-expanded="tasks.length ? expanded : undefined"
       @click="tasks.length ? (expanded = !expanded) : open()"
     >
@@ -66,8 +66,9 @@ const props = withDefaults(
   defineProps<{
     conversation: Conversation
     tasks?: TaskTreeNode[]
+    pinned?: boolean
   }>(),
-  { tasks: () => [] },
+  { tasks: () => [], pinned: false },
 )
 
 const uiStore = useUiStore()
@@ -279,5 +280,10 @@ function open() {
   50% {
     opacity: 0.4;
   }
+}
+
+.conversation-row.pinned {
+  box-shadow: inset 0 0 0 1px var(--color-teal);
+  background: linear-gradient(90deg, rgba(33, 213, 238, 0.1), transparent);
 }
 </style>

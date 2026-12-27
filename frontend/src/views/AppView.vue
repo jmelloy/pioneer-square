@@ -29,8 +29,8 @@
         <span class="tab-label">Work</span>
       </button>
       <button class="tab-btn" :class="{ active: activeTab === 'chat' }" @click="activeTab = 'chat'">
-        <span class="tab-icon">✉</span>
-        <span class="tab-label">Chat</span>
+        <span class="tab-icon">◉</span>
+        <span class="tab-label">Context</span>
       </button>
     </nav>
   </div>
