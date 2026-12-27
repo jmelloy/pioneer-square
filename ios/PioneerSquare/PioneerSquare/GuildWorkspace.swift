@@ -46,6 +46,7 @@ final class GuildWorkspace: Identifiable {
     private(set) var roster = GuildRoster(agents: [], canStartInteractive: false)
     var workers: [String: String] { roster.workers }
     private(set) var conversations: [Conversation] = []
+    var allConversations: [Conversation]?
     private(set) var conversationsRevision = 0
     var showAllConversations = false
     private let pinsKey: String
@@ -221,6 +222,7 @@ final class GuildWorkspace: Identifiable {
         }
         runs = []
         conversations = []
+        allConversations = nil
         conversationsRevision += 1
         roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]

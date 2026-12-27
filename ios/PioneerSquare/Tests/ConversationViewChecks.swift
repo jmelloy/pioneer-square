@@ -7,6 +7,8 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
     static let snapshots = Mutex(0)
     static let cancellations = Mutex(0)
     static let held = Mutex<[@Sendable () -> Void]>([])
+    static let failRefresh = Mutex(false)
+    static let freshResults = Mutex(false)
     private let completed = Mutex(false)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
@@ -24,7 +26,10 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
         if url.path.hasSuffix("/conversations"), url.query != "status=active" {
             Self.held.withLock { callbacks in
                 callbacks.append {
-                    self.respond(#"[{"id":2,"name":"Archived match","status":"archived"}]"#)
+                    let json = Self.freshResults.withLock { $0 }
+                        ? #"[{"id":2,"name":"Updated match","status":"archived"},{"id":3,"name":"New match","status":"active"}]"#
+                        : #"[{"id":2,"name":"Archived match","status":"archived"}]"#
+                    self.respond(json, status: Self.failRefresh.withLock { $0 } ? 503 : 200)
                 }
             }
             // Observing the request must mean finish() can already release its response.
@@ -48,12 +53,12 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
         callbacks.forEach { $0() }
     }
 
-    private func respond(_ json: String) {
+    private func respond(_ json: String, status: Int = 200) {
         completed.withLock { $0 = true }
         client?.urlProtocol(
             self,
             didReceive: HTTPURLResponse(
-                url: request.url!, statusCode: 200, httpVersion: nil,
+                url: request.url!, statusCode: status, httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"])!,
             cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
@@ -76,7 +81,7 @@ func checkConversationView() async throws {
     await workspace.refresh()
     workspace.showAllConversations = true
     let host = NSHostingController(
-        rootView: NavigationStack { ConversationsView(workspace: workspace) })
+        rootView: NavigationStack { ConversationsView(workspace: workspace) }.id(UUID()))
     let window = NSWindow(contentViewController: host)
     window.setContentSize(NSSize(width: 700, height: 700))
     window.makeKeyAndOrderFront(nil)
@@ -147,6 +152,10 @@ func checkConversationView() async throws {
                 GuildEvent.self, from: Data("{\"type\":\"\(type)\"}".utf8)))
         let expected = type == "chat" ? 4 : 3
         try await until { ConversationViewServer.requests.withLock { $0.count } == expected }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(
+            lists(host.view).first?.numberOfRows == 1,
+            "Refreshing the same search must keep loaded rows visible while the backend waits")
         ConversationViewServer.finish()
         try await until { lists(host.view).first?.numberOfRows == 1 }
         precondition(
@@ -154,11 +163,40 @@ func checkConversationView() async throws {
             "Conversation changes must reload archived search even with an identical active snapshot"
         )
     }
+    ConversationViewServer.failRefresh.withLock { $0 = true }
+    workspace.receive(try JSONDecoder().decode(
+        GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 5 }
+    ConversationViewServer.finish()
+    try await Task.sleep(for: .milliseconds(100))
+    precondition(lists(host.view).first?.numberOfRows == 1,
+        "A transient refresh failure must retain loaded search results")
+
+    ConversationViewServer.failRefresh.withLock { $0 = false }
+    ConversationViewServer.freshResults.withLock { $0 = true }
+    workspace.receive(try JSONDecoder().decode(
+        GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 6 }
+    precondition(lists(host.view).first?.numberOfRows == 1)
+    ConversationViewServer.finish()
+    try await until { lists(host.view).first?.numberOfRows == 2 }
+
     search("")
     try await Task.sleep(for: .milliseconds(400))
     precondition(
-        ConversationViewServer.requests.withLock { $0.count } == 4,
+        ConversationViewServer.requests.withLock { $0.count } == 6,
         "Clearing search from Active must restore the snapshot, not request archived history")
     precondition(lists(host.view).first?.numberOfRows == 1)
     precondition(workspace.visibleConversations.map(\.id) == [1])
+
+    workspace.showAllConversations = true
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 7 }
+    ConversationViewServer.finish()
+    try await until { lists(host.view).first?.numberOfRows == 2 }
+    host.rootView = NavigationStack { ConversationsView(workspace: workspace) }.id(UUID())
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 8 }
+    try await Task.sleep(for: .milliseconds(100))
+    precondition(lists(host.view).first?.numberOfRows == 2,
+        "Returning to All must show the guild's cached rows even after the view is recreated")
+    ConversationViewServer.finish()
 }

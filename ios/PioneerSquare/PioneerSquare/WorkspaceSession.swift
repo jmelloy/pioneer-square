@@ -13,6 +13,7 @@ final class WorkspaceSession {
     private(set) var account: Account?
     private(set) var guilds: [Guild] = []
     private(set) var workspace: GuildWorkspace?
+    private var workspaces: [String: GuildWorkspace] = [:]
     var guildID: String? { workspace?.api.guild }
     private(set) var busy = false
     private(set) var needsRestore = true
@@ -54,12 +55,19 @@ final class WorkspaceSession {
         guard guildID != id, let account, let token, guilds.contains(where: { $0.id == id }) else {
             return
         }
-        workspace?.stop()
-        workspace = GuildWorkspace(
-            api: WorkspaceAPI(client: client, guild: id, token: token), userID: account.githubUserId
-        ) { [weak self] in
-            guard self?.token == token, self?.guildID == id else { return }
-            self?.handle(PioneerClient.Unauthorized())
+        workspace?.setConnectivity(.background)
+        workspace?.dismissAlert()
+        if let cached = workspaces[id] {
+            workspace = cached
+        } else {
+            let created = GuildWorkspace(
+                api: WorkspaceAPI(client: client, guild: id, token: token), userID: account.githubUserId
+            ) { [weak self] in
+                guard self?.token == token, self?.guildID == id else { return }
+                self?.handle(PioneerClient.Unauthorized())
+            }
+            workspaces[id] = created
+            workspace = created
         }
         workspace?.setConnectivity(connectivity)
         UserDefaults.standard.set(id, forKey: selectionKey)
@@ -187,7 +195,8 @@ final class WorkspaceSession {
         if account != nil { UserDefaults.standard.removeObject(forKey: selectionKey) }
         token = nil
         account = nil
-        workspace?.stop()
+        for cached in workspaces.values { cached.stop() }
+        workspaces = [:]
         workspace = nil
         guilds = []
         do {
