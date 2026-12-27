@@ -15,7 +15,12 @@
           <button class="pixel-btn refresh-btn" @click="refreshDebug" :disabled="debugLoading">
             {{ debugLoading ? '...' : '↻' }}
           </button>
-          <button class="pixel-btn clear-btn" @click="clearContext" :disabled="debugClearing">
+          <button
+            class="pixel-btn clear-btn"
+            @click="clearContext"
+            :disabled="debugClearing"
+            title="Delete the Foreman's history for this conversation. Chat messages stay."
+          >
             {{ debugClearing ? '...' : 'CLR CTX' }}
           </button>
           <button class="close-btn" @click="emit('close')" title="Close">✕</button>
@@ -99,6 +104,7 @@ import { ref, nextTick, onMounted } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { api } from '../utils/api'
 
+const props = defineProps<{ conversationId: number }>()
 const emit = defineEmits<{ close: [] }>()
 
 const guildStore = useGuildStore()
@@ -142,7 +148,7 @@ async function refreshDebug() {
   debugLoading.value = true
   try {
     const data = await api<{ messages?: DebugMessage[]; system?: string | null; total?: number }>(
-      `/guilds/${guildId}/foreman/context`,
+      `/api/guilds/${guildId}/conversations/${props.conversationId}/foreman-history`,
     )
     debugContext.value = data?.messages ?? []
     systemPrompt.value = data?.system ?? null
@@ -159,9 +165,17 @@ async function refreshDebug() {
 async function clearContext() {
   const guildId = guildStore.currentGuild?.id
   if (!guildId) return
+  if (
+    !window.confirm(
+      "Delete the Foreman's history for this conversation? Chat messages stay. This cannot be undone.",
+    )
+  )
+    return
   debugClearing.value = true
   try {
-    await api(`/guilds/${guildId}/foreman/clear-context`, { method: 'POST' })
+    await api(`/api/guilds/${guildId}/conversations/${props.conversationId}/clear-history`, {
+      method: 'POST',
+    })
     debugContext.value = []
     systemPrompt.value = null
     totalMessages.value = 0

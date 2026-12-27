@@ -74,7 +74,9 @@ const pollLabel = computed(() => {
   return `guild maintenance in ${mins}m`
 })
 
+// On phones the pane is a full-screen tab; minimizing would just blank it.
 function toggleMinimize() {
+  if (window.matchMedia?.('(max-width: 1024px)').matches) return
   minimized.value = !minimized.value
 }
 
@@ -266,6 +268,12 @@ onUnmounted(() => {
   .chat-pane {
     border-left: none;
     border-radius: 0;
+  }
+  .chat-header {
+    cursor: default;
+  }
+  .minimize-btn {
+    display: none;
   }
 }
 </style>

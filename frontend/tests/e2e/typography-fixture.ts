@@ -122,7 +122,19 @@ export async function installTypographyFixture(page: Page) {
           cache_creation_input_tokens: 100000,
         },
       ]
-    else if (url.pathname.endsWith('/foreman/context'))
+    else if (url.pathname === `/api/guilds/${guild.id}/conversations/1`)
+      data = {
+        id: 1,
+        user_id: 'tester',
+        discord_thread_id: null,
+        name: 'Typography conversation',
+        status: 'active',
+        created_at: now,
+        updated_at: now,
+      }
+    else if (url.pathname.endsWith('/conversations/1/context'))
+      data = { tokens: 1000, budget: 120000 }
+    else if (url.pathname.endsWith('/conversations/1/foreman-history'))
       data = {
         system: 'Synthetic system prompt',
         messages: [

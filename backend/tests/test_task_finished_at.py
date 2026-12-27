@@ -112,16 +112,23 @@ def test_conversation_tasks_include_finished_and_secondary_links(client):
     insert_task(db_url, "g-history", "t-history-live", conversation_id=conv)
     insert_task(db_url, "g-history", "t-history-done", conversation_id=other)
     insert_task(db_url, "g-history", "t-history-other", conversation_id=other)
-    from models import link_conversation_task
+    from models import Task, link_conversation_task
+    from sqlalchemy import update
 
     with _sync_session(db_url) as session:
         session.execute(link_conversation_task(conv, "t-history-done"))
+        session.execute(
+            update(Task).where(Task.id == "t-history-live").values(issue_title="Clean up tables")
+        )
         session.commit()
     _set_finished_at(db_url, "t-history-done", datetime.now(UTC))
 
     resp = test_client.get(f"/guilds/g-history/tasks?conversation_id={conv}", headers=_auth(db_url))
     assert resp.status_code == 200
     assert {t["id"] for t in resp.json()} == {"t-history-live", "t-history-done"}
+    # The context pane shows the issue title when the GitHub cache has none.
+    titles = {t["id"]: t["issue_title"] for t in resp.json()}
+    assert titles["t-history-live"] == "Clean up tables"
     assert test_client.get(f"/guilds/g-history/tasks?conversation_id={conv}").status_code == 401
     insert_guild(db_url, "g-history-other")
     resp = test_client.get(

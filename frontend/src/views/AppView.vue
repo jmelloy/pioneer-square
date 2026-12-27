@@ -5,16 +5,14 @@
     :data-tab="activeTab"
     :data-workspace="uiStore.workspace"
   >
-    <TopBar :debug-active="showDebug" @toggle-debug="showDebug = !showDebug" />
+    <TopBar />
     <div v-show="uiStore.workspace === 'work'" class="app-body">
       <GuildSidebar />
       <MainView />
       <ChatPane ref="chatPaneRef" />
     </div>
     <ProjectsView v-if="uiStore.workspace === 'projects'" :key="props.guildId" />
-    <teleport to="body">
-      <DebugSidebar v-if="showDebug" @close="showDebug = false" />
-    </teleport>
+    <teleport to="body"> </teleport>
     <nav class="mobile-tab-bar">
       <button
         class="tab-btn"
@@ -52,7 +50,6 @@ import GuildSidebar from '../components/GuildSidebar.vue'
 import MainView from '../components/MainView.vue'
 import ChatPane from '../components/ChatPane.vue'
 import TopBar from '../components/TopBar.vue'
-import DebugSidebar from '../components/DebugSidebar.vue'
 import ProjectsView from '../components/ProjectsView.vue'
 import { useUiStore } from '../stores/ui'
 import '../workspace.css'
@@ -65,8 +62,6 @@ provide('switchMobileTab', (tab: 'tasks' | 'work' | 'chat') => {
 })
 
 const chatPaneRef = ref<InstanceType<typeof ChatPane> | null>(null)
-
-const showDebug = ref(false)
 
 const router = useRouter()
 const guildStore = useGuildStore()

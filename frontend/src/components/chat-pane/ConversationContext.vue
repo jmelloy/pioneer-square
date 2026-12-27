@@ -22,34 +22,62 @@
         <p v-if="meterLevel === 'full'" class="ctx-warn">
           The Foreman stops when history passes the budget. Start a new conversation to continue.
         </p>
+        <button type="button" class="ctx-action" @click="showHistory = true">
+          Inspect history →
+        </button>
       </section>
+      <Teleport to="body">
+        <DebugSidebar v-if="showHistory" :conversation-id="conversation.id" @close="closeHistory" />
+      </Teleport>
 
       <section v-if="!isGuild" class="ctx-section">
         <h3 class="ctx-label">Tasks · {{ tasks.length }}</h3>
         <p v-if="!tasks.length" class="ctx-empty">No open tasks.</p>
-        <ul v-else class="ctx-list">
-          <li v-for="task in tasks" :key="task.id" class="task-row">
-            <button type="button" class="task-link" @click="uiStore.openTaskTab(task.id)">
-              {{ task.name || task.id }}
-            </button>
-            <span class="state-pill" :class="'state-' + task.state">{{ task.state }}</span>
+        <div v-else class="ctx-tree">
+          <TaskTreeRow v-for="task in taskTree" :key="task.id" :task="task" :depth="0" />
+        </div>
+      </section>
+
+      <section v-if="issues.length || pulls.length" class="ctx-section">
+        <h3 class="ctx-label">Linked</h3>
+        <ul class="ctx-list">
+          <li v-for="issue in issues" :key="issue.url" class="link-row">
+            <span
+              class="link-state"
+              :class="'link-' + issue.state"
+              role="img"
+              :aria-label="`Issue ${issue.state}`"
+              >{{ issue.state === 'closed' ? '✓' : '○' }}</span
+            >
+            <a class="mono" :href="issue.url" :title="issue.ref" target="_blank" rel="noopener">{{
+              issue.label
+            }}</a>
+            <span v-if="issue.title" class="link-title" :title="issue.title">{{
+              issue.title
+            }}</span>
+          </li>
+          <li v-for="pr in pulls" :key="pr.url" class="link-row">
+            <span
+              class="link-state"
+              :class="'link-' + pr.state"
+              role="img"
+              :aria-label="`Pull request ${pr.state}`"
+              >⇄</span
+            >
+            <a class="mono" :href="pr.url" target="_blank" rel="noopener">{{ pr.label }}</a>
+            <span class="link-title" :title="pr.taskName">{{ pr.state }} · {{ pr.taskName }}</span>
           </li>
         </ul>
       </section>
 
-      <section v-if="conversation.linked_issues?.length" class="ctx-section">
-        <h3 class="ctx-label">Linked</h3>
-        <ul class="ctx-list">
-          <li v-for="issue in conversation.linked_issues" :key="issue.repo + issue.issue_number">
-            <a
-              class="mono"
-              :href="`https://github.com/${issue.repo}/issues/${issue.issue_number}`"
-              target="_blank"
-              rel="noopener"
-              >{{ issue.repo }}#{{ issue.issue_number }} ↗</a
-            >
+      <section v-if="files.length" class="ctx-section">
+        <h3 class="ctx-label">Files · {{ files.length }}</h3>
+        <ul v-artifacts class="ctx-list">
+          <li v-for="file in files" :key="file.url">
+            <a class="file-link" :href="file.url" target="_blank" rel="noopener">{{ file.name }}</a>
           </li>
         </ul>
+        <p class="ctx-empty">The Foreman sees these as links, not their contents.</p>
       </section>
     </template>
 
@@ -82,7 +110,12 @@ import { useConversationsStore } from '../../stores/conversations'
 import { useGuildStore } from '../../stores/guild'
 import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
+import { useGitHubStore } from '../../stores/github'
 import { api } from '../../utils/api'
+import DebugSidebar from '../DebugSidebar.vue'
+import TaskTreeRow from '../sidebar/TaskTreeRow.vue'
+import { vArtifacts } from '../../utils/artifacts'
+import type { ChatMessage, Task, TaskTreeNode } from '../../types'
 
 interface ContextUsage {
   tokens: number
@@ -93,6 +126,7 @@ const uiStore = useUiStore()
 const guildStore = useGuildStore()
 const tasksStore = useTasksStore()
 const conversationsStore = useConversationsStore()
+const githubStore = useGitHubStore()
 
 const conversationId = computed(() => {
   const match = /^conversation-(\d+)$/.exec(uiStore.activeTab)
@@ -104,12 +138,37 @@ const conversation = computed(() =>
 
 const isGuild = computed(() => conversation.value?.kind === 'guild')
 
-const tasks = computed(() =>
-  tasksStore.liveTasks.filter((task) => {
-    const id = conversationId.value
-    return id != null && (task.conversation_ids ?? [task.conversation_id]).includes(id)
-  }),
-)
+function inConversation(task: Task, id: number): boolean {
+  return (task.conversation_ids ?? [task.conversation_id]).includes(id)
+}
+
+// Same shape as the old sidebar drawer: the conversation's root tasks with their subtasks,
+// kept only while some task in the tree is unfinished.
+const taskTree = computed<TaskTreeNode[]>(() => {
+  const id = conversationId.value
+  if (id == null) return []
+  const all = tasksStore.tasks
+  const children = new Map<string, Task[]>()
+  for (const task of all)
+    if (task.parent_task_id)
+      children.set(task.parent_task_id, [...(children.get(task.parent_task_id) ?? []), task])
+  const build = (task: Task): TaskTreeNode => ({
+    ...task,
+    children: (children.get(task.id) ?? []).map(build),
+  })
+  const live = (node: TaskTreeNode): boolean => !node.finished_at || node.children.some(live)
+  const ids = new Set(all.filter((t) => inConversation(t, id)).map((t) => t.id))
+  return all
+    .filter((t) => ids.has(t.id) && !(t.parent_task_id && ids.has(t.parent_task_id)))
+    .map(build)
+    .filter(live)
+})
+
+const tasks = computed(() => {
+  const flat = (nodes: TaskTreeNode[]): TaskTreeNode[] =>
+    nodes.flatMap((n) => [n, ...flat(n.children)])
+  return flat(taskTree.value).filter((t) => !t.finished_at)
+})
 
 const queue = computed(() => {
   const counts = new Map<string, number>()
@@ -134,6 +193,106 @@ const foremanReplies = computed(
     ).length,
 )
 
+// Finished tasks (often the ones with merged PRs) leave the live store, so fetch them too.
+const conversationTasks = ref<Task[]>([])
+const linkedTasks = computed(() => {
+  const id = conversationId.value
+  if (id == null) return []
+  const byId = new Map(conversationTasks.value.map((task) => [task.id, task]))
+  // Live rows win, but they lack issue_title, which only the fetched rows carry.
+  for (const task of tasksStore.tasks)
+    if (inConversation(task, id))
+      byId.set(task.id, {
+        ...task,
+        issue_title: task.issue_title ?? byId.get(task.id)?.issue_title,
+      })
+  return [...byId.values()]
+})
+
+const issues = computed(() => {
+  const refs = new Map<string, { repo: string; number: number }>()
+  for (const i of conversation.value?.linked_issues ?? [])
+    refs.set(`${i.repo}#${i.issue_number}`, { repo: i.repo, number: i.issue_number })
+  for (const t of linkedTasks.value)
+    if (t.issue_repo && t.issue_number != null)
+      refs.set(`${t.issue_repo}#${t.issue_number}`, { repo: t.issue_repo, number: t.issue_number })
+  return [...refs].map(([ref, { repo, number }]) => {
+    const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
+    // The GitHub cache can be empty; tasks carry webhook-fed issue state and title.
+    const task = linkedTasks.value.find((t) => t.issue_repo === repo && t.issue_number === number)
+    const known = cached?.state ?? task?.issue_state
+    return {
+      ref,
+      url: `https://github.com/${repo}/issues/${number}`,
+      // ponytail: short repo name; the full name is in the tooltip.
+      label: `${repo.split('/').pop()}#${number}`,
+      title: cached?.title ?? task?.issue_title ?? undefined,
+      state: known === 'open' || known === 'closed' ? known : 'unknown',
+    }
+  })
+})
+
+const pulls = computed(() => {
+  const seen = new Map<string, { url: string; label: string; state: string; taskName: string }>()
+  for (const task of linkedTasks.value) {
+    if (!task.pr_url || seen.has(task.pr_url)) continue
+    const state =
+      task.pr_state === 'merged' || task.completion_reason === 'pr_merged'
+        ? 'merged'
+        : task.completion_reason === 'pr_closed_unmerged'
+          ? 'closed'
+          : (task.pr_state ?? 'open')
+    const number = task.pr_url.match(/\/pull\/(\d+)/)?.[1]
+    seen.set(task.pr_url, {
+      url: task.pr_url,
+      label: number ? `PR #${number}` : 'PR',
+      state,
+      taskName: task.name || task.id,
+    })
+  }
+  return [...seen.values()]
+})
+
+async function loadTasks() {
+  const guildId = guildStore.currentGuild?.id
+  const id = conversationId.value
+  conversationTasks.value = []
+  if (!guildId || id == null) return
+  try {
+    const tasks = await api<Task[]>(`/guilds/${guildId}/tasks?conversation_id=${id}`)
+    if (id === conversationId.value) conversationTasks.value = tasks
+  } catch {
+    // Live tasks still show; finished ones are extra.
+  }
+}
+
+// Uploads are posted as markdown links to /api/artifacts/…; images use ![name](url).
+const ARTIFACT_LINK = /!?\[([^\]]*)\]\(([^)\s]*\/api\/artifacts\/[^)\s]*)\)/g
+const history = ref<ChatMessage[]>([])
+const files = computed(() => {
+  const live = guildStore.messages.filter(
+    (msg) => (msg as ChatMessage).conversationId === conversationId.value,
+  )
+  const found = new Map<string, string>()
+  for (const msg of [...history.value, ...live])
+    for (const [, name, url] of String(msg.content ?? '').matchAll(ARTIFACT_LINK))
+      if (!found.has(url)) found.set(url, name || 'file')
+  return [...found].map(([url, name]) => ({ url, name }))
+})
+
+async function loadHistory() {
+  const guildId = guildStore.currentGuild?.id
+  const id = conversationId.value
+  history.value = []
+  if (!guildId || id == null) return
+  try {
+    const page = await conversationsStore.fetchConversationMessages(guildId, id)
+    if (id === conversationId.value) history.value = page
+  } catch {
+    // The list is extra; the conversation panel reports message load errors.
+  }
+}
+
 let request = 0
 async function loadUsage() {
   const guildId = guildStore.currentGuild?.id
@@ -156,10 +315,19 @@ watch(
   () => {
     usage.value = null
     void loadUsage()
+    void loadHistory()
+    void loadTasks()
   },
   { immediate: true },
 )
 watch(foremanReplies, () => void loadUsage())
+
+const showHistory = ref(false)
+function closeHistory() {
+  showHistory.value = false
+  void loadUsage()
+}
+watch(conversationId, () => (showHistory.value = false))
 
 function openGuild() {
   const id = conversationsStore.guildConversation?.id
@@ -192,6 +360,43 @@ function formatK(tokens: number): string {
   color: var(--color-text-dim);
 }
 
+.link-row {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.link-state {
+  flex-shrink: 0;
+  width: 1em;
+  color: var(--color-text-dim);
+}
+.link-open {
+  color: var(--color-green);
+}
+.link-merged {
+  color: var(--color-gem);
+}
+.link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text-dim);
+}
+
+.file-link {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-teal);
+}
+
+.ctx-tree {
+  margin: 0 -14px;
+}
+
 .ctx-list {
   list-style: none;
   margin: 0;
@@ -211,8 +416,8 @@ function formatK(tokens: number): string {
   font-size: var(--text-small);
 }
 
-.task-link,
-.guild-link {
+.guild-link,
+.ctx-action {
   background: none;
   border: none;
   padding: 0;
@@ -225,37 +430,15 @@ function formatK(tokens: number): string {
   white-space: nowrap;
 }
 
-.task-link:hover,
-.guild-link:hover {
+.guild-link:hover,
+.ctx-action:hover {
   color: var(--color-brass-light);
 }
 
-.guild-link {
+.guild-link,
+.ctx-action {
   margin-top: 10px;
   color: var(--color-teal);
-}
-
-.state-pill {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  padding: 1px 6px;
-  border: 1px solid currentColor;
-  border-radius: 2px;
-  color: var(--color-text-dim);
-}
-.state-working,
-.state-planning {
-  color: var(--color-blue);
-}
-.state-awaiting-review,
-.state-needs-input {
-  color: var(--color-amber);
-}
-.state-failed,
-.state-error {
-  color: var(--color-red);
 }
 
 .meter {
@@ -293,5 +476,20 @@ function formatK(tokens: number): string {
 }
 a.mono:hover {
   color: var(--color-brass-light);
+}
+
+@media (max-width: 1024px) {
+  .link-row a,
+  .file-link,
+  .ctx-action,
+  .guild-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  .ctx-action,
+  .guild-link {
+    margin-top: 0;
+  }
 }
 </style>

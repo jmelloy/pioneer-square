@@ -253,7 +253,6 @@ describeIfBrowser('browser smoke', () => {
               .querySelector('.conversation-item:last-child')!
               .getBoundingClientRect().bottom,
             rowHeight: list.querySelector('.conversation-row')!.getBoundingClientRect().height,
-            openHeight: list.querySelector('.open-btn')!.getBoundingClientRect().height,
           }
         })
         expect(metrics.bottom).toBeLessThanOrEqual(metrics.tabTop)
@@ -263,7 +262,6 @@ describeIfBrowser('browser smoke', () => {
         expect(metrics.pageVerticalOverflow).toBeLessThanOrEqual(1)
         expect(metrics.lastRowBottom).toBeLessThanOrEqual(metrics.bottom)
         expect(metrics.rowHeight).toBeGreaterThanOrEqual(44)
-        expect(metrics.openHeight).toBeGreaterThanOrEqual(44)
         if (expanded) {
           const search = page.getByRole('searchbox', {
             name: 'Search conversation names and messages',
@@ -309,7 +307,6 @@ describeIfBrowser('browser smoke', () => {
       await detailPage.addInitScript(() => {
         localStorage.setItem('auth_token', 'test-token')
         localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
-        localStorage.setItem('conversationHeaderCollapsed', 'false')
       })
       await detailPage.routeWebSocket('**/ws/**', () => {})
       await detailPage.route('**/*', async (route) => {
@@ -367,22 +364,13 @@ describeIfBrowser('browser smoke', () => {
         await detailPage.goto(`${baseUrl}/details`)
         if (viewport.width < 1024)
           await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
-        await detailPage.locator('.conversation-row .open-btn').click()
+        await detailPage.locator('.conversation-row').first().click()
         await detailPage.locator('.conversation-tab').click()
-        await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
-        expect(await detailPage.locator('.issue-link').getAttribute('href')).toBe(
-          'https://github.com/test/factory/issues/188',
-        )
+        await detailPage.locator('.conversation-detail .chat-message').first().waitFor()
         const metrics = await detailPage.locator('.conversation-detail').evaluate((pane) => {
-          const heading = pane.querySelector<HTMLElement>('.conversation-heading')!
-          heading.scrollTop = heading.scrollHeight
           const chat = pane.querySelector('.chat-messages')!.getBoundingClientRect()
           const reply = pane.querySelector('.reply-input')!.getBoundingClientRect()
-          const lastTask = pane.querySelector('.linked-task:last-child')!.getBoundingClientRect()
           return {
-            scrolled: heading.scrollTop,
-            lastTaskBottom: lastTask.bottom,
-            headingBottom: heading.getBoundingClientRect().bottom,
             chatHeight: chat.height,
             chatBottom: chat.bottom,
             replyTop: reply.top,
@@ -391,17 +379,10 @@ describeIfBrowser('browser smoke', () => {
             overflow: pane.scrollWidth - pane.clientWidth,
           }
         })
-        expect(metrics.scrolled).toBeGreaterThan(0)
-        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.headingBottom)
         expect(metrics.chatHeight).toBeGreaterThan(100)
         expect(metrics.chatBottom).toBeLessThanOrEqual(metrics.replyTop)
         expect(metrics.replyBottom).toBeLessThanOrEqual(metrics.paneBottom)
         expect(metrics.overflow).toBeLessThanOrEqual(1)
-        // Collapse remains reachable after scrolling through the full task list.
-        await detailPage.locator('.conversation-heading').evaluate((el) => {
-          el.scrollTop = 0
-        })
-        await detailPage.getByTitle('Collapse header').click()
         const messages = detailPage.locator('.conversation-detail .chat-message')
         await expect.poll(() => messages.locator('.msg-avatar--placeholder').count()).toBe(2)
         expect(await messages.locator('.foreman-avatar').getAttribute('src')).toContain(
@@ -445,9 +426,6 @@ describeIfBrowser('browser smoke', () => {
             ),
           })
         }
-        expect(await detailPage.locator('.linked-task').count()).toBe(0)
-        expect(await detailPage.locator('.issue-link').count()).toBe(0)
-        await detailPage.getByTitle('Expand header').click()
       }
     } finally {
       await detailPage.close()
@@ -507,7 +485,7 @@ describeIfBrowser('browser smoke', () => {
           .locator('.mobile-tab-bar')
           .getByRole('button', { name: 'Tasks' })
           .click()
-        await conversationPage.locator('.conversation-row .open-btn').click()
+        await conversationPage.locator('.conversation-row').first().click()
         await conversationPage.locator('.conversation-tab').click()
         await conversationPage.locator('.conversation-detail .chat-message').first().waitFor()
         const metrics = await conversationPage.locator('.conversation-detail').evaluate((pane) => {
@@ -631,7 +609,7 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.verticalOverflow).toBeLessThanOrEqual(1)
     }
     await expectTruncatedTitle('.conversation-name')
-    await page.locator('.conversation-row .open-btn').click()
+    await page.locator('.conversation-row').first().click()
     await page.locator('.conversation-tab').click()
     await page.locator('.conversation-detail .msg-content h1').waitFor()
 
@@ -984,7 +962,8 @@ describeIfBrowser('browser smoke', () => {
     }
 
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.getByTitle('Debug: foreman context').click()
+    await page.goto(`${baseUrl}/${task.guild_id}?tab=conversation-1`)
+    await page.getByRole('button', { name: 'Inspect history →' }).click()
     await page.locator('.debug-pre').waitFor()
     for (const width of [1440, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })
