@@ -72,6 +72,13 @@ final class GuildWorkspace: Identifiable {
 
     private(set) var historyRevision: [Int: Int] = [:]
     private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
+    private(set) var piStreams: [String: PiStreamState] = [:]
+
+    func seedPiStream(taskID: String, logs: [LogPage.Entry]) {
+        var state = PiStreamState.replay(logs, live: piStreams[taskID])
+        state.limitLiveHistory()
+        piStreams[taskID] = state
+    }
     private(set) var syncRevision = 0
     private(set) var loading = true
     private var refreshError: String?
@@ -107,6 +114,7 @@ final class GuildWorkspace: Identifiable {
 
     func showAlert(_ run: Run) {
         liveOutput[run.id] = nil
+        piStreams[run.id] = nil
         alertUnavailable = false
         alertRun = run
     }
@@ -118,6 +126,7 @@ final class GuildWorkspace: Identifiable {
         guard tap.guild == api.guild else { return }
         runs.removeAll { $0.id == tap.task }
         liveOutput[tap.task] = nil
+        piStreams[tap.task] = nil
     }
 
     func setConnectivity(_ value: Connectivity) {
@@ -215,6 +224,7 @@ final class GuildWorkspace: Identifiable {
         conversationsRevision += 1
         roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
+        piStreams = [:]
         loading = false
         syncRevision = 0
         refreshError = "This guild is no longer available."
@@ -286,10 +296,12 @@ final class GuildWorkspace: Identifiable {
             if resyncPending {
                 resyncPending = false
                 liveOutput = [:]
+                piStreams = [:]
                 syncRevision += 1
             } else {
                 let active = Set(runs.filter(\.isActive).map(\.id))
                 liveOutput = liveOutput.filter { active.contains($0.key) }
+                piStreams = piStreams.filter { active.contains($0.key) }
             }
             conversations = newThreads
             refreshError = nil
@@ -306,9 +318,14 @@ final class GuildWorkspace: Identifiable {
                 runs.contains(where: { $0.id == id })
             else { return }
             let entry = LogPage.Entry(
-                line: line, timestamp: event.timestamp, level: event.level, detail: event.detail)
+                line: line, timestamp: event.timestamp, level: event.level, detail: event.detail,
+                agentId: event.agentId)
             var tail = liveOutput[id] ?? []
             if let key = entry.key, tail.contains(where: { $0.key == key }) { return }
+            var state = piStreams[id] ?? PiStreamState()
+            state.ingest(entry)
+            state.limitLiveHistory()
+            piStreams[id] = state
             tail.append(entry)
             liveOutput[id] = Array(tail.suffix(50))
             return

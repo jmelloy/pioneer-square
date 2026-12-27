@@ -95,9 +95,22 @@ clears local credentials but cannot revoke the server session.
   and guild. Pins respect the current filter. Owners can rename, archive or reopen their
   threads, and members can manage shared threads. These actions send no chat messages.
 - **Work** lists online workers, active tasks and recent history. Open a task to see its PR,
-  latest output and available actions. **Stream output** shows the 50 newest saved and live
-  lines, newest first. Pause freezes the display, not the worker. Resume jumps to current
-  output. **Task logs** still pages through the complete saved history, 100 lines at a time.
+  latest output and available actions. **Stream output** shows current tool/subagent state
+  and the 50 newest saved and live lines. Pause freezes both displays, not the worker.
+  Resume jumps to current output. **Task logs** still pages through the complete saved
+  history, 100 lines at a time.
+- Identified tool calls in conversations and task output share one expandable card per
+  call, with original input, latest output and final success/failure. Long output starts
+  with a bounded tail; **Show full output** reveals the captured text. **Raw events** shows
+  loaded history; live state keeps the latest 50 events per call and labels omitted
+  earlier events. Saved log pages remain available; the database history is not rewritten.
+- Subagent widgets show runs, children, lifecycle, activity, current tool, progress and
+  attention status. Unknown widget formats remain plain text with a raw-event disclosure.
+  Clears and worker restarts reset only that worker stream. Live state is retained before
+  the raw line buffer is trimmed, with up to 50 tool cards and 32 widget keys per task.
+  Reconnect rebuilds from fetched logs: a snapshot outside the fetched window is not
+  available until the producer sends another update. Task logs show state from the loaded
+  page plus live events; **Load all messages** gives conversations their full saved context.
 - **Review pull request** appears on tasks with a linked PR. It shows state, base and head
   branches, checks for the current head and changed files. Open a file for its diff and review
   comments. Binary, truncated and oversized diffs and unreadable checks are labelled. The

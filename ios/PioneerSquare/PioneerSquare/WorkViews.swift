@@ -312,6 +312,8 @@ struct RunDetail: View {
     var fromAlert = false
     @State private var expanded = false
     @State private var controls = RunControls()
+    @State private var outputLogs: [LogPage.Entry]?
+    @State private var outputFailed = false
 
     private var currentRun: Run? {
         workspace.currentRun(taskID, fromAlert: fromAlert)
@@ -367,15 +369,25 @@ struct RunDetail: View {
                 }
                 TaskButtons(workspace: workspace, run: run, controls: controls)
                 Section("Latest output") {
-                    let live = workspace.liveOutput[taskID] ?? []
-                    if let latest = live.last
-                        ?? run.latestOutput.map({
-                            LogPage.Entry(line: $0, timestamp: nil)
-                        })
+                    if outputFailed {
+                        Button("Retry loading recent output") { Task { await loadOutput() } }
+                    }
+                    let live = (outputLogs ?? []) + (workspace.liveOutput[taskID] ?? [])
+                    let stream =
+                        workspace.piStreams[taskID] ?? PiStreamState.replay(outputLogs ?? [])
+                    let hasState = !stream.tools.isEmpty || !stream.widgets.isEmpty
+                    ForEach(stream.widgets) { widget in PiWidgetPanel(widget: widget) }
+                    if let tool = stream.tools.last { PiToolCard(tool: tool) }
+                    if let latest = live.last(where: { !PiStreamState.recognizes($0) })
+                        ?? (hasState
+                            ? nil
+                            : run.latestOutput.map({
+                                LogPage.Entry(line: $0, timestamp: nil)
+                            }))
                     {
                         MarkdownText(content: latest.line, markdown: latest.usesMarkdown)
                             .font(.callout.monospaced())
-                    } else {
+                    } else if !hasState {
                         Text("No output yet").foregroundStyle(.secondary)
                     }
                     DisclosureGroup("Task logs", isExpanded: $expanded) {
@@ -389,14 +401,32 @@ struct RunDetail: View {
             .task(id: workspace.controlKey(for: run)) {
                 await controls.load(workspace, run: run)
             }
+            .task(id: "\(workspace.syncRevision):\(run.state)") { await loadOutput() }
             .refreshable {
                 await workspace.refresh()
-                if let currentRun { await controls.load(workspace, run: currentRun) }
+                if let currentRun {
+                    async let actions: () = controls.load(workspace, run: currentRun)
+                    async let output: () = loadOutput()
+                    _ = await (actions, output)
+                }
             }
         } else if controls.cancelled {
             ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
         } else {
             ContentUnavailableView("Task unavailable", systemImage: "lock")
+        }
+    }
+
+    private func loadOutput() async {
+        outputFailed = false
+        do {
+            let page = try await workspace.api.logs(taskID: taskID, tail: true)
+            if !Task.isCancelled {
+                outputLogs = page.logs
+                workspace.seedPiStream(taskID: taskID, logs: page.logs)
+            }
+        } catch {
+            if !Task.isCancelled { outputFailed = true }
         }
     }
 }
@@ -412,22 +442,13 @@ private struct LogHistory: View {
         VStack(alignment: .leading, spacing: 12) {
             let live = workspace.liveOutput[taskID] ?? []
             let tail = page?.unsaved(live) ?? live
-            if !tail.isEmpty {
-                Text("Live · most recent first").font(.caption).foregroundStyle(.secondary)
-                ForEach(Array(tail.reversed().enumerated()), id: \.offset) { _, entry in
-                    MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
-                        .font(.caption.monospaced())
-                }
-            }
-            Text("Saved logs · page \(cursors.count)").font(.caption).foregroundStyle(.secondary)
+            Text("Saved logs · page \(cursors.count), plus live output").font(.caption)
+                .foregroundStyle(
+                    .secondary)
+            let entries = (page?.logs ?? []) + tail
+            PiNativeStream(state: PiStreamState.replay(entries), logs: entries, newestFirst: false)
             if let page {
-                if page.logs.isEmpty {
-                    Text("No saved logs").font(.caption.monospaced())
-                }
-                ForEach(Array(page.logs.enumerated()), id: \.offset) { _, entry in
-                    MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
-                        .font(.caption.monospaced())
-                }
+                if page.logs.isEmpty { Text("No saved logs").font(.caption.monospaced()) }
             } else if failed {
                 Button("Retry loading logs") { Task { await load() } }
             } else {

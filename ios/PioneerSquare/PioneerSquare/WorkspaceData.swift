@@ -85,22 +85,32 @@ struct ChatLine: Identifiable, Decodable {
     var source: String? = nil
     var level: String? = nil
     var detail: LogPage.Entry.Detail? = nil
+    var taskId: String? = nil
 }
 
 struct LogPage: Decodable {
-    struct Entry: Decodable {
-        struct Detail: Decodable {
-            let toolType: String?
+    struct Entry: Decodable, Equatable {
+        struct Detail: Decodable, Equatable {
+            let raw: LogJSON
+            var toolType: String? { raw["toolType"].string }
+
+            init(from decoder: any Decoder) throws {
+                raw = try LogJSON(from: decoder)
+            }
         }
 
         let line: String
         let timestamp: String?
         var level: String? = nil
         var detail: Detail? = nil
+        var agentId: String? = nil
 
         // REST and WebSocket encoders may spell the same UTC offset differently.
         var key: String? {
-            timestamp.map { $0.replacingOccurrences(of: "+00:00", with: "Z") + "\n" + line }
+            timestamp.map {
+                $0.replacingOccurrences(of: "+00:00", with: "Z") + "\n" + line
+                    + (agentId.map { "\n" + $0 } ?? "")
+            }
         }
     }
     let logs: [Entry]
