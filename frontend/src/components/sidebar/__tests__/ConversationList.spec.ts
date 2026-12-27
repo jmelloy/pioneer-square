@@ -119,7 +119,7 @@ describe('ConversationList', () => {
     wrapper.unmount()
   })
 
-  it('keeps linked sessions recognizable without duplicating them in the task tree', async () => {
+  it('keeps linked sessions recognizable as one entry', async () => {
     const wrapper = await mountList()
     useTasksStore().tasks = [
       {
@@ -136,16 +136,15 @@ describe('ConversationList', () => {
     expect(wrapper.findAll('.conversation-entry')).toHaveLength(1)
     expect(wrapper.get('.interaction-context').text()).toContain('Deploy pipeline, Fix login')
     expect(wrapper.text()).not.toContain('Task t-parent')
-    expect(wrapper.text()).toContain('Task t-child')
     await wrapper.get('.conversation-entry').trigger('click')
     expect(useUiStore().selectedTaskId).toBe('t-parent')
-    await wrapper.get('.open-btn').trigger('click')
+    await wrapper.get('.conversation-row').trigger('click')
     expect(useUiStore().selectedConversationId).toBe(1)
     expect(useUiStore().activeTab).toBe('conversation-1')
     wrapper.unmount()
   })
 
-  it('keeps nested task navigation when only the conversation message body matches search', async () => {
+  it('keeps the conversation reachable when only its message body matches search', async () => {
     const wrapper = await mountList()
     useTasksStore().tasks = [
       {
@@ -167,13 +166,8 @@ describe('ConversationList', () => {
     expect(wrapper.find('.conversation-entry').exists()).toBe(false)
     const conversation = wrapper.get('.conversation-item')
     expect(conversation.text()).toContain('Deploy pipeline')
-    const nestedTask = conversation
-      .findAll('.task-row')
-      .find((row) => row.text().includes('Task t-parent'))
-    expect(nestedTask).toBeDefined()
-    await nestedTask!.trigger('click')
-    expect(useUiStore().selectedTaskId).toBe('t-parent')
-    expect(useUiStore().activeTab).toBe(taskTabId('t-parent'))
+    await conversation.get('.conversation-row').trigger('click')
+    expect(useUiStore().activeTab).toBe('conversation-1')
     wrapper.unmount()
   })
 
@@ -760,29 +754,10 @@ describe('ConversationList', () => {
     wrapper.unmount()
   })
 
-  it('nests the task hierarchy under its conversation with expand/collapse and open', async () => {
-    const wrapper = await mountList()
-    await wrapper.get<HTMLInputElement>('input[type="checkbox"]').setValue(true)
-    await flushPromises()
-    const row = wrapper
-      .findAll('.conversation-row')
-      .find((row) => row.text().includes('Deploy pipeline'))!
-    // Live work → expanded by default; parent task's own toggle reveals the child.
-    expect(wrapper.text()).toContain('Task t-parent')
-    expect(wrapper.text()).toContain('Task t-loose')
-    await row.trigger('click')
-    expect(wrapper.text()).not.toContain('Task t-parent')
-    expect(useUiStore().selectedConversationId).toBeNull()
-
-    await row.get('.open-btn').trigger('click')
-    expect(useUiStore().selectedConversationId).toBe(1)
-    wrapper.unmount()
-  })
-
-  it('activates the existing conversation tab when Open is clicked again', async () => {
+  it('activates the existing conversation tab when the row is clicked again', async () => {
     const wrapper = await mountList()
     const ui = useUiStore()
-    const open = wrapper.get('.open-btn')
+    const open = wrapper.get('.conversation-row')
 
     await open.trigger('click')
     expect(ui.activeTab).toBe('conversation-1')

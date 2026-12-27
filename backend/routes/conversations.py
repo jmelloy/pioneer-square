@@ -14,6 +14,7 @@ docstring).
 
 from __future__ import annotations
 
+import logging
 import sys
 import time
 from collections import defaultdict
@@ -39,7 +40,7 @@ from foreman.conversation_service import (
 )
 from foreman.history import ConversationHistory
 from foreman.message_utils import estimate_tokens
-from foreman.runner import reset_foreman_poll
+from foreman.runner import clear_conversation_history, get_foreman_history, reset_foreman_poll
 from message_artifacts import message_payloads
 from message_authors import user_authors
 from models import (
@@ -62,6 +63,7 @@ from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import ChatMsg
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
@@ -317,6 +319,41 @@ async def get_conversation_context(
     return ConversationContextOut(
         tokens=estimate_tokens(messages), budget=FOREMAN_CONTEXT_TOKEN_BUDGET
     )
+
+
+@router.get("/api/guilds/{guild_id}/conversations/{conversation_id}/foreman-history")
+async def get_conversation_foreman_history(
+    guild_id: str,
+    conversation_id: int,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Debug view: the history the Foreman's next run in this conversation would load."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    return await get_foreman_history(
+        guild_id, conversation.user_id or github_user_id, conversation_id
+    )
+
+
+@router.post("/api/guilds/{guild_id}/conversations/{conversation_id}/clear-history")
+async def clear_conversation_foreman_history(
+    guild_id: str,
+    conversation_id: int,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Delete the Foreman's history for this conversation only. Chat messages stay."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    removed = await clear_conversation_history(guild_id, conversation_id)
+    logger.info(
+        "Foreman history cleared for guild %s conversation %s (%d turns)",
+        guild_id,
+        conversation_id,
+        removed,
+    )
+    return {"removed": removed}
 
 
 @router.patch(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
@@ -18,8 +19,12 @@ from foreman.conversation_service import get_or_create_guild_conversation
 from foreman.journal import ForemanReply, TurnJournal
 from foreman.ports import SystemClock
 from helpers import insert_conversation, insert_guild
-from models import Conversation
-from routes.conversations import get_conversation_context
+from models import Conversation, ForemanTurn
+from routes.conversations import (
+    clear_conversation_foreman_history,
+    get_conversation_context,
+    get_conversation_foreman_history,
+)
 from test_turn_journal import _fetch_messages, _InlineScheduler, _RecordingEvents
 from test_turn_journal import db_session as db_session  # noqa: F401 — fixture re-export
 
@@ -160,3 +165,46 @@ async def test_live_automated_text_carries_source(db_session):
     (saved,) = await _fetch_messages(guild_pk)
     assert live.source == "foreman-automated"
     assert saved.source == "foreman-automated"
+
+
+async def _add_turns(guild_pk: int, conversation_id: int, user_id: str, count: int) -> None:
+    async with database_module.AsyncSessionLocal() as db:
+        db.add_all(
+            ForemanTurn(
+                guild_id=guild_pk,
+                conversation_id=conversation_id,
+                user_id=user_id,
+                role="user",
+                content_json=json.dumps(f"message {i}"),
+                created_at=datetime.now(UTC),
+            )
+            for i in range(count)
+        )
+        await db.commit()
+
+
+async def test_debug_and_clear_apply_to_one_conversation(db_session):
+    insert_guild(db_session, "g-dbg")
+    guild_pk = await _guild_pk("g-dbg")
+    kept = insert_conversation(db_session, "g-dbg", "owner")
+    cleared = insert_conversation(db_session, "g-dbg", "owner")
+    await _add_turns(guild_pk, kept, "owner", 2)
+    await _add_turns(guild_pk, cleared, "owner", 3)
+
+    async with database_module.AsyncSessionLocal() as db:
+        history = await get_conversation_foreman_history("g-dbg", cleared, "owner", db)
+        assert history["total"] == 3
+        assert await clear_conversation_foreman_history("g-dbg", cleared, "owner", db) == {
+            "removed": 3
+        }
+        assert (await get_conversation_foreman_history("g-dbg", cleared, "owner", db))["total"] == 0
+        assert (await get_conversation_foreman_history("g-dbg", kept, "owner", db))["total"] == 2
+
+
+async def test_clear_history_rejects_other_users_conversation(db_session):
+    insert_guild(db_session, "g-dbg-private")
+    cid = insert_conversation(db_session, "g-dbg-private", "owner")
+    async with database_module.AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException) as exc:
+            await clear_conversation_foreman_history("g-dbg-private", cid, "intruder", db)
+    assert exc.value.status_code == 403

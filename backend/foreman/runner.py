@@ -2100,6 +2100,33 @@ async def clear_foreman_history(guild_id: str, user_id: str) -> int:
         await db.close()
 
 
+async def clear_conversation_history(guild_id: str, conversation_id: int) -> int:
+    """Delete one conversation's turns (every user's) and its checkpoints. Return turns removed."""
+    db = await get_db()
+    try:
+        guild_pk_val = await get_guild_pk(db, guild_id)
+        removed = (
+            await db.exec(
+                delete(ForemanTurn)
+                .where(
+                    col(ForemanTurn.guild_id) == guild_pk_val,
+                    col(ForemanTurn.conversation_id) == conversation_id,
+                )
+                .returning(col(ForemanTurn.id))
+            )
+        ).all()
+        await db.exec(
+            delete(ForemanCheckpoint).where(
+                col(ForemanCheckpoint.guild_id) == guild_pk_val,
+                col(ForemanCheckpoint.conversation_id) == conversation_id,
+            )
+        )
+        await db.commit()
+        return len(removed)
+    finally:
+        await db.close()
+
+
 async def get_foreman_history(
     guild_id: str, user_id: str, conversation_id: int | None = None
 ) -> dict:

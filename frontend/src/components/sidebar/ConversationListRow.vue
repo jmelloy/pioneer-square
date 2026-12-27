@@ -3,10 +3,13 @@
     <div
       class="conversation-row"
       :class="{ selected: isSelected, pinned }"
-      :aria-expanded="tasks.length ? expanded : undefined"
-      @click="tasks.length ? (expanded = !expanded) : open()"
+      role="button"
+      tabindex="0"
+      :aria-current="isSelected || undefined"
+      @click="open()"
+      @keydown.enter.self="open()"
+      @keydown.space.self.prevent="open()"
     >
-      <span class="collapse-icon">{{ tasks.length ? (expanded ? '▾' : '▸') : '' }}</span>
       <div class="conversation-body">
         <div class="conversation-line">
           <span
@@ -28,13 +31,6 @@
           >
             {{ conversationsStore.statusLabel(conversation.status) }}
           </span>
-          <button
-            class="open-btn"
-            :title="'Open conversation ' + conversation.id"
-            @click.stop="open()"
-          >
-            Open ↗
-          </button>
         </div>
         <div v-if="conversation.preview" class="conversation-preview">
           {{ conversation.preview }}
@@ -47,20 +43,15 @@
         </div>
       </div>
     </div>
-    <div v-if="expanded && tasks.length" class="conversation-tasks">
-      <TaskTreeRow v-for="task in liveTasks" :key="task.id" :task="task" :depth="0" />
-      <TaskTreeRow v-for="task in finishedTasks" :key="task.id" :task="task" :depth="0" />
-    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed } from 'vue'
 import { useUiStore } from '../../stores/ui'
 import { useConversationsStore } from '../../stores/conversations'
 import { formatRelative } from '../../utils/format'
 import type { Conversation, TaskTreeNode } from '../../types'
-import TaskTreeRow from './TaskTreeRow.vue'
 
 const props = withDefaults(
   defineProps<{
@@ -74,10 +65,6 @@ const props = withDefaults(
 const uiStore = useUiStore()
 const conversationsStore = useConversationsStore()
 
-const TERMINAL_STATES = new Set(['done', 'failed', 'cancelled', 'error'])
-function hasActive(tasks: TaskTreeNode[]): boolean {
-  return tasks.some((t) => !TERMINAL_STATES.has(t.state) || hasActive(t.children))
-}
 function hasWorking(tasks: TaskTreeNode[]): boolean {
   return tasks.some((t) => t.state === 'working' || hasWorking(t.children))
 }
@@ -86,10 +73,6 @@ const hasWorkingTask = computed(() => hasWorking(props.tasks))
 function flatten(tasks: TaskTreeNode[]): TaskTreeNode[] {
   return tasks.flatMap((t) => [t, ...flatten(t.children)])
 }
-
-// Live work first, then finished trees (shown dimmed by TaskTreeRow).
-const liveTasks = computed(() => props.tasks.filter((t) => hasActive([t])))
-const finishedTasks = computed(() => props.tasks.filter((t) => !hasActive([t])))
 
 const SUMMARY_STATES: Array<[string, string]> = [
   ['awaiting-review', 'review'],
@@ -108,8 +91,6 @@ const summary = computed(() => {
   return all.length ? { kind: 'done', label: `${all.length} done` } : null
 })
 
-// ponytail: expansion is per-mount, not persisted; conversations with live work start open.
-const expanded = ref(hasActive(props.tasks))
 const isSelected = computed(() => uiStore.selectedConversationId === props.conversation.id)
 
 function open() {
@@ -132,6 +113,11 @@ function open() {
   min-width: 0;
 }
 
+.conversation-row:focus-visible {
+  outline: 2px solid var(--color-brass);
+  outline-offset: -2px;
+}
+
 .conversation-row:hover {
   background: rgba(232, 170, 0, 0.06);
 }
@@ -139,15 +125,6 @@ function open() {
 .conversation-row.selected {
   background: rgba(232, 170, 0, 0.12);
   border-left: 3px solid var(--color-brass);
-}
-
-.collapse-icon {
-  font-size: 9px;
-  color: var(--color-text-dim);
-  flex-shrink: 0;
-  width: 10px;
-  user-select: none;
-  line-height: 14px;
 }
 
 .conversation-body {
@@ -245,30 +222,9 @@ function open() {
   color: var(--color-text-dim);
 }
 
-.open-btn {
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  padding: 1px 4px;
-  background: none;
-  border: 1px solid var(--color-brass-dark);
-  color: var(--color-brass);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-
-.open-btn:hover {
-  color: var(--color-brass-light);
-  border-color: var(--color-brass);
-}
-
 @media (max-width: 1024px) {
   .conversation-row {
     min-height: 44px;
-  }
-
-  .open-btn {
-    min-height: 44px;
-    min-width: 44px;
-    padding: 4px 8px;
   }
 }
 

@@ -253,7 +253,6 @@ describeIfBrowser('browser smoke', () => {
               .querySelector('.conversation-item:last-child')!
               .getBoundingClientRect().bottom,
             rowHeight: list.querySelector('.conversation-row')!.getBoundingClientRect().height,
-            openHeight: list.querySelector('.open-btn')!.getBoundingClientRect().height,
           }
         })
         expect(metrics.bottom).toBeLessThanOrEqual(metrics.tabTop)
@@ -263,7 +262,6 @@ describeIfBrowser('browser smoke', () => {
         expect(metrics.pageVerticalOverflow).toBeLessThanOrEqual(1)
         expect(metrics.lastRowBottom).toBeLessThanOrEqual(metrics.bottom)
         expect(metrics.rowHeight).toBeGreaterThanOrEqual(44)
-        expect(metrics.openHeight).toBeGreaterThanOrEqual(44)
         if (expanded) {
           const search = page.getByRole('searchbox', {
             name: 'Search conversation names and messages',
@@ -367,7 +365,7 @@ describeIfBrowser('browser smoke', () => {
         await detailPage.goto(`${baseUrl}/details`)
         if (viewport.width < 1024)
           await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
-        await detailPage.locator('.conversation-row .open-btn').click()
+        await detailPage.locator('.conversation-row').first().click()
         await detailPage.locator('.conversation-tab').click()
         await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
         expect(await detailPage.locator('.issue-link').getAttribute('href')).toBe(
@@ -507,7 +505,7 @@ describeIfBrowser('browser smoke', () => {
           .locator('.mobile-tab-bar')
           .getByRole('button', { name: 'Tasks' })
           .click()
-        await conversationPage.locator('.conversation-row .open-btn').click()
+        await conversationPage.locator('.conversation-row').first().click()
         await conversationPage.locator('.conversation-tab').click()
         await conversationPage.locator('.conversation-detail .chat-message').first().waitFor()
         const metrics = await conversationPage.locator('.conversation-detail').evaluate((pane) => {
@@ -631,7 +629,7 @@ describeIfBrowser('browser smoke', () => {
       expect(metrics.verticalOverflow).toBeLessThanOrEqual(1)
     }
     await expectTruncatedTitle('.conversation-name')
-    await page.locator('.conversation-row .open-btn').click()
+    await page.locator('.conversation-row').first().click()
     await page.locator('.conversation-tab').click()
     await page.locator('.conversation-detail .msg-content h1').waitFor()
 
@@ -984,7 +982,8 @@ describeIfBrowser('browser smoke', () => {
     }
 
     await page.setViewportSize({ width: 1440, height: 900 })
-    await page.getByTitle('Debug: foreman context').click()
+    await page.goto(`${baseUrl}/${task.guild_id}?tab=conversation-1`)
+    await page.getByRole('button', { name: 'Inspect history →' }).click()
     await page.locator('.debug-pre').waitFor()
     for (const width of [1440, 700, 390, 320]) {
       await page.setViewportSize({ width, height: 900 })

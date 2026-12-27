@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ConversationListRow from '../ConversationListRow.vue'
+import { useUiStore } from '../../../stores/ui'
 import type { Conversation, TaskTreeNode } from '../../../types'
 
 const conversation = {
@@ -24,35 +25,28 @@ const task = (
 describe('ConversationListRow', () => {
   beforeEach(() => setActivePinia(createPinia()))
 
-  it('shows live work first, then finished trees inline', async () => {
+  it('summarizes the most urgent task and opens the conversation on click or Enter', async () => {
     const tasks = [
       task('live', 'awaiting-review', { phase: 'execute' }, [task('live-review', 'done')]),
-      task('m1', 'done', { completion_reason: 'pr_merged' }),
-      task('m2', 'done', { completion_reason: 'pr_merged' }),
-      task('c1', 'done', { completion_reason: 'pr_closed_unmerged' }),
+      task('m1', 'done'),
     ]
     const wrapper = mount(ConversationListRow, { props: { conversation, tasks } })
+    const ui = useUiStore()
 
     expect(wrapper.get('.task-summary').text()).toBe('1 review')
-    expect(wrapper.text()).toContain('Task live')
-    expect(wrapper.text()).toContain('Task live-review')
-    expect(wrapper.find('.finished-fold').exists()).toBe(false)
-    expect(wrapper.findAll('.task-name').map((n) => n.text())).toEqual([
-      'Task live',
-      'Task live-review',
-      'Task m1',
-      'Task m2',
-      'Task c1',
-    ])
-    expect(wrapper.findAll('.outcome-merged')).toHaveLength(2)
-    expect(wrapper.get('.outcome-closed').text()).toBe('PR closed')
+    expect(wrapper.text()).not.toContain('Task live')
+    await wrapper.get('.conversation-row').trigger('click')
+    expect(ui.activeTab).toBe('conversation-1')
+
+    ui.activeTab = 'factory'
+    await wrapper.get('.conversation-row').trigger('keydown', { key: 'Enter' })
+    expect(ui.activeTab).toBe('conversation-1')
   })
 
-  it('summarizes an all-done conversation and starts collapsed', () => {
+  it('summarizes an all-done conversation', () => {
     const wrapper = mount(ConversationListRow, {
       props: { conversation, tasks: [task('d1', 'done'), task('d2', 'done')] },
     })
     expect(wrapper.get('.task-summary').text()).toBe('2 done')
-    expect(wrapper.find('.conversation-tasks').exists()).toBe(false)
   })
 })

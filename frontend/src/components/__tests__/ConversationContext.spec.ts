@@ -14,11 +14,16 @@ vi.mock('../../utils/api', async () => {
   return { ...actual, api: vi.fn() }
 })
 
+let messages: unknown[] = []
+
 describe('ConversationContext', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    messages = []
     vi.mocked(api).mockReset()
-    vi.mocked(api).mockResolvedValue({ tokens: 90_000, budget: 120_000 })
+    vi.mocked(api).mockImplementation(async (url: string) =>
+      url.endsWith('/messages') ? messages : { tokens: 90_000, budget: 120_000 },
+    )
     useGuildStore().currentGuild = { id: 'g1', name: 'Guild 1' }
     useConversationsStore().conversations = [
       {
@@ -82,5 +87,52 @@ describe('ConversationContext', () => {
     guild.currentGuild = { id: 'g1', name: 'Guild 1' }
     await flushPromises()
     expect(wrapper.text()).toContain('75% full')
+  })
+
+  it('nests subtasks under their parent and hides finished trees', async () => {
+    useTasksStore().tasks = [
+      { id: 'parent', name: 'Parent task', state: 'working', conversation_ids: [7] },
+      { id: 'child', name: 'Child task', state: 'pending', parent_task_id: 'parent' },
+      {
+        id: 'old',
+        name: 'Finished task',
+        state: 'done',
+        conversation_ids: [7],
+        finished_at: '2026-03-01T00:00:00Z',
+      },
+    ] as Task[]
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Tasks · 2')
+    expect(wrapper.text()).toContain('Child task')
+    expect(wrapper.text()).not.toContain('Finished task')
+  })
+
+  it('opens the Foreman history for the open conversation', async () => {
+    const wrapper = mount(ConversationContext, { attachTo: document.body })
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    vi.mocked(api).mockResolvedValueOnce({ messages: [], system: null, total: 0 })
+    await wrapper.get('.ctx-action').trigger('click')
+    await flushPromises()
+    expect(api).toHaveBeenCalledWith('/api/guilds/g1/conversations/7/foreman-history')
+    expect(document.body.querySelector('.debug-sidebar')).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('lists files attached in the conversation', async () => {
+    messages = [
+      { content: 'see [plan.pdf](https://x.test/api/artifacts/a1/public?type=pdf)' },
+      {
+        content:
+          '![shot.png](https://x.test/api/artifacts/a2/public) and an [ordinary link](https://example.com)',
+      },
+    ]
+    const wrapper = mount(ConversationContext)
+    useUiStore().openConversationTab(7)
+    await flushPromises()
+    expect(wrapper.text()).toContain('Files · 2')
+    expect(wrapper.findAll('.file-link').map((a) => a.text())).toEqual(['plan.pdf', 'shot.png'])
   })
 })
