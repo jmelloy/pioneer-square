@@ -27,6 +27,8 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from lock_service import LockService
+from logging_config import default_log_format as _default_log_format
+from logging_config import get_logging_config as _get_logging_config
 from models import Agent, Guild, Lock, Task, Worker
 from sentry_config import init_sentry
 from sqlalchemy import literal, update
@@ -39,23 +41,30 @@ from util.tasks import spawn
 from worker_lifecycle import idle_worker_reaper
 from ws_types import WorkerPingMsg
 
-# Load .env (looked up from CWD upward, then alongside this file) before any
-# code reads os.environ, so ANTHROPIC_API_KEY etc. are available.
-try:
-    from dotenv import load_dotenv
 
-    load_dotenv()
-    load_dotenv(Path(__file__).resolve().parent / ".env")
-except ImportError:
-    pass
+def _load_env_files(backend_dir: Path) -> None:
+    """Load backend/.env, then the repo-root .env, without overriding os.environ.
+
+    Never search parent folders: a worktree nested in another checkout
+    (``<repo>/.claude/worktrees/<name>``) would otherwise load that checkout's
+    .env and its live Discord/GitHub settings.
+    """
+    try:
+        from dotenv import load_dotenv
+    except ImportError:
+        return
+    for env_file in (backend_dir / ".env", backend_dir.parent / ".env"):
+        if env_file.is_file():
+            load_dotenv(env_file)
+
+
+# Load .env before any code reads os.environ, so ANTHROPIC_API_KEY etc. are available.
+_load_env_files(Path(__file__).resolve().parent)
 
 # Apply logging config at module import time so no messages are lost before
 # the lifespan hook fires.  uvicorn will later call dictConfig with its own
 # defaults; our lifespan re-applies it (with force-equivalent disable_existing
 # behaviour) to ensure consistent formatting after uvicorn starts.
-from logging_config import default_log_format as _default_log_format
-from logging_config import get_logging_config as _get_logging_config
-
 init_sentry()
 
 _early_log_level = os.environ.get("LOG_LEVEL", "INFO").upper()
