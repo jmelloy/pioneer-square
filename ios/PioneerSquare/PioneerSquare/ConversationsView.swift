@@ -23,10 +23,11 @@ struct ConversationsView: View {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         let search = Search(query: term, all: workspace.showAllConversations, revision: revision)
         let usesSnapshot = term.isEmpty && !search.all
+        let results = matches ?? (term.isEmpty && search.all ? workspace.allConversations : nil)
         let threads =
             usesSnapshot
             ? workspace.visibleConversations
-            : workspace.ordered(matches ?? [], includingArchived: !term.isEmpty)
+            : workspace.ordered(results ?? [], includingArchived: !term.isEmpty)
         List(threads) { thread in
             HStack {
                 NavigationLink(value: thread.id) {
@@ -55,7 +56,7 @@ struct ConversationsView: View {
         .task(id: search) { await find(search) }
         .onChange(of: workspace.conversationsRevision) { revision += 1 }
         .overlay {
-            if !usesSnapshot && searchFailed && matches == nil {
+            if !usesSnapshot && searchFailed && results == nil {
                 ContentUnavailableView {
                     Label(
                         term.isEmpty ? "Conversations unavailable" : "Search unavailable",
@@ -63,7 +64,7 @@ struct ConversationsView: View {
                 } actions: {
                     Button("Retry") { revision += 1 }
                 }
-            } else if !usesSnapshot && matches == nil {
+            } else if !usesSnapshot && results == nil {
                 ProgressView(term.isEmpty ? "Loading conversations…" : "Searching…")
             } else if !term.isEmpty && threads.isEmpty {
                 ContentUnavailableView.search(text: term)
@@ -81,7 +82,7 @@ struct ConversationsView: View {
             }
         }
         .safeAreaInset(edge: .top) {
-            if !usesSnapshot && searchFailed && matches != nil {
+            if !usesSnapshot && searchFailed && results != nil {
                 HStack {
                     Text("Couldn’t refresh conversations.")
                     Button("Retry") { revision += 1 }
@@ -185,11 +186,15 @@ struct ConversationsView: View {
         do {
             if !search.query.isEmpty { try await Task.sleep(for: .milliseconds(300)) }
             let results = try await workspace.api.conversations(query: search.query)
-            if !Task.isCancelled { matches = results }
+            if !Task.isCancelled {
+                matches = results
+                if search.query.isEmpty { workspace.allConversations = results }
+            }
         } catch {
             if !Task.isCancelled {
                 if error is PioneerClient.Unavailable || error is PioneerClient.Unauthorized {
                     matches = nil
+                    workspace.allConversations = nil
                 }
                 searchFailed = true
             }

@@ -81,7 +81,7 @@ func checkConversationView() async throws {
     await workspace.refresh()
     workspace.showAllConversations = true
     let host = NSHostingController(
-        rootView: NavigationStack { ConversationsView(workspace: workspace) })
+        rootView: NavigationStack { ConversationsView(workspace: workspace) }.id(UUID()))
     let window = NSWindow(contentViewController: host)
     window.setContentSize(NSSize(width: 700, height: 700))
     window.makeKeyAndOrderFront(nil)
@@ -188,4 +188,15 @@ func checkConversationView() async throws {
         "Clearing search from Active must restore the snapshot, not request archived history")
     precondition(lists(host.view).first?.numberOfRows == 1)
     precondition(workspace.visibleConversations.map(\.id) == [1])
+
+    workspace.showAllConversations = true
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 7 }
+    ConversationViewServer.finish()
+    try await until { lists(host.view).first?.numberOfRows == 2 }
+    host.rootView = NavigationStack { ConversationsView(workspace: workspace) }.id(UUID())
+    try await until { ConversationViewServer.requests.withLock { $0.count } == 8 }
+    try await Task.sleep(for: .milliseconds(100))
+    precondition(lists(host.view).first?.numberOfRows == 2,
+        "Returning to All must show the guild's cached rows even after the view is recreated")
+    ConversationViewServer.finish()
 }
