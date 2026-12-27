@@ -130,7 +130,7 @@ def test_history_rejects_invalid_limit_or_message_cursor(client, params):
     assert response.status_code == 422
 
 
-async def test_history_bounds_logs_by_message_page_and_keeps_final_page_history(client):
+async def test_history_bounds_logs_by_oldest_message_on_intermediate_and_final_pages(client):
     test_client, db_url = client
     slug = "g-message-log-window"
     insert_guild(db_url, slug)
@@ -195,10 +195,20 @@ async def test_history_bounds_logs_by_message_page_and_keeps_final_page_history(
         "Message 0",
         "Message 1",
     }
-    assert final["messages"][0]["content"] == "Log -1"
+    assert final["messages"][0]["content"] == "Log 0"
+    assert len(final["messages"]) == 125  # Keep boundary logs without imposing a log-count cap.
+    assert all(datetime.fromisoformat(row["created_at"]) >= timestamp for row in final["messages"])
     assert (
         len({row["id"] for row in first["messages"]} & {row["id"] for row in final["messages"]})
         == 121
+    )
+    short_history = test_client.get(url, headers=headers).json()
+    assert short_history["has_previous"] is False
+    assert len(short_history["messages"]) == 129  # 4 Messages and all 125 in-window logs.
+    assert short_history["messages"][0]["content"] == "Log 0"
+    assert short_history["messages"][-1]["content"] == "Log 4"
+    assert all(
+        datetime.fromisoformat(row["created_at"]) >= timestamp for row in short_history["messages"]
     )
     bounded = test_client.get(
         url,
@@ -207,6 +217,7 @@ async def test_history_bounds_logs_by_message_page_and_keeps_final_page_history(
     ).json()
     assert bounded["has_previous"] is False
     assert [row["content"] for row in bounded["messages"]] == ["Log 1", "Message 1"]
+    # With no Message to supply a lower bound, retain explicitly date-bounded logs.
     log_only = test_client.get(
         url, headers=headers, params={"before": timestamp.isoformat()}
     ).json()
@@ -885,7 +896,9 @@ async def test_time_window_filters_hidden_rows_without_suppressing_legacy_pairs(
                     )
                 )
         await db.commit()
-    expected_ids = [entry[3] for entry in sorted(expected)]
+    # Final pages retain the oldest Message bound, excluding pre-message output.
+    oldest_message_at = timestamp + timedelta(seconds=200)
+    expected_ids = [entry[3] for entry in sorted(expected) if entry[0] >= oldest_message_at]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     response = test_client.get(url, headers=headers)

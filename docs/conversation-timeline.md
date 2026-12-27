@@ -36,16 +36,17 @@ oldest first. The conversation metadata endpoint is unchanged.
 ## Log windows and limits
 
 Messages are fetched newest first by `(created_at DESC, id DESC)`, taking `limit + 1`
-rows to determine `has_previous`, then trimming the extra row. When `has_previous`
-is true, the TaskLog query also requires `timestamp >=` the oldest selected Message's
-exact timestamp. This lower boundary is inclusive so tied logs are not lost.
-Explicit `since` and upper bounds still apply to logs.
+rows to determine `has_previous`, then trimming the extra row. Whenever the selected
+Message page is nonempty, the TaskLog query also requires `timestamp >=` the oldest
+selected Message's exact timestamp, including on final pages (`has_previous: false`).
+This lower boundary is inclusive so tied logs are not lost. Explicit `since` and upper
+bounds still apply to logs. Pre-message output remains available through task-log paging.
 
-On the final Message page (`has_previous: false`), logs may extend earlier than the
-oldest Message, down to `since` when provided. This preserves logs preceding the first
-Message. A log-only conversation/window returns all visible date-bounded logs with
-`has_previous: false`. **The limit bounds Message count, not log count or response size**;
-busy windows, final pages, and log-only histories can return more than `limit` entries.
+A log-only conversation/window has no Message timestamp to supply that lower bound.
+It returns all visible logs matching the explicit date bounds, with `has_previous: false`;
+this fallback is not message-window-bounded. **The limit bounds Message count, not log
+count or response size**; busy windows and log-only histories can return more than
+`limit` entries. No arbitrary log-count cap is applied.
 
 ## Client workflow
 

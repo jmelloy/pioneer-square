@@ -823,7 +823,8 @@ async def list_conversation_messages(
 
     Date bounds are exclusive. Pair ``before`` with a Message ``before_id`` to
     traverse timestamp ties; logs at that boundary overlap for client deduplication.
-    The limit counts Messages, not logs. The final page includes remaining older logs.
+    The limit counts Messages, not logs. Every nonempty page bounds logs by its
+    oldest Message; log-only windows retain the explicit date bounds.
     """
     if before_id is not None and before is None:
         raise HTTPException(status_code=422, detail="before_id requires before")
@@ -862,7 +863,7 @@ async def list_conversation_messages(
     ).all()
     has_previous = len(messages) > limit
     messages = messages[:limit]
-    if has_previous:
+    if messages:
         log_query = log_query.where(col(TaskLog.timestamp) >= messages[-1].created_at)
     logs = (await db.exec(log_query)).all()
     entries = sorted(
