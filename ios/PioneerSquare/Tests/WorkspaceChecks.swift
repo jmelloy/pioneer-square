@@ -3,6 +3,8 @@ import Synchronization
 
 private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let afterSleep = Mutex(false)
+    static let holdSnapshot = Mutex(false)
+    static let heldSnapshot = Mutex<(@Sendable () -> Void)?>(nil)
     static let historyUnavailable = Mutex(false)
     static let historyQueries = Mutex<[String?]>([])
     static let read = Mutex(false)
@@ -55,6 +57,12 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds/a/tasks/inbox") where resumed:
             json =
                 #"[{"id":"t1","description":"Fix tests","state":"done","finished_at":"today","latest_output":"Passed"}]"#
+            if Self.holdSnapshot.withLock({ $0 }) {
+                Self.heldSnapshot.withLock { callback in
+                    callback = { self.respond(json, status: 200) }
+                }
+                return
+            }
         case ("GET", "/api/guilds/a/conversations/7/messages") where resumed:
             json =
                 #"[{"id":"00000000000000000000000008","created_at":"2026-01-01T00:00:00.123456Z","content":"Which branch?"},{"id":"00000000000000000000000009","created_at":"2026-01-01T00:00:01Z","content":"Done"}]"#
@@ -484,7 +492,20 @@ func checkWorkspace() async throws {
     let unavailable = workspace("revoked")
     await unavailable.refresh()
     precondition(unavailable.runs.isEmpty && unavailable.error != nil)
-    try await checkReconnect(client) { WorkspaceServer.afterSleep.withLock { $0 = true } }
+    try await checkReconnect(client) {
+        WorkspaceServer.afterSleep.withLock { $0 = true }
+        WorkspaceServer.holdSnapshot.withLock { $0 = true }
+    } whileRefreshing: { workspace in
+        try await until { WorkspaceServer.heldSnapshot.withLock { $0 != nil } }
+        precondition(!workspace.loading && workspace.runs.first?.state == "awaiting-review",
+            "Waking must retain the previous workspace while its snapshot is pending")
+        precondition(!workspace.conversations.isEmpty && !workspace.liveOutput.isEmpty)
+        WorkspaceServer.holdSnapshot.withLock { $0 = false }
+        WorkspaceServer.heldSnapshot.withLock { callback in
+            callback?()
+            callback = nil
+        }
+    }
     await first.refresh()
     controls.draft = "Keep me"
     await controls.send(.cancel, run: task, workspace: first)

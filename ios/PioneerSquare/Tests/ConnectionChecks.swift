@@ -30,7 +30,10 @@ func until(_ condition: () -> Bool) async throws {
 }
 
 @MainActor
-func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throws {
+func checkReconnect(
+    _ client: PioneerClient, afterSleep: () -> Void,
+    whileRefreshing: (GuildWorkspace) async throws -> Void
+) async throws {
     try await checkWorkerDashboard()
     var channels: [TestChannel] = []
     let workspace = GuildWorkspace(
@@ -66,6 +69,7 @@ func checkReconnect(_ client: PioneerClient, afterSleep: () -> Void) async throw
     precondition(channels[0].closed.withLock { $0 })
     afterSleep()
     workspace.setConnectivity(.online(.wifi))
+    try await whileRefreshing(workspace)
     try await until { workspace.syncRevision == 2 }
     precondition(workspace.runs.first?.state == "done" && workspace.runs.first?.question == nil)
     precondition(workspace.liveOutput.isEmpty && workspace.runs.first?.latestOutput == "Passed")

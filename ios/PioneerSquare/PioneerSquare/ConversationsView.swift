@@ -4,6 +4,7 @@ struct ConversationsView: View {
     @Bindable var workspace: GuildWorkspace
     @State private var query = ""
     @State private var matches: [Conversation]?
+    @State private var resultsFor: Search?
     @State private var searchFailed = false
     @State private var revision = 0
     @State private var renaming: Conversation?
@@ -54,7 +55,7 @@ struct ConversationsView: View {
         .task(id: search) { await find(search) }
         .onChange(of: workspace.conversationsRevision) { revision += 1 }
         .overlay {
-            if !usesSnapshot && searchFailed {
+            if !usesSnapshot && searchFailed && matches == nil {
                 ContentUnavailableView {
                     Label(
                         term.isEmpty ? "Conversations unavailable" : "Search unavailable",
@@ -80,6 +81,12 @@ struct ConversationsView: View {
             }
         }
         .safeAreaInset(edge: .top) {
+            if !usesSnapshot && searchFailed && matches != nil {
+                HStack {
+                    Text("Couldn’t refresh conversations.")
+                    Button("Retry") { revision += 1 }
+                }.font(.callout).padding()
+            }
             Picker("Conversations", selection: $workspace.showAllConversations) {
                 Text("Active").tag(false)
                 Text("All").tag(true)
@@ -169,7 +176,10 @@ struct ConversationsView: View {
     }
 
     private func find(_ search: Search) async {
-        matches = nil
+        if resultsFor?.query != search.query || resultsFor?.all != search.all {
+            matches = nil
+        }
+        resultsFor = search
         searchFailed = false
         guard search.all || !search.query.isEmpty else { return }
         do {
@@ -177,7 +187,12 @@ struct ConversationsView: View {
             let results = try await workspace.api.conversations(query: search.query)
             if !Task.isCancelled { matches = results }
         } catch {
-            if !Task.isCancelled { searchFailed = true }
+            if !Task.isCancelled {
+                if error is PioneerClient.Unavailable || error is PioneerClient.Unauthorized {
+                    matches = nil
+                }
+                searchFailed = true
+            }
         }
     }
 }

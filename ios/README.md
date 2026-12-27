@@ -145,6 +145,12 @@ rechecks membership and refreshes tasks, open conversations and log pages when i
 returns or the network changes. If live updates stop, the app retries with backoff
 (up to 30 seconds). **Retry** starts another attempt immediately when online.
 Drafts stay in memory during reconnects; the app never resends a directive for you.
+Previously visited guilds retain their workspace snapshots in memory for the signed-in
+session. Switching back shows that guild's last snapshot while membership and fresh data
+load; a guild not yet visited still shows initial loading. Sign-out discards these snapshots.
+Archive/search results stay visible during refreshes of the same filter, including transient
+failures, and update when fresh results arrive. Changing the query or filter starts a new
+lookup; access-denied responses still remove unavailable content.
 
 ## Workshop artwork
 
