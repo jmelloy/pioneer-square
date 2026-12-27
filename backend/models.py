@@ -326,6 +326,12 @@ class Conversation(SQLModel, table=True):
             postgresql_where=text("next_check_at IS NOT NULL"),
         ),
         Index(
+            "uq_conversations_guild_kind_guild",
+            "guild_id",
+            unique=True,
+            postgresql_where=text("kind = 'guild'"),
+        ),
+        Index(
             "ix_conversations_name_fts",
             text("to_tsvector('english'::regconfig, coalesce(name, ''))"),
             postgresql_using="gin",
@@ -351,6 +357,9 @@ class Conversation(SQLModel, table=True):
     status: str = Field(default="active", sa_column_kwargs={"server_default": "'active'"})
     discord_thread_id: str | None = None
     next_check_at: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
+    # "guild": the one shared conversation per guild for Foreman activity that
+    # belongs to no single user. Never auto-archived or checked in on.
+    kind: str = Field(default="user", sa_column_kwargs={"server_default": "'user'"})
 
     tasks: list["Task"] = Relationship(back_populates="conversations", link_model=ConversationTask)
 

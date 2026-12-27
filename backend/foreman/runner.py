@@ -27,7 +27,10 @@ from foreman.constants import (
     MAX_CONVERSATION_TASKS,
     MAX_FOREMAN_ROUNDS,
 )
-from foreman.conversation_service import resolve_conversation_id
+from foreman.conversation_service import (
+    get_or_create_guild_conversation,
+    resolve_conversation_id,
+)
 from foreman.execution_scope import ExecutionScope, resolve_execution_scope, scope_routing_enabled
 from foreman.history import ConversationHistory
 from foreman.journal import ForemanReply, TurnJournal
@@ -1833,6 +1836,8 @@ async def _run_foreman_ai(
         )
         return
 
+    automated = trigger is not None and not is_human_event(trigger)
+    guild_thread_id: int | None = None
     uses_fallback_user = not user_id and execution_scope is None
     if uses_fallback_user:
         user_id = await _get_guild_user_id(guild_id) or guild_id
@@ -1871,12 +1876,20 @@ async def _run_foreman_ai(
                 return
         elif execution_scope is not None:
             conversation_id = execution_scope.conversation_id
-        elif trigger == "periodic-check":
+        elif trigger == "periodic-check" or (
+            automated and task_id is None and conversation_id is None
+        ):
             conversation_id = None
         elif conversation_id is None:
             conversation_id = await resolve_conversation_id(
                 db, guild_pk_val, task_id=task_id, user_id=user_id
             )
+            await db.commit()
+        # Guild-wide automated runs keep the guild-wide board (conversation_id
+        # None) but post their narration to the one shared Guild conversation,
+        # instead of the guild owner's latest conversation.
+        if conversation_id is None and execution_scope is None and automated:
+            guild_thread_id = (await get_or_create_guild_conversation(db, guild_pk_val)).id
             await db.commit()
 
         task_result = await db.exec(
@@ -1995,6 +2008,7 @@ async def _run_foreman_ai(
                 conversation_id=conversation_id,
                 guild_scope=execution_scope is not None and conversation_id is None,
                 uses_fallback_user=uses_fallback_user,
+                stateless_history=guild_thread_id is not None,
             ),
             llm=RealLLM(
                 guild_id=guild_id,
@@ -2014,12 +2028,14 @@ async def _run_foreman_ai(
                 user_id=user_id,
                 reply=ForemanReply(
                     guild_id=guild_id,
-                    user_id=None if execution_scope and conversation_id is None else user_id,
+                    user_id=None
+                    if guild_thread_id or (execution_scope and conversation_id is None)
+                    else user_id,
                     task_id=task_id,
                     discord_task_id=task_id,
                     discord_channel_id=reply_channel_id,
-                    conversation_id=conversation_id,
-                    automated=trigger is not None and not is_human_event(trigger),
+                    conversation_id=guild_thread_id or conversation_id,
+                    automated=automated,
                 ),
                 events=RealEvents(),
                 scheduler=RealScheduler(),

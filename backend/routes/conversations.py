@@ -14,6 +14,7 @@ docstring).
 
 from __future__ import annotations
 
+import sys
 import time
 from collections import defaultdict
 from datetime import UTC, datetime
@@ -26,6 +27,7 @@ from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from foreman import triggers
+from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.conversation_service import (
     close_conversation,
     create_conversation,
@@ -35,6 +37,8 @@ from foreman.conversation_service import (
     set_conversation_status,
     touch_conversation,
 )
+from foreman.history import ConversationHistory
+from foreman.message_utils import estimate_tokens
 from foreman.runner import reset_foreman_poll
 from message_artifacts import message_payloads
 from message_authors import user_authors
@@ -95,6 +99,7 @@ class ConversationOut(BaseModel):
     id: int
     guild_id: int
     user_id: str | None
+    kind: str = "user"
     name: str | None
     status: str
     discord_thread_id: str | None
@@ -113,6 +118,7 @@ def _to_out(conversation: Conversation) -> ConversationOut:
         id=conversation.id,
         guild_id=conversation.guild_id,
         user_id=conversation.user_id,
+        kind=conversation.kind,
         name=conversation.name,
         status=conversation.status,
         discord_thread_id=conversation.discord_thread_id,
@@ -258,6 +264,40 @@ async def create_conversation_binding(
 def _require_owner_or_shared(conversation: Conversation, github_user_id: str) -> None:
     if conversation.user_id is not None and conversation.user_id != github_user_id:
         raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+
+
+class ConversationContextOut(BaseModel):
+    tokens: int
+    budget: int
+
+
+@router.get(
+    "/api/guilds/{guild_id}/conversations/{conversation_id}/context",
+    response_model=ConversationContextOut,
+)
+async def get_conversation_context(
+    guild_id: str,
+    conversation_id: int,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Estimate how much of the Foreman's context budget this conversation's history uses.
+
+    Counts the history the next run would load (after checkpoint compaction).
+    System prompt and tools also count toward the budget, so this is a lower bound.
+    """
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    messages = await ConversationHistory().load_for_llm(
+        guild_id,
+        conversation.user_id or github_user_id,
+        conversation_id,
+        # Measure only: the real budget check would raise instead of reporting.
+        token_budget=sys.maxsize,
+    )
+    return ConversationContextOut(
+        tokens=estimate_tokens(messages), budget=FOREMAN_CONTEXT_TOKEN_BUDGET
+    )
 
 
 @router.patch(

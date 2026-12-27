@@ -194,6 +194,9 @@ class TurnJournal:
 
     async def text(self, content: str) -> None:
         now = self._clock.now()
+        source = "a2a" if self._reply.user_id and "." in self._reply.user_id else "web"
+        if self._reply.automated:
+            source = "foreman-automated"
         await self._events.broadcast_msg(
             self._guild_id,
             ChatMsg(
@@ -203,6 +206,8 @@ class TurnJournal:
                 createdAt=now.isoformat(),
                 taskId=self._reply.task_id,
                 conversationId=self._reply.conversation_id,
+                # Match the saved row so the "via" label shows without a reload.
+                source=None if source == "web" else source,
             ),
         )
         self._scheduler.spawn(
@@ -216,13 +221,12 @@ class TurnJournal:
             ),
             name=f"discord.foreman-chat:{self._guild_id}",
         )
-        source = "a2a" if self._reply.user_id and "." in self._reply.user_id else "web"
         await self._add_message(
             content=content,
             message_type="chat",
             created_at=now,
             user_id=self._reply.user_id,
-            source="foreman-automated" if self._reply.automated else source,
+            source=source,
         )
 
     async def tool_use(self, tool_use: Any) -> None:

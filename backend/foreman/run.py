@@ -94,6 +94,9 @@ class RunConfig:
     guild_scope: bool = False
     # The legacy guild-owner fallback is not an initiating actor for private requests.
     uses_fallback_user: bool = False
+    # Guild-wide automated notices (worker online/offline) post to the Guild
+    # conversation but must not replay or grow any history.
+    stateless_history: bool = False
 
 
 class ForemanRun:
@@ -207,7 +210,11 @@ class ForemanRun:
         _inject_state_preamble(current, state_preamble)
         await self._journal.system(audit_system)
         await self._journal.human(current[0]["content"])
-        if self._cfg.guild_scope or self._cfg.trigger == "periodic-check":
+        if (
+            self._cfg.guild_scope
+            or self._cfg.stateless_history
+            or self._cfg.trigger == "periodic-check"
+        ):
             # Guild maintenance must neither replay nor extend a human conversation.
             messages = current
         else:

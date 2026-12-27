@@ -35,8 +35,6 @@ from foreman.classify import is_human_event
 from foreman.conversation_service import ensure_conversation
 from foreman.execution_scope import resolve_execution_scope, scope_routing_enabled
 from foreman.runner import run_foreman_ai
-from models import Conversation, Guild
-from sqlmodel import col, select
 from util.tasks import spawn
 
 # ---------------------------------------------------------------------------
@@ -82,29 +80,6 @@ async def trigger_foreman(
     (#1296) at worst.
     """
     scoped = scope_routing_enabled()
-    if not scoped and event in {"worker-online", "worker-offline"} and conversation_id is None:
-        async with database.AsyncSessionLocal() as db:
-            conversations = (
-                await db.exec(
-                    select(Conversation.id, Conversation.user_id)
-                    .join(Guild, Guild.id == Conversation.guild_id)
-                    .where(
-                        Guild.slug == guild_id,
-                        col(Guild.deleted_at).is_(None),
-                        Conversation.status == "active",
-                    )
-                )
-            ).all()
-        for cid, owner in conversations:
-            await trigger_foreman(
-                guild_id,
-                event,
-                human_message,
-                user_id=owner,
-                conversation_id=cid,
-                task_name=f"{task_name}:conversation:{cid}",
-            )
-        return
 
     # See foreman.classify for the human/automated event classification shared
     # with routes.tasks.create_task_followup's REST follow-up path.
