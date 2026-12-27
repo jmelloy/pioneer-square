@@ -1,5 +1,5 @@
 <template>
-  <div class="conversation-detail" :class="{ 'header-collapsed': headerCollapsed }">
+  <div class="conversation-detail">
     <div v-if="!conversation" class="empty-state">Loading conversation…</div>
     <template v-else>
       <div class="conversation-heading">
@@ -63,37 +63,7 @@
             <span v-if="conversation.status !== 'active'" class="meta-status">{{
               conversationsStore.statusLabel(conversation.status)
             }}</span>
-            <template v-if="headerCollapsed">
-              <button
-                v-if="issueSummary"
-                class="chip issue-summary"
-                :title="issueSummary.title"
-                @click="toggleHeader"
-              >
-                <span
-                  v-for="part in issueSummary.parts"
-                  :key="part.state"
-                  :class="'chip-' + part.state"
-                >
-                  {{ part.label }}
-                </span>
-              </button>
-              <a
-                v-for="group in issueSummary ? [] : boundIssues"
-                :key="group.key"
-                :href="group.issue!.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="chip issue-chip"
-                :class="'chip-' + (group.issue!.state ?? 'unknown')"
-                >{{ group.issue!.glyph }} #{{ group.issue!.number }}</a
-              >
-              <span v-if="linkedTasks.length" class="meta-text">{{
-                pluralTasks(linkedTasks.length)
-              }}</span>
-            </template>
             <span
-              v-else
               class="meta-text"
               :title="`#${conversation.id} · created ${formatRelative(conversation.created_at)}`"
               >updated {{ formatRelative(conversation.updated_at) }}</span
@@ -107,82 +77,6 @@
               Close
             </button>
           </div>
-          <button
-            class="header-btn header-toggle"
-            :aria-expanded="!headerCollapsed"
-            :aria-label="headerCollapsed ? 'Expand header' : 'Collapse header'"
-            :title="headerCollapsed ? 'Expand header' : 'Collapse header'"
-            @click="toggleHeader"
-          >
-            {{ headerCollapsed ? '▸' : '▾' }}
-          </button>
-        </div>
-
-        <div v-if="!headerCollapsed && issueGroups.length" class="pane-links">
-          <section v-for="group in issueGroups" :key="group.key" class="issue-group">
-            <div v-if="group.issue" class="issue-head">
-              <span
-                v-if="group.issue.state"
-                class="chip"
-                :class="'chip-' + group.issue.state"
-                :title="group.issue.state === 'open' ? 'Open issue' : 'Closed issue'"
-                >{{ group.issue.glyph }} {{ group.issue.state }}</span
-              >
-              <a
-                class="issue-link"
-                :href="group.issue.url"
-                target="_blank"
-                rel="noopener noreferrer"
-                >{{ group.issue.label }} ↗</a
-              >
-              <span v-if="group.issue.title" class="issue-title">{{ group.issue.title }}</span>
-              <span v-if="group.tasks.length" class="issue-count">{{
-                pluralTasks(group.tasks.length)
-              }}</span>
-            </div>
-            <div v-else-if="issueGroups.length > 1" class="issue-head issue-head-none">
-              No linked issue
-            </div>
-            <div v-for="task in group.tasks" :key="task.id" class="linked-task">
-              <a
-                v-if="task.finished_at"
-                :href="`/task/${task.id}/log`"
-                class="linked-task-name"
-                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
-                >{{ task.name || task.id }}</a
-              >
-              <a
-                v-else
-                href="#"
-                class="linked-task-name"
-                :title="[task.name, task.id, task.branch].filter(Boolean).join(' · ')"
-                @click.prevent="openTask(task.id)"
-                >{{ task.name || task.id }}</a
-              >
-              <span class="linked-task-chips">
-                <span
-                  class="chip linked-task-state"
-                  :class="'task-color-' + tasksStore.stateColor(task.state)"
-                  >{{ tasksStore.stateLabel(task.state) }}</span
-                >
-                <a
-                  v-if="task.pr_url"
-                  :href="task.pr_url"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  class="chip linked-task-pr"
-                  :class="'chip-pr-' + (prState(task) || 'unknown')"
-                  >{{ prLabel(task) }} ↗</a
-                >
-              </span>
-            </div>
-          </section>
-        </div>
-        <div
-          v-if="!headerCollapsed && tasksError && !linkedTasks.length"
-          class="pane-links pane-tasks-error"
-        >
-          Task details unavailable
         </div>
       </div>
 
@@ -351,13 +245,11 @@ import { useAttachments } from '../composables/useAttachments'
 import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useGuildStore } from '../stores/guild'
 import { useConversationsStore } from '../stores/conversations'
-import { useTasksStore } from '../stores/tasks'
-import { useGitHubStore } from '../stores/github'
 import { useUiStore } from '../stores/ui'
 import { formatClock, formatRelative } from '../utils/format'
 import { renderMarkdown } from '../utils/markdown'
 import { vArtifacts } from '../utils/artifacts'
-import { api, ApiError } from '../utils/api'
+import { ApiError } from '../utils/api'
 import { useChatGrouping, isToolUseGroup, msgSender } from '../composables/useChatGrouping'
 import type { GroupedMessage } from '../composables/useChatGrouping'
 import LogLine from './log-pane/LogLine.vue'
@@ -366,7 +258,7 @@ import PiWidgets from './log-pane/PiWidgets.vue'
 import { piWidgetEvent } from '../utils/piWidgets'
 import { compactPiToolUpdates, type PiToolGroup } from '../utils/compactPiToolUpdates'
 import type { IndexedLog } from '../utils/compactClaudeLogs'
-import type { ChatMessage, LogEntry, Task } from '../types'
+import type { ChatMessage, LogEntry } from '../types'
 
 const props = defineProps<{
   id: number
@@ -374,16 +266,7 @@ const props = defineProps<{
 
 const guildStore = useGuildStore()
 const conversationsStore = useConversationsStore()
-const tasksStore = useTasksStore()
-const githubStore = useGitHubStore()
 const uiStore = useUiStore()
-
-const HEADER_STORAGE_KEY = 'conversationHeaderCollapsed'
-const headerCollapsed = ref(localStorage.getItem(HEADER_STORAGE_KEY) === 'true')
-function toggleHeader() {
-  headerCollapsed.value = !headerCollapsed.value
-  localStorage.setItem(HEADER_STORAGE_KEY, String(headerCollapsed.value))
-}
 
 const acting = ref(false)
 const loadingMessages = ref(false)
@@ -394,96 +277,6 @@ const sending = ref(false)
 const replyError = ref<string | null>(null)
 
 const conversation = computed(() => conversationsStore.conversations.find((c) => c.id === props.id))
-interface IssueGroup {
-  key: string
-  issue?: {
-    url: string
-    number: number
-    label: string
-    title?: string
-    state?: 'open' | 'closed'
-    glyph: string
-  }
-  tasks: Task[]
-}
-
-// Bound issues first, then issues only tasks reference, then tasks with no issue.
-const issueGroups = computed<IssueGroup[]>(() => {
-  const refs = new Map<string, { repo: string; number: number }>()
-  for (const i of conversation.value?.linked_issues ?? [])
-    refs.set(`${i.repo}#${i.issue_number}`, { repo: i.repo, number: i.issue_number })
-  for (const t of linkedTasks.value)
-    if (t.issue_repo && t.issue_number != null)
-      refs.set(`${t.issue_repo}#${t.issue_number}`, { repo: t.issue_repo, number: t.issue_number })
-
-  const repoNameCounts = new Map<string, number>()
-  for (const repo of new Set([...refs.values()].map((r) => r.repo))) {
-    const name = repo.split('/').pop()!
-    repoNameCounts.set(name, (repoNameCounts.get(name) ?? 0) + 1)
-  }
-
-  const groups: IssueGroup[] = [...refs].map(([key, { repo, number }]) => {
-    const name = repo.split('/').pop()!
-    const cached = githubStore.issues.find((c) => c.repo === repo && c.number === number)
-    const tasks = linkedTasks.value.filter(
-      (t) => t.issue_repo === repo && t.issue_number === number,
-    )
-    // The GitHub cache can be empty (fetch failed, not loaded); tasks carry webhook-fed state.
-    const known = cached?.state ?? tasks.find((t) => t.issue_state)?.issue_state
-    const state = known === 'open' || known === 'closed' ? known : undefined
-    return {
-      key,
-      issue: {
-        url: `https://github.com/${repo}/issues/${number}`,
-        number,
-        label: `${repoNameCounts.get(name)! > 1 ? repo : name}#${number}`,
-        title: cached?.title,
-        state,
-        glyph: state === 'closed' ? '✓' : '○',
-      },
-      tasks,
-    }
-  })
-  const unlinked = linkedTasks.value.filter((t) => !refs.has(`${t.issue_repo}#${t.issue_number}`))
-  if (unlinked.length) groups.push({ key: 'none', tasks: unlinked })
-  return groups
-})
-
-const boundIssues = computed(() => issueGroups.value.filter((g) => g.issue))
-
-// Collapsed header: past two issues, chips would crowd out the title, so count by state.
-const issueSummary = computed(() => {
-  const issues = boundIssues.value.map((g) => g.issue!)
-  if (issues.length <= 2) return null
-  const parts = (['open', 'closed', 'unknown'] as const)
-    .map((state) => ({
-      state,
-      count: issues.filter((i) => (i.state ?? 'unknown') === state).length,
-    }))
-    .filter((p) => p.count)
-    .map(({ state, count }) => ({
-      state,
-      label: `${{ open: '○', closed: '✓', unknown: '?' }[state]} ${count} ${state}`,
-    }))
-  const title = issues.map((i) => `${i.label} ${i.state ?? 'state unknown'}`).join('\n')
-  return { parts, title }
-})
-
-function prState(task: Task): Task['pr_state'] {
-  if (task.pr_state === 'merged' || task.completion_reason === 'pr_merged') return 'merged'
-  if (task.completion_reason === 'pr_closed_unmerged') return 'closed'
-  return task.pr_state
-}
-
-function prLabel(task: Task): string {
-  const number = task.pr_url?.match(/\/pull\/(\d+)/)?.[1]
-  return [number ? `PR #${number}` : 'PR', prState(task)].filter(Boolean).join(' ')
-}
-
-function pluralTasks(count: number): string {
-  return `${count} task${count === 1 ? '' : 's'}`
-}
-
 const editingTitle = ref(false)
 const titleDraft = ref('')
 const titleInput = ref<HTMLInputElement | null>(null)
@@ -533,58 +326,6 @@ watch([() => props.id, () => guildStore.currentGuild?.id], () => {
   editingTitle.value = false
   titleError.value = null
 })
-
-const tasksError = ref(false)
-const conversationTasks = ref<Task[]>([])
-let tasksRequest = 0
-
-// Keep history separate from the active-work store, while using its live updates.
-const linkedTasks = computed(() => {
-  const tasks = new Map(conversationTasks.value.map((task) => [task.id, task]))
-  for (const task of tasksStore.tasks) {
-    const cached = tasks.get(task.id)
-    tasks.set(task.id, {
-      ...task,
-      pr_state: task.pr_state ?? (cached?.pr_url === task.pr_url ? cached?.pr_state : undefined),
-    })
-  }
-  return [...tasks.values()].filter(
-    (task) => task.conversation_id === props.id || task.conversation_ids?.includes(props.id),
-  )
-})
-
-async function loadConversationTasks() {
-  const guildId = guildStore.currentGuild?.id
-  if (!guildId) return
-  const conversationId = props.id
-  const request = ++tasksRequest
-  try {
-    const tasks = await api<Task[]>(`/guilds/${guildId}/tasks?conversation_id=${conversationId}`)
-    if (
-      request !== tasksRequest ||
-      props.id !== conversationId ||
-      guildStore.currentGuild?.id !== guildId
-    )
-      return
-    conversationTasks.value = tasks
-    tasksError.value = false
-  } catch {
-    if (
-      request === tasksRequest &&
-      props.id === conversationId &&
-      guildStore.currentGuild?.id === guildId
-    )
-      tasksError.value = true
-  }
-}
-
-// Finalization removes a row from the active store, not from conversation history.
-watch(
-  () => tasksStore.tasks.map((t) => t.id),
-  (ids, previous) => {
-    if (previous.some((id) => !ids.includes(id))) void loadConversationTasks()
-  },
-)
 
 function openTask(taskId: string) {
   uiStore.selectTask(taskId)
@@ -780,15 +521,11 @@ async function load() {
   const conversationId = props.id
   history.value = []
   messagesError.value = null
-  conversationTasks.value = []
-  tasksError.value = false
   hasOlder.value = true
   loadingMessages.value = true
   const since = new Date(Date.now() - 60 * 60 * 1000).toISOString()
   resumeSince.value = since
   const messagesLoad = conversationsStore.fetchConversationMessages(guildId, conversationId, since)
-  // Load linked tasks independently so a slow or failing message fetch can't hide them.
-  const tasksLoad = loadConversationTasks()
   // Bindings can change after the list was fetched, without a conversation update event.
   const metadataLoad = conversationsStore.fetchConversation(guildId, conversationId).catch((e) => {
     console.error('Failed to fetch conversation', e)
@@ -803,7 +540,7 @@ async function load() {
     messagesError.value = 'Could not load messages. Try loading all activity.'
   } finally {
     loadingMessages.value = false
-    await Promise.all([tasksLoad, metadataLoad])
+    await metadataLoad
   }
 }
 
@@ -946,8 +683,8 @@ watch(
 
 .conversation-header {
   display: grid;
-  grid-template-columns: minmax(min(10rem, 100%), 1fr) auto auto;
-  grid-template-areas: 'title meta toggle';
+  grid-template-columns: minmax(min(10rem, 100%), 1fr) auto;
+  grid-template-areas: 'title meta';
   align-items: center;
   gap: 4px 8px;
   padding: 12px 16px 10px;
@@ -978,8 +715,8 @@ watch(
 /* ponytail: the pane, not the viewport, decides when meta drops under the title */
 @container conversation (max-width: 560px) {
   .conversation-header {
-    grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-areas: 'title toggle' 'meta meta';
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: 'title' 'meta';
   }
 
   .conversation-meta {
@@ -988,10 +725,6 @@ watch(
 
   .conversation-meta .close-btn {
     margin-left: auto;
-  }
-
-  .issue-count {
-    display: none;
   }
 }
 
@@ -1018,15 +751,10 @@ watch(
   cursor: default;
 }
 
-.icon-btn,
-.header-toggle {
+.icon-btn {
   padding: 0;
   border-color: transparent;
   color: var(--color-text-dim);
-}
-
-.header-toggle {
-  grid-area: toggle;
 }
 
 .status-dot {
@@ -1081,162 +809,6 @@ watch(
   min-width: 0;
   flex: 0 1 auto;
   color: var(--color-brass-light);
-}
-
-.header-collapsed .title-text {
-  min-width: 6rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 1px 7px;
-  border: 1px solid var(--color-brass-dark);
-  border-radius: 2px;
-  font: 600 var(--text-caption) / 1.4 var(--font-ui);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  text-decoration: none;
-  color: var(--color-text-dim);
-  flex-shrink: 0;
-}
-.chip-open,
-.chip-pr-open {
-  color: var(--color-green);
-  border-color: rgba(51, 221, 136, 0.45);
-}
-.chip-pr-merged {
-  color: var(--color-gem);
-  border-color: rgba(185, 124, 231, 0.5);
-}
-.issue-summary {
-  gap: 8px;
-  background: none;
-  cursor: pointer;
-}
-.issue-summary .chip-open {
-  color: var(--color-green);
-}
-a.chip:hover,
-.issue-summary:hover {
-  border-color: currentColor;
-}
-
-.pane-links {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 10px 16px 12px;
-  border-bottom: 2px solid #2a1a05;
-  flex-shrink: 0;
-  font-size: var(--text-small);
-}
-
-.pane-tasks-error {
-  color: var(--color-text-dim);
-  font-style: italic;
-}
-
-.issue-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.issue-head {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  padding: 6px 10px;
-  background: var(--surface-table-head, #241506);
-  border-radius: 2px;
-}
-
-.issue-head-none {
-  color: var(--color-text-dim);
-  font-weight: 600;
-}
-
-.issue-link {
-  color: var(--color-teal);
-  font-weight: 600;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.issue-title {
-  flex: 1 1 12em;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text);
-}
-
-.issue-count {
-  margin-left: auto;
-  color: var(--color-text-dim);
-  font-size: var(--text-caption);
-  white-space: nowrap;
-}
-
-.linked-task {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  min-height: 32px;
-  padding: 2px 0 2px 20px;
-  border-bottom: 1px solid var(--divider-row, #49301480);
-}
-
-.linked-task:last-child {
-  border-bottom: none;
-}
-
-.linked-task-name {
-  flex: 1 1 14em;
-  min-width: 0;
-  color: var(--color-text);
-  text-decoration-color: var(--color-brass-dark);
-  text-underline-offset: 3px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.linked-task-chips {
-  display: flex;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.linked-task-state {
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-}
-.task-color-green {
-  color: var(--color-green);
-}
-.task-color-teal {
-  color: var(--color-teal);
-}
-.task-color-amber {
-  color: var(--color-amber);
-}
-.task-color-red {
-  color: var(--color-red);
-}
-.task-color-blue {
-  color: var(--color-blue, var(--color-teal));
-}
-.task-color-orange {
-  color: var(--color-orange, var(--color-amber));
 }
 
 .body.chat-messages {

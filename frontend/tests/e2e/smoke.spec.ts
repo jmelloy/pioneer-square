@@ -307,7 +307,6 @@ describeIfBrowser('browser smoke', () => {
       await detailPage.addInitScript(() => {
         localStorage.setItem('auth_token', 'test-token')
         localStorage.setItem('auth_user', JSON.stringify({ login: 'tester', id: '1' }))
-        localStorage.setItem('conversationHeaderCollapsed', 'false')
       })
       await detailPage.routeWebSocket('**/ws/**', () => {})
       await detailPage.route('**/*', async (route) => {
@@ -367,20 +366,11 @@ describeIfBrowser('browser smoke', () => {
           await detailPage.locator('.mobile-tab-bar').getByRole('button', { name: 'Tasks' }).click()
         await detailPage.locator('.conversation-row').first().click()
         await detailPage.locator('.conversation-tab').click()
-        await expect.poll(() => detailPage.locator('.linked-task').count()).toBe(50)
-        expect(await detailPage.locator('.issue-link').getAttribute('href')).toBe(
-          'https://github.com/test/factory/issues/188',
-        )
+        await detailPage.locator('.conversation-detail .chat-message').first().waitFor()
         const metrics = await detailPage.locator('.conversation-detail').evaluate((pane) => {
-          const heading = pane.querySelector<HTMLElement>('.conversation-heading')!
-          heading.scrollTop = heading.scrollHeight
           const chat = pane.querySelector('.chat-messages')!.getBoundingClientRect()
           const reply = pane.querySelector('.reply-input')!.getBoundingClientRect()
-          const lastTask = pane.querySelector('.linked-task:last-child')!.getBoundingClientRect()
           return {
-            scrolled: heading.scrollTop,
-            lastTaskBottom: lastTask.bottom,
-            headingBottom: heading.getBoundingClientRect().bottom,
             chatHeight: chat.height,
             chatBottom: chat.bottom,
             replyTop: reply.top,
@@ -389,17 +379,10 @@ describeIfBrowser('browser smoke', () => {
             overflow: pane.scrollWidth - pane.clientWidth,
           }
         })
-        expect(metrics.scrolled).toBeGreaterThan(0)
-        expect(metrics.lastTaskBottom).toBeLessThanOrEqual(metrics.headingBottom)
         expect(metrics.chatHeight).toBeGreaterThan(100)
         expect(metrics.chatBottom).toBeLessThanOrEqual(metrics.replyTop)
         expect(metrics.replyBottom).toBeLessThanOrEqual(metrics.paneBottom)
         expect(metrics.overflow).toBeLessThanOrEqual(1)
-        // Collapse remains reachable after scrolling through the full task list.
-        await detailPage.locator('.conversation-heading').evaluate((el) => {
-          el.scrollTop = 0
-        })
-        await detailPage.getByTitle('Collapse header').click()
         const messages = detailPage.locator('.conversation-detail .chat-message')
         await expect.poll(() => messages.locator('.msg-avatar--placeholder').count()).toBe(2)
         expect(await messages.locator('.foreman-avatar').getAttribute('src')).toContain(
@@ -443,9 +426,6 @@ describeIfBrowser('browser smoke', () => {
             ),
           })
         }
-        expect(await detailPage.locator('.linked-task').count()).toBe(0)
-        expect(await detailPage.locator('.issue-link').count()).toBe(0)
-        await detailPage.getByTitle('Expand header').click()
       }
     } finally {
       await detailPage.close()
