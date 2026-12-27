@@ -189,6 +189,7 @@ final class ThreadModel {
     private(set) var id: Int?
     private(set) var conversation: Conversation?
     private(set) var messages: [ChatLine] = []
+    private(set) var rows: [PiConversationRow] = []
     private(set) var hasEarlier = true
     private var resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
     private(set) var sending = false
@@ -237,12 +238,14 @@ final class ThreadModel {
             } else {
                 messages += added
             }
+            rows = PiConversationRow.project(messages, preserving: rows)
             if let latest = page.last { resumeSince = latest.createdAt }
             loadError = nil
         } catch {
             if Task.isCancelled { return }
             if error is PioneerClient.Unavailable || error is PioneerClient.Unauthorized {
                 messages = []
+                rows = []
                 conversation = nil
                 resumeSince = Date.now.addingTimeInterval(-3600).ISO8601Format()
                 hasEarlier = true
@@ -282,6 +285,7 @@ struct ThreadView: View {
     }
 
     var body: some View {
+        let rows = model.rows
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
@@ -296,8 +300,8 @@ struct ThreadView: View {
                         )
                         .font(.headline)
                     }
-                    ForEach(model.messages) { message in
-                        messageView(message).id(message.id)
+                    ForEach(rows) { row in
+                        messageView(row).id(row.id)
                     }
                     if let error = model.loadError {
                         Text(error)
@@ -309,7 +313,7 @@ struct ThreadView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await model.load() }
-            .onChange(of: model.messages.last?.id) { _, id in
+            .onChange(of: rows.last?.id) { _, id in
                 if let id { scroll.scrollTo(id, anchor: .bottom) }
             }
         }
@@ -325,7 +329,8 @@ struct ThreadView: View {
         }
     }
 
-    private func messageView(_ message: ChatLine) -> some View {
+    private func messageView(_ row: PiConversationRow) -> some View {
+        let message = row.message
         let mine = message.fromAgent == "user" && message.userId == model.workspace.userID
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
@@ -338,7 +343,11 @@ struct ThreadView: View {
                 )
                 .font(.caption.bold()).foregroundStyle(.secondary)
             }
-            if let role = message.role {
+            if let tool = row.tool {
+                PiToolCard(tool: tool)
+            } else if let widget = row.widget {
+                PiWidgetPanel(widget: widget)
+            } else if let role = message.role {
                 DisclosureGroup(role.replacingOccurrences(of: "_", with: " ")) {
                     Text(message.content).font(.callout.monospaced()).textSelection(.enabled)
                 }

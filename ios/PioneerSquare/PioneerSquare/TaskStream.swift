@@ -13,6 +13,7 @@ struct TaskStream: View {
     @Bindable var controls: RunControls
     @State private var snapshot: LogPage?
     @State private var frozen: [LogPage.Entry]?
+    @State private var frozenState: PiStreamState?
     @State private var failed = false
 
     private var run: Run? {
@@ -22,6 +23,10 @@ struct TaskStream: View {
     private var lines: [LogPage.Entry] {
         let live = workspace.liveOutput[taskID] ?? []
         return snapshot?.latest(with: live) ?? live
+    }
+
+    private var stream: PiStreamState {
+        workspace.piStreams[taskID] ?? PiStreamState.replay(snapshot?.logs ?? [])
     }
 
     var body: some View {
@@ -37,12 +42,9 @@ struct TaskStream: View {
                     if entries.isEmpty && snapshot != nil {
                         Text("No output yet").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(entries.reversed().enumerated()), id: \.offset) { _, entry in
-                        MarkdownText(content: entry.line, markdown: entry.usesMarkdown)
-                            .font(.callout.monospaced())
-                    }
+                    PiNativeStream(state: frozenState ?? stream, logs: entries)
                 } header: {
-                    Text(frozen == nil ? "Latest 50 lines · newest first" : "Display paused")
+                    Text(frozen == nil ? "Current tools + latest 50 lines" : "Display paused")
                 }
             }
             .navigationTitle(run.title)
@@ -51,7 +53,13 @@ struct TaskStream: View {
                     frozen == nil ? "Pause display" : "Resume display",
                     systemImage: frozen == nil ? "pause.fill" : "play.fill"
                 ) {
-                    frozen = frozen == nil ? lines : nil
+                    if frozen == nil {
+                        frozen = lines
+                        frozenState = stream
+                    } else {
+                        frozen = nil
+                        frozenState = nil
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -86,7 +94,10 @@ struct TaskStream: View {
         failed = false
         do {
             let page = try await workspace.api.logs(taskID: taskID, tail: true)
-            if !Task.isCancelled { snapshot = page }
+            if !Task.isCancelled {
+                snapshot = page
+                workspace.seedPiStream(taskID: taskID, logs: page.logs)
+            }
         } catch { if !Task.isCancelled { failed = true } }
     }
 }

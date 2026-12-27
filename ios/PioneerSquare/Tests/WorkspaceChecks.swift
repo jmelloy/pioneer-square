@@ -24,7 +24,11 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         let json: String
         var status = 200
         if url.path == "/api/guilds/a/conversations/7/messages" && request.httpMethod == "GET" {
-            Self.historyQueries.withLock { $0.append(URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value) }
+            Self.historyQueries.withLock {
+                $0.append(
+                    URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?
+                        .value)
+            }
             if Self.historyUnavailable.withLock({ $0 }) {
                 respond("{}", status: 404)
                 return
@@ -150,7 +154,8 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             let activeOnly = filters.contains(URLQueryItem(name: "status", value: "active"))
             if filters.contains(where: { $0.name == "q" }) {
                 precondition(filters.contains(URLQueryItem(name: "q", value: "old & new")))
-                json = activeOnly ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
+                json =
+                    activeOnly ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
             } else if activeOnly {
                 json = #"[{"id":7,"name":"Testing","user_id":"user","status":"active"}]"#
             } else {
@@ -176,10 +181,15 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/api/guilds/a/conversations/10/messages"):
             if url.query != nil {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
-                precondition(items == [URLQueryItem(name: "since", value: "2026-01-01T01:00:00.123456+01:00")])
-                json = #"[{"id":"log:00000000000000000000000009","created_at":"2026-01-01T00:00:01Z","content":"Newer worker output"}]"#
+                precondition(
+                    items == [
+                        URLQueryItem(name: "since", value: "2026-01-01T01:00:00.123456+01:00")
+                    ])
+                json =
+                    #"[{"id":"log:00000000000000000000000009","created_at":"2026-01-01T00:00:01Z","content":"Newer worker output"}]"#
             } else {
-                json = #"[{"id":"log:00000000000000000000000008","created_at":"today","content":"Worker output","source":"worker"},{"id":"00000000000000000000000008","created_at":"today","content":"Human reply"}]"#
+                json =
+                    #"[{"id":"log:00000000000000000000000008","created_at":"today","content":"Worker output","source":"worker"},{"id":"00000000000000000000000008","created_at":"today","content":"Human reply"}]"#
             }
         case ("GET", "/api/guilds/a/conversations/7/messages"):
             json =
@@ -240,9 +250,14 @@ func checkWorkspace() async throws {
         }
     }
     let timeline = try await workspace("a").api.history(10)
-    precondition(timeline.map(\.id) == ["log:00000000000000000000000008", "00000000000000000000000008"], "Mixed-source IDs must not collide")
-    let resumed = try await workspace("a").api.history(10, since: "2026-01-01T01:00:00.123456+01:00")
-    precondition(resumed.map(\.id) == ["log:00000000000000000000000009"], "Timestamp cursors must pass through unchanged")
+    precondition(
+        timeline.map(\.id) == ["log:00000000000000000000000008", "00000000000000000000000008"],
+        "Mixed-source IDs must not collide")
+    let resumed = try await workspace("a").api.history(
+        10, since: "2026-01-01T01:00:00.123456+01:00")
+    precondition(
+        resumed.map(\.id) == ["log:00000000000000000000000009"],
+        "Timestamp cursors must pass through unchanged")
 
     let bulk = workspace("bulk")
     await bulk.refresh()
@@ -340,8 +355,9 @@ func checkWorkspace() async throws {
     await send.value
     precondition(composer.id == 7 && WorkspaceServer.starts.withLock { $0 } == 1)
     let firstPage = try await first.api.logs(taskID: "t1")
-    precondition(firstPage.logs.first?.line == "first"
-        && firstPage.nextCursor == "00000000000000000000000012")
+    precondition(
+        firstPage.logs.first?.line == "first"
+            && firstPage.nextCursor == "00000000000000000000000012")
     let page = try await first.api.logs(taskID: "t1", cursor: "00000000000000000000000012")
     precondition(page.logs.first?.line == "next" && page.nextCursor == nil)
     let decoder = JSONDecoder()
@@ -360,6 +376,53 @@ func checkWorkspace() async throws {
     let burst = (1...60).map { LogPage.Entry(line: String($0), timestamp: nil) }
     let recent = snapshot.latest(with: burst)
     precondition(recent.count == 50 && recent.first?.line == "11" && recent.last?.line == "60")
+
+    for object: [String: Any] in [
+        [
+            "type": "terminal-output", "taskId": "t1", "agentId": "a1", "line": "bash call",
+            "timestamp": "2026-12-22T10:02:00Z",
+            "detail": [
+                "toolType": "tool_use", "name": "bash", "toolCallId": "stream-call",
+                "input": ["command": "npm test"],
+            ],
+        ],
+        [
+            "type": "terminal-output", "taskId": "t1", "agentId": "a1", "line": "bash done",
+            "timestamp": "2026-12-22T10:02:01Z",
+            "detail": [
+                "toolType": "tool_result", "name": "bash", "toolCallId": "stream-call",
+                "output": "passed",
+            ],
+        ],
+        [
+            "type": "terminal-output", "taskId": "t1", "agentId": "a1", "line": "widget",
+            "timestamp": "2026-12-22T10:02:02Z",
+            "detail": [
+                "toolType": "pi_json",
+                "event": [
+                    "type": "extension_ui_request", "method": "setWidget", "widgetKey": "custom",
+                    "widgetLines": ["Fleet is running"],
+                ],
+            ],
+        ],
+    ] {
+        first.receive(
+            try decoder.decode(
+                GuildEvent.self, from: JSONSerialization.data(withJSONObject: object)))
+    }
+    for i in 0..<75 {
+        let event = ["type": "terminal-output", "taskId": "t1", "line": "ordinary \(i)"]
+        first.receive(
+            try decoder.decode(GuildEvent.self, from: JSONSerialization.data(withJSONObject: event))
+        )
+    }
+    precondition(first.liveOutput["t1"]?.count == 50)
+    precondition(first.piStreams["t1"]?.tools.first?.outputText == "passed")
+    precondition(first.piStreams["t1"]?.widgets.first?.lines == ["Fleet is running"])
+    first.seedPiStream(taskID: "t1", logs: snapshot.logs)
+    precondition(first.piStreams["t1"]?.tools.first?.outputText == "passed")
+    precondition(first.piStreams["t1"]?.widgets.first?.lines == ["Fleet is running"])
+    precondition(other.piStreams.isEmpty)
 
     let task = first.runs[0]
     let controls = RunControls()
@@ -381,7 +444,8 @@ func checkWorkspace() async throws {
     await thread.load()
     precondition(thread.messages.first?.content == task.question && thread.canWrite)
     await thread.load()
-    precondition(WorkspaceServer.historyQueries.withLock { $0.last! } == "2026-01-01T00:00:00.123456Z")
+    precondition(
+        WorkspaceServer.historyQueries.withLock { $0.last! } == "2026-01-01T00:00:00.123456Z")
     await thread.load(earlier: true)
     precondition(!thread.hasEarlier)
     precondition(WorkspaceServer.historyQueries.withLock { $0.last! } == nil)
@@ -391,7 +455,8 @@ func checkWorkspace() async throws {
     WorkspaceServer.historyUnavailable.withLock { $0 = false }
     await thread.load()
     precondition(!thread.messages.isEmpty && thread.loadError == nil)
-    precondition(WorkspaceServer.historyQueries.withLock { $0.last! } != "2026-01-01T00:00:00.123456Z")
+    precondition(
+        WorkspaceServer.historyQueries.withLock { $0.last! } != "2026-01-01T00:00:00.123456Z")
     thread.draft = "Use main"
     await thread.send()
     precondition(thread.id == 7 && thread.draft.isEmpty && thread.messages.count == 1)
