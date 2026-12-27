@@ -113,7 +113,15 @@ async def upload_artifact(
     payload = _payload(row, request, file.filename)
     line = f"Artifact: {payload['markdown']}"
     if task_id:
-        db.add(TaskLog(task_id=task_id, timestamp=now, line=line, worker_id=worker_id))
+        db.add(
+            TaskLog(
+                task_id=task_id,
+                timestamp=now,
+                line=line,
+                agent_id=worker_id or principal,
+                worker_id=worker_id,
+            )
+        )
     await db.commit()
     if task_id:
         await broadcast_msg(
@@ -140,6 +148,7 @@ async def upload_artifact(
             source="worker" if worker_id else "api",
             created_at=now,
             mirror=False,
+            persist=False,
         )
         await discord_notifier.notify_task_stream(
             guild_id, task_id, line, None, conversation_id=conversation_id

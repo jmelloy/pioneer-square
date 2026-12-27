@@ -635,7 +635,7 @@ async def test_mixed_history_since_keeps_disjoint_ids_and_timestamp_ties(client,
     )
 
 
-async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(client):
+async def test_time_window_filters_hidden_rows_without_suppressing_legacy_pairs(client):
     test_client, db_url = client
     slug = "g-bounded-log-pages"
     insert_guild(db_url, slug)
@@ -646,7 +646,6 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
         insert_task(db_url, slug, task_id, conversation_id=conv_id)
     timestamp = datetime(2026, 1, 1, tzinfo=UTC)
     expected = []
-    suppressed = []
     async with database.AsyncSessionLocal() as db:
         guild_pk = (await db.exec(select(Guild.id).where(Guild.slug == slug))).one()
         for task_id in task_ids:
@@ -660,7 +659,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 db.add(log)
                 await db.flush()
                 expected.append((log.timestamp, 0, log.id, f"log:{log.id}"))
-            # A mirror in another conversation must not suppress a visible log.
+            # Messages in other conversations stay outside this history.
             db.add(
                 Message(
                     guild_id=guild_pk,
@@ -690,8 +689,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 db.add(message)
                 await db.flush()
                 expected.append((at, 1, message.id, message.id))
-                # Worker mirrors ignore text and suppress every sender/time match;
-                # API mirrors suppress only the exact Artifact line.
+                # Stored Messages no longer suppress matching or nearby logs.
                 duplicate = TaskLog(
                     task_id=task_id,
                     timestamp=at,
@@ -701,7 +699,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 )
                 db.add(duplicate)
                 await db.flush()
-                suppressed.append(f"log:{duplicate.id}")
+                expected.append((at, 0, duplicate.id, f"log:{duplicate.id}"))
                 extra = TaskLog(
                     task_id=task_id,
                     timestamp=at,
@@ -710,10 +708,7 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
                 )
                 db.add(extra)
                 await db.flush()
-                if source == "api":
-                    expected.append((at, 0, extra.id, f"log:{extra.id}"))
-                else:
-                    suppressed.append(f"log:{extra.id}")
+                expected.append((at, 0, extra.id, f"log:{extra.id}"))
                 db.add(
                     TaskLog(
                         task_id=task_id,
@@ -741,10 +736,9 @@ async def test_time_window_filters_hidden_and_legacy_rows_without_truncation(cli
     assert [row["id"] for row in recent] == [
         entry[3] for entry in sorted(expected) if entry[0] > since
     ]
-    assert not set(suppressed).intersection(row["id"] for row in recent)
 
 
-async def test_legacy_worker_messages_represent_logs_without_deleting_either(client):
+async def test_legacy_worker_messages_do_not_suppress_logs_or_delete_either(client):
     test_client, db_url = client
     slug = "g-legacy-worker"
     insert_guild(db_url, slug)
@@ -802,18 +796,19 @@ async def test_legacy_worker_messages_represent_logs_without_deleting_either(cli
         )
         db.add_all([log, legacy, orphan, unmatched, repeated])
         await db.commit()
-        expected_ids = [legacy.id, orphan.id, unmatched.id, f"log:{repeated.id}"]
+        expected_ids = [f"log:{log.id}", legacy.id, orphan.id, unmatched.id, f"log:{repeated.id}"]
     url = f"/api/guilds/{slug}/conversations/{conv_id}/messages"
     headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
     rows = test_client.get(url, headers=headers).json()
     assert [row["id"] for row in rows] == expected_ids
-    assert rows[0]["detail"] == {"output": "legacy"}
+    assert rows[0]["detail"] == {"output": "raw"}
+    assert rows[1]["detail"] == {"output": "legacy"}
     assert [
         row["id"]
         for row in test_client.get(
             url, headers=headers, params={"since": timestamp.isoformat()}
         ).json()
-    ] == expected_ids[1:]
+    ] == expected_ids[2:]
     async with database.AsyncSessionLocal() as db:
         assert await db.get(TaskLog, log.id) is not None
         assert await db.get(Message, legacy.id) is not None
