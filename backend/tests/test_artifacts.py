@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 
 import pytest
@@ -20,7 +19,8 @@ from helpers import (
     insert_worker,
     make_auth_token,
 )
-from models import Worker
+from models import Message, Worker
+from sqlmodel import select
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
 
@@ -257,9 +257,11 @@ def test_task_upload_persists_and_broadcasts_link(client, monkeypatch):
     assert messages.status_code == 200, messages.text
     assert [m["content"] for m in messages.json()] == [message.line]
     assert messages.json()[0]["taskId"] == "t-art-task"
-    assert messages.json()[0]["source"] == "api"
+    assert messages.json()[0]["source"] == "worker"
     assert messages.json()[0]["from_agent"] == "user:m-art-task"
-    assert re.fullmatch(r"[0-7][0-9A-HJKMNP-TV-Z]{25}", messages.json()[0]["id"])
+    assert messages.json()[0]["id"].startswith("log:")
+    with _sync_session(db) as session:
+        assert session.execute(select(Message).where(Message.task_id == "t-art-task")).all() == []
     conversations = c.get("/api/guilds/art-task/conversations", headers=h).json()
     assert conversations[0]["participants"] == ["user:m-art-task"]
 
@@ -289,7 +291,8 @@ def test_worker_artifact_api_returns_public_url(client, monkeypatch, with_task):
         worker.auth_token = f"token-{worker_id}"
         session.commit()
     if task_id:
-        insert_task(db, guild_id, task_id)
+        conversation_id = insert_conversation(db, guild_id)
+        insert_task(db, guild_id, task_id, conversation_id=conversation_id)
     headers = {"Authorization": f"Bearer token-{worker_id}"}
     monkeypatch.setenv("FRONTEND_URL", "https://pioneer.example/")
 
@@ -324,6 +327,19 @@ def test_worker_artifact_api_returns_public_url(client, monkeypatch, with_task):
     downloaded = c.get(public_url)
     assert downloaded.status_code == 200, downloaded.text
     assert downloaded.content == b"worker report"
+    if task_id:
+        member_headers = {"Authorization": f"Bearer {make_auth_token(db)}"}
+        history = c.get(
+            f"/api/guilds/{guild_id}/conversations/{conversation_id}/messages",
+            headers=member_headers,
+        )
+        assert history.status_code == 200, history.text
+        assert len(history.json()) == 1
+        assert history.json()[0]["id"].startswith("log:")
+        assert history.json()[0]["from_agent"] == worker_id
+        assert history.json()[0]["content"] == f"Artifact: [report.txt]({public_url}?type=text)"
+        with _sync_session(db) as session:
+            assert session.execute(select(Message).where(Message.task_id == task_id)).all() == []
 
 
 def test_markdown_reference_uses_artifact_scheme():

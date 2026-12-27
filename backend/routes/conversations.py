@@ -69,28 +69,9 @@ def _task_log_sender():
     )
 
 
-def _visible_task_logs(guild_pk: int, conversation_id):
-    """Visible logs without projections already represented by legacy Messages."""
-    legacy_message = (
-        select(Message.id)
-        .where(
-            col(Message.conversation_id) == conversation_id,
-            col(Message.guild_id) == guild_pk,
-            col(Message.message_type) == "activity",
-            col(Message.task_id) == col(TaskLog.task_id),
-            col(Message.created_at) == col(TaskLog.timestamp),
-            ((col(Message.source) == "worker") & (col(Message.from_agent) == _task_log_sender()))
-            | (
-                (col(Message.source) == "api")
-                & col(TaskLog.line).startswith("Artifact: ")
-                & (col(Message.content) == col(TaskLog.line))
-            ),
-        )
-        .correlate(TaskLog, Task)
-        .exists()
-    )
+def _visible_task_logs():
+    """Select nonempty logs with conversation-visible levels."""
     return select(TaskLog).where(
-        ~legacy_message,
         col(TaskLog.level).is_(None)
         | col(TaskLog.level).in_(CONVERSATION_ACTIVITY_LEVELS - {None}),
         func.btrim(col(TaskLog.line), " \t\n\r\v\f") != "",
@@ -99,7 +80,7 @@ def _visible_task_logs(guild_pk: int, conversation_id):
 
 def _conversation_logs(guild_pk: int):
     return (
-        _visible_task_logs(guild_pk, task_conversation_id())
+        _visible_task_logs()
         .join(Task, col(Task.id) == col(TaskLog.task_id))
         .where(col(Task.guild_id) == guild_pk)
     )
@@ -762,7 +743,7 @@ async def list_conversation_messages(
 
     ``since`` must include a timezone; comparison retains microsecond precision.
     Omit it for full history. Equal timestamps sort logs before messages, then by
-    the source's native id. Legacy Messages suppress matching log projections.
+    the source's native id.
     """
     conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
     message_query = select(Message).where(
@@ -770,7 +751,7 @@ async def list_conversation_messages(
         col(Message.guild_id) == conversation.guild_id,
     )
     log_query = (
-        _visible_task_logs(conversation.guild_id, conversation.id)
+        _visible_task_logs()
         .join(Task, col(Task.id) == col(TaskLog.task_id))
         .where(
             col(Task.guild_id) == conversation.guild_id,

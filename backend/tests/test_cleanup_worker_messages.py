@@ -86,7 +86,7 @@ async def _snapshot(factory, model):
         return [row.model_dump() for row in (await db.exec(select(model).order_by(model.id))).all()]
 
 
-async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys):
+async def test_dry_run_apply_removes_duplicate_entries_and_is_idempotent(seeded, capsys):
     test_client, url, factory, guild, conversation = seeded
     await _pair(seeded)
     await _pair(
@@ -118,7 +118,7 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
     assert [row["id"] for row in after] == [
         f"log:{row['id']}" for row in logs if row["task_id"] == "t-cleanup"
     ]
-    # Storage identifiers/meta serialization change, not visible conversation semantics.
+    assert len(before) == 2 * len(after)
     keys = [
         "from_agent",
         "to_agent",
@@ -135,9 +135,9 @@ async def test_dry_run_apply_endpoint_equivalence_and_idempotence(seeded, capsys
         "authorName",
         "authorAvatar",
     ]
-    assert [{key: row.get(key) for key in keys} for row in before] == [
-        {key: row.get(key) for key in keys} for row in after
-    ]
+    assert [
+        {key: row.get(key) for key in keys} for row in before if row["id"].startswith("log:")
+    ] == [{key: row.get(key) for key in keys} for row in after]
     assert (
         test_client.get(
             endpoint, headers=headers, params={"since": before[-1]["created_at"]}
@@ -281,7 +281,7 @@ async def test_ambiguous_or_still_suppressed_replacement_survives(seeded, kind):
             original = await db.get(Message, message_id)
             values = {**original.model_dump(), "id": None, "meta": '{"unsupported":true}'}
             if kind == "api-suppressor":
-                # API artifact Messages also suppress the current endpoint's log projection.
+                # Cleanup conservatively retains pairs with another matching Message.
                 original.content = "Artifact: file"
                 log = await db.get(TaskLog, log_id)
                 log.line = "Artifact: file"
