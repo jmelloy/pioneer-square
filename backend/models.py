@@ -1272,7 +1272,7 @@ class LlmUsage(SQLModel, table=True):
     tool: str = Field(default="pi", sa_column_kwargs={"server_default": "'pi'"})
     # Session id for the run this row came from (e.g. Claude session_id from system:init).
     session_id: str | None = None
-    # "api_call" (one assistant message) | "result" (the run's result event).
+    # "run_start" (invocation boundary) | "api_call" (assistant usage) | "result".
     kind: str
     # 0-based index of the API call within the task run; NULL for result rows.
     call_index: int | None = None

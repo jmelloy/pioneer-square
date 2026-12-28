@@ -156,7 +156,11 @@ def test_report_usage_empty_records_noop(client):
     assert resp.json() == {"stored": 0}
 
 
-def _report(test_client, guild_id, task_id, records, headers, session_id="shared-session"):
+def _report(
+    test_client, guild_id, task_id, records, headers, session_id="shared-session", marked=True
+):
+    if marked:
+        records = [{"kind": "run_start"}, *records]
     response = test_client.post(
         f"/guilds/{guild_id}/usage",
         json={"task_id": task_id, "session_id": session_id, "records": records},
@@ -255,8 +259,10 @@ def test_usage_summary_multiple_results_and_incomplete_runs(client):
         [
             {"kind": "api_call", "input_tokens": 2},
             {"kind": "result", "input_tokens": 200, "cost_usd": 0.1},
+            {"kind": "run_start"},
             {"kind": "api_call", "input_tokens": 3},
             {"kind": "result", "input_tokens": 300, "cost_usd": 0.2},
+            {"kind": "run_start"},
             {"kind": "api_call", "input_tokens": 4},
         ],
         headers,
@@ -286,6 +292,28 @@ def test_usage_summary_zero_or_missing_result_usage(client, cost, complete):
     assert summary["known_cost"] == cost
     assert summary["estimated_cost"] == (cost if complete else None)
     assert summary["input_tokens"] == summary["output_tokens"] == 0
+
+
+def test_usage_summary_partial_message_coverage(client):
+    test_client, db_url = client
+    insert_guild(db_url, "gsum11")
+    insert_task(db_url, "gsum11", "t-sum11")
+    headers = _auth(db_url)
+    _report(
+        test_client,
+        "gsum11",
+        "t-sum11",
+        [
+            {"kind": "api_call", "input_tokens": 10},
+            {"kind": "result", "cost_usd": 0.1, "stop_reason": "usage_incomplete"},
+        ],
+        headers,
+    )
+    summary = _summary(test_client, "gsum11", headers, task_id="t-sum11")
+    assert summary["input_tokens"] == 10
+    assert summary["usage_complete"] is False
+    assert summary["estimated_cost"] is None
+    assert summary["known_cost"] == 0.1
 
 
 def test_usage_summary_no_rows_is_unknown(client):
@@ -474,3 +502,38 @@ def test_usage_summary_auth_and_scope_validation(client):
         {"conversation_id": -1},
     ]:
         assert test_client.get(path, params=scope, headers=headers).status_code == 404
+
+
+def test_usage_summary_interrupted_redirect_and_historical_coverage(client):
+    test_client, db_url = client
+    insert_guild(db_url, "gsum10")
+    insert_task(db_url, "gsum10", "t-sum10")
+    headers = _auth(db_url)
+    _report(
+        test_client,
+        "gsum10",
+        "t-sum10",
+        [
+            {"kind": "api_call", "model": "interrupted", "input_tokens": 50},
+            {"kind": "run_start"},
+            {"kind": "api_call", "model": "finished", "input_tokens": 10},
+            {"kind": "result", "cost_usd": 0.1},
+        ],
+        headers,
+    )
+    summary = _summary(test_client, "gsum10", headers, task_id="t-sum10")
+    assert summary["input_tokens"] == 60
+    assert summary["known_cost"] == 0.1
+    assert summary["estimated_cost"] is None
+    assert summary["pricing_complete"] is summary["usage_complete"] is False
+    assert len(summary["contributions"]) == 2
+    interrupted, finished = summary["contributions"]
+    assert interrupted["estimated_cost"] is None
+    assert interrupted["usage_complete"] is False
+    assert finished["usage_complete"] is True
+    # Older workers cannot prove that their result covers every invocation or Pi message.
+    _report(test_client, "gsum10", "t-sum10", _sample_records(), headers, marked=False)
+    refreshed = _summary(test_client, "gsum10", headers, task_id="t-sum10")
+    assert refreshed["known_cost"] == 0.6
+    assert refreshed["contributions"][-1]["usage_complete"] is False
+    assert refreshed["estimated_cost"] is None

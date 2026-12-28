@@ -28,18 +28,25 @@ struct UsageSummary: Decodable {
         let estimatedCost: Double?
         let pricingComplete: Bool
         let usageComplete: Bool
+
+        var modelLabel: String {
+            let names = (models ?? []).filter { !$0.isEmpty }
+            if !names.isEmpty { return names.joined(separator: ", ") }
+            return model.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown model"
+        }
     }
 
     var costLabel: String {
         if let estimatedCost { return Self.money(estimatedCost, currency: currency) }
         if let knownCost {
-            return "\(Self.money(knownCost, currency: currency)) known subtotal · pricing incomplete"
+            return "\(Self.money(knownCost, currency: currency)) known subtotal · total incomplete"
         }
         return "Unavailable · pricing missing or usage incomplete"
     }
 
     static func money(_ amount: Double, currency: String) -> String {
-        "\(amount.formatted(.number.precision(.fractionLength(4)))) \(currency)"
+        if amount > 0 && amount < 0.0001 { return "<0.0001 \(currency)" }
+        return "\(amount.formatted(.number.precision(.fractionLength(4)))) \(currency)"
     }
 }
 
@@ -115,11 +122,10 @@ struct UsageDetails: View {
                     }
                     ForEach(summary.contributions) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(item.source == "worker" ? "Worker run" : "Foreman turn")
+                            Text("\(item.source == "worker" ? "Worker run" : "Foreman turn") · \(item.id)")
                                 .font(.subheadline.bold())
                             Text(
-                                [item.taskId, item.sessionId,
-                                 item.models?.joined(separator: ", ") ?? item.model ?? "Unknown model"]
+                                [item.taskId, item.sessionId, item.modelLabel]
                                     .compactMap { $0 }.joined(separator: " · ")
                             ).font(.caption).textSelection(.enabled)
                             counts(

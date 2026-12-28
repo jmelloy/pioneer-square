@@ -62,6 +62,12 @@ func checkUsage() async throws {
     precondition(model.summary?.inputTokens == 100)
     precondition(model.summary?.cacheWriteTokens == 40)
     precondition(model.summary?.contributions.first?.models == ["model-a", "model-b"])
+    let unknown = try JSONDecoder().decode(
+        UsageSummary.Contribution.self,
+        from: Data(#"{"id":"foreman:2","source":"foreman","models":[],"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"pricingComplete":false,"usageComplete":false}"#.utf8))
+    precondition(unknown.modelLabel == "Unknown model")
+    precondition(UsageSummary.money(0.000001, currency: "USD") == "<0.0001 USD")
+    precondition(!UsageSummary.money(0, currency: "USD").contains("<"))
     precondition(model.summary?.costLabel.contains("USD") == true)
     let event = try JSONDecoder().decode(
         GuildEvent.self, from: Data(#"{"type":"claude-usage","taskId":"t1","costUsd":0.25}"#.utf8))

@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 
 
 class UsageRecord(BaseModel):
-    kind: str  # "api_call" | "result"
+    kind: str  # "run_start" | "api_call" | "result"
     call_index: int | None = None
     model: str | None = None
     input_tokens: int = 0
@@ -206,8 +206,10 @@ def _worker_contribution(rows: list[LlmUsage]) -> UsageContribution:
         cache_write_tokens=cache_write,
         estimated_cost=cost,
         pricing_complete=cost is not None,
-        # Zero-default result fields alone cannot establish that usage was captured.
-        usage_complete=result is not None
+        # Historical reports lack invocation boundaries and may contain partial Pi totals.
+        usage_complete=rows[0].kind == "run_start"
+        and result is not None
+        and result.stop_reason != "usage_incomplete"
         and bool(calls or input_tokens + output_tokens + cache_read + cache_write or cost == 0),
     )
 
@@ -222,6 +224,11 @@ def _worker_contributions(rows: list[LlmUsage]) -> list[UsageContribution]:
     for batch in batches.values():
         run: list[LlmUsage] = []
         for row in batch:
+            if row.kind == "run_start":
+                if run:
+                    contributions.append(_worker_contribution(run))
+                run = [row]
+                continue
             if row.kind not in {"api_call", "result"}:
                 continue
             run.append(row)
@@ -247,6 +254,8 @@ async def usage_summary(
     Calls supply worker tokens; the run result supplies cost (never added to call
     tokens). Result-only runs fall back to result tokens. Mixed-model runs retain
     their model list without allocating the result's cost to individual models.
+    Run-start markers preserve interrupted invocations; historical unmarked runs
+    remain incomplete because their aggregate coverage cannot be established.
     Foreman uses normalized audit columns; no server pricing source exists, so
     its cost is unknown. known_cost retains priced worker subtotals even when
     estimated_cost is withheld for incomplete pricing or usage.
