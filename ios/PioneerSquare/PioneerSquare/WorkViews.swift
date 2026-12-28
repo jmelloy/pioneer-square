@@ -368,6 +368,10 @@ struct RunDetail: View {
                     if run.question != nil { Text("Needs input") }
                 }
                 TaskButtons(workspace: workspace, run: run, controls: controls)
+                Section {
+                    UsageDetails(workspace: workspace, scope: .task(taskID))
+                        .id("\(workspace.id):\(taskID)")
+                }
                 Section("Latest output") {
                     if outputFailed {
                         Button("Retry loading recent output") { Task { await loadOutput() } }

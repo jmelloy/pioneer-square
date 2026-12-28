@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import sys
+from unittest.mock import patch
 
 import pytest
 from pioneer_worker.pi_runner import (
@@ -1096,8 +1097,8 @@ sys.exit(0)
     assert rec["model"] == "pi-1"
 
 
-async def test_run_pi_auto_usage_from_message_update(tmp_path) -> None:
-    """Per-message token counts in message_update are forwarded as 'api_call' records."""
+async def test_run_pi_auto_ignores_partial_message_update_usage(tmp_path) -> None:
+    """Partial counters without final messages cannot establish per-call usage."""
     fake_pi = tmp_path / "fake-pi"
     usage = {"inputTokens": 20, "outputTokens": 10}
     fake_pi.write_text(
@@ -1130,10 +1131,10 @@ sys.exit(0)
     )
 
     assert success is True
-    api_calls = [r for r in usage_records if r.get("kind") == "api_call"]
-    assert len(api_calls) == 1
-    assert api_calls[0]["input_tokens"] == 20
-    assert api_calls[0]["output_tokens"] == 10
+    assert len(usage_records) == 1
+    assert usage_records[0]["kind"] == "result"
+    assert usage_records[0]["stop_reason"] == "usage_incomplete"
+    assert "input_tokens" not in usage_records[0]
 
 
 async def test_run_pi_auto_no_usage_callback_still_works(tmp_path) -> None:
@@ -1253,3 +1254,206 @@ sys.exit(0)
     assert len(usage_records) == 1
     assert usage_records[0]["input_tokens"] == 77
     assert usage_records[0]["output_tokens"] == 33
+
+
+@pytest.mark.parametrize(
+    "aggregate,second_cost,expected_cost",
+    [
+        ({}, 0.02, 0.03),
+        ({}, None, None),
+        ({"cost_usd": 0.0, "costUsd": 9.0}, 0.02, 0.0),
+        ({"costUsd": 0.0}, None, 0.0),
+        ({"usage": {"input": 99, "output": 88, "cost": {"total": 0.0}}}, 0.02, 0.0),
+    ],
+)
+async def test_run_pi_auto_agent_end_final_messages_usage(
+    tmp_path, aggregate, second_cost, expected_cost
+) -> None:
+    """Count mixed-model final messages once, not each repeated streaming snapshot."""
+    messages = [
+        {
+            "role": "assistant",
+            "model": "model-a",
+            "usage": {
+                "input": 10,
+                "output": 2,
+                "cacheRead": 3,
+                "cacheWrite": 4,
+                "cost": {"total": 0.01},
+            },
+        },
+        {
+            "role": "toolResult",
+            "model": "not-an-assistant",
+            "usage": {"input": 999, "cost": {"total": 99.0}},
+        },
+        {
+            "role": "assistant",
+            "model": "model-b",
+            "usage": {"input": 20, "output": 5, "cacheRead": 6, "cacheWrite": 7},
+        },
+    ]
+    if second_cost is not None:
+        messages[2]["usage"]["cost"] = {"total": second_cost}
+    partial = {
+        "type": "message_update",
+        "model": "model-a",
+        "usage": {"input": 7},
+        "message": messages[0],
+    }
+    events = [
+        partial,
+        partial,
+        {"type": "message_end", "message": messages[0]},
+        {"type": "agent_end", "messages": messages, **aggregate},
+    ]
+    fake_pi = tmp_path / "fake-pi"
+    fake_pi.write_text(
+        f"#!{sys.executable}\nimport json\n"
+        f"for event in json.loads({json.dumps(events)!r}):\n"
+        "    print(json.dumps(event), flush=True)\n",
+        encoding="utf-8",
+    )
+    fake_pi.chmod(0o755)
+    records: list[dict] = []
+
+    async def on_usage(record: dict) -> None:
+        records.append(record)
+
+    async def emit(*args) -> None:
+        pass
+
+    success, _, _, _ = await run_pi_auto(
+        "work", str(tmp_path), emit=emit, pi_path=os.fspath(fake_pi), on_usage=on_usage
+    )
+    assert success is True
+    assert [record["kind"] for record in records] == ["api_call", "api_call", "result"]
+    calls, result = records[:2], records[-1]
+    assert [call["model"] for call in calls] == ["model-a", "model-b"]
+    assert sum(call["input_tokens"] for call in calls) == 30
+    assert sum(call["output_tokens"] for call in calls) == 7
+    assert sum(call["cache_read_input_tokens"] for call in calls) == 9
+    assert sum(call["cache_creation_input_tokens"] for call in calls) == 11
+    assert result["model"] is None
+    assert result["stop_reason"] == "success"
+    if "usage" in aggregate:
+        assert result["input_tokens"] == 99
+        assert result["output_tokens"] == 88
+    else:
+        assert result["input_tokens"] == 30
+        assert result["output_tokens"] == 7
+        assert result["cache_read_input_tokens"] == 9
+        assert result["cache_creation_input_tokens"] == 11
+    if expected_cost is None:
+        assert result["cost_usd"] is None
+    else:
+        assert result["cost_usd"] == pytest.approx(expected_cost)
+
+
+@pytest.mark.parametrize("aggregate_usage", [None, {"input": 100, "output": 20}])
+async def test_run_pi_auto_agent_end_missing_message_usage(tmp_path, aggregate_usage):
+    event = {
+        "type": "agent_end",
+        "messages": [
+            {
+                "role": "assistant",
+                "model": "model-a",
+                "usage": {"input": 10, "output": 2},
+                "cost_usd": 0.01,
+            },
+            {"role": "assistant", "model": "model-b", "cost_usd": 0.02},
+        ],
+    }
+    if aggregate_usage is not None:
+        event["usage"] = aggregate_usage
+    fake_pi = tmp_path / "fake-pi"
+    fake_pi.write_text(
+        f"#!{sys.executable}\nprint({json.dumps(event)!r}, flush=True)\n", encoding="utf-8"
+    )
+    fake_pi.chmod(0o755)
+    records: list[dict] = []
+
+    async def on_usage(record):
+        records.append(record)
+
+    async def emit(*args):
+        pass
+
+    success, _, _, _ = await run_pi_auto(
+        "work", str(tmp_path), emit=emit, pi_path=os.fspath(fake_pi), on_usage=on_usage
+    )
+    assert success is True  # Usage incompleteness does not make the actual task fail.
+    result = records[-1]
+    assert result["kind"] == "result"
+    assert result["cost_usd"] == pytest.approx(0.03)
+    if aggregate_usage is None:
+        assert [record["kind"] for record in records] == ["api_call", "result"]
+        assert result["stop_reason"] == "usage_incomplete"
+        assert result["input_tokens"] == 10
+    else:
+        assert [record["kind"] for record in records] == ["result"]
+        assert result["stop_reason"] == "success"
+        assert result["input_tokens"] == 100
+        assert result["output_tokens"] == 20
+
+
+@pytest.mark.parametrize("usage", [None, {"input": 0, "output": 0}])
+async def test_run_pi_auto_zero_cost_requires_explicit_usage(tmp_path, usage):
+    event = {"type": "agent_end", "cost_usd": 0.0}
+    if usage is not None:
+        event["usage"] = usage
+    fake_pi = tmp_path / "fake-pi"
+    fake_pi.write_text(
+        f"#!{sys.executable}\nprint({json.dumps(event)!r}, flush=True)\n", encoding="utf-8"
+    )
+    fake_pi.chmod(0o755)
+    records: list[dict] = []
+
+    async def on_usage(record):
+        records.append(record)
+
+    async def emit(*args):
+        pass
+
+    success, _, _, _ = await run_pi_auto(
+        "work", str(tmp_path), emit=emit, pi_path=os.fspath(fake_pi), on_usage=on_usage
+    )
+    assert success is True
+    assert len(records) == 1
+    assert records[0]["kind"] == "result"
+    assert records[0]["cost_usd"] == 0.0
+    assert records[0]["stop_reason"] == ("usage_incomplete" if usage is None else "success")
+    if usage is not None:
+        assert records[0]["input_tokens"] == records[0]["output_tokens"] == 0
+
+
+async def test_run_pi_auto_resume_fallback_marks_fresh_invocation(tmp_path):
+    records: list[dict] = []
+    sessions: list[str | None] = []
+
+    async def on_usage(record):
+        records.append(record)
+
+    async def emit(*args):
+        pass
+
+    async def run_once(*args, **kwargs):
+        sessions.append(kwargs["resume_session_id"])
+        await kwargs["on_usage"]({"kind": "api_call", "input_tokens": len(sessions)})
+        if len(sessions) == 1:
+            return False, "error_during_execution", "resume failed", "old-session"
+        await kwargs["on_usage"]({"kind": "result", "cost_usd": 0.2})
+        return True, "success", "done", "new-session"
+
+    with patch("pioneer_worker.pi_runner._run_pi_once", side_effect=run_once):
+        result = await run_pi_auto(
+            "work",
+            str(tmp_path),
+            emit=emit,
+            on_usage=on_usage,
+            resume_session_id="old-session",
+        )
+    assert result == (True, "success", "done", "new-session")
+    assert sessions == ["old-session", None]
+    # Worker already marks the initial call; only the internal fresh retry adds a marker.
+    assert [record["kind"] for record in records] == ["api_call", "run_start", "api_call", "result"]

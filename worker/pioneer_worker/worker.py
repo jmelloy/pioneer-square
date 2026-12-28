@@ -2455,6 +2455,7 @@ class Worker:
                     bool(token) and tool_env.get("GH_TOKEN") == token,
                     bool(token) and tool_env.get("GITHUB_TOKEN") == token,
                 )
+                await _collect_usage({"kind": "run_start"})
                 return await runner.run(
                     RunRequest(
                         description=apply_pre_agents(

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from pioneer_worker.config import Config
@@ -235,3 +235,49 @@ async def test_finalize_message_retains_worktrees_for_task():
     await _pump_one_message(worker, msg)
 
     worker.worktrees.release.assert_not_called()
+
+
+@pytest.mark.parametrize("redirected", [False, True])
+async def test_execute_task_reports_usage_invocation_boundaries(tmp_path, redirected):
+    worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["owner/repo"]))
+    worker._send = AsyncMock()
+    worker._report_usage = AsyncMock()
+    task_id = "t-usage-boundaries"
+    task = {
+        "id": task_id,
+        "description": "Review PR",
+        "phase": "review",
+        "tool": "claude",
+        "pr_number": 42,
+        "pr_repo": "owner/repo",
+    }
+    invocation = 0
+
+    async def fake_run(*args, **kwargs):
+        nonlocal invocation
+        invocation += 1
+        await kwargs["on_usage"]({"kind": "api_call", "input_tokens": invocation})
+        if redirected and invocation == 1:
+            # Interrupted invocation has usage but no result; the next marker must delimit it.
+            await worker._redirect_queues[task_id].put("Review again")
+            return False, "interrupted", "", "same-session"
+        await kwargs["on_usage"]({"kind": "result", "cost_usd": 0.2})
+        return True, "success", "done", "same-session"
+
+    with (
+        patch.object(worker, "_task_github_token", AsyncMock(return_value="test-token")),
+        patch.object(worker, "_task_commit_identity", AsyncMock(return_value=(None, None))),
+        patch("pioneer_worker.worker.git_ops.ensure_repo", return_value=str(tmp_path)),
+        patch("pioneer_worker.worker.git_ops.get_pr_head_branch", return_value="pr-42"),
+        patch("pioneer_worker.worker.git_ops.checkout_pr_worktree", return_value=True),
+        patch("pioneer_worker.worker.claude_runner.run_claude_auto", side_effect=fake_run),
+    ):
+        await worker._execute_task(task, worker.agents[0])
+
+    worker._report_usage.assert_awaited_once()
+    records = worker._report_usage.call_args.kwargs["records"]
+    expected = ["run_start", "api_call"] * (2 if redirected else 1) + ["result"]
+    assert [record["kind"] for record in records] == expected
+    assert [record["call_index"] for record in records if record["kind"] == "api_call"] == (
+        [0, 1] if redirected else [0]
+    )

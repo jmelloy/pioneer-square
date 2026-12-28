@@ -106,6 +106,9 @@ private final class PiStreamViewServer: URLProtocol, @unchecked Sendable {
             data = Data(
                 #"[{"id":71,"name":"Pi fixture thread","user_id":"fixture-reader","status":"active"}]"#
                     .utf8)
+        case "/guilds/pi-view/usage/summary":
+            data = Data(
+                #"{"currency":"USD","input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"estimated_cost":null,"known_cost":null,"pricing_complete":false,"usage_complete":false,"contributions":[]}"#.utf8)
         case "/guilds/pi-view/tasks/t-fixture/actions":
             Self.actionRequests.withLock { $0 += 1 }
             data = Data(#"{"state":"working","actions":["message","cancel"]}"#.utf8)

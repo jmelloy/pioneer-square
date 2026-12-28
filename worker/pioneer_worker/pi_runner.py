@@ -278,14 +278,20 @@ def _event_model(event: dict) -> str | None:
         return msg.get("model")
     messages = event.get("messages")
     if isinstance(messages, list):
-        for msg in reversed(messages):
-            if isinstance(msg, dict) and msg.get("model"):
-                return msg.get("model")
+        models = {
+            msg["model"]
+            for msg in messages
+            if isinstance(msg, dict) and msg.get("role") == "assistant" and msg.get("model")
+        }
+        if len(models) == 1:
+            return models.pop()
     return None
 
 
-def _event_cost_usd(event: dict):
-    cost = event.get("cost_usd") or event.get("costUsd")
+def _event_cost_usd(event: dict) -> float | None:
+    cost = event.get("cost_usd")
+    if cost is None:
+        cost = event.get("costUsd")
     if cost is not None:
         return cost
     usage = event.get("usage")
@@ -295,11 +301,13 @@ def _event_cost_usd(event: dict):
             return nested.get("total")
     messages = event.get("messages")
     if isinstance(messages, list):
-        for msg in reversed(messages):
-            if isinstance(msg, dict):
-                cost = _event_cost_usd(msg)
-                if cost is not None:
-                    return cost
+        costs = [
+            _event_cost_usd(msg)
+            for msg in messages
+            if isinstance(msg, dict) and msg.get("role") == "assistant"
+        ]
+        if costs and all(cost is not None for cost in costs):
+            return sum(cost for cost in costs if cost is not None)
     return None
 
 
@@ -443,7 +451,7 @@ async def run_pi_auto(
     If *on_usage* is provided it is called with usage-record dicts following
     the same shape used by claude_runner:
       - ``{"kind": "api_call", "model": ..., "input_tokens": ..., ...}`` for
-        per-message token counts emitted in ``message_update`` events.
+        final assistant-message token counts from ``agent_end.messages``.
       - ``{"kind": "result", "model": ..., "cost_usd": ..., ...}`` for the
         final summary emitted in ``agent_end``.
     """
@@ -467,6 +475,8 @@ async def run_pi_auto(
             stop_reason,
         )
         await emit("[pi] Resume failed — starting a fresh session.")
+        if on_usage is not None:
+            await on_usage({"kind": "run_start"})
         success, stop_reason, last_text, session_id = await _run_pi_once(
             description,
             cwd,
@@ -655,24 +665,45 @@ async def _run_pi_once(
                 if accumulated.strip():
                     last_text = accumulated
                 accumulated = ""
-                # Emit final usage record if pi includes cost/token data here.
+                # Stream updates repeat partial counters; only final messages are billable rows.
                 if on_usage is not None:
-                    usage_event = event
-                    if not _parse_pi_usage(usage_event):
-                        messages = event.get("messages")
-                        if isinstance(messages, list):
-                            for msg in reversed(messages):
-                                if isinstance(msg, dict) and isinstance(msg.get("usage"), dict):
-                                    usage_event = msg
-                                    break
-                    usage_data = _parse_pi_usage(usage_event)
+                    final_usage = []
+                    missing_usage = False
+                    messages = event.get("messages")
+                    if isinstance(messages, list):
+                        for msg in messages:
+                            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                                continue
+                            usage = _parse_pi_usage(msg)
+                            if usage is None:
+                                missing_usage = True
+                            else:
+                                final_usage.append(
+                                    {"kind": "api_call", "model": _event_model(msg), **usage}
+                                )
+                    usage_data = _parse_pi_usage(event)
+                    usage_incomplete = usage_data is None and (missing_usage or not final_usage)
+                    # A partial call sum must not override a complete event aggregate downstream.
+                    if usage_data is None or not missing_usage:
+                        for record in final_usage:
+                            await on_usage(record)
+                    if usage_data is None and final_usage:
+                        usage_data = {
+                            key: sum(usage[key] for usage in final_usage)
+                            for key in (
+                                "input_tokens",
+                                "output_tokens",
+                                "cache_read_input_tokens",
+                                "cache_creation_input_tokens",
+                            )
+                        }
                     cost = _event_cost_usd(event)
-                    if usage_data or cost is not None:
+                    if usage_data or cost is not None or usage_incomplete:
                         rec: dict = {
                             "kind": "result",
                             "model": _event_model(event),
                             "cost_usd": cost,
-                            "stop_reason": "success",
+                            "stop_reason": "usage_incomplete" if usage_incomplete else "success",
                             **(usage_data or {}),
                         }
                         await on_usage(rec)
@@ -682,17 +713,6 @@ async def _run_pi_once(
                     saw_error = True
                     reason = ame.get("reason", "error")
                     await emit(f"[pi] ✗ {reason}")
-                # Emit per-message token counts if present.
-                if on_usage is not None:
-                    usage_data = _parse_pi_usage(event)
-                    if usage_data:
-                        await on_usage(
-                            {
-                                "kind": "api_call",
-                                "model": _event_model(event),
-                                **usage_data,
-                            }
-                        )
             if etype in ("message_start", "message_end", "turn_end"):
                 msg = event.get("message")
                 if isinstance(msg, dict) and msg.get("role") == "assistant":
