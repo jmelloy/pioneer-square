@@ -9,6 +9,7 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
         var status = "active"
         var name = "Check-in thread"
         var reads: [String?] = []
+        var historyReads = 0
         var patches: [String?] = []
         var patchStatus = 200
     }
@@ -43,6 +44,7 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
                 state.status == "active" ? [Self.conversation(state)] : []
             }
         case ("GET", "/api/guilds/check-in/conversations/1/messages"):
+            Self.state.withLock { $0.historyReads += 1 }
             object = ["messages": [], "has_previous": false] as [String: Any]
         case ("GET", "/guilds/check-in"):
             object = ["agents": []]
@@ -201,6 +203,8 @@ func checkConversationCheckIns() async throws {
     }
     workspace.stop()
     window.close()
-    // Let the hosted thread finish its history request before invalidating its session.
-    try await Task.sleep(for: .milliseconds(200))
+    // Every metadata fetch must reach history before its session is invalidated.
+    try await until {
+        ConversationCheckInServer.state.withLock { $0.historyReads == $0.reads.count }
+    }
 }

@@ -22,7 +22,7 @@ async def test_replace_cancel_and_claim_once(client, monkeypatch):
     insert_guild(url, "g-other-check-in")
     cid = insert_conversation(url, guild, user_id="check-in-user")
     broadcast = AsyncMock()
-    monkeypatch.setattr("foreman.conversation_service.broadcast", broadcast)
+    monkeypatch.setattr("foreman.checkins.broadcast", broadcast)
 
     async def schedule(minutes, guild_id=guild):
         call = SimpleNamespace(id="tool-1", name="schedule_check_in", input={"minutes": minutes})
@@ -88,7 +88,7 @@ async def test_authenticated_schedule_reads_replaces_cancels(check_in_route, mon
     http, _, guild, cid, headers = check_in_route
     path = f"/api/guilds/{guild}/conversations/{cid}"
     broadcast = AsyncMock()
-    monkeypatch.setattr("foreman.conversation_service.broadcast", broadcast)
+    monkeypatch.setattr("foreman.checkins.broadcast", broadcast)
     first = datetime.now(UTC) + timedelta(hours=1)
     second = first + timedelta(hours=1)
     assert http.get(path, headers=headers).json()["next_check_at"] is None
@@ -107,7 +107,6 @@ async def test_authenticated_schedule_reads_replaces_cancels(check_in_route, mon
         assert broadcast.call_args.args[1] == {
             "type": "conversation-updated",
             "conversationId": cid,
-            "status": "active",
         }
     assert http.get(path + "/messages", headers=headers).json()["messages"] == []
 
@@ -212,9 +211,10 @@ async def test_edit_before_claim_preserves_replacement_or_cancellation(client, c
         await db.close()
 
 
-async def test_claim_before_edit_does_not_erase_new_timer(client, monkeypatch):
+@pytest.mark.parametrize("close", [False, True])
+async def test_claim_before_edit_does_not_erase_new_timer(client, monkeypatch, close):
     _, url = client
-    guild = "g-check-in-claim-first"
+    guild = f"g-check-in-claim-first-{close}"
     insert_guild(url, guild)
     cid = insert_conversation(url, guild)
     db = await get_db()
@@ -237,7 +237,7 @@ async def test_claim_before_edit_does_not_erase_new_timer(client, monkeypatch):
             await edited.wait()
         delivered.append(payload)
 
-    monkeypatch.setattr("foreman.conversation_service.broadcast", delayed_claim_notification)
+    monkeypatch.setattr("foreman.checkins.broadcast", delayed_claim_notification)
     claim = asyncio.create_task(claim_due_check_in())
     await claimed.wait()
     # A claim already committed can still run; a new schedule is a separate one-shot.
@@ -245,16 +245,19 @@ async def test_claim_before_edit_does_not_erase_new_timer(client, monkeypatch):
     db = await get_db()
     try:
         await schedule_check_in(db, guild_pk, cid, future)
+        if close:
+            from foreman.conversation_service import set_conversation_status
+
+            await set_conversation_status(db, await db.get(Conversation, cid), "closed")
         edited.set()
         assert (await claim)[2] == cid
         # Notifications invalidate both clients; neither carries a stale schedule value.
-        assert (
-            delivered
-            == [{"type": "conversation-updated", "conversationId": cid, "status": "active"}] * 2
-        )
+        assert delivered == [{"type": "conversation-updated", "conversationId": cid}] * 2
         assert await claim_due_check_in() is None
         await db.refresh(await db.get(Conversation, cid))
-        assert (await db.get(Conversation, cid)).next_check_at == future
+        current = await db.get(Conversation, cid)
+        assert current.next_check_at == (None if close else future)
+        assert current.status == ("closed" if close else "active")
     finally:
         edited.set()
         await db.close()
@@ -277,20 +280,22 @@ async def test_scheduled_check_in_survives_idle_sweep(client, monkeypatch, durin
         await db.commit()
         if during_scan:
             sweep_db = await get_db()
-            commit = sweep_db.commit
+            execute = sweep_db.exec
             injected = False
 
-            async def schedule_after_scan():
+            async def schedule_after_scan(statement, *args, **kwargs):
                 nonlocal injected
-                await commit()
-                if not injected:
+                result = await execute(statement, *args, **kwargs)
+                if not injected and "conversations.next_check_at IS NULL" in str(statement):
                     injected = True
                     await schedule_check_in(db, guild_pk, cid, future)
+                return result
 
             with monkeypatch.context() as patch:
-                patch.setattr(sweep_db, "commit", schedule_after_scan)
+                patch.setattr(sweep_db, "exec", schedule_after_scan)
                 patch.setattr(conversation_maintenance, "get_db", AsyncMock(return_value=sweep_db))
                 summary = await conversation_maintenance._sweep_conversations_once(guild)
+            assert injected
         else:
             await schedule_check_in(db, guild_pk, cid, future)
             summary = await conversation_maintenance._sweep_conversations_once(guild)
