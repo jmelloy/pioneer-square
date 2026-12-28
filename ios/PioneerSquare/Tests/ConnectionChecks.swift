@@ -90,7 +90,7 @@ func checkReconnect(
     workspace.setConnectivity(.online(.wifi))
     try await until { workspace.syncRevision == 5 }
     workspace.retry()
-    try await until { workspace.syncRevision == 6 }
+    try await until { workspace.syncRevision == 6 && workspace.error == nil }
     precondition(channels.count == 6 && workspace.error == nil)
     workspace.stop()
 

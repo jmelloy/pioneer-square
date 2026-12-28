@@ -92,6 +92,9 @@ final class GuildWorkspace: Identifiable {
     private var connection: Task<Void, Never>?
     private var pending: Task<Void, Never>?
     private var refreshID = 0
+    private var refreshTask: Task<Void, Never>?
+    private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
+    private var refreshQueued = false
     private var rosterDirty = true
     private var resyncPending = false
     private let expired: () -> Void
@@ -149,6 +152,12 @@ final class GuildWorkspace: Identifiable {
 
     func stop() {
         refreshID += 1
+        refreshTask?.cancel()
+        refreshTask = nil
+        refreshQueued = false
+        let waiters = refreshWaiters
+        refreshWaiters = []
+        for waiter in waiters { waiter.resume() }
         reconnecting = false
         pending?.cancel()
         pending = nil
@@ -265,8 +274,33 @@ final class GuildWorkspace: Identifiable {
     }
 
     func refresh(includeRoster: Bool = true) async {
+        guard !Task.isCancelled else { return }
         rosterDirty = rosterDirty || includeRoster
-        refreshID += 1
+        refreshQueued = true
+        await withCheckedContinuation { continuation in
+            refreshWaiters.append(continuation)
+            if refreshTask == nil { startRefresh() }
+        }
+    }
+
+    private func startRefresh() {
+        let current = refreshID
+        refreshTask = Task {
+            defer {
+                if current == refreshID { refreshTask = nil }
+            }
+            while refreshQueued && !Task.isCancelled && current == refreshID {
+                // Callers need this snapshot, not every later event-driven snapshot in the drain.
+                let waiters = refreshWaiters
+                refreshWaiters = []
+                refreshQueued = false
+                await loadSnapshot()
+                for waiter in waiters { waiter.resume() }
+            }
+        }
+    }
+
+    private func loadSnapshot() async {
         let current = refreshID
         do {
             async let tasks = api.runs()
@@ -288,8 +322,8 @@ final class GuildWorkspace: Identifiable {
             }
             guard current == refreshID, !Task.isCancelled else { return }
             roster = newRoster
-            // A newer slot change may be waiting in the next batch.
-            if pending == nil { rosterDirty = false }
+            // A newer slot change may be waiting in the next batch or snapshot.
+            if pending == nil && !refreshQueued { rosterDirty = false }
             runs = newRuns.items
             supportsInbox = newRuns.supportsInbox
             if resyncPending || conversations != newThreads {
@@ -354,6 +388,11 @@ final class GuildWorkspace: Identifiable {
         }
         if event.type == "chat", let id = event.conversationId {
             historyRevision[id, default: 0] += 1
+        }
+        // Slow snapshots coalesce invalidations into one trailing fetch, not overlapping requests.
+        if refreshTask != nil {
+            refreshQueued = true
+            return
         }
         // Batch bursts of worker changes without delaying them indefinitely.
         guard pending == nil else { return }
