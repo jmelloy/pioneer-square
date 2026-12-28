@@ -341,6 +341,10 @@ struct ThreadView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
+                    if let id = model.id {
+                        UsageDetails(workspace: model.workspace, scope: .conversation(id))
+                            .id("\(model.workspace.id):\(id)")
+                    }
                     if model.hasEarlier {
                         Button("Show more") { Task { await model.load(earlier: true) } }
                             .disabled(model.loadingEarlier)
@@ -364,7 +368,10 @@ struct ThreadView: View {
             }
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await model.load() }
+            .refreshable {
+                await model.load()
+                model.workspace.invalidateUsage()
+            }
             .onChange(of: rows.last?.id) { _, id in
                 if let id { scroll.scrollTo(id, anchor: .bottom) }
             }

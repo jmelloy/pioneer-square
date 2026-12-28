@@ -65,12 +65,14 @@ func checkReconnect(
     precondition(live[0].level == "worker" && live[0].detail?.toolType == "assistant_message")
     precondition(live[0].usesMarkdown, "Assistant metadata takes precedence over log level")
 
+    let usageRevision = workspace.usageRevision
     workspace.setConnectivity(.background)
     precondition(channels[0].closed.withLock { $0 })
     afterSleep()
     workspace.setConnectivity(.online(.wifi))
     try await whileRefreshing(workspace)
     try await until { workspace.syncRevision == 2 }
+    precondition(workspace.usageRevision > usageRevision, "Reconnect must refresh stored usage totals")
     precondition(workspace.runs.first?.state == "done" && workspace.runs.first?.question == nil)
     precondition(workspace.liveOutput.isEmpty && workspace.runs.first?.latestOutput == "Passed")
     await thread.load()

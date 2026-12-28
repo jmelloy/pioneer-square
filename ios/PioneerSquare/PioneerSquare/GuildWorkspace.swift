@@ -81,6 +81,7 @@ final class GuildWorkspace: Identifiable {
         piStreams[taskID] = state
     }
     private(set) var syncRevision = 0
+    private(set) var usageRevision = 0
     private(set) var loading = true
     private var refreshError: String?
     private var reconnecting = false
@@ -340,6 +341,7 @@ final class GuildWorkspace: Identifiable {
                 piStreams = piStreams.filter { active.contains($0.key) }
             }
             conversations = newThreads
+            usageRevision += 1
             refreshError = nil
         } catch {
             guard current == refreshID, !Task.isCancelled, !handleAccessError(error) else { return }
@@ -348,7 +350,14 @@ final class GuildWorkspace: Identifiable {
         loading = false
     }
 
+    func invalidateUsage() { usageRevision += 1 }
+
     func receive(_ event: GuildEvent) {
+        // Usage events invalidate stored totals; adding broadcasts would double-count replays.
+        if event.type == "claude-usage" {
+            usageRevision += 1
+            return
+        }
         if event.type == "terminal-output" {
             guard let id = event.taskId, let line = event.line,
                 runs.contains(where: { $0.id == id })
