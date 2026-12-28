@@ -93,6 +93,7 @@ final class GuildWorkspace: Identifiable {
     private var pending: Task<Void, Never>?
     private var refreshID = 0
     private var refreshTask: Task<Void, Never>?
+    private var refreshWaiters: [CheckedContinuation<Void, Never>] = []
     private var refreshQueued = false
     private var rosterDirty = true
     private var resyncPending = false
@@ -154,6 +155,9 @@ final class GuildWorkspace: Identifiable {
         refreshTask?.cancel()
         refreshTask = nil
         refreshQueued = false
+        let waiters = refreshWaiters
+        refreshWaiters = []
+        for waiter in waiters { waiter.resume() }
         reconnecting = false
         pending?.cancel()
         pending = nil
@@ -273,23 +277,27 @@ final class GuildWorkspace: Identifiable {
         guard !Task.isCancelled else { return }
         rosterDirty = rosterDirty || includeRoster
         refreshQueued = true
-        if let refreshTask {
-            await refreshTask.value
-            return
+        await withCheckedContinuation { continuation in
+            refreshWaiters.append(continuation)
+            if refreshTask == nil { startRefresh() }
         }
+    }
+
+    private func startRefresh() {
         let current = refreshID
-        let task = Task {
+        refreshTask = Task {
             defer {
                 if current == refreshID { refreshTask = nil }
             }
-            repeat {
+            while refreshQueued && !Task.isCancelled && current == refreshID {
+                // Callers need this snapshot, not every later event-driven snapshot in the drain.
+                let waiters = refreshWaiters
+                refreshWaiters = []
                 refreshQueued = false
                 await loadSnapshot()
-            } while refreshQueued && !Task.isCancelled && current == refreshID
+                for waiter in waiters { waiter.resume() }
+            }
         }
-        refreshTask = task
-        // Only stop() owns cancellation; a disappearing view must not cancel other callers.
-        await task.value
     }
 
     private func loadSnapshot() async {

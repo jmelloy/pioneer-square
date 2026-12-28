@@ -83,6 +83,7 @@ func checkRefreshCycles() async throws {
     RefreshCycleServer.requests.withLock { $0 = [] }
     RefreshCycleServer.hold.withLock { $0 = true }
     var originalCompleted = false
+    var queuedStarted = false
     var queuedCompleted = false
     let original = Task {
         await workspace.refresh(includeRoster: false)
@@ -90,10 +91,11 @@ func checkRefreshCycles() async throws {
     }
     try await until { RefreshCycleServer.requests.withLock { $0.count == 2 } }
     let queued = Task {
+        queuedStarted = true
         await workspace.refresh()
         queuedCompleted = true
     }
-    await Task.yield()
+    try await until { queuedStarted }
     workspace.receive(update)
     RefreshCycleServer.finish()
     try await until { RefreshCycleServer.requests.withLock { $0.count == 5 } }
@@ -114,8 +116,9 @@ func checkRefreshCycles() async throws {
     await original.value
     await queued.value
     try await Task.sleep(for: .milliseconds(650))
-    precondition(RefreshCycleServer.requests.withLock { $0.count } == 11,
-                 "Independent trailing refreshes must stop when invalidations stop")
+    precondition(
+        RefreshCycleServer.requests.withLock { $0.count } == 11,
+        "Independent trailing refreshes must stop when invalidations stop")
 
     // A manual refresh during an event snapshot must wait for a fresh snapshot, with a roster.
     RefreshCycleServer.requests.withLock { $0 = [] }
@@ -139,6 +142,55 @@ func checkRefreshCycles() async throws {
     RefreshCycleServer.finish()
     await first.value
     await manual.value
+
+    RefreshCycleServer.requests.withLock { $0 = [] }
+    RefreshCycleServer.hold.withLock { $0 = true }
+    var activeStopped = false
+    var queuedStopped = false
+    var stoppingQueued = false
+    let active = Task {
+        await workspace.refresh(includeRoster: false)
+        activeStopped = true
+    }
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 2 } }
+    let waiting = Task {
+        stoppingQueued = true
+        await workspace.refresh()
+        queuedStopped = true
+    }
+    try await until { stoppingQueued }
+    workspace.stop()
+    try await until { activeStopped && queuedStopped }
+    await active.value
+    await waiting.value
+    RefreshCycleServer.hold.withLock { $0 = false }
+    RefreshCycleServer.finish()
+    await workspace.refresh()
+
+    #if compiler(>=6.4)
+        if #available(macOS 26.0, *) {
+            RefreshCycleServer.requests.withLock { $0 = [] }
+            RefreshCycleServer.hold.withLock { $0 = true }
+            // Start callers synchronously so stop() runs before the old snapshot task enters.
+            let stopped = Task.immediate { await workspace.refresh(includeRoster: false) }
+            precondition(RefreshCycleServer.requests.withLock { $0.isEmpty })
+            workspace.stop()
+            var restartedCompleted = false
+            let restarted = Task.immediate {
+                await workspace.refresh(includeRoster: false)
+                restartedCompleted = true
+            }
+            try await until { RefreshCycleServer.requests.withLock { $0.count >= 2 } }
+            try await Task.sleep(for: .milliseconds(100))
+            precondition(
+                !restartedCompleted,
+                "A stopped task must not complete the new generation's callers")
+            RefreshCycleServer.hold.withLock { $0 = false }
+            RefreshCycleServer.finish()
+            await stopped.value
+            await restarted.value
+        }
+    #endif
 
     RefreshCycleServer.requests.withLock { $0 = [] }
     RefreshCycleServer.fail.withLock { $0 = true }
