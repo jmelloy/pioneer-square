@@ -28,6 +28,7 @@ from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException, Query
 from foreman import triggers
+from foreman.checkins import schedule_check_in
 from foreman.constants import FOREMAN_CONTEXT_TOKEN_BUDGET
 from foreman.conversation_service import (
     close_conversation,
@@ -107,6 +108,7 @@ class ConversationOut(BaseModel):
     discord_thread_id: str | None
     created_at: datetime
     updated_at: datetime
+    next_check_at: datetime | None = None
     linked_issues: list[LinkedIssueOut] = Field(default_factory=list)
     # List endpoint only: latest plain Foreman reply and distinct plain-chat senders.
     preview: str | None = None
@@ -126,6 +128,7 @@ def _to_out(conversation: Conversation) -> ConversationOut:
         discord_thread_id=conversation.discord_thread_id,
         created_at=conversation.created_at,
         updated_at=conversation.updated_at,
+        next_check_at=conversation.next_check_at,
     )
 
 
@@ -206,6 +209,10 @@ class ConversationRename(BaseModel):
         return name
 
 
+class ConversationCheckInUpdate(BaseModel):
+    next_check_at: AwareDatetime | None
+
+
 class ConversationStatusUpdate(BaseModel):
     status: Literal["archived", "active"]
 
@@ -266,6 +273,31 @@ async def create_conversation_binding(
 def _require_owner_or_shared(conversation: Conversation, github_user_id: str) -> None:
     if conversation.user_id is not None and conversation.user_id != github_user_id:
         raise HTTPException(status_code=403, detail="Not the owner of this conversation")
+
+
+@router.patch(
+    "/api/guilds/{guild_id}/conversations/{conversation_id}/check-in",
+    response_model=ConversationOut,
+)
+async def update_conversation_check_in(
+    guild_id: str,
+    conversation_id: int,
+    body: ConversationCheckInUpdate,
+    github_user_id: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    """Replace or cancel the existing one-shot timer without posting a message."""
+    conversation = await _get_conversation_in_guild(db, guild_id, conversation_id)
+    _require_owner_or_shared(conversation, github_user_id)
+    try:
+        updated = await schedule_check_in(
+            db, conversation.guild_id, conversation.id, body.next_check_at
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if updated is None:
+        raise HTTPException(status_code=409, detail="A check-in requires an active conversation")
+    return (await _with_linked_issues(db, [_to_out(updated)]))[0]
 
 
 class ConversationContextOut(BaseModel):

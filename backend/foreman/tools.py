@@ -3398,18 +3398,19 @@ async def _handle_schedule_check_in(inp: dict, ctx: ToolContext) -> tuple[str, b
         return "Choose 5, 15, or 60 minutes, or 0 to cancel.", True
     if ctx.conversation_id is None:
         return "A check-in requires an active conversation.", True
-    result = await ctx.db.exec(
-        update(Conversation)
-        .where(
-            col(Conversation.id) == ctx.conversation_id,
-            col(Conversation.guild_id) == ctx.guild_pk,
-            col(Conversation.status) == "active",
+    from foreman.checkins import schedule_check_in
+
+    try:
+        conversation = await schedule_check_in(
+            ctx.db,
+            ctx.guild_pk,
+            ctx.conversation_id,
+            datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None,
         )
-        .values(next_check_at=datetime.now(UTC) + timedelta(minutes=minutes) if minutes else None)
-    )
-    if result.rowcount == 0:
+    except ValueError as exc:
+        return str(exc), True
+    if conversation is None:
         return "A check-in requires an active conversation.", True
-    await ctx.db.commit()
     return (f"Checking back in {minutes} minutes." if minutes else "No check-in scheduled."), False
 
 

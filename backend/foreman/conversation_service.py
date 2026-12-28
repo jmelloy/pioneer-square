@@ -80,7 +80,12 @@ async def broadcast_conversation_updated(
                 name=conversation.name,
                 status=conversation.status,
                 discordThreadId=conversation.discord_thread_id,
-            ).model_dump(by_alias=True, exclude_none=True),
+            ).model_dump(by_alias=True, exclude_none=True)
+            | {
+                "nextCheckAt": (
+                    conversation.next_check_at.isoformat() if conversation.next_check_at else None
+                )
+            },
         )
     except Exception:
         logger.warning(

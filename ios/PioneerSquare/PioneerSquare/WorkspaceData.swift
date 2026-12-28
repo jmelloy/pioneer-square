@@ -65,7 +65,14 @@ struct Conversation: Identifiable, Decodable, Equatable {
     let name: String?
     let preview: String?
     let status: String?
+    let nextCheckAt: String?
     var title: String { name ?? "Conversation #\(id)" }
+
+    var nextCheckDate: Date? {
+        guard let nextCheckAt else { return nil }
+        let format = Date.ISO8601FormatStyle(includingFractionalSeconds: nextCheckAt.contains("."))
+        return try? format.parse(nextCheckAt)
+    }
 
     func canEdit(user: String) -> Bool { userId == nil || userId == user }
 
@@ -315,16 +322,21 @@ struct WorkspaceAPI {
     enum ConversationChange: Equatable {
         case rename(String)
         case archive, reopen
+        case checkIn(Date?)
     }
 
     func updateConversation(_ id: Int, change: ConversationChange) async throws {
         var url = threads.appending(component: String(id))
-        let body: [String: String]
+        let body: [String: String?]
         switch change {
         case .rename(let name): body = ["name": Conversation.normalizedName(name)]
         case .archive, .reopen:
             url.append(path: "status")
             body = ["status": change == .archive ? "archived" : "active"]
+        case .checkIn(let date):
+            url.append(path: "check-in")
+            body = ["next_check_at": date?.ISO8601Format(
+                Date.ISO8601FormatStyle(includingFractionalSeconds: true))]
         }
         let _: Conversation = try await client.request(
             url, method: "PATCH", token: token, body: body)

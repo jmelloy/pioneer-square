@@ -174,6 +174,7 @@ class TestConversationStatusRoute:
                 "conversationId": cid,
                 "status": target,
                 "discordThreadId": f"mirror-{cid}",
+                "nextCheckAt": None,
             },
         )
 
