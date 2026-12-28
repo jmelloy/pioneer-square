@@ -9,7 +9,8 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
         var status = "active"
         var name = "Check-in thread"
         var reads: [String?] = []
-        var historyReads = 0
+        var lastHistoryRead = 0
+        var cancelNextRead = false
         var patches: [String?] = []
         var patchStatus = 200
     }
@@ -39,12 +40,21 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
                 state.reads.append(state.next)
                 return Self.conversation(state)
             }
+            let cancelled = Self.state.withLock { state in
+                let cancelled = state.cancelNextRead
+                state.cancelNextRead = false
+                return cancelled
+            }
+            if cancelled {
+                client?.urlProtocol(self, didFailWithError: URLError(.cancelled))
+                return
+            }
         case ("GET", "/api/guilds/check-in/conversations"):
             object = Self.state.withLock { state in
                 state.status == "active" ? [Self.conversation(state)] : []
             }
         case ("GET", "/api/guilds/check-in/conversations/1/messages"):
-            Self.state.withLock { $0.historyReads += 1 }
+            Self.state.withLock { $0.lastHistoryRead = $0.reads.count }
             object = ["messages": [], "has_previous": false] as [String: Any]
         case ("GET", "/guilds/check-in"):
             object = ["agents": []]
@@ -166,6 +176,18 @@ func checkConversationCheckIns() async throws {
     ConversationCheckInServer.state.withLock { $0.status = "active" }
     await workspace.refresh()
 
+    let historyBeforeCancellation = ConversationCheckInServer.state.withLock { state in
+        state.cancelNextRead = true
+        return state.lastHistoryRead
+    }
+    await thread.load()
+    precondition(thread.loadError != nil)
+    precondition(ConversationCheckInServer.state.withLock {
+        $0.lastHistoryRead == historyBeforeCancellation
+    }, "Cancelled metadata reads must not require a history request")
+    await thread.load()
+    precondition(thread.loadError == nil)
+
     // Exercise the real SwiftUI task identity, including broadcasts without a conversation ID.
     _ = NSApplication.shared
     let host = NSHostingController(
@@ -201,10 +223,10 @@ func checkConversationCheckIns() async throws {
             $0.reads.count > beforeRefresh && $0.reads.last! == "2099-06-03T01:00:00Z"
         }
     }
+    // Cancelled reads may skip history; wait for the latest read, not equal request totals.
+    try await until {
+        ConversationCheckInServer.state.withLock { $0.lastHistoryRead == $0.reads.count }
+    }
     workspace.stop()
     window.close()
-    // Every metadata fetch must reach history before its session is invalidated.
-    try await until {
-        ConversationCheckInServer.state.withLock { $0.historyReads == $0.reads.count }
-    }
 }
