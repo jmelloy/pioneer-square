@@ -279,18 +279,17 @@ final class GuildWorkspace: Identifiable {
         }
         let current = refreshID
         let task = Task {
-            defer { if current == refreshID { refreshTask = nil } }
+            defer {
+                if current == refreshID { refreshTask = nil }
+            }
             repeat {
                 refreshQueued = false
                 await loadSnapshot()
             } while refreshQueued && !Task.isCancelled && current == refreshID
         }
         refreshTask = task
-        await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
+        // Only stop() owns cancellation; a disappearing view must not cancel other callers.
+        await task.value
     }
 
     private func loadSnapshot() async {
