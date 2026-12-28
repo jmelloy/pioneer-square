@@ -178,18 +178,16 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
             .exists()
         )
 
-        stale_active = (
-            await db.exec(
-                select(Conversation).where(
-                    col(Conversation.guild_id) == guild_pk,
-                    col(Conversation.status) == "active",
-                    col(Conversation.updated_at) < archive_cutoff,
-                    # The shared Guild conversation stays open for good.
-                    col(Conversation.kind) != "guild",
-                    no_live_bindings,
-                )
-            )
-        ).all()
+        stale_active_query = select(Conversation).where(
+            col(Conversation.guild_id) == guild_pk,
+            col(Conversation.status) == "active",
+            col(Conversation.updated_at) < archive_cutoff,
+            col(Conversation.next_check_at).is_(None),
+            # The shared Guild conversation stays open for good.
+            col(Conversation.kind) != "guild",
+            no_live_bindings,
+        )
+        stale_active = (await db.exec(stale_active_query)).all()
         stale_archived = (
             await db.exec(
                 select(Conversation).where(
@@ -205,14 +203,27 @@ async def _sweep_conversations_once(guild_id: str) -> dict[str, int]:
 
         # Each transition commits, broadcasts ``conversation-updated`` and
         # mirrors to Discord (archive) — see set_conversation_status.
-        for conversation in stale_active:
-            await set_conversation_status(db, conversation, "archived")
+        archived = 0
+        for candidate in stale_active:
+            # Scheduling may have won since the scan; hold its row lock through archival.
+            conversation = (
+                await db.exec(
+                    stale_active_query.where(col(Conversation.id) == candidate.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).one_or_none()
+            if conversation is not None:
+                await set_conversation_status(db, conversation, "archived")
+                archived += 1
+            else:
+                await db.commit()
         for conversation in stale_archived:
             await set_conversation_status(db, conversation, "closed")
     finally:
         await db.close()
 
-    return {"archived": len(stale_active), "closed": len(stale_archived)}
+    return {"archived": archived, "closed": len(stale_archived)}
 
 
 async def _notify_summary(guild_id: str, summary: dict[str, int]) -> None:

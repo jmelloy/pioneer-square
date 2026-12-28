@@ -45,7 +45,9 @@ struct ConversationCheckInEditor: View {
             Form {
                 ConversationCheckInStatus(conversation: conversation)
                 DatePicker("Next check-in", selection: $date, in: Date.now...)
-                Text("Uses your local time zone. This changes the schedule without sending a message.")
+                Text("Uses your local time zone. The server runs the check-in even when this app is closed; no chat message is sent.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("A check-in already picked up by the server may still run after you replace or cancel it.")
                     .font(.caption).foregroundStyle(.secondary)
                 if conversation.nextCheckDate != nil {
                     Button("Cancel check-in", role: .destructive) { save(nil) }

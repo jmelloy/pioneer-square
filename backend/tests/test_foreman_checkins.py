@@ -21,6 +21,8 @@ async def test_replace_cancel_and_claim_once(client, monkeypatch):
     insert_guild(url, guild)
     insert_guild(url, "g-other-check-in")
     cid = insert_conversation(url, guild, user_id="check-in-user")
+    broadcast = AsyncMock()
+    monkeypatch.setattr("foreman.conversation_service.broadcast", broadcast)
 
     async def schedule(minutes, guild_id=guild):
         call = SimpleNamespace(id="tool-1", name="schedule_check_in", input={"minutes": minutes})
@@ -35,6 +37,7 @@ async def test_replace_cancel_and_claim_once(client, monkeypatch):
 
     assert not (await schedule(60)).get("is_error")
     first = await due_at()
+    assert broadcast.call_args.args[1]["conversationId"] == cid
     assert (await schedule(True))["is_error"]
     assert (await schedule(0, "g-other-check-in"))["is_error"]
     assert await due_at() == first
@@ -67,6 +70,7 @@ async def test_replace_cancel_and_claim_once(client, monkeypatch):
         "user_id": "check-in-user",
     }
     assert await due_at() is None
+    assert broadcast.call_args.args[1]["conversationId"] == cid
 
 
 @pytest.fixture
@@ -100,7 +104,11 @@ async def test_authenticated_schedule_reads_replaces_cancels(check_in_route, mon
         assert http.get(path, headers=headers).json()["next_check_at"] == expected
         rows = http.get(f"/api/guilds/{guild}/conversations", headers=headers).json()
         assert next(c for c in rows if c["id"] == cid)["next_check_at"] == expected
-        assert broadcast.call_args.args[1]["nextCheckAt"] == (due.isoformat() if due else None)
+        assert broadcast.call_args.args[1] == {
+            "type": "conversation-updated",
+            "conversationId": cid,
+            "status": "active",
+        }
     assert http.get(path + "/messages", headers=headers).json()["messages"] == []
 
 
@@ -221,24 +229,133 @@ async def test_claim_before_edit_does_not_erase_new_timer(client, monkeypatch):
     claimed = asyncio.Event()
     edited = asyncio.Event()
 
-    async def after_claim(*args, **kwargs):
-        claimed.set()
-        await edited.wait()
+    delivered = []
 
-    monkeypatch.setattr("foreman.checkins.broadcast_conversation_updated", after_claim)
+    async def delayed_claim_notification(guild_id, payload):
+        if not claimed.is_set():
+            claimed.set()
+            await edited.wait()
+        delivered.append(payload)
+
+    monkeypatch.setattr("foreman.conversation_service.broadcast", delayed_claim_notification)
     claim = asyncio.create_task(claim_due_check_in())
     await claimed.wait()
     # A claim already committed can still run; a new schedule is a separate one-shot.
-    monkeypatch.setattr("foreman.checkins.broadcast_conversation_updated", AsyncMock())
     future = datetime.now(UTC) + timedelta(hours=1)
     db = await get_db()
     try:
         await schedule_check_in(db, guild_pk, cid, future)
         edited.set()
         assert (await claim)[2] == cid
+        # Notifications invalidate both clients; neither carries a stale schedule value.
+        assert (
+            delivered
+            == [{"type": "conversation-updated", "conversationId": cid, "status": "active"}] * 2
+        )
         assert await claim_due_check_in() is None
         await db.refresh(await db.get(Conversation, cid))
         assert (await db.get(Conversation, cid)).next_check_at == future
     finally:
         edited.set()
         await db.close()
+
+
+@pytest.mark.parametrize("during_scan", [False, True])
+async def test_scheduled_check_in_survives_idle_sweep(client, monkeypatch, during_scan):
+    from foreman import conversation_maintenance
+
+    _, url = client
+    guild = f"g-check-in-idle-{during_scan}"
+    insert_guild(url, guild)
+    cid = insert_conversation(url, guild)
+    db = await get_db()
+    future = datetime.now(UTC) + timedelta(days=1)
+    try:
+        conversation = await db.get(Conversation, cid)
+        guild_pk = conversation.guild_id
+        conversation.updated_at = datetime.now(UTC) - timedelta(days=2)
+        await db.commit()
+        if during_scan:
+            sweep_db = await get_db()
+            commit = sweep_db.commit
+            injected = False
+
+            async def schedule_after_scan():
+                nonlocal injected
+                await commit()
+                if not injected:
+                    injected = True
+                    await schedule_check_in(db, guild_pk, cid, future)
+
+            with monkeypatch.context() as patch:
+                patch.setattr(sweep_db, "commit", schedule_after_scan)
+                patch.setattr(conversation_maintenance, "get_db", AsyncMock(return_value=sweep_db))
+                summary = await conversation_maintenance._sweep_conversations_once(guild)
+        else:
+            await schedule_check_in(db, guild_pk, cid, future)
+            summary = await conversation_maintenance._sweep_conversations_once(guild)
+        assert summary == {"archived": 0, "closed": 0}
+        await db.refresh(conversation)
+        assert conversation.status == "active"
+        assert conversation.next_check_at == future
+        await schedule_check_in(db, guild_pk, cid, None)
+        assert await conversation_maintenance._sweep_conversations_once(guild) == {
+            "archived": 1,
+            "closed": 0,
+        }
+    finally:
+        await db.close()
+
+
+async def test_simultaneous_edits_do_not_restore_due_timer(client):
+    _, url = client
+    guild = "g-check-in-simultaneous"
+    insert_guild(url, guild)
+    cid = insert_conversation(url, guild)
+    ready = asyncio.Event()
+    sessions = [await get_db(), await get_db()]
+    try:
+        conversation = await sessions[0].get(Conversation, cid)
+        conversation.next_check_at = datetime.now(UTC) - timedelta(seconds=1)
+        await sessions[0].commit()
+        guild_pk = conversation.guild_id
+        # Both requests have already read the old conversation before either edit.
+        await sessions[1].get(Conversation, cid)
+        future = datetime.now(UTC) + timedelta(hours=1)
+
+        async def edit(db, due):
+            await ready.wait()
+            return await schedule_check_in(db, guild_pk, cid, due)
+
+        edits = [
+            asyncio.create_task(edit(db, due))
+            for db, due in zip(sessions, (future, None), strict=True)
+        ]
+        ready.set()
+        assert all(await asyncio.gather(*edits))
+        await sessions[0].refresh(conversation)
+        assert conversation.next_check_at in (future, None)
+        assert await claim_due_check_in() is None
+    finally:
+        for db in sessions:
+            await db.close()
+
+
+async def test_cancel_refreshes_previously_loaded_schedule(client):
+    _, url = client
+    guild = "g-check-in-stale-read"
+    insert_guild(url, guild)
+    cid = insert_conversation(url, guild)
+    stale, fresh = await get_db(), await get_db()
+    try:
+        conversation = await stale.get(Conversation, cid)
+        assert conversation.next_check_at is None
+        await schedule_check_in(
+            fresh, conversation.guild_id, cid, datetime.now(UTC) + timedelta(hours=1)
+        )
+        await schedule_check_in(stale, conversation.guild_id, cid, None)
+        await stale.refresh(conversation)
+        assert conversation.next_check_at is None
+    finally:
+        await stale.close()
+        await fresh.close()
