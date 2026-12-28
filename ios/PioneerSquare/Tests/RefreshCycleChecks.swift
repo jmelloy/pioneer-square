@@ -79,6 +79,44 @@ func checkRefreshCycles() async throws {
         RefreshCycleServer.requests.withLock { $0.count } == 7,
         "An explicit refresh must still fetch the snapshot and roster")
 
+    // Sustained guild activity must not keep a successful caller waiting for the drain to end.
+    RefreshCycleServer.requests.withLock { $0 = [] }
+    RefreshCycleServer.hold.withLock { $0 = true }
+    var originalCompleted = false
+    var queuedCompleted = false
+    let original = Task {
+        await workspace.refresh(includeRoster: false)
+        originalCompleted = true
+    }
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 2 } }
+    let queued = Task {
+        await workspace.refresh()
+        queuedCompleted = true
+    }
+    await Task.yield()
+    workspace.receive(update)
+    RefreshCycleServer.finish()
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 5 } }
+    try await until { originalCompleted }
+    precondition(!queuedCompleted, "A queued caller must wait for its own fresh roster snapshot")
+    workspace.receive(update)
+    RefreshCycleServer.finish()
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 8 } }
+    try await until { queuedCompleted }
+    precondition(
+        RefreshCycleServer.requests.withLock { $0.filter { $0 == "/guilds/cycles" }.count } == 2,
+        "Queued roster requirements must finish while later event snapshots remain pending")
+    workspace.receive(update)
+    RefreshCycleServer.finish()
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 11 } }
+    RefreshCycleServer.hold.withLock { $0 = false }
+    RefreshCycleServer.finish()
+    await original.value
+    await queued.value
+    try await Task.sleep(for: .milliseconds(650))
+    precondition(RefreshCycleServer.requests.withLock { $0.count } == 11,
+                 "Independent trailing refreshes must stop when invalidations stop")
+
     // A manual refresh during an event snapshot must wait for a fresh snapshot, with a roster.
     RefreshCycleServer.requests.withLock { $0 = [] }
     RefreshCycleServer.hold.withLock { $0 = true }
