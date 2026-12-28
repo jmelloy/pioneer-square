@@ -264,7 +264,7 @@ final class ThreadModel {
         let cursor = earlier ? messages.first { !$0.isLog } : nil
         if earlier && (!hasEarlier || cursor == nil) { return }
         do {
-            if conversation == nil {
+            if !earlier || conversation == nil {
                 conversation = try await workspace.api.conversation(id)
             }
             let since = earlier ? nil : resumeSince
@@ -329,6 +329,7 @@ final class ThreadModel {
 
 struct ThreadView: View {
     @State private var model: ThreadModel
+    @State private var editingCheckIn = false
 
     init(workspace: GuildWorkspace, conversationID: Int?, task: Run?) {
         _model = State(
@@ -372,9 +373,32 @@ struct ThreadView: View {
         .navigationTitle(
             model.conversation?.title ?? (model.id == nil ? "New conversation" : "Conversation")
         )
+        .safeAreaInset(edge: .top) {
+            if let conversation = model.conversation {
+                HStack {
+                    ConversationCheckInStatus(conversation: conversation)
+                    Spacer()
+                    if conversation.status == "active",
+                        conversation.canEdit(user: model.workspace.userID)
+                    {
+                        Button("Manage", systemImage: "calendar.badge.clock") {
+                            editingCheckIn = true
+                        }
+                        .accessibilityLabel("Manage Foreman check-in")
+                    }
+                }
+                .padding().background(.bar)
+            }
+        }
         .safeAreaInset(edge: .bottom) { composer }
+        .sheet(isPresented: $editingCheckIn) {
+            if let conversation = model.conversation {
+                ConversationCheckInEditor(workspace: model.workspace, conversation: conversation)
+            }
+        }
         .task(id: [
             model.workspace.syncRevision,
+            model.workspace.conversationsRevision,
             model.id.flatMap { model.workspace.historyRevision[$0] } ?? 0,
         ]) {
             await model.load()

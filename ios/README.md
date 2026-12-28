@@ -98,6 +98,15 @@ clears local credentials but cannot revoke the server session.
   returning up to 200 results. Use the row menu to pin a thread locally for this account
   and guild. Pins respect the current filter. Owners can rename, archive or reopen their
   threads, and members can manage shared threads. These actions send no chat messages.
+- Open a thread to see its next **Foreman check-in** in local time with a countdown, or
+  **None scheduled**. Owners and members of shared active conversations can choose **Manage**
+  to schedule any future date, replace it or cancel it without sending chat. The server runs
+  check-ins even when the app is closed. Replacing or cancelling before the server claims
+  the timer prevents the old delivery; once claimed, that check-in may still run, separately
+  from a new schedule. Delivery is advisory and at-most-once, with no extra retry.
+  Refresh, reconnect and conversation updates reload the schedule, including tool changes
+  and a timer being claimed. Archived/closed and other users’ private threads are read-only
+  for scheduling. This requires the check-in API on the server.
 - **Work** lists online workers, active tasks and recent history. Open a task to see its PR,
   latest output and available actions. **Stream output** shows current tool/subagent state
   and the 50 newest saved and live lines. Pause freezes both displays, not the worker.
@@ -225,6 +234,7 @@ The offline Mac checks cannot exercise that iOS system callback.
 | Server details | `GET /.well-known/agent-card.json` | Available now. |
 | Session (#1703) | `GET /auth/github/native/login`, `POST /auth/github/native/exchange`, `GET /auth/me`, `GET /guilds`, `DELETE /auth/logout` | Requires the HTTPS callback above. |
 | Conversations (#1704, #1861) | `GET/POST /api/guilds/{guild}/conversations`, `GET/POST /api/guilds/{guild}/conversations/{id}/messages` | History requires `{messages, has_previous}` pages (default 50, older pages 100) with exclusive `since`/`before` timezone dates and a bare Message `before_id` paired with `before`. Optional `task_id` on posts binds a new thread or identifies an already linked task. |
+| Foreman check-ins (#1740) | `PATCH /api/guilds/{guild}/conversations/{id}/check-in` | Body: `next_check_at` as a future timezone-aware ISO timestamp, or explicit `null` to cancel. Conversation responses include nullable `next_check_at`; active threads only, owner/shared authorization. `conversation-updated` invalidates the thread metadata and list snapshot. |
 | Inbox and Work | `GET /guilds/{guild}?include_messages=false`, `GET /guilds/{guild}/tasks/inbox`, `GET /guilds/{guild}/tasks/{task}/logs` | Guild work and the last 100 non-cancelled results, plus older unread results for the owner. Roster `workers` exposes only ID, name and state, including offline workers; `agents` supplies live slots. Task rows report `tool` and nullable `model`. |
 | Pull request review (#1738) | `GET /guilds/{guild}/tasks/{task}/pull-request`, `GET …/pull-request/file?path=…&head_sha=…` | Guild members only, using the caller's stored GitHub token; nothing is cached. 424 means GitHub access or authorization failed, 429 rate limited, 409 the head or file moved. |
 | Task controls (#1737) | `GET/POST /guilds/{guild}/tasks/{task}/actions` | GET returns `state` and allowed `actions`. POST includes `action`, observed `state`, UUID `request_id` and optional `instructions`. Unknown actions are ignored by clients. |

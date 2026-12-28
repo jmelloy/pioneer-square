@@ -67,6 +67,9 @@ final class GuildWorkspace: Identifiable {
 
     func change(_ thread: Conversation, to change: WorkspaceAPI.ConversationChange) async throws {
         guard thread.canEdit(user: userID) else { throw PioneerClient.Unavailable() }
+        if case .checkIn = change, thread.status != "active" {
+            throw PioneerClient.Unavailable()
+        }
         try await api.updateConversation(thread.id, change: change)
         await refresh(includeRoster: false)
     }
