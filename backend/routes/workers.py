@@ -669,7 +669,10 @@ async def get_worker_capabilities(
     return {
         "tool": worker.tool,
         "tools": json.loads(worker.tools),
-        "models": worker.available_models or {},
+        "models": {
+            tool: [{**model, "name": model.get("name") or model["id"]} for model in models]
+            for tool, models in (worker.available_models or {}).items()
+        },
     }
 
 

@@ -115,6 +115,9 @@ describe('useAgentsStore', () => {
       })
       expect(store.agents.map((a) => a.workerAvatarId)).toEqual([null, null])
       expect(store.workers[0]).toMatchObject({ name: 'w-x', avatarId: null })
+      expect(store.workerStateVersions).toEqual({ 'w-x': 3 })
+      store.clearAgents()
+      expect(store.workerStateVersions).toEqual({})
     })
   })
 

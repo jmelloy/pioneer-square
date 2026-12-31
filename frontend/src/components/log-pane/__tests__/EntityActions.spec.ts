@@ -20,7 +20,9 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.stubGlobal(
     'fetch',
-    request.mockReset().mockResolvedValue(Response.json({ tool: 'claude', tools: [], models: {} })),
+    request
+      .mockReset()
+      .mockResolvedValue(Response.json({ tool: 'claude', tools: ['claude'], models: {} })),
   )
   useGuildStore().currentGuild = { id: 'guild-1' }
   useAuthStore().loginToken = 'test-token'
@@ -407,11 +409,85 @@ describe('worker actions', () => {
     expect(wrapper.get<HTMLInputElement>('.provider-input').element.value).toBe('')
   })
 
+  it('refreshes capabilities when a newly connected worker finishes registration', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: null, tools: [], models: {} }))
+    const { wrapper, agents, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+    request.mockResolvedValueOnce(
+      Response.json({
+        tool: 'pi',
+        tools: ['pi'],
+        models: { pi: [{ provider: 'openai', id: 'new-model', name: 'New model' }] },
+      }),
+    )
+    agents.handleWebSocketMessage({ type: 'worker-state', workerId: 'w-1', state: 'online' })
+    await flushPromises()
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeUndefined()
+    await wrapper.get('.expand-toggle').trigger('click')
+    expect(wrapper.get('select.model-input').text()).toContain('openai / New model')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-free', expect.objectContaining({ tool: 'pi' }))
+  })
+
+  it('uses an available tool instead of an unavailable configured primary', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: 'claude', tools: ['pi'], models: {} }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-free', expect.objectContaining({ tool: 'pi' }))
+  })
+
+  it('uses the first supported tool when the worker has no primary tool', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: null, tools: ['codex'], models: {} }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith(
+      'a-free',
+      expect.objectContaining({ tool: 'codex', model: '', provider: '' }),
+    )
+  })
+
+  it('does not apply late capabilities from a previously selected worker', async () => {
+    let finish!: (response: Response) => void
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+    request.mockResolvedValueOnce(Response.json({ tool: 'pi', tools: ['pi'], models: {} }))
+    await wrapper.setProps({ id: 'w-2' })
+    await flushPromises()
+    finish(Response.json({ tool: 'codex', tools: ['codex'], models: {} }))
+    await flushPromises()
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-other', expect.objectContaining({ tool: 'pi' }))
+  })
+
   it('keeps manual Pi model entry when a legacy worker has no catalog', async () => {
-    const { wrapper } = await workerPanel()
+    request.mockResolvedValueOnce(Response.json({ tool: 'pi', tools: ['pi'], models: {} }))
+    const { wrapper, run } = await workerPanel()
     await wrapper.get('.tool-select').setValue('pi')
     expect(wrapper.find('input.model-input').exists()).toBe(true)
     expect(wrapper.find('.provider-input').exists()).toBe(true)
+    await wrapper.get('input.model-input').setValue('manual-model')
+    await wrapper.get('.provider-input').setValue('custom-provider')
+    await wrapper.get('.provider-input').trigger('input')
+    await wrapper.get('input.prompt-input').setValue('Help me')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith(
+      'a-free',
+      expect.objectContaining({ model: 'manual-model', provider: 'custom-provider' }),
+    )
   })
 
   it('blocks quick start until defaults load and allows retry after a load error', async () => {

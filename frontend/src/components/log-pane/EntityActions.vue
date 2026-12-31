@@ -3,6 +3,7 @@
   <div
     v-if="canStartInteractive && (kind === 'worker' || (kind === 'agent' && !taskId))"
     class="actions-panel"
+    :class="{ 'quick-start': quickStart }"
   >
     <div class="actions-header">{{ quickStart ? 'QUICK START' : 'INTERACTIVE SESSION' }}</div>
     <button
@@ -11,7 +12,8 @@
       :aria-expanded="showRunOptions"
       @click="showRunOptions = !showRunOptions"
     >
-      {{ showRunOptions ? '▼' : '▶' }} Advanced options
+      <span class="expand-chevron">{{ showRunOptions ? '▼' : '▶' }}</span>
+      <span class="expand-label">Advanced options</span>
     </button>
     <div v-if="kind === 'worker' && !quickStart" class="slot-status">
       {{
@@ -25,6 +27,7 @@
         v-if="!quickStart || showRunOptions"
         v-model="runTool"
         class="tool-select"
+        aria-label="Tool"
         :disabled="isRunning || loadingCapabilities"
         @change="resetRunModel"
       >
@@ -57,7 +60,7 @@
         placeholder="provider"
         :disabled="isRunning"
         title="Provider (anthropic, openai, google…)"
-        @input="runModel = ''"
+        @input="toolModels.length && (runModel = '')"
       />
       <input
         v-model="runPrompt"
@@ -78,6 +81,13 @@
       <button v-else class="pixel-btn stop-btn" @click="handleStop" title="Stop agent">
         ■ STOP
       </button>
+    </div>
+    <div
+      v-if="quickStart && capabilities && !capabilities.tools.length"
+      class="slot-status"
+      role="status"
+    >
+      Waiting for the worker to report available tools…
     </div>
     <div v-if="runError" class="action-error" role="alert">
       {{ runError }}
@@ -303,16 +313,24 @@ const launchWorkerId = computed(() => {
     : agentsStore.agents.find((a) => a.id === props.id)?.workerId
 })
 watch(
-  () => [guildStore.currentGuild?.id, launchWorkerId.value, capabilitiesRefresh.value] as const,
-  async ([guildId, workerId], _, onCleanup) => {
+  () =>
+    [
+      guildStore.currentGuild?.id,
+      launchWorkerId.value,
+      capabilitiesRefresh.value,
+      agentsStore.workerStateVersions[launchWorkerId.value ?? ''],
+    ] as const,
+  async ([guildId, workerId], previous, onCleanup) => {
     let stale = false
     onCleanup(() => {
       stale = true
     })
-    capabilities.value = undefined
-    runTool.value = 'claude'
-    runModel.value = ''
-    runProvider.value = ''
+    const workerChanged = guildId !== previous?.[0] || workerId !== previous?.[1]
+    if (workerChanged) {
+      capabilities.value = undefined
+      runTool.value = 'claude'
+      resetRunModel()
+    }
     runError.value = ''
     loadingCapabilities.value = false
     if (!guildId || !workerId) return
@@ -324,10 +342,19 @@ watch(
         models: Record<string, WorkerModel[]>
       }>(`/guilds/${guildId}/workers/${workerId}/capabilities`)
       if (stale) return
+      if (!capabilities.value?.tools.length || !result.tools.includes(runTool.value)) {
+        runTool.value =
+          result.tool && result.tools.includes(result.tool)
+            ? result.tool
+            : result.tools[0] || 'claude'
+        resetRunModel()
+      }
       capabilities.value = result
-      runTool.value = result.tool || result.tools[0] || 'claude'
     } catch (e) {
-      if (!stale) runError.value = e instanceof Error ? e.message : String(e)
+      if (!stale) {
+        capabilities.value = undefined
+        runError.value = e instanceof Error ? e.message : String(e)
+      }
     } finally {
       if (!stale) loadingCapabilities.value = false
     }
@@ -349,7 +376,7 @@ const runDisabled = computed(
     !canStartInteractive.value ||
     startingRun.value ||
     loadingCapabilities.value ||
-    (props.quickStart && !capabilities.value) ||
+    (props.quickStart && !capabilities.value?.tools.length) ||
     isRunning.value ||
     (props.kind === 'worker' &&
       (props.entityState === 'offline' || !freeWorkerAgents.value.length)),
@@ -899,6 +926,9 @@ async function submitTaskAction(control: TaskControl) {
   color: var(--color-green);
   border-color: var(--color-green);
   flex-shrink: 0;
+}
+.quick-start .run-btn {
+  background: var(--color-bg);
 }
 .run-btn:disabled {
   opacity: 0.35;

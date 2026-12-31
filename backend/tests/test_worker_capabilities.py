@@ -32,6 +32,31 @@ def test_worker_capabilities_report_pi_models_without_secrets(client):
     assert response.json() == {"tool": "pi", "tools": ["pi", "claude"], "models": {"pi": models}}
 
 
+def test_worker_capabilities_default_missing_model_name_to_id(client):
+    http, db_url = client
+    guild_id = "capabilities-unnamed-model"
+    worker_id = "w-capabilities-unnamed-model"
+    insert_guild(db_url, guild_id)
+    insert_worker(db_url, guild_id, worker_id, tools='["pi"]')
+    model = {"provider": "openai-codex", "id": "gpt-5.5"}
+    with _sync_session(db_url) as db:
+        worker = db.get(Worker, worker_id)
+        worker.tool = "pi"
+        worker.available_models = {"pi": [model]}
+        db.commit()
+
+    response = http.get(
+        f"/guilds/{guild_id}/workers/{worker_id}/capabilities",
+        headers={"Authorization": f"Bearer {make_auth_token(db_url)}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "tool": "pi",
+        "tools": ["pi"],
+        "models": {"pi": [{**model, "name": "gpt-5.5"}]},
+    }
+
+
 @pytest.mark.parametrize("catalog", [None, {}], ids=["legacy-null", "empty"])
 def test_worker_capabilities_empty_catalog(client, catalog):
     http, db_url = client

@@ -11,6 +11,10 @@ import EntityActions from '../../log-pane/EntityActions.vue'
 import { api } from '../../../utils/api'
 import type { Conversation, TaskTreeData, TaskTreeNode } from '../../../types'
 
+vi.mock('../../../composables/useModels', () => ({
+  useModels: () => ({ loadModels: vi.fn(), modelsForProvider: () => [] }),
+}))
+
 vi.mock('../../../utils/api', async () => {
   const actual = await vi.importActual<typeof import('../../../utils/api')>('../../../utils/api')
   return { ...actual, api: vi.fn() }
