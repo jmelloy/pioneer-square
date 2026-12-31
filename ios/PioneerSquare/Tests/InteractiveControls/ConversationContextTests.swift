@@ -42,7 +42,9 @@ final class ConversationContextTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["Output tokens"].exists)
         XCTAssertTrue(app.staticTexts["Cache read tokens"].exists)
         XCTAssertTrue(app.staticTexts["Cache write tokens"].exists)
-        XCTAssertTrue(text("Unavailable · pricing missing or usage incomplete", in: app).exists)
+        XCTAssertTrue(
+            text("Unavailable · pricing missing or usage incomplete", in: app).exists,
+            app.debugDescription)
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["Usage incomplete · totals may increase."].exists)
         XCTAssertTrue(app.buttons["Manage Foreman check-in"].exists)
