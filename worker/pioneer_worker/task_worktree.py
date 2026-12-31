@@ -187,6 +187,7 @@ class TaskWorktree:
         mode: str,
         branch: str,
         token: str | None = None,
+        repo_tokens: dict[str, str | None] | None = None,
         pr_repo: str | None = None,
         pr_number: int | str | None = None,
         emit: EmitFn | None = None,
@@ -196,7 +197,8 @@ class TaskWorktree:
         ``repos`` must already be cloned locally. Returns every worktree
         that's ready plus the repos that failed; the caller decides whether a
         partial result is fatal (e.g. "no worktrees at all" vs "one repo of
-        three failed").
+        three failed"). ``repo_tokens``, when supplied, must cover every repo so
+        one installation's credential cannot leak into another repository's fetch.
         """
         if mode not in ACQUIRE_MODES:
             raise ValueError(f"unknown TaskWorktree mode: {mode!r}")
@@ -208,6 +210,7 @@ class TaskWorktree:
         failed: list[str] = []
 
         for repo_full, repo_path in repos:
+            repo_token = repo_tokens[repo_full] if repo_tokens is not None else token
             try:
                 retained = await self._discover(task_id, repo_full, repo_path)
                 wt = retained or self.wt_path(task_id, repo_full)
@@ -284,7 +287,7 @@ class TaskWorktree:
                         fetched, _, _ = await git_ops.run_git(
                             ["fetch", "origin", f"+{remote_branch}:{local_ref}"],
                             cwd=wt,
-                            token=token,
+                            token=repo_token,
                         )
                         if fetched != 0:
                             # Local-only branches and offline recovery must retain their work.
@@ -327,12 +330,12 @@ class TaskWorktree:
             if mode == "followup":
                 logger.info("Task %s: attaching worktree %s to branch %s", task_id, wt, branch)
                 # Start at the fetched head unless there are unpublished local commits.
-                ok = await git_ops.attach_worktree(repo_path, wt, branch, token)
+                ok = await git_ops.attach_worktree(repo_path, wt, branch, repo_token)
                 if not ok:
                     missing, _, _ = await git_ops.run_git(
                         ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
                         cwd=repo_path,
-                        token=token,
+                        token=repo_token,
                     )
                     # Only a confirmed missing branch permits starting from the default head.
                     if missing == 2:
@@ -346,7 +349,7 @@ class TaskWorktree:
                                 f"Branch not found on origin; creating fresh branch {branch[:50]}",
                                 level=_LEVEL_WORKER,
                             )
-                        ok = await git_ops.create_worktree(repo_path, wt, branch, token)
+                        ok = await git_ops.create_worktree(repo_path, wt, branch, repo_token)
             elif is_pr_repo:
                 # Check out the PR's own branch via `gh pr checkout` instead of
                 # `git checkout -b` — review tasks read an existing PR, they
@@ -358,7 +361,9 @@ class TaskWorktree:
                     repo_full,
                     wt,
                 )
-                ok = await git_ops.checkout_pr_worktree(repo_path, wt, pr_number, repo_full, token)
+                ok = await git_ops.checkout_pr_worktree(
+                    repo_path, wt, pr_number, repo_full, repo_token
+                )
             else:
                 if mode == "review_pr":
                     rc, _, _ = await git_ops.run_git(
@@ -367,7 +372,7 @@ class TaskWorktree:
                     ok = rc == 0
                 else:
                     logger.info("Task %s: creating worktree %s on branch %s", task_id, wt, branch)
-                    ok = await git_ops.create_worktree(repo_path, wt, branch, token)
+                    ok = await git_ops.create_worktree(repo_path, wt, branch, repo_token)
 
             if ok:
                 logger.info("Task %s: worktree ready at %s", task_id, wt)

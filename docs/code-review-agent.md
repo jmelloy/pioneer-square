@@ -13,8 +13,8 @@ App grant or token is available, it falls back to the triggering human's token,
 then the guild owner's token. Lookup failures log only the exception type,
 not credentials or exception messages.
 
-Worker clients can request the same policy with
-`/auth/github/token?guild_id=...&task_id=...&operation=review`.
+Workers request the same policy with
+`/auth/github/token?guild_id=...&task_id=...&repo=owner/repo&operation=review`.
 The task supplies the default repository and acting human; an explicit
 `repo=owner/repo` overrides that repository. Operation, not task phase, selects
 identity: `read`, `review`, and `automation_write` prefer a matching App grant;
@@ -23,10 +23,16 @@ arbitrary installation or the server's default installation. Automated review
 dismissal uses the App-only `dismiss_review` operation: missing grants or App
 lookup failures skip dismissal rather than treating a human owner as the bot.
 
-Legacy worker clients send only `guild_id` and `task_id`. Task requests without
-an operation default to human `write` credentials, including review-phase tasks.
-Guild requests without an operation default to `read`, but need a repository to
-use an App grant. Worker-client migration to explicit operations is separate work.
+Worker review runners use `review`; execution, plan, and follow-up runners and
+PR writes use `write`. Startup clones, idle pulls, PR branch lookups, and task
+clone/fetch/worktree setup request `read` for each target repository separately.
+Those repository credentials are not stored in the process-wide token or shared
+between repositories. Ambient CLI credentials remain a human fallback.
+
+Deploy upgraded workers with this backend. Legacy task requests without an
+operation default to human `write`, including review-phase tasks. Repository-less
+requests cannot select an App grant, so old workers cannot rely on the ambient
+guild token for App-backed private-repository reads.
 
 This is credential-selection fallback, not an automatic retry of a rejected
 review submission. A valid App token without permission to post reviews still
@@ -42,8 +48,8 @@ Correlate backend and worker logs by task ID:
   if the task description or stored phase asks for a review.
 - The worker logs the returned username and token presence, then checks whether
   `GH_TOKEN` and `GITHUB_TOKEN` match the fetched task token before each runner
-  invocation. A false match with a fetched token points to an environment
-  override, such as repository toolchain variables merged after task credentials.
+  invocation. The selected operation token is pinned after repository toolchain
+  variables, so a toolchain token cannot change the review or write identity.
 - Failed App lookup logs the exception type; the returned identity and username
   identify which account was actually selected after fallback.
 

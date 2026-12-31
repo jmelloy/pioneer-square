@@ -144,7 +144,7 @@ async def test_task_token_trace_does_not_log_secrets(outcome, caplog):
     if outcome == "network":
         http.side_effect = RuntimeError("secret-error-details")
     with patch.object(worker, "_http", http):
-        token = await worker._task_github_token("t-review")
+        token = await worker._task_github_token("t-review", repo="owner/repo", operation="review")
     assert token == ("app-secret" if outcome == "success" else "worker-secret")
     if outcome == "success":
         assert "Task t-review GitHub credentials received" in caplog.text
@@ -167,6 +167,7 @@ async def _run_one_idle_puller_tick(worker, fake_time):
     call_count = 0
 
     async def fake_wait_for(coro, timeout):
+        coro.close()
         nonlocal call_count
         call_count += 1
         if call_count >= 2:
