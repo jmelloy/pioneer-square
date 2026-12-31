@@ -17,15 +17,12 @@ concurrency:
 
 jobs:
   test:
-    name: iOS tests (${{ matrix.swiftpm-cache }} SwiftPM cache)
-    strategy:
-      fail-fast: false
-      matrix:
-        swiftpm-cache: ${{ github.event_name == 'pull_request' && fromJSON('["cold", "restored"]') || fromJSON('["cold"]') }}
+    name: iOS unit, fixture and UI tests
     runs-on: xcode-27
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      OPENAPI_GENERATOR: ${{ github.workspace }}/ios/build/swift-openapi-generator
     defaults:
       run:
         working-directory: ios/PioneerSquare
@@ -49,37 +46,27 @@ jobs:
           xcrun simctl boot "$udid"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
-      - name: Restore SwiftPM build cache
-        if: matrix.swiftpm-cache == 'restored'
-        id: swiftpm-cache
+      - name: Restore OpenAPI generator executable
+        id: generator-cache
         uses: actions/cache/restore@v6
         with:
-          path: ios/.build
-          # The first attempt seeds this PR revision; rerun it for an exact-hit comparison.
-          key: ios-swiftpm-v1-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ hashFiles('ios/Package.resolved', 'ios/Package.swift') }}-${{ github.sha }}
+          path: ios/build/swift-openapi-generator
+          key: ios-openapi-generator-v1-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ hashFiles('ios/Package.resolved', 'ios/Package.swift') }}
+      - name: Build OpenAPI generator executable
+        if: steps.generator-cache.outputs.cache-hit != 'true'
+        working-directory: ios
+        run: |
+          /usr/bin/time -p swift build --force-resolved-versions --product swift-openapi-generator
+          mkdir -p build
+          cp .build/debug/swift-openapi-generator "$OPENAPI_GENERATOR"
       - name: Swift unit and fixture checks
         run: bash ../test.sh --checks-only
-      - name: Save SwiftPM build cache
-        if: matrix.swiftpm-cache == 'restored' && steps.swiftpm-cache.outputs.cache-hit != 'true'
+      - name: Save OpenAPI generator executable
+        if: steps.generator-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
-          path: ios/.build
-          key: ${{ steps.swiftpm-cache.outputs.cache-primary-key }}
-      - name: Report SwiftPM cache
-        if: always()
-        env:
-          CACHE_MODE: ${{ matrix.swiftpm-cache }}
-          CACHE_HIT: ${{ steps.swiftpm-cache.outputs.cache-hit }}
-          CACHE_MATCHED_KEY: ${{ steps.swiftpm-cache.outputs.cache-matched-key }}
-        run: |
-          {
-            echo '## SwiftPM build cache experiment'
-            echo "Mode: $CACHE_MODE"
-            echo "Exact hit: ${CACHE_HIT:-false}"
-            echo "Matched key: ${CACHE_MATCHED_KEY:-none}"
-            echo 'Compare restore plus OpenAPI phase time; a cache miss is only a seed run.'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [[ -d ../.build ]]; then du -sh ../.build; fi
+          path: ios/build/swift-openapi-generator
+          key: ${{ steps.generator-cache.outputs.cache-primary-key }}
       - name: Wait for simulator readiness
         timeout-minutes: 4
         run: xcrun simctl bootstatus "$SIMULATOR_ID"

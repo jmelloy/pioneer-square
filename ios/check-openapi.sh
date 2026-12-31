@@ -14,8 +14,14 @@ echo '=== OpenAPI preparation tests ==='
 /usr/bin/time -p python3 -m unittest discover -s OpenAPIPilot -p 'test_*.py'
 echo '=== OpenAPI schema preparation ==='
 /usr/bin/time -p python3 OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
-echo '=== OpenAPI generator: build and execute ==='
-/usr/bin/time -p swift run --force-resolved-versions swift-openapi-generator generate "$scratch/openapi.json" \
+generator=${OPENAPI_GENERATOR:-}
+if [[ -z $generator ]]; then
+    echo '=== OpenAPI generator: build ==='
+    /usr/bin/time -p swift build --force-resolved-versions --product swift-openapi-generator
+    generator="$PWD/.build/debug/swift-openapi-generator"
+fi
+echo '=== OpenAPI generator: execute ==='
+/usr/bin/time -p "$generator" generate "$scratch/openapi.json" \
     --config OpenAPIPilot/openapi-generator-config.yaml --output-directory "$scratch/generated"
 
 if [[ ${1:-} == --check ]]; then

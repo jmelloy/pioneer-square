@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,7 +30,15 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true", help="Fail if the artifact is stale")
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument(
+        "--swift", action="store_true", help="Also regenerate or check Swift types (requires macOS)"
+    )
     args = parser.parse_args()
+    if args.swift:
+        if sys.platform != "darwin":
+            parser.error("--swift requires macOS with Swift installed")
+        if args.output.resolve() != DEFAULT_OUTPUT:
+            parser.error("--swift requires the default --output")
     rendered = render_schema()
     if args.check:
         if not args.output.exists() or args.output.read_text(encoding="utf-8") != rendered:
@@ -41,6 +50,11 @@ def main() -> int:
     else:
         args.output.write_text(rendered, encoding="utf-8")
         print(f"Exported {args.output}")
+    if args.swift:
+        command = ["bash", str(ROOT / "ios/check-openapi.sh")]
+        if args.check:
+            command.append("--check")
+        return subprocess.call(command)
     return 0
 
 
