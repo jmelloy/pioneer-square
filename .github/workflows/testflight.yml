@@ -17,7 +17,11 @@ concurrency:
 
 jobs:
   test:
-    name: iOS unit, fixture and UI tests
+    name: iOS tests (${{ matrix.cache }} build cache)
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: ${{ github.event_name == 'pull_request' && fromJSON('["restored", "cold"]') || fromJSON('["restored"]') }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -33,6 +37,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Record runner resources
+        run: |
+          sw_vers
+          sysctl hw.ncpu hw.memsize
+          df -h .
       - name: Start iPhone 17 on iOS 27.2
         timeout-minutes: 4
         run: |
@@ -45,6 +54,7 @@ jobs:
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
           echo "CACHE_PREFIX=ios-sim-${RUNNER_ARCH}-${xcode_version##* }-" >> "$GITHUB_ENV"
       - name: Restore simulator build cache
+        if: matrix.cache == 'restored'
         id: derived-data
         uses: actions/cache/restore@v6
         with:
@@ -59,14 +69,29 @@ jobs:
         run: xcrun simctl bootstatus "$SIMULATOR_ID"
       - name: Build app and UI tests
         timeout-minutes: 10
-        run: xcodebuild build-for-testing -scheme PioneerSquare -destination "$DESTINATION" -derivedDataPath build
+        run: /usr/bin/time -p xcodebuild build-for-testing -scheme PioneerSquare -destination "$DESTINATION" -derivedDataPath build
       - name: Run UI tests
         timeout-minutes: 5
         run: |
-          xcodebuild test-without-building -scheme PioneerSquare -destination "$DESTINATION" \
+          /usr/bin/time -p xcodebuild test-without-building -scheme PioneerSquare -destination "$DESTINATION" \
             -derivedDataPath build -parallel-testing-enabled NO
+      - name: Summarize build cache
+        if: always()
+        env:
+          CACHE_MODE: ${{ matrix.cache }}
+          CACHE_MATCHED_KEY: ${{ steps.derived-data.outputs.cache-matched-key }}
+        run: |
+          {
+            echo '## iOS build cache'
+            echo "Mode: $CACHE_MODE"
+            echo "Matched key: ${CACHE_MATCHED_KEY:-none}"
+            echo
+            echo 'Cached paths cover the Xcode simulator build, not the standalone swiftc checks.'
+            echo 'Compare restore + build time between jobs; compile and execution timings are in the check logs.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          du -sh build/Build build/ModuleCache.noindex build/CompilationCache.noindex 2>/dev/null || true
       - name: Save simulator build cache
-        if: github.ref == 'refs/heads/main' && steps.derived-data.outputs.cache-hit != 'true'
+        if: github.ref == 'refs/heads/main' && matrix.cache == 'restored' && steps.derived-data.outputs.cache-hit != 'true'
         uses: actions/cache/save@v6
         with:
           path: ${{ env.CACHE_PATHS }}

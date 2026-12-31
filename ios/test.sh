@@ -12,10 +12,14 @@ for file in PioneerSquare/*.swift; do
 done
 
 # Exercise both the shipping HTTPS policy and the debug loopback exception.
-swiftc -swift-version 6 "${sources[@]}" Tests/*.swift -o "$scratch/checks"
-"$scratch/checks"
-swiftc -swift-version 6 -D DEBUG "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
-PIONEER_BACKEND_URL=http://localhost:8000 "$scratch/debug-checks"
+echo '=== Release checks: compile ==='
+/usr/bin/time -p swiftc -swift-version 6 "${sources[@]}" Tests/*.swift -o "$scratch/checks"
+echo '=== Release checks: execute ==='
+/usr/bin/time -p "$scratch/checks"
+echo '=== Debug checks: compile ==='
+/usr/bin/time -p swiftc -swift-version 6 -D DEBUG "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
+echo '=== Debug checks: execute ==='
+PIONEER_BACKEND_URL=http://localhost:8000 /usr/bin/time -p "$scratch/debug-checks"
 
 # CI runs simulator boot, build and execution as separately timed steps.
 if [[ ${1:-} == --checks-only ]]; then exit 0; fi
