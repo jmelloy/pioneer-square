@@ -55,6 +55,33 @@ func checkRefreshCycles() async throws {
         userID: "user", expired: { fatalError("Unexpected expiry") })
     await workspace.refresh()
     RefreshCycleServer.requests.withLock { $0 = [] }
+    for type in ["pong", "terminal-output", "claude-usage", "foreman-poll-status"] {
+        workspace.receive(try JSONDecoder().decode(
+            GuildEvent.self, from: Data("{\"type\":\"\(type)\"}".utf8)))
+    }
+    try await Task.sleep(for: .milliseconds(1200))
+    precondition(
+        RefreshCycleServer.requests.withLock { $0.isEmpty },
+        "An idle workspace and non-snapshot events must not poll the list endpoints")
+
+    let chat = try JSONDecoder().decode(
+        GuildEvent.self, from: Data(#"{"type":"chat","conversationId":7}"#.utf8))
+    for cycle in 1...3 {
+        workspace.receive(chat)
+        try await until { RefreshCycleServer.requests.withLock { $0.count == cycle * 2 } }
+    }
+    precondition(
+        RefreshCycleServer.requests.withLock {
+            $0.filter { $0 == "/guilds/cycles/tasks/inbox" }.count == 3
+                && $0.filter { $0 == "/api/guilds/cycles/conversations" }.count == 3
+        },
+        "Each spaced chat invalidation fetches both lists, even without a mounted view")
+    try await Task.sleep(for: .milliseconds(1200))
+    precondition(
+        RefreshCycleServer.requests.withLock { $0.count } == 6,
+        "List requests must stop when guild invalidations stop")
+
+    RefreshCycleServer.requests.withLock { $0 = [] }
     RefreshCycleServer.hold.withLock { $0 = true }
     let update = try JSONDecoder().decode(
         GuildEvent.self, from: Data(#"{"type":"task-update","taskId":"t1"}"#.utf8))
