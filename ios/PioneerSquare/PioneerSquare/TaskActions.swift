@@ -78,8 +78,10 @@ final class RunControls {
     }
 
     func load(_ workspace: GuildWorkspace, run: Run) async {
-        options = nil
-        unavailable = false
+        #if os(iOS)
+            options = nil
+            unavailable = false
+        #endif
         revision += 1
         let current = revision
         loading = true
@@ -150,18 +152,20 @@ struct TaskButtons: View {
             {
                 TextField(
                     interactive
-                        ? actions.contains(.redirect) ? "Instructions to resume…" : "Message the worker…"
+                        ? "Message the worker…"
                         : actions.contains(.retry)
                             ? "Retry instructions (optional)" : "Instructions…",
                     text: $controls.draft, axis: .vertical
                 )
                 .lineLimit(2...6)
             }
-            if controls.loading { ProgressView("Loading task controls") }
-            if actions.isEmpty && !controls.unavailable && !controls.loading {
-                Text("No controls available. Availability depends on the task state, worker connection and your guild role.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
+            #if os(iOS)
+                if controls.loading { ProgressView("Loading task controls") }
+                if actions.isEmpty && !controls.unavailable && !controls.loading {
+                    Text("No controls available. Availability depends on the task state, worker connection and your guild role.")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            #endif
             ForEach(actions, id: \.self) { action in
                 Button(role: action == .cancel ? .destructive : nil) {
                     if action == .cancel {
@@ -178,7 +182,9 @@ struct TaskButtons: View {
                         Text(action.title)
                     }
                 }
-                .frame(minHeight: 44)
+                #if os(iOS)
+                    .frame(minHeight: 44)
+                #endif
                 .disabled(
                     action.needsText
                         && controls.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -196,27 +202,32 @@ struct TaskButtons: View {
                 }
             }
         } header: {
-            Text(interactive ? "Interactive session" : "Task controls")
+            #if os(iOS)
+                if interactive { Text("Interactive session") }
+            #endif
         } footer: {
-            if actions.contains(.message) {
-                Text("Messages go directly to the worker, not the Foreman.")
-            } else if actions.contains(.redirect) && interactive {
-                Text("Resume the session on its original worker with your instructions.")
-            } else if actions.contains(.redirect) {
+            #if os(iOS)
+                if actions.contains(.message) {
+                    Text("Messages go directly to the worker, not the Foreman.")
+                } else if actions.contains(.redirect) && interactive {
+                    Text("Resume the session on its original worker with your instructions.")
+                }
+            #endif
+            if actions.contains(.redirect) && !interactive {
                 Text("Redirect interrupts the current run and resumes with your instructions.")
             }
         }
         .disabled(controls.sending)
         .alert(
-            "\(interactive ? "Close session" : "Cancel task"): \(confirmation?.title ?? run.title)?",
+            "Cancel \(confirmation?.title ?? run.title)?",
             isPresented: Binding(
                 get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }),
             presenting: confirmation
         ) { original in
-            Button(interactive ? "Close session" : "Cancel task", role: .destructive) {
+            Button("Cancel task", role: .destructive) {
                 Task { await controls.send(.cancel, run: original, workspace: workspace) }
             }
-            Button(interactive ? "Keep session" : "Keep task", role: .cancel) {}
+            Button("Keep task", role: .cancel) {}
         } message: { _ in
             Text(
                 "This stops the worker’s current run or removes the queued task. Existing changes and pull requests won’t be undone."

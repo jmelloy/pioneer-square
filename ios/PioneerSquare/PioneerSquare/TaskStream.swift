@@ -73,15 +73,32 @@ struct TaskStream: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                if controls.actions(for: run).contains(.message) {
+                    VStack(alignment: .leading) {
+                        if let feedback = controls.feedback { Text(feedback).font(.caption) }
+                        HStack {
+                            TextField("Message the worker…", text: $controls.draft, axis: .vertical)
+                                .lineLimit(1...5).textFieldStyle(.roundedBorder)
+                            Button("Send message", systemImage: "arrow.up.circle.fill") {
+                                Task {
+                                    await controls.send(.message, run: run, workspace: workspace)
+                                }
+                            }
+                            .labelStyle(.iconOnly).font(.title)
+                            .disabled(
+                                controls.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    .isEmpty)
+                        }
+                    }
+                    .disabled(controls.sending).padding().background(.bar)
+                }
+            }
             #if os(iOS)
                 .sheet(isPresented: $showingControls) {
                     NavigationStack {
                         Form {
                             TaskButtons(workspace: workspace, run: run, controls: controls)
-                            if controls.actions(for: run).isEmpty && !controls.unavailable {
-                                Text("No task controls available for this session.")
-                                    .foregroundStyle(.secondary)
-                            }
                         }
                         .navigationTitle("Task controls")
                         .navigationBarTitleDisplayMode(.inline)

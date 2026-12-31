@@ -192,10 +192,12 @@ struct RunsView: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text(run.title).font(.headline).lineLimit(
                                 typeSize.isAccessibilitySize ? nil : 2)
-                            if run.taskType == "interactive" {
-                                Label("Interactive session", systemImage: "terminal")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
+                            #if os(iOS)
+                                if run.taskType == "interactive" {
+                                    Label("Interactive session", systemImage: "terminal")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                }
+                            #endif
                             if let question = run.question { Text(question).lineLimit(3) }
                             if let repo = run.issueRepo {
                                 Text(repo).font(.subheadline).foregroundStyle(.secondary)
