@@ -12,7 +12,8 @@ struct ConversationContext: View {
                     if let conversation = model.conversation {
                         LabeledContent("Name", value: conversation.title)
                         LabeledContent("ID", value: String(conversation.id))
-                        LabeledContent("Status", value: conversation.status?.capitalized ?? "Unavailable")
+                        LabeledContent(
+                            "Status", value: conversation.status?.capitalized ?? "Unavailable")
                         LabeledContent("Owner", value: conversation.userId ?? "Shared conversation")
                     } else if let error = model.loadError {
                         Text(error)
@@ -23,10 +24,14 @@ struct ConversationContext: View {
                 }
                 if let id = model.id {
                     Section {
-                        UsageDetails(workspace: model.workspace, scope: .conversation(id), expanded: true)
-                            .id("\(model.workspace.id):\(id)")
+                        UsageDetails(
+                            workspace: model.workspace, scope: .conversation(id), expanded: true
+                        )
+                        .id("\(model.workspace.id):\(id)")
                     } footer: {
-                        Text("Reported usage for this conversation, not the size or remaining capacity of the model’s context window.")
+                        Text(
+                            "Reported usage for this conversation, not the size or remaining capacity of the model’s context window."
+                        )
                     }
                 }
                 if let conversation = model.conversation {
@@ -61,6 +66,6 @@ struct ConversationContext: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
     }
 }

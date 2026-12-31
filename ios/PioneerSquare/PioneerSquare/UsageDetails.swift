@@ -150,6 +150,8 @@ struct UsageDetails: View {
             } else if model.failed {
                 Text("Couldn’t load usage. No total is available.")
                 Button("Retry usage") { retry += 1 }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Retry usage")
             } else {
                 ProgressView("Loading usage")
             }

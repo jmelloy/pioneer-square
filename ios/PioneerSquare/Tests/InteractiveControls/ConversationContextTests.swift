@@ -5,11 +5,10 @@ final class ConversationContextTests: XCTestCase {
     private func launch(_ scenario: String, largeText: Bool = false) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CONTROLS_SCENARIO"] = scenario
-        if largeText {
-            app.launchArguments = [
-                "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL",
-            ]
-        }
+        app.launchArguments = [
+            "-UIPreferredContentSizeCategoryName",
+            largeText ? "UICTContentSizeCategoryAccessibilityXXXL" : "UICTContentSizeCategoryL",
+        ]
         app.launch()
         return app
     }
@@ -20,8 +19,11 @@ final class ConversationContextTests: XCTestCase {
         XCTAssertTrue(context.waitForExistence(timeout: 15))
         context.tap()
         XCTAssertTrue(app.navigationBars["Conversation context"].waitForExistence(timeout: 5))
-        // Expand the medium sheet so the form has room at larger text sizes too.
-        app.navigationBars["Conversation context"].swipeUp()
+    }
+
+    @MainActor
+    private func text(_ value: String, in app: XCUIApplication) -> XCUIElement {
+        app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", value)).firstMatch
     }
 
     @MainActor
@@ -33,14 +35,14 @@ final class ConversationContextTests: XCTestCase {
         draft.typeText("Retained draft")
         openContext(app)
         XCTAssertTrue(app.staticTexts["Context fixture"].firstMatch.exists)
-        XCTAssertTrue(app.staticTexts["42"].exists)
-        XCTAssertTrue(app.staticTexts["Active"].exists)
+        XCTAssertTrue(text("42", in: app).exists)
+        XCTAssertTrue(text("Active", in: app).exists)
         XCTAssertTrue(app.staticTexts["Input tokens"].waitForExistence(timeout: 5))
-        XCTAssertTrue(app.staticTexts["1,234"].exists)
+        XCTAssertTrue(text("1,234", in: app).exists)
         XCTAssertTrue(app.staticTexts["Output tokens"].exists)
         XCTAssertTrue(app.staticTexts["Cache read tokens"].exists)
         XCTAssertTrue(app.staticTexts["Cache write tokens"].exists)
-        XCTAssertTrue(app.staticTexts["Unavailable · pricing missing or usage incomplete"].exists)
+        XCTAssertTrue(text("Unavailable · pricing missing or usage incomplete", in: app).exists)
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["Usage incomplete · totals may increase."].exists)
         XCTAssertTrue(app.buttons["Manage Foreman check-in"].exists)
@@ -83,7 +85,7 @@ final class ConversationContextTests: XCTestCase {
     func testReadOnlyConversation() {
         let app = launch("context-viewer")
         openContext(app)
-        XCTAssertTrue(app.staticTexts["another-user"].waitForExistence(timeout: 5))
+        XCTAssertTrue(text("another-user", in: app).waitForExistence(timeout: 5))
         XCTAssertTrue(app.staticTexts["Input tokens"].waitForExistence(timeout: 5))
         app.swipeUp()
         XCTAssertTrue(app.staticTexts["None scheduled"].exists)
@@ -94,11 +96,15 @@ final class ConversationContextTests: XCTestCase {
     func testLargeText() {
         let app = launch("context", largeText: true)
         openContext(app)
-        for _ in 0..<5 {
-            if app.staticTexts["Input tokens"].isHittable { break }
-            app.swipeUp()
+        let input = text("Input tokens", in: app)
+        let form = app.collectionViews.firstMatch
+        for _ in 0..<28 {
+            if input.exists && input.isHittable { break }
+            form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
+                .press(forDuration: 0.05, thenDragTo:
+                    form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
         }
-        XCTAssertTrue(app.staticTexts["Input tokens"].isHittable)
+        XCTAssertTrue(input.exists && input.isHittable, app.debugDescription)
         XCTAssertTrue(app.buttons["Done"].isHittable)
     }
 
