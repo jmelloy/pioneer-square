@@ -147,12 +147,18 @@ struct TaskButtons: View {
     var body: some View {
         let actions = controls.actions(for: run)
         let interactive = run.taskType == "interactive"
+        #if os(iOS)
+            let interactivePrompt =
+                actions.contains(.redirect) ? "Instructions to resume…" : "Message the worker…"
+        #else
+            let interactivePrompt = "Message the worker…"
+        #endif
         Section {
             if actions.contains(where: { $0.needsText || $0 == .retry }) || !controls.draft.isEmpty
             {
                 TextField(
                     interactive
-                        ? "Message the worker…"
+                        ? interactivePrompt
                         : actions.contains(.retry)
                             ? "Retry instructions (optional)" : "Instructions…",
                     text: $controls.draft, axis: .vertical
@@ -162,8 +168,10 @@ struct TaskButtons: View {
             #if os(iOS)
                 if controls.loading { ProgressView("Loading task controls") }
                 if actions.isEmpty && !controls.unavailable && !controls.loading {
-                    Text("No controls available. Availability depends on the task state, worker connection and your guild role.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Text(
+                        "No controls available. Availability depends on the task state, worker connection and your guild role."
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
                 }
             #endif
             ForEach(actions, id: \.self) { action in

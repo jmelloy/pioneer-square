@@ -204,10 +204,12 @@ private func checkInteractiveControls(_ workspace: GuildWorkspace) async throws 
     precondition(controls.cancelled)
 
     let submissions = InteractiveTaskServer.submissions.withLock { $0 }
-    precondition(submissions.map { $0["action"]! } == ["message", "redirect", "finalize", "cancel"])
-    precondition(submissions.map { $0["state"]! } == [
-        "working", "awaiting-review", "awaiting-review", "working",
-    ])
+    precondition(
+        submissions.map { $0["action"]! } == ["message", "redirect", "finalize", "cancel"])
+    precondition(
+        submissions.map { $0["state"]! } == [
+            "working", "awaiting-review", "awaiting-review", "working",
+        ])
     precondition(submissions[0]["instructions"] == "Continue the session")
     precondition(submissions[1]["instructions"] == "Resume with these instructions")
     precondition(submissions[2]["instructions"] == nil && submissions[3]["instructions"] == nil)

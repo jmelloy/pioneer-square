@@ -133,8 +133,10 @@ clears local credentials but cannot revoke the server session.
 - **Start interactive task** lets a guild owner or member pick a free agent, tool and optional
   model (and provider for Pi). Enter a prompt and choose Start. In **Interactive session**,
   messages go to the worker, not the Foreman. To resume a paused session, reconnect its
-  original worker and send instructions. Task detail and the stream share the same
-  **Interactive session** controls: **Send message** while working, **Resume session**
+  original worker and send instructions. On iPhone and iPad, tasks are labelled
+  **Interactive session** in the list. Choose **Task controls** in the session stream
+  to open a sheet that shares the task detail’s draft and action handling:
+  **Send message** while working, **Resume session**
   with instructions when paused, and **Close session** with confirmation. Available
   controls come from the server; a disconnected worker cannot receive messages or
   resume instructions. Viewers and finished sessions show no available controls.
@@ -186,6 +188,17 @@ without `DEBUG`, then runs XCUITest on an available iPhone. The UI tests use a
 separate backend origin to check signed-out navigation and invalid configuration
 without a GitHub account or a running server. To run just the UI tests in Xcode,
 select an iPhone simulator and press ⌘U.
+
+Run `bash ios/test-interactive-controls.sh` for authenticated task-control fixtures on
+an iPhone simulator, without a backend or GitHub login. It copies the project into a
+temporary directory and replaces only that copy’s entry point with a stub-backed
+fixture app. No fixture login path ships in the app. It runs the interactive model
+checks on iOS, then tests list identification, shared drafts, messaging, paused-display
+controls, resume/state changes, cancellation confirmation, disconnected workers,
+read-only availability and failed-lookup recovery through the real views.
+Pass `-resultBundlePath /tmp/interactive-controls.xcresult` to retain test results
+and screenshot attachments. The fixture app uses the normal simulator bundle ID;
+reinstall the normal app afterwards if needed.
 
 From `ios/PioneerSquare/`:
 
