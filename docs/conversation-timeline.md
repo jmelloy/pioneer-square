@@ -83,6 +83,36 @@ clients needing overlap can request an earlier instant and deduplicate, or reloa
 history. Task-log viewer/export endpoints retain their insertion-ID paging for
 full-log traversal and late/out-of-order logs.
 
+## Web task-log inset experiment (#1872)
+
+The web conversation detail view groups worker activity by its existing `taskId` into
+one labelled inset per task. Ordinary replies, Foreman tool calls, and GitHub checks
+remain conversation entries. Worker events without a task ID retain their legacy
+inline rendering; the client does not guess an association. No API or schema change
+is needed: fetched TaskLogs and live worker events already include the task ID.
+
+Each inset stays at its task's first loaded log position. Later output is collected
+inside it, so cross-task log chronology is deliberately no longer represented by the
+outer timeline. Within each task, log ordering, tool compaction, Pi widgets, detail
+expansion, links, and the task-view action are retained.
+
+The log viewport is capped at 320px and can receive keyboard focus. Scroll chaining
+is contained inside the inset; scrolling elsewhere still scrolls the conversation.
+Each inset follows updates only when within 48px of its bottom, preserving the
+position of someone reading earlier output. The conversation's own follow-bottom
+and earlier-page position preservation remain unchanged.
+
+Insets display only the conversation's loaded log window, not a separate full-task
+fetch. Loading earlier activity can prepend older logs to an existing inset or move
+its first occurrence earlier in the timeline. Full log paging remains available in
+the task viewer. This experiment does not change retention or reduce rendered log
+count; large histories are not virtualized.
+
+Coverage: `ConversationDetailPanel.spec.ts` and `TaskLogInset.spec.ts` cover grouping,
+live updates, task isolation, existing rich log rendering, independent follow-bottom,
+and conversation scroll preservation. Browser wheel/touch behavior still needs a
+manual check on real devices.
+
 ## Retrieval and safety
 
 `backend/routes/conversations.py::list_conversation_messages` bounds Messages in SQL,
