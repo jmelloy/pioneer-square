@@ -122,6 +122,7 @@ async def test_worker_prepares_only_acquired_repos_before_agent(tmp_path, setup_
     )
     worker._available_tools = ["pi"]
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
     entries = [
         WorktreeEntry(f"org/{name}", f"/cache/{name}", str(tmp_path / name))
@@ -156,6 +157,7 @@ async def test_worker_prepares_only_acquired_repos_before_agent(tmp_path, setup_
         patch("pioneer_worker.worker.repo_setup.install_mise", side_effect=install),
         patch("pioneer_worker.worker.pi_runner.run_pi_auto", side_effect=run) as runner,
         patch("pioneer_worker.worker.github_pr.push_branch", new=AsyncMock(return_value="pushed")),
+        patch("pioneer_worker.worker.github_pr.find_existing_pr", new=AsyncMock(return_value=None)),
     ):
         await worker._execute_task(
             {

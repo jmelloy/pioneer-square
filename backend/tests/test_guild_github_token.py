@@ -607,6 +607,28 @@ async def test_denied_foreman_write_never_retries_as_owner_or_app(db_session, mo
     app.assert_not_called()
 
 
+@pytest.mark.parametrize("stale_cache", [False, True])
+@pytest.mark.parametrize("operation", [GithubOperation.READ, GithubOperation.AUTOMATION_WRITE])
+async def test_configured_app_key_failure_never_selects_human(
+    db_session, granted_guild, monkeypatch, tmp_path, stale_cache, operation
+):
+    from datetime import UTC, datetime, timedelta
+
+    from models import GithubAppInstallation
+
+    make_auth_token(db_session, user_id="gh-user-test", username="owner-login")
+    monkeypatch.setenv("GITHUB_APP_ID", "123")
+    monkeypatch.delenv("GITHUB_APP_PRIVATE_KEY", raising=False)
+    monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY_PATH", str(tmp_path / "missing.pem"))
+    if stale_cache:
+        with _sync_session(db_session) as db:
+            for installation in db.scalars(select(GithubAppInstallation)):
+                installation.repositories_synced_at = datetime.now(UTC) - timedelta(days=1)
+            db.commit()
+    with pytest.raises(FileNotFoundError):
+        await _guild_github_token("g1", repo="owner/repo", operation=operation)
+
+
 async def test_missing_foreman_acting_token_never_attempts_write(db_session, monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock

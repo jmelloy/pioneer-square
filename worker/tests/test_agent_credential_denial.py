@@ -10,7 +10,17 @@ from pioneer_worker.worker import _SHUTDOWN_SENTINEL, Worker
 
 
 @pytest.mark.parametrize("phase", ["execute", "review"])
-async def test_agent_loop_fails_denied_task_without_retry(tmp_path, monkeypatch, phase):
+@pytest.mark.parametrize(
+    "detail",
+    [
+        {"code": "acting_user_token_missing", "message": "Reconnect GitHub ghp_secret"},
+        {"code": "repository_grant_denied", "message": "Repository access denied ghp_secret"},
+        "SSO authorization required ghp_secret",
+    ],
+)
+async def test_agent_loop_fails_denied_task_without_retry(
+    tmp_path, monkeypatch, caplog, phase, detail
+):
     worker = Worker(
         Config(
             backend_url="ws://backend.test",
@@ -31,7 +41,7 @@ async def test_agent_loop_fails_denied_task_without_retry(tmp_path, monkeypatch,
 
     def deny(request):
         requests.append(request)
-        return httpx.Response(403, json={"detail": "denied"})
+        return httpx.Response(403, json={"detail": detail, "access_token": "body-secret"})
 
     client = httpx.AsyncClient(base_url=worker.cfg.http_url, transport=httpx.MockTransport(deny))
     monkeypatch.setattr(worker, "_http", AsyncMock(return_value=client))
@@ -64,6 +74,14 @@ async def test_agent_loop_fails_denied_task_without_retry(tmp_path, monkeypatch,
     push.assert_not_awaited()
     open_pr.assert_not_awaited()
     assert worker._task_update.await_args.kwargs["state"] == "failed"
+    summary = worker._task_update.await_args.kwargs["lastText"]
+    reason = detail["code"] if isinstance(detail, dict) else "SSO authorization required"
+    assert reason in summary
+    assert reason in caplog.text
+    output = str(worker._send.await_args_list) + caplog.text + summary
+    for secret in ("ghp_secret", "body-secret", "configured-secret", "ambient-secret"):
+        assert secret not in output
+    assert "[redacted]" in summary
     assert worker.agents[0].current_task_id is None
     states = [
         call.args[0]["state"]

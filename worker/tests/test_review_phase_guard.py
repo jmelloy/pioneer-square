@@ -251,6 +251,7 @@ async def test_review_phase_checks_out_pr_branch_via_gh(caplog: pytest.LogCaptur
     worker = Worker(_make_cfg(repos=["owner/repo"]))
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker.cfg.worker_id = "w-test01"
 
     task = {
@@ -290,9 +291,9 @@ async def test_review_phase_checks_out_pr_branch_via_gh(caplog: pytest.LogCaptur
         await worker._execute_task(task, slot)
 
     expected_wt_path = os.path.join(tmp, "test-guild", "t-revcheckout", "owner@repo-t-revcheckout")
-    mock_get_branch.assert_awaited_once_with("owner/repo", 42, None)
+    mock_get_branch.assert_awaited_once_with("owner/repo", 42, "task-token")
     mock_checkout.assert_awaited_once_with(
-        "/tmp/fake-repo", expected_wt_path, 42, "owner/repo", None
+        "/tmp/fake-repo", expected_wt_path, 42, "owner/repo", "task-token"
     )
     mock_create_worktree.assert_not_called()
     mock_push.assert_not_called()
@@ -317,6 +318,7 @@ async def test_review_requires_pr_repo_and_uses_it_as_cwd(tmp_path, pr_checkout_
     worker = Worker(_make_cfg(repos=["owner/support", "owner/repo"]))
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker.cfg.work_dir = str(tmp_path)
     task = {
         "id": "t-multi-review",
@@ -359,6 +361,7 @@ async def test_review_prefers_pr_number_over_issue_number():
     worker = Worker(_make_cfg(repos=["owner/repo"]))
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker.cfg.worker_id = "w-test01"
 
     task = {
@@ -395,8 +398,10 @@ async def test_review_prefers_pr_number_over_issue_number():
         await worker._execute_task(task, slot)
 
     expected_wt_path = os.path.join(tmp, "test-guild", "t-revpr", "owner@repo-t-revpr")
-    mock_get_branch.assert_awaited_once_with("owner/repo", 99, None)
-    mock_co.assert_awaited_once_with("/tmp/fake-repo", expected_wt_path, 99, "owner/repo", None)
+    mock_get_branch.assert_awaited_once_with("owner/repo", 99, "task-token")
+    mock_co.assert_awaited_once_with(
+        "/tmp/fake-repo", expected_wt_path, 99, "owner/repo", "task-token"
+    )
     mock_create_worktree.assert_not_called()
     completion_msgs = [
         m.args[0]
@@ -426,6 +431,7 @@ async def test_review_task_missing_metadata_aborts_before_checkout():
     worker = Worker(_make_cfg(repos=["owner/repo"]))
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
     worker.cfg.worker_id = "w-test01"
 
@@ -469,6 +475,7 @@ async def test_review_task_1758_regression_resolves_branch_from_metadata():
     worker = Worker(_make_cfg(repos=["Identity-Digital/dnsid"]))
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker.cfg.worker_id = "w-test01"
 
     task = {
@@ -506,6 +513,6 @@ async def test_review_task_1758_regression_resolves_branch_from_metadata():
         worker.cfg.repos_dir = tmp
         await worker._execute_task(task, slot)
 
-    mock_get_branch.assert_awaited_once_with("Identity-Digital/dnsid", 1758, None)
+    mock_get_branch.assert_awaited_once_with("Identity-Digital/dnsid", 1758, "task-token")
     mock_create_worktree.assert_not_called()
     mock_push.assert_not_called()

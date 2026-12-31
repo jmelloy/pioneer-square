@@ -38,6 +38,7 @@ async def _run_with_push(tmp_path, push_result: str, *, dirty: bool = False, run
     """
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task = {"id": "t-outcome", "description": "do something", "name": "do something"}

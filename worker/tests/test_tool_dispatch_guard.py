@@ -40,6 +40,7 @@ async def test_pi_only_worker_never_invokes_claude_when_task_tool_omitted(tmp_pa
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._available_tools = ["pi"]
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task = {"id": "t-pi01", "description": "do something", "name": "do something"}
@@ -60,6 +61,7 @@ async def test_pi_only_worker_never_invokes_claude_when_task_tool_omitted(tmp_pa
             new=AsyncMock(side_effect=AssertionError("claude must not be invoked")),
         ),
         patch("pioneer_worker.worker.github_pr.push_branch", new=AsyncMock(return_value="pushed")),
+        patch("pioneer_worker.worker.github_pr.find_existing_pr", new=AsyncMock(return_value=None)),
     ):
         await worker._execute_task(task, agent)
 
@@ -116,6 +118,7 @@ async def test_multi_tool_worker_dispatches_to_requested_pi_tool(tmp_path):
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._available_tools = ["claude", "pi"]
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task = {"id": "t-multi01", "description": "do something", "name": "do something", "tool": "pi"}
@@ -136,6 +139,7 @@ async def test_multi_tool_worker_dispatches_to_requested_pi_tool(tmp_path):
             new=AsyncMock(side_effect=AssertionError("claude must not be invoked")),
         ),
         patch("pioneer_worker.worker.github_pr.push_branch", new=AsyncMock(return_value="pushed")),
+        patch("pioneer_worker.worker.github_pr.find_existing_pr", new=AsyncMock(return_value=None)),
     ):
         await worker._execute_task(task, agent)
 

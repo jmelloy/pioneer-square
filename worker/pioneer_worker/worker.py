@@ -1935,10 +1935,24 @@ class Worker:
             try:
                 await self._execute_task(task, slot)
             except Exception as exc:
-                logger.exception("Task %s crashed: %s", task_id, exc)
-                await self._emit(f"✗ Internal error on task {task_id}: {exc}")
+                error = str(exc)
+                if isinstance(exc, httpx.HTTPStatusError):
+                    with contextlib.suppress(ValueError):
+                        body = exc.response.json()
+                        detail = body.get("detail") if isinstance(body, dict) else None
+                        if isinstance(detail, dict):
+                            detail = ": ".join(
+                                detail[key]
+                                for key in ("code", "message")
+                                if isinstance(detail.get(key), str)
+                            )
+                        if isinstance(detail, str) and detail:
+                            error += f": {' '.join(detail.split())[:500]}"
+                error = redact_secrets(error)
+                logger.exception("Task %s crashed: %s", task_id, error)
+                await self._emit(f"✗ Internal error on task {task_id}: {error}")
                 await self._task_update(
-                    task["id"], agent=slot, state="failed", finishedAt=_now_iso()
+                    task["id"], agent=slot, state="failed", finishedAt=_now_iso(), lastText=error
                 )
                 slot.current_claude = None
                 await self._set_state("error", slot)

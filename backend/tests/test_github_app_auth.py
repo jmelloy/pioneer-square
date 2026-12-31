@@ -221,12 +221,13 @@ def test_get_github_token_returns_none_when_unconfigured(monkeypatch):
     assert get_github_token() is None
 
 
-def test_app_credentials_returns_none_when_private_key_file_missing(monkeypatch, tmp_path):
+def test_app_credentials_preserves_configured_key_file_failure(monkeypatch, tmp_path):
     monkeypatch.setenv("GITHUB_APP_ID", "123456")
     monkeypatch.setenv("GITHUB_APP_PRIVATE_KEY_PATH", str(tmp_path / "does-not-exist.pem"))
     monkeypatch.setenv("GITHUB_APP_INSTALLATION_ID", "789")
 
-    assert get_app_installation_token() is None
+    with pytest.raises(FileNotFoundError):
+        get_app_installation_token()
 
 
 def test_concurrent_get_github_token_is_race_free(monkeypatch, rsa_keypair):

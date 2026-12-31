@@ -3,7 +3,7 @@
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import github_credentials as credentials
 import httpx
@@ -310,8 +310,6 @@ def test_credential_http_failure_preserves_status_without_identity_fallback(
     )
     failure = httpx.HTTPStatusError("denied", request=response.request, response=response)
     if source == "grant":
-        from unittest.mock import AsyncMock
-
         monkeypatch.setattr(
             credentials, "resolve_repo_installation", AsyncMock(side_effect=failure)
         )
@@ -334,8 +332,6 @@ def test_credential_network_failure_returns_503_without_identity_fallback(
 ):
     failure = httpx.ConnectError("offline")
     if source == "grant":
-        from unittest.mock import AsyncMock
-
         monkeypatch.setattr(
             credentials, "resolve_repo_installation", AsyncMock(side_effect=failure)
         )
