@@ -34,7 +34,22 @@ class RegisterRequest(BaseModel):
     results: bool = True
 
 
-@router.post("/api/push/register")
+class PushStatusResponse(BaseModel):
+    status: str
+
+
+class PushTokenResponse(BaseModel):
+    token_suffix: str
+    platform: str
+    created_at: str
+    last_seen_at: str
+
+
+class PushTokenListResponse(BaseModel):
+    tokens: list[PushTokenResponse]
+
+
+@router.post("/api/push/register", response_model=PushStatusResponse)
 async def register_push_token(
     body: RegisterRequest,
     github_user_id: str = Depends(require_user),
@@ -86,7 +101,7 @@ class UnregisterRequest(BaseModel):
     token: str = Field(min_length=1, max_length=400)
 
 
-@router.delete("/api/push/register")
+@router.delete("/api/push/register", response_model=PushStatusResponse)
 async def unregister_push_token(
     body: UnregisterRequest,
     github_user_id: str = Depends(require_user),
@@ -107,7 +122,7 @@ async def unregister_push_token(
     return {"status": "ok"}
 
 
-@router.get("/api/push/tokens")
+@router.get("/api/push/tokens", response_model=PushTokenListResponse)
 async def list_my_tokens(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),

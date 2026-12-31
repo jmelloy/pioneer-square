@@ -16,6 +16,7 @@ import re
 import secrets
 import string
 from datetime import UTC, datetime
+from typing import Literal
 
 import worker_runtime
 from auth_deps import get_guild_pk, http_bearer, require_member
@@ -27,7 +28,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 from foreman.conversation_service import resolve_conversation_id
 from guild_settings import get_guild_pre_agents_prompt
 from models import ConversationTask, Task, Worker, WorkerEnrollment
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, field_serializer, field_validator
 from spawn_config import SpawnLayer, get_spawn_row, resolve_spawn, row_to_layer, upsert_spawn_row
 from sqlalchemy import update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -51,6 +52,129 @@ from ws_types import TaskAssignedMsg, WorkerMessageMsg, WorkerShutdownMsg
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
+
+
+class WorkerRegistrationResponse(BaseModel):
+    id: str
+    name: str | None
+    repos: list[str]
+    org: str | None
+    created_at: datetime
+    auth_token: str
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        # Keep the dict response's ISO offset rather than changing UTC to Z.
+        return value.isoformat()
+
+
+class WorkerEnrollmentConfigResponse(BaseModel):
+    issuer: str
+    audience: str
+
+
+class PendingWorkerEnrollmentResponse(BaseModel):
+    id: str
+    status: Literal["pending"]
+
+
+class ApprovedWorkerEnrollmentResponse(WorkerRegistrationResponse):
+    status: Literal["approved"]
+
+
+class WorkerEnrollmentResponse(BaseModel):
+    id: str
+    guild_id: int
+    issuer: str
+    subject: str
+    status: str
+    repos: str
+    org: str | None
+    hostname: str | None
+    created_at: datetime
+    approved_by: str | None
+    worker_id: str | None
+
+
+class WorkerEnrollmentDecisionResponse(BaseModel):
+    id: str
+    status: Literal["approved", "rejected"]
+
+
+class SpawnWorkerResponse(BaseModel):
+    worker_id: str
+    container_id: str
+    runtime: str
+
+
+class MaskedSpawnEnvVar(BaseModel):
+    key: str
+    masked_value: str
+
+
+class SpawnCredentialsResponse(BaseModel):
+    guild_env_vars: list[MaskedSpawnEnvVar]
+    guild_tool_env_vars: dict[str, list[MaskedSpawnEnvVar]]
+
+
+class AssignedWorkerTaskResponse(BaseModel):
+    id: str
+    worker_id: str
+    state: Literal["pending"]
+
+
+class WorkerTaskResponse(BaseModel):
+    id: str
+    worker_id: str | None
+    guild_id: int
+    description: str
+    tool: str
+    task_type: str
+    model: str | None
+    provider: str | None
+    issue_number: int | None
+    issue_repo: str | None
+    issue_state: str | None
+    issue_title: str | None
+    state: str
+    completion_reason: str | None
+    branch: str | None
+    worktree_path: str | None
+    pr_url: str | None
+    pr_number: int | None
+    pr_repo: str | None
+    created_at: datetime
+    finished_at: datetime | None
+    name: str | None
+    parent_task_id: str | None
+    phase: str | None
+    user_id: str | None
+    model_tier: str | None
+    session_id: str | None
+    thread_id: str | None
+
+    @field_serializer("created_at", "finished_at")
+    def serialize_datetime(self, value: datetime | None) -> str | None:
+        # row_to_dict used jsonable_encoder's isoformat, including the UTC offset.
+        return value.isoformat() if value is not None else None
+
+
+class SpawnDefaultsResponse(BaseModel):
+    repos: list[str]
+    tools: list[str]
+    agent_count: int | None
+
+
+class SpawnSettingsSavedResponse(BaseModel):
+    status: Literal["saved"]
+
+
+class WorkerMessageResponse(BaseModel):
+    status: Literal["sent"]
+
+
+class WorkerShutdownResponse(BaseModel):
+    status: Literal["shutdown-signalled"]
 
 
 class WorkerCreate(BaseModel):
@@ -155,7 +279,7 @@ class WorkerMessage(BaseModel):
     task_id: str | None = None
 
 
-@router.post("/guilds/{guild_id}/workers")
+@router.post("/guilds/{guild_id}/workers", response_model=WorkerRegistrationResponse)
 async def create_worker(
     guild_id: str,
     data: WorkerCreate,
@@ -208,7 +332,9 @@ def _registration_response(worker: Worker) -> dict:
     }
 
 
-@router.get("/guilds/{guild_id}/worker-enrollment-config")
+@router.get(
+    "/guilds/{guild_id}/worker-enrollment-config", response_model=WorkerEnrollmentConfigResponse
+)
 async def worker_enrollment_config(guild_id: str, db: AsyncSession = Depends(get_db_dep)):
     from worker_enrollment import enrollment_config
 
@@ -218,7 +344,10 @@ async def worker_enrollment_config(guild_id: str, db: AsyncSession = Depends(get
     return config
 
 
-@router.post("/guilds/{guild_id}/worker-enrollments")
+@router.post(
+    "/guilds/{guild_id}/worker-enrollments",
+    response_model=PendingWorkerEnrollmentResponse | ApprovedWorkerEnrollmentResponse,
+)
 async def enroll_worker(
     guild_id: str,
     data: WorkerEnrollmentRequest,
@@ -298,7 +427,7 @@ async def enroll_worker(
     return {"id": enrollment.id, "status": "pending"}
 
 
-@router.get("/guilds/{guild_id}/worker-enrollments")
+@router.get("/guilds/{guild_id}/worker-enrollments", response_model=list[WorkerEnrollmentResponse])
 async def list_worker_enrollments(
     guild_id: str,
     _owner: str = Depends(require_member("owner")),
@@ -315,7 +444,10 @@ class EnrollmentDecision(BaseModel):
     approve: bool
 
 
-@router.post("/guilds/{guild_id}/worker-enrollments/{enrollment_id}/decision")
+@router.post(
+    "/guilds/{guild_id}/worker-enrollments/{enrollment_id}/decision",
+    response_model=WorkerEnrollmentDecisionResponse,
+)
 async def decide_worker_enrollment(
     guild_id: str,
     enrollment_id: str,
@@ -344,7 +476,7 @@ async def decide_worker_enrollment(
     return {"id": enrollment.id, "status": enrollment.status}
 
 
-@router.post("/guilds/{guild_id}/spawn-worker")
+@router.post("/guilds/{guild_id}/spawn-worker", response_model=SpawnWorkerResponse)
 async def spawn_worker_container(
     guild_id: str,
     data: SpawnWorkerRequest,
@@ -468,7 +600,7 @@ async def spawn_worker_container(
     }
 
 
-@router.get("/guilds/{guild_id}/spawn-credentials")
+@router.get("/guilds/{guild_id}/spawn-credentials", response_model=SpawnCredentialsResponse)
 async def get_spawn_credentials(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -504,7 +636,9 @@ async def get_spawn_credentials(
     return {"guild_env_vars": guild_env_vars, "guild_tool_env_vars": guild_tool_env_vars}
 
 
-@router.post("/guilds/{guild_id}/workers/{worker_id}/tasks")
+@router.post(
+    "/guilds/{guild_id}/workers/{worker_id}/tasks", response_model=AssignedWorkerTaskResponse
+)
 async def assign_task(
     guild_id: str,
     worker_id: str,
@@ -589,7 +723,7 @@ async def assign_task(
     return {"id": task_id, "worker_id": worker_id, "state": "pending"}
 
 
-@router.get("/guilds/{guild_id}/workers/{worker_id}/tasks")
+@router.get("/guilds/{guild_id}/workers/{worker_id}/tasks", response_model=list[WorkerTaskResponse])
 async def list_tasks(
     guild_id: str,
     worker_id: str,
@@ -672,7 +806,22 @@ class SaveSpawnSettingsRequest(BaseModel):
         return v
 
 
-@router.get("/guilds/{guild_id}/spawn-settings")
+class SpawnSettingsResponse(BaseModel):
+    repos: list[str] = []
+    tools: list[str] = []
+    envVars: list[EnvVarPair] = []
+    provider: str | None = None
+    model: str | None = None
+    toolDefaults: dict[str, dict[str, str | None]] = {}
+    toolEnvVars: dict[str, list[EnvVarPair]] = {}
+
+
+@router.get(
+    "/guilds/{guild_id}/spawn-settings",
+    response_model=SpawnSettingsResponse,
+    # No saved row returns {}, whereas a saved row includes explicit nulls.
+    response_model_exclude_unset=True,
+)
 async def get_spawn_settings(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -699,7 +848,7 @@ async def get_spawn_settings(
     }
 
 
-@router.put("/guilds/{guild_id}/spawn-settings")
+@router.put("/guilds/{guild_id}/spawn-settings", response_model=SpawnSettingsSavedResponse)
 async def save_spawn_settings(
     guild_id: str,
     data: SaveSpawnSettingsRequest,
@@ -758,7 +907,7 @@ def _spawn_defaults_payload(row) -> dict:
     }
 
 
-@router.get("/guilds/{guild_id}/spawn-defaults")
+@router.get("/guilds/{guild_id}/spawn-defaults", response_model=SpawnDefaultsResponse)
 async def get_spawn_defaults(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -777,7 +926,7 @@ async def get_spawn_defaults(
     return _spawn_defaults_payload(row)
 
 
-@router.put("/guilds/{guild_id}/spawn-defaults")
+@router.put("/guilds/{guild_id}/spawn-defaults", response_model=SpawnDefaultsResponse)
 async def save_spawn_defaults(
     guild_id: str,
     data: SaveSpawnDefaultsRequest,
@@ -805,7 +954,9 @@ async def save_spawn_defaults(
     return _spawn_defaults_payload(row)
 
 
-@router.post("/guilds/{guild_id}/workers/{worker_id}/message")
+@router.post(
+    "/guilds/{guild_id}/workers/{worker_id}/message", response_model=WorkerMessageResponse
+)
 async def message_worker(
     guild_id: str,
     worker_id: str,
@@ -826,7 +977,9 @@ async def message_worker(
     return {"status": "sent"}
 
 
-@router.post("/guilds/{guild_id}/workers/{worker_id}/shutdown")
+@router.post(
+    "/guilds/{guild_id}/workers/{worker_id}/shutdown", response_model=WorkerShutdownResponse
+)
 async def shutdown_worker_endpoint(
     guild_id: str,
     worker_id: str,
