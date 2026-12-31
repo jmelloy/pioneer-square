@@ -52,6 +52,8 @@ struct ConversationsView: View {
                 actions(thread)
             }
         }
+        .scrollContentBackground(.hidden)
+        .background(Color("WorkshopCanvas"))
         .searchable(text: $query, prompt: "Search names and messages")
         .task(id: search) { await find(search) }
         .onChange(of: workspace.conversationsRevision) { revision += 1 }
@@ -367,6 +369,7 @@ struct ThreadView: View {
                 }
                 .padding()
             }
+            .background(Color("WorkshopCanvas"))
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .refreshable {
@@ -415,35 +418,7 @@ struct ThreadView: View {
     private func messageView(_ row: PiConversationRow) -> some View {
         let message = row.message
         let mine = message.fromAgent == "user" && message.userId == model.workspace.userID
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
-                if message.fromAgent == "foreman" {
-                    Image(decorative: "Foreman").resizable().frame(width: 28, height: 28)
-                        .clipShape(Circle())
-                }
-                Text(
-                    mine ? "You" : message.authorName ?? message.fromAgent?.capitalized ?? "System"
-                )
-                .font(.caption.bold()).foregroundStyle(.secondary)
-            }
-            if let tool = row.tool {
-                PiToolCard(tool: tool)
-            } else if let widget = row.widget {
-                PiWidgetPanel(widget: widget)
-            } else if let role = message.role {
-                DisclosureGroup(role.replacingOccurrences(of: "_", with: " ")) {
-                    Text(message.content).font(.callout.monospaced()).textSelection(.enabled)
-                }
-            } else {
-                MarkdownText(content: message.content, markdown: message.usesMarkdown)
-            }
-        }
-        .padding(12)
-        .background(
-            mine ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.1),
-            in: RoundedRectangle(cornerRadius: 14)
-        )
-        .frame(maxWidth: .infinity, alignment: mine ? .trailing : .leading)
+        return ConversationBubble(row: row, mine: mine)
     }
 
     @ViewBuilder private var composer: some View {

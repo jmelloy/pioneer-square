@@ -165,6 +165,17 @@ Archive/search results stay visible during refreshes of the same filter, includi
 failures, and update when fresh results arrive. Changing the query or filter starts a new
 lookup; access-denied responses still remove unavailable content.
 
+## Conversation appearance
+
+The native app borrows Vue’s brass controls, warm canvas, teal Foreman/worker accents,
+blue GitHub accents and bordered activity panels. It keeps system fonts, native controls,
+light/dark appearances and Dynamic Type instead of copying the web app’s pixel fonts.
+Conversation bubbles label task activity (assistant, thinking, tool call/result/failure,
+worker status, authentication and subagents) with text and symbols as well as color.
+Unknown activity uses a neutral style; original text and disclosures remain available.
+Increased Contrast strengthens borders, and Reduce Transparency removes tinted fills.
+Message bodies keep the system’s primary text color for readability.
+
 ## Workshop artwork
 
 The Apple asset catalog uses the same Boilerplate Robot as the web favicon. The app icon
