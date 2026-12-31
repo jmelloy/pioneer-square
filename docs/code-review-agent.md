@@ -19,7 +19,9 @@ The task supplies the default repository and acting human; an explicit
 `repo=owner/repo` overrides that repository. Operation, not task phase, selects
 identity: `read`, `review`, and `automation_write` prefer a matching App grant;
 `write` and `claim` use human credentials. A missing repository never selects an
-arbitrary installation or the server's default installation.
+arbitrary installation or the server's default installation. Automated review
+dismissal uses the App-only `dismiss_review` operation: missing grants or App
+lookup failures skip dismissal rather than treating a human owner as the bot.
 
 Legacy worker clients send only `guild_id` and `task_id`. Task requests without
 an operation default to human `write` credentials, including review-phase tasks.
@@ -42,8 +44,8 @@ Correlate backend and worker logs by task ID:
   `GH_TOKEN` and `GITHUB_TOKEN` match the fetched task token before each runner
   invocation. A false match with a fetched token points to an environment
   override, such as repository toolchain variables merged after task credentials.
-- Missing/failed App lookup logs the human fallback; the returned credential
-  source identifies which account was actually selected.
+- Failed App lookup logs the exception type; the returned identity and username
+  identify which account was actually selected after fallback.
 
 These traces never include token values or raw exception messages. The returned
 username is a label, not an independent identity check. Agent commands or shell

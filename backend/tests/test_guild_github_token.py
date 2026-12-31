@@ -154,7 +154,7 @@ async def test_review_prefers_app_then_triggering_member(
     assert creds == expected
     app.assert_called_once()
     if isinstance(app_result, Exception):
-        assert "falling back" in caplog.text
+        assert "App credential lookup failed" in caplog.text
     assert "secret must not leak" not in caplog.text
 
 
@@ -472,15 +472,18 @@ async def test_invalid_targets_never_resolve_credentials(db_session, monkeypatch
     lookup.assert_not_awaited()
 
 
-async def test_auto_dismiss_uses_app_identity_not_owner_when_app_has_grant(
-    db_session, granted_guild, monkeypatch
+@pytest.mark.parametrize("app_result", ["app-token", None, RuntimeError("App unavailable")])
+async def test_auto_dismiss_uses_only_app_identity_even_when_app_lookup_fails(
+    db_session, granted_guild, monkeypatch, app_result
 ):
     from unittest.mock import Mock
 
     make_auth_token(db_session, user_id="gh-user-test", username="human-owner")
     monkeypatch.setenv("AUTO_DISMISS_CHANGES_REQUESTED", "true")
     monkeypatch.setenv("AUTO_DISMISS_REQUIRE_FIX_KEYWORD", "false")
-    app = Mock(return_value="app-token")
+    app = Mock(return_value=app_result)
+    if isinstance(app_result, Exception):
+        app.side_effect = app_result
     monkeypatch.setattr(credentials, "get_app_installation_token", app)
     monkeypatch.setattr(credentials, "get_app_slug", lambda: "pioneer[bot]")
     reviews = [
@@ -498,13 +501,32 @@ async def test_auto_dismiss_uses_app_identity_not_owner_when_app_has_grant(
     result = await tools.maybe_dismiss_stale_changes_requested_review(
         "g1", "owner/repo", 7, "2026-08-10T12:00:00Z", "sha"
     )
-    assert result == "pioneer[bot]"
     app.assert_called_once_with("456")
+    if app_result != "app-token":
+        assert result is None
+        post.assert_not_called()
+        return
+    assert result == "pioneer[bot]"
     assert post.call_count == 1
     assert post.call_args.args[:2] == (
         "/repos/owner/repo/pulls/7/reviews/1/dismissals",
         "app-token",
     )
+
+
+@pytest.mark.parametrize("repo", [None, "ungranted/repo"])
+async def test_review_dismissal_never_uses_humans_without_app_grant(
+    db_session, granted_guild, monkeypatch, repo
+):
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="gh-user-test", username="human-owner")
+    app = Mock()
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    assert (
+        await _guild_github_token("g1", repo=repo, operation=GithubOperation.DISMISS_REVIEW) is None
+    )
+    app.assert_not_called()
 
 
 async def test_background_pr_reads_use_each_repository_grant_without_owner_oauth(

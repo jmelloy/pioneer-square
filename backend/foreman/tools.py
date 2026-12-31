@@ -1034,9 +1034,8 @@ async def maybe_dismiss_stale_changes_requested_review(
     friction this addresses is that a changes_requested review stays blocking
     even after the author pushes a fix. Gated by ``AUTO_DISMISS_CHANGES_REQUESTED``
     (default off, see :func:`_auto_dismiss_enabled`). Only ever targets the review
-    belonging to this guild's own bot identity (the GitHub App installation, or
-    the guild owner's token when no App is configured — see
-    :func:`_guild_github_token`) — never a human reviewer's, and only when the
+    belonging to this guild's granted GitHub App identity — never a human
+    reviewer's, including when App lookup fails — and only when the
     review predates *push_updated_at* so an in-flight review can't be raced.
 
     Returns the bot's login on success, ``None`` when disabled, no eligible
@@ -1052,7 +1051,9 @@ async def maybe_dismiss_stale_changes_requested_review(
     except ValueError:
         return None
 
-    creds = await _guild_github_token(guild_id, repo=pr_repo, operation=GithubOperation.REVIEW)
+    creds = await _guild_github_token(
+        guild_id, repo=pr_repo, operation=GithubOperation.DISMISS_REVIEW
+    )
     if creds is None:
         return None
     token, bot_login = creds

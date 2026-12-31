@@ -24,6 +24,7 @@ class GithubOperation(StrEnum):
     CLAIM = "claim"
     REVIEW = "review"
     AUTOMATION_WRITE = "automation_write"
+    DISMISS_REVIEW = "dismiss_review"
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,7 @@ async def resolve_github_credential(
         GithubOperation.READ,
         GithubOperation.REVIEW,
         GithubOperation.AUTOMATION_WRITE,
+        GithubOperation.DISMISS_REVIEW,
     ):
         try:
             installation_ids = await list_installation_ids(db, guild_pk)
@@ -64,9 +66,13 @@ async def resolve_github_credential(
         except Exception as exc:
             await db.rollback()
             logger.warning(
-                "App credential lookup failed (%s); falling back to human credentials",
+                "App credential lookup failed (%s)",
                 type(exc).__name__,
             )
+
+    # A human fallback would let automated dismissal remove the owner's review.
+    if operation == GithubOperation.DISMISS_REVIEW:
+        return None
 
     if user_id is not None:
         row = (
