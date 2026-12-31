@@ -100,7 +100,12 @@ The log viewport is capped at 320px and can receive keyboard focus. Scroll chain
 is contained inside the inset; scrolling elsewhere still scrolls the conversation.
 Each inset follows updates only when within 48px of its bottom, preserving the
 position of someone reading earlier output. The conversation's own follow-bottom
-and earlier-page position preservation remain unchanged.
+behavior remains unchanged. Earlier-page loads preserve the viewport offset of a
+visible conversation entry, since moving a capped inset above an existing reply can
+change that reply's position without increasing total scroll height. With no visible
+conversation entry, pagination falls back to compensating for total height growth.
+Taskless worker messages retain continuation headers and spacing across adjacent
+non-inset entries.
 
 Insets display only the conversation's loaded log window, not a separate full-task
 fetch. Loading earlier activity can prepend older logs to an existing inset or move
@@ -110,7 +115,9 @@ count; large histories are not virtualized.
 
 Coverage: `ConversationDetailPanel.spec.ts` and `TaskLogInset.spec.ts` cover grouping,
 live updates, task isolation, existing rich log rendering, independent follow-bottom,
-and conversation scroll preservation. Browser wheel/touch behavior still needs a
+and conversation scroll preservation when pagination relocates an existing capped
+inset above a visible reply, plus taskless-worker continuation. Browser wheel/touch
+behavior still needs a
 manual check on real devices.
 
 ## Retrieval and safety

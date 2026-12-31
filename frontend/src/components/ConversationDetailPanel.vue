@@ -105,13 +105,22 @@
             v-for="(msg, i) in entry.messages"
             :key="isToolUseGroup(msg) ? i : workerMessageKey(msg)"
             class="chat-message"
+            :data-conversation-entry="!entry.taskId ? entry.key : undefined"
             :class="[
               messageClasses(msg),
               { 'msg-tool': isToolUseGroup(msg) },
-              { 'worker-continuation': isWorkerContinuation(msg, entry.messages[i - 1]) },
+              {
+                'worker-continuation': isWorkerContinuation(
+                  msg,
+                  i ? entry.messages[i - 1] : entry.previous,
+                ),
+              },
             ]"
           >
-            <div v-if="!isWorkerContinuation(msg, entry.messages[i - 1])" class="msg-header">
+            <div
+              v-if="!isWorkerContinuation(msg, i ? entry.messages[i - 1] : entry.previous)"
+              class="msg-header"
+            >
               <ForemanAvatar
                 v-if="msgSender(msg) === 'foreman'"
                 :src="(msg as ChatMessage).authorAvatar"
@@ -370,13 +379,22 @@ async function loadOlder() {
   const conversationId = props.id
   loadingOlder.value = true
   const el = messagesEl.value
-  const height = el?.scrollHeight || 0
   try {
     const page = await conversationsStore.fetchConversationMessages(guildId, conversationId, {
       ...previousMessagePage(history.value),
       limit: 100,
     })
     if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    const height = el?.scrollHeight || 0
+    const viewport = el?.getBoundingClientRect()
+    // An existing capped inset can move above a reply without growing the timeline.
+    const anchor = Array.from(
+      el?.querySelectorAll<HTMLElement>('[data-conversation-entry]') || [],
+    ).find((entry) => {
+      const rect = entry.getBoundingClientRect()
+      return viewport && rect.bottom > viewport.top && rect.top < viewport.bottom
+    })
+    const offset = anchor && viewport ? anchor.getBoundingClientRect().top - viewport.top : 0
     history.value = mergeConversationMessages(page.messages, history.value)
     if (!resumeSince.value) {
       const latest = history.value.at(-1)
@@ -385,7 +403,12 @@ async function loadOlder() {
     hasOlder.value = page.has_previous
     messagesError.value = null
     await nextTick()
-    if (el) el.scrollTop += el.scrollHeight - height
+    if (el) {
+      el.scrollTop +=
+        anchor && el.contains(anchor)
+          ? anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - offset
+          : el.scrollHeight - height
+    }
   } catch {
     messagesError.value = 'Could not load earlier activity. Try again.'
   } finally {
@@ -448,7 +471,12 @@ const groupedMessages = computed(() => {
 })
 // Keep one inset at the task's first loaded log; later output stays inside it.
 const timelineEntries = computed(() => {
-  type Entry = { key: string; taskId?: string; messages: typeof groupedMessages.value }
+  type Entry = {
+    key: string
+    taskId?: string
+    messages: typeof groupedMessages.value
+    previous?: GroupedMessage
+  }
   const entries: Entry[] = []
   const tasks = new Map<string, Entry>()
   groupedMessages.value.forEach((msg, index) => {
@@ -469,6 +497,7 @@ const timelineEntries = computed(() => {
       entries.push({
         key: isToolUseGroup(msg) ? `tool-${index}` : workerMessageKey(msg),
         messages: [msg],
+        previous: groupedMessages.value[index - 1],
       })
     }
   })
