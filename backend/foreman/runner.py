@@ -992,14 +992,12 @@ async def _sweep_closed_issues(guild_id: str, linked_issues: set[tuple[str, int]
             except Exception:
                 await db.rollback()
                 logger.warning(
-                    "guild=%s failed to fetch issue status for %s#%s",
+                    "guild=%s failed to sweep issue status for %s#%s",
                     guild_id,
                     repo,
                     number,
                     exc_info=True,
                 )
-                continue
-
     finally:
         await db.close()
 

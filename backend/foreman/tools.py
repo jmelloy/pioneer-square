@@ -187,6 +187,7 @@ async def post_issue_close_summary_comment(
         with_pr = [t for t in descendants if t.pr_url and t.pr_repo and t.pr_number]
         lines: list[str] = []
         unmerged = 0
+        unknown = 0
         for t in with_pr:
             try:
                 pr_creds = await _guild_github_token(
@@ -195,27 +196,36 @@ async def post_issue_close_summary_comment(
                 if not pr_creds:
                     raise ValueError("No GitHub credentials for descendant repository")
                 status = await fetch_pr_status(t.pr_repo, t.pr_number, pr_creds[0])
-                merged = bool(status.get("merged"))
+                merged = status.get("merged")
             except Exception:
-                merged = False
+                merged = None
                 logger.warning(
                     "issue close summary: failed to fetch PR status for task=%s",
                     t.id,
                     exc_info=True,
                 )
-            if not merged:
+            if merged is None:
+                unknown += 1
+                mark, merge_status = "⚠️", "merge status unknown"
+            elif merged:
+                mark, merge_status = "✅", "merged"
+            else:
                 unmerged += 1
-            mark = "✅" if merged else "❌"
-            lines.append(
-                f"- {mark} task `{t.id}` — {t.pr_url} ({'merged' if merged else 'not merged'})"
-            )
+                mark, merge_status = "❌", "not merged"
+            lines.append(f"- {mark} task `{t.id}` — {t.pr_url} ({merge_status})")
 
         if with_pr:
-            header = (
-                f"Closing issue — all {len(with_pr)} child PR(s) merged ✅"
-                if unmerged == 0
-                else f"Closing issue — {unmerged} of {len(with_pr)} child PR(s) not merged ⚠️"
-            )
+            if unknown:
+                header = (
+                    f"Closing issue — merge status unknown for {unknown} of "
+                    f"{len(with_pr)} child PR(s) ⚠️"
+                )
+            else:
+                header = (
+                    f"Closing issue — all {len(with_pr)} child PR(s) merged ✅"
+                    if unmerged == 0
+                    else f"Closing issue — {unmerged} of {len(with_pr)} child PR(s) not merged ⚠️"
+                )
             body = header + "\n\n" + "\n".join(lines)
         else:
             body = "Closing issue — no child PRs to verify."
