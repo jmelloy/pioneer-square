@@ -11,6 +11,10 @@ struct GuildEvent: Decodable {
     let taskId: String?
     let state: String?
     let conversationId: Int?
+    let from: String?
+    let role: String?
+    let content: String?
+    let userId: String?
     let line: String?
     let timestamp: String?
     let level: String?

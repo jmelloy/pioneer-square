@@ -7,6 +7,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
     static let heldSnapshot = Mutex<(@Sendable () -> Void)?>(nil)
     static let historyUnavailable = Mutex(false)
     static let historyQueries = Mutex<[[String: String]]>([])
+    static let requestPaths = Mutex<[String]>([])
     static let read = Mutex(false)
     static let bulkOffline = Mutex(true)
     static let bulkRead = Mutex<[[Int]]>([])
@@ -22,6 +23,7 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let url = request.url!
+        Self.requestPaths.withLock { $0.append(url.path) }
         precondition(request.value(forHTTPHeaderField: "Authorization") == "Bearer session")
         let json: String
         var status = 200
@@ -501,12 +503,14 @@ func checkWorkspace() async throws {
     let unavailable = workspace("revoked")
     await unavailable.refresh()
     precondition(unavailable.runs.isEmpty && unavailable.error != nil)
-    try await checkReconnect(client) {
+    try await checkReconnect(client, requestPaths: { WorkspaceServer.requestPaths.withLock { $0 } })
+    {
         WorkspaceServer.afterSleep.withLock { $0 = true }
         WorkspaceServer.holdSnapshot.withLock { $0 = true }
     } whileRefreshing: { workspace in
         try await until { WorkspaceServer.heldSnapshot.withLock { $0 != nil } }
-        precondition(!workspace.loading && workspace.runs.first?.state == "awaiting-review",
+        precondition(
+            !workspace.loading && workspace.runs.first?.state == "awaiting-review",
             "Waking must retain the previous workspace while its snapshot is pending")
         precondition(!workspace.conversations.isEmpty && !workspace.liveOutput.isEmpty)
         WorkspaceServer.holdSnapshot.withLock { $0 = false }
@@ -515,6 +519,11 @@ func checkWorkspace() async throws {
             callback = nil
         }
     }
+    precondition(
+        WorkspaceServer.historyQueries.withLock { Array($0.suffix(2)) } == [
+            ["since": "2026-01-01T00:00:00.123456Z"], ["since": "2026-01-01T00:00:01Z"],
+        ],
+        "Wake catch-up must resume from REST history and advance since only after merging")
     await first.refresh()
     controls.draft = "Keep me"
     await controls.send(.cancel, run: task, workspace: first)
