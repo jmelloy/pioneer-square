@@ -449,7 +449,16 @@ async def get_task_identity(
     }
 
 
-@router.get("/auth/me", response_model=AuthMeOut)
+class AccountError(BaseModel):
+    detail: str
+
+
+@router.get(
+    "/auth/me",
+    operation_id="getAccount",
+    response_model=AuthMeOut,
+    responses={401: {"model": AccountError}, 404: {"model": AccountError}},
+)
 async def get_me(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),

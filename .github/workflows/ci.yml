@@ -76,7 +76,10 @@ jobs:
           cache-dependency-path: backend/requirements.txt
 
       - name: Install dependencies
-        run: pip install -r requirements.txt pytest pytest-asyncio httpx -e '../cli[test,dnsid]'
+        run: pip install -c ../scripts/openapi-constraints.txt -r requirements.txt pytest pytest-asyncio httpx -e '../cli[test,dnsid]'
+
+      - name: Check exported OpenAPI contract
+        run: python ../scripts/export_openapi.py --check
 
       - name: Run tests
         run: pytest tests/ -v
