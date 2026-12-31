@@ -15,6 +15,9 @@ struct TaskStream: View {
     @State private var frozen: [LogPage.Entry]?
     @State private var frozenState: PiStreamState?
     @State private var failed = false
+    #if os(iOS)
+        @State private var showingControls = false
+    #endif
 
     private var run: Run? {
         workspace.currentRun(taskID, fromAlert: fromAlert)
@@ -49,6 +52,14 @@ struct TaskStream: View {
             }
             .navigationTitle(run.title)
             .toolbar {
+                #if os(iOS)
+                    if run.taskType == "interactive" {
+                        Button("Task controls", systemImage: "slider.horizontal.3") {
+                            showingControls = true
+                        }
+                        .accessibilityIdentifier("interactive-task-controls")
+                    }
+                #endif
                 Button(
                     frozen == nil ? "Pause display" : "Resume display",
                     systemImage: frozen == nil ? "pause.fill" : "play.fill"
@@ -83,10 +94,35 @@ struct TaskStream: View {
                     .disabled(controls.sending).padding().background(.bar)
                 }
             }
+            #if os(iOS)
+                .sheet(isPresented: $showingControls) {
+                    NavigationStack {
+                        Form {
+                            TaskButtons(workspace: workspace, run: run, controls: controls)
+                        }
+                        .navigationTitle("Task controls")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showingControls = false }
+                            }
+                        }
+                    }
+                    .presentationDetents([.medium, .large])
+                }
+            #endif
             .task(id: "\(workspace.syncRevision):\(run.state)") { await load() }
             .task(id: workspace.controlKey(for: run)) { await controls.load(workspace, run: run) }
         } else {
-            ContentUnavailableView("Task unavailable", systemImage: "lock")
+            #if os(iOS)
+                if controls.cancelled {
+                    ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
+                } else {
+                    ContentUnavailableView("Task unavailable", systemImage: "lock")
+                }
+            #else
+                ContentUnavailableView("Task unavailable", systemImage: "lock")
+            #endif
         }
     }
 

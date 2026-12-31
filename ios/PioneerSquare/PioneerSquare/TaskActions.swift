@@ -64,6 +64,7 @@ extension GuildWorkspace {
 final class RunControls {
     var draft = ""
     private(set) var sending = false
+    private(set) var loading = true
     private(set) var feedback: String?
     private(set) var unavailable = false
     private(set) var cancelled = false
@@ -77,8 +78,14 @@ final class RunControls {
     }
 
     func load(_ workspace: GuildWorkspace, run: Run) async {
+        #if os(iOS)
+            options = nil
+            unavailable = false
+        #endif
         revision += 1
         let current = revision
+        loading = true
+        defer { if current == revision { loading = false } }
         do {
             let result = try await workspace.api.options(run.id)
             guard current == revision, !Task.isCancelled else { return }
@@ -140,18 +147,33 @@ struct TaskButtons: View {
     var body: some View {
         let actions = controls.actions(for: run)
         let interactive = run.taskType == "interactive"
+        #if os(iOS)
+            let interactivePrompt =
+                actions.contains(.redirect) ? "Instructions to resume…" : "Message the worker…"
+        #else
+            let interactivePrompt = "Message the worker…"
+        #endif
         Section {
             if actions.contains(where: { $0.needsText || $0 == .retry }) || !controls.draft.isEmpty
             {
                 TextField(
                     interactive
-                        ? "Message the worker…"
+                        ? interactivePrompt
                         : actions.contains(.retry)
                             ? "Retry instructions (optional)" : "Instructions…",
                     text: $controls.draft, axis: .vertical
                 )
                 .lineLimit(2...6)
             }
+            #if os(iOS)
+                if controls.loading { ProgressView("Loading task controls") }
+                if actions.isEmpty && !controls.unavailable && !controls.loading {
+                    Text(
+                        "No controls available. Availability depends on the task state, worker connection and your guild role."
+                    )
+                    .font(.callout).foregroundStyle(.secondary)
+                }
+            #endif
             ForEach(actions, id: \.self) { action in
                 Button(role: action == .cancel ? .destructive : nil) {
                     if action == .cancel {
@@ -168,6 +190,9 @@ struct TaskButtons: View {
                         Text(action.title)
                     }
                 }
+                #if os(iOS)
+                    .frame(minHeight: 44)
+                #endif
                 .disabled(
                     action.needsText
                         && controls.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -184,7 +209,18 @@ struct TaskButtons: View {
                     }
                 }
             }
+        } header: {
+            #if os(iOS)
+                if interactive { Text("Interactive session") }
+            #endif
         } footer: {
+            #if os(iOS)
+                if actions.contains(.message) {
+                    Text("Messages go directly to the worker, not the Foreman.")
+                } else if actions.contains(.redirect) && interactive {
+                    Text("Resume the session on its original worker with your instructions.")
+                }
+            #endif
             if actions.contains(.redirect) && !interactive {
                 Text("Redirect interrupts the current run and resumes with your instructions.")
             }

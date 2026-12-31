@@ -6,6 +6,10 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
     static let busy = Mutex(false)
     static let attempts = Mutex<[[String: String]]>([])
     static let visible = Mutex(false)
+    static let taskState = Mutex("pending")
+    static let options = Mutex(#"{"state":"pending","actions":["cancel"]}"#)
+    static let controlsUnavailable = Mutex(false)
+    static let submissions = Mutex<[[String: String]]>([])
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -35,10 +39,19 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/api/guilds/shop/conversations"):
             json = "[]"
         case ("GET", "/guilds/shop/tasks/inbox"):
+            let state = Self.taskState.withLock { $0 }
             json =
                 Self.visible.withLock { $0 }
-                ? #"[{"id":"t-new","description":"Build","state":"pending","task_type":"interactive"}]"#
+                ? #"[{"id":"t-new","description":"Build","state":"\#(state)","task_type":"interactive"}]"#
                 : "[]"
+        case ("GET", "/guilds/shop/tasks/t-new/actions"):
+            status = Self.controlsUnavailable.withLock { $0 } ? 503 : 200
+            json = Self.options.withLock { $0 }
+        case ("POST", "/guilds/shop/tasks/t-new/actions"):
+            let body = request.testBody()
+            precondition(UUID(uuidString: body["request_id"] ?? "") != nil)
+            Self.submissions.withLock { $0.append(body) }
+            json = #"{"taskId":"t-new","status":"accepted"}"#
         case ("POST", "/guilds/shop/agents/a-1/run"), ("POST", "/guilds/shop/agents/a-2/run"):
             let fields = request.testBody()
             precondition(UUID(uuidString: fields["request_id"] ?? "") != nil)
@@ -128,4 +141,77 @@ func checkInteractiveTask() async throws {
     precondition(Set(attempts.compactMap { $0["request_id"] }).count == 3)
     precondition(
         attempts[3].filter { $0.key != "request_id" } == ["tool": "codex", "prompt": "Build"])
+    try await checkInteractiveControls(workspace)
+}
+
+@MainActor
+private func checkInteractiveControls(_ workspace: GuildWorkspace) async throws {
+    let controls = RunControls()
+
+    func load(_ state: String, actions: [String]) async -> Run {
+        InteractiveTaskServer.taskState.withLock { $0 = state }
+        let data = try! JSONSerialization.data(withJSONObject: ["state": state, "actions": actions])
+        InteractiveTaskServer.options.withLock { $0 = String(decoding: data, as: UTF8.self) }
+        await workspace.refresh()
+        let run = workspace.currentRun("t-new")!
+        precondition(run.taskType == "interactive")
+        await controls.load(workspace, run: run)
+        return run
+    }
+
+    let pending = await load("pending", actions: ["cancel"])
+    precondition(controls.actions(for: pending) == [.cancel])
+    let working = await load("working", actions: ["message", "cancel", "future-action"])
+    precondition(controls.actions(for: working) == [.message, .cancel])
+    precondition(controls.actions(for: pending).isEmpty, "Never offer stale-state controls")
+    controls.draft = " \n "
+    await controls.send(.message, run: working, workspace: workspace)
+    precondition(InteractiveTaskServer.submissions.withLock { $0.isEmpty })
+    controls.draft = " Continue the session "
+    await controls.send(.message, run: working, workspace: workspace)
+    precondition(controls.draft.isEmpty && controls.feedback == "Request accepted.")
+
+    let paused = await load("awaiting-review", actions: ["redirect", "cancel", "finalize"])
+    precondition(controls.actions(for: paused) == [.redirect, .finalize, .cancel])
+    controls.draft = " Resume with these instructions "
+    await controls.send(.redirect, run: paused, workspace: workspace)
+    precondition(controls.draft.isEmpty)
+    await controls.send(.finalize, run: paused, workspace: workspace)
+    let disconnected = await load("awaiting-review", actions: ["cancel", "finalize"])
+    controls.draft = "Keep this draft"
+    await controls.send(.redirect, run: disconnected, workspace: workspace)
+    precondition(controls.draft == "Keep this draft")
+    precondition(InteractiveTaskServer.submissions.withLock { $0.count } == 3)
+
+    _ = await load("working", actions: ["message", "cancel"])
+    await controls.send(.cancel, run: paused, workspace: workspace)
+    precondition(InteractiveTaskServer.submissions.withLock { $0.count } == 3)
+    for state in ["done", "failed", "error", "cancelled"] {
+        let terminal = await load(state, actions: [])
+        precondition(controls.actions(for: terminal).isEmpty)
+    }
+    let viewer = await load("working", actions: [])
+    precondition(controls.actions(for: viewer).isEmpty, "Read-only users have no controls")
+    let active = await load("working", actions: ["message", "cancel"])
+    InteractiveTaskServer.controlsUnavailable.withLock { $0 = true }
+    await controls.load(workspace, run: active)
+    precondition(controls.unavailable && controls.actions(for: active).isEmpty)
+    precondition(controls.draft == "Keep this draft")
+    InteractiveTaskServer.controlsUnavailable.withLock { $0 = false }
+    await controls.load(workspace, run: active)
+    precondition(!controls.unavailable && controls.actions(for: active) == [.message, .cancel])
+    await controls.send(.cancel, run: active, workspace: workspace)
+    precondition(controls.cancelled)
+
+    let submissions = InteractiveTaskServer.submissions.withLock { $0 }
+    precondition(
+        submissions.map { $0["action"]! } == ["message", "redirect", "finalize", "cancel"])
+    precondition(
+        submissions.map { $0["state"]! } == [
+            "working", "awaiting-review", "awaiting-review", "working",
+        ])
+    precondition(submissions[0]["instructions"] == "Continue the session")
+    precondition(submissions[1]["instructions"] == "Resume with these instructions")
+    precondition(submissions[2]["instructions"] == nil && submissions[3]["instructions"] == nil)
+    precondition(Set(submissions.compactMap { $0["request_id"] }).count == 4)
 }
