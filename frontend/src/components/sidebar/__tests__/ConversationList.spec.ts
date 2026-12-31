@@ -6,6 +6,8 @@ import { useGuildStore } from '../../../stores/guild'
 import { useConversationsStore } from '../../../stores/conversations'
 import { taskTabId, useUiStore } from '../../../stores/ui'
 import { useTasksStore } from '../../../stores/tasks'
+import { useAgentsStore } from '../../../stores/agents'
+import EntityActions from '../../log-pane/EntityActions.vue'
 import { api } from '../../../utils/api'
 import type { Conversation, TaskTreeData, TaskTreeNode } from '../../../types'
 
@@ -63,6 +65,36 @@ async function mountList(results = conversations) {
 }
 
 describe('ConversationList', () => {
+  it('shows quick start only for a free worker-backed slot and permitted members', async () => {
+    const wrapper = await mountList()
+    expect(wrapper.findComponent(EntityActions).exists()).toBe(false)
+    const agents = useAgentsStore()
+    agents.registerAgent({ agentId: 'a-offline', workerId: 'w-offline', state: 'offline' })
+    agents.registerAgent({ agentId: 'a-busy', workerId: 'w-busy', state: 'working' })
+    agents.registerAgent({ agentId: 'a-local', state: 'idle' })
+    await flushPromises()
+    expect(wrapper.findComponent(EntityActions).exists()).toBe(false)
+    vi.mocked(api).mockResolvedValue({ tool: 'pi', tools: ['pi'], models: {} })
+    agents.registerAgent({ agentId: 'a-free', workerId: 'w-free', state: 'idle' })
+    await flushPromises()
+    expect(wrapper.getComponent(EntityActions).props()).toMatchObject({
+      kind: 'worker',
+      id: 'w-free',
+      quickStart: true,
+    })
+    expect(wrapper.get('.run-btn').text()).toBe('▶ Start session')
+    useGuildStore().currentGuild!.can_start_interactive = false
+    await flushPromises()
+    expect(wrapper.findComponent(EntityActions).exists()).toBe(false)
+    useGuildStore().currentGuild!.can_start_interactive = true
+    agents.updateAgentState('a-free', 'error', null, 't-existing')
+    await flushPromises()
+    expect(wrapper.findComponent(EntityActions).exists()).toBe(false)
+    agents.updateAgentState('a-free', 'idle')
+    await flushPromises()
+    expect(wrapper.findComponent(EntityActions).exists()).toBe(true)
+  })
+
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.mocked(api).mockReset()

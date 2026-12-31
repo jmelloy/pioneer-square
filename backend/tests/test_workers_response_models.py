@@ -35,6 +35,7 @@ def worker_openapi():
         ),
         ("post", "/spawn-worker", "SpawnWorkerResponse", False),
         ("get", "/spawn-credentials", "SpawnCredentialsResponse", False),
+        ("get", "/workers/{worker_id}/capabilities", "WorkerCapabilitiesResponse", False),
         ("post", "/workers/{worker_id}/tasks", "AssignedWorkerTaskResponse", False),
         ("get", "/workers/{worker_id}/tasks", "WorkerTaskResponse", True),
         ("get", "/spawn-settings", "SpawnSettingsResponse", False),
@@ -81,6 +82,14 @@ def test_worker_openapi_preserves_variants_required_nulls_and_nested_types(worke
     assert settings["properties"]["toolEnvVars"]["additionalProperties"]["items"] == {
         "$ref": "#/components/schemas/EnvVarPair"
     }
+    capabilities = schemas["WorkerCapabilitiesResponse"]
+    assert set(capabilities["required"]) == {"tool", "tools", "models"}
+    assert {"type": "null"} in capabilities["properties"]["tool"]["anyOf"]
+    assert capabilities["properties"]["tools"]["items"] == {"type": "string"}
+    assert capabilities["properties"]["models"]["additionalProperties"]["items"] == {
+        "$ref": "#/components/schemas/WorkerCapabilityModel"
+    }
+    assert set(schemas["WorkerCapabilityModel"]["required"]) == {"provider", "id", "name"}
     credentials = schemas["SpawnCredentialsResponse"]["properties"]
     assert credentials["guild_tool_env_vars"]["additionalProperties"]["items"] == {
         "$ref": "#/components/schemas/MaskedSpawnEnvVar"

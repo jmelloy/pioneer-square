@@ -28,6 +28,14 @@
       </div>
     </div>
 
+    <EntityActions
+      v-if="quickStartAgent && guildStore.currentGuild?.can_start_interactive !== false"
+      kind="worker"
+      :id="quickStartAgent.workerId!"
+      :entity-state="quickStartAgent.state"
+      quick-start
+    />
+
     <form class="ask-foreman" @submit.prevent="askForeman">
       <label for="ask-foreman-input" class="visually-hidden">Ask the Foreman</label>
       <input
@@ -95,6 +103,8 @@ import { computed, onUnmounted, ref, watch } from 'vue'
 import { useGuildStore } from '../../stores/guild'
 import { useConversationsStore, type ConversationListOptions } from '../../stores/conversations'
 import { useTasksStore } from '../../stores/tasks'
+import { useAgentsStore } from '../../stores/agents'
+import EntityActions from '../log-pane/EntityActions.vue'
 import { api } from '../../utils/api'
 import type { Conversation, Task, TaskTreeData, TaskTreeNode } from '../../types'
 import ConversationListRow from './ConversationListRow.vue'
@@ -121,6 +131,12 @@ const loadingMore = ref(false)
 const hasMore = ref(false)
 const loadError = ref('')
 const tasksStore = useTasksStore()
+const agentsStore = useAgentsStore()
+const quickStartAgent = computed(() =>
+  agentsStore.agents.find(
+    (agent) => agent.workerId && ['idle', 'error'].includes(agent.state) && !agent.taskId,
+  ),
+)
 const ungrouped = ref<TaskTreeNode[]>([])
 // Task trees come with each list page; kept apart from the store, whose merge keeps newer copies.
 const listTasks = ref(new Map<number, TaskTreeNode[]>())

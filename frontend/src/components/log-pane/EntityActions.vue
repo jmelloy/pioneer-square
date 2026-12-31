@@ -4,8 +4,16 @@
     v-if="canStartInteractive && (kind === 'worker' || (kind === 'agent' && !taskId))"
     class="actions-panel"
   >
-    <div class="actions-header">INTERACTIVE SESSION</div>
-    <div v-if="kind === 'worker'" class="slot-status">
+    <div class="actions-header">{{ quickStart ? 'QUICK START' : 'INTERACTIVE SESSION' }}</div>
+    <button
+      v-if="quickStart"
+      class="expand-toggle"
+      :aria-expanded="showRunOptions"
+      @click="showRunOptions = !showRunOptions"
+    >
+      {{ showRunOptions ? '▼' : '▶' }} Advanced options
+    </button>
+    <div v-if="kind === 'worker' && !quickStart" class="slot-status">
       {{
         freeWorkerAgents.length
           ? `${freeWorkerAgents.length} free agent slots`
@@ -13,23 +21,29 @@
       }}
     </div>
     <div class="run-bar">
-      <select v-model="runTool" class="tool-select" :disabled="isRunning" @change="runModel = ''">
-        <option value="claude">claude</option>
-        <option value="codex">codex</option>
-        <option value="pi">pi</option>
+      <select
+        v-if="!quickStart || showRunOptions"
+        v-model="runTool"
+        class="tool-select"
+        :disabled="isRunning || loadingCapabilities"
+        @change="resetRunModel"
+      >
+        <option v-for="tool in availableTools" :key="tool" :value="tool">{{ tool }}</option>
       </select>
       <select
-        v-if="toolModels.length"
-        v-model="runModel"
+        v-if="(!quickStart || showRunOptions) && toolModels.length"
+        v-model="modelSelection"
         class="model-input"
         :disabled="isRunning"
         title="Model (optional)"
       >
         <option value="">{{ modelPlaceholder }}</option>
-        <option v-for="m in toolModels" :key="m.id" :value="m.id">{{ m.name }}</option>
+        <option v-for="m in toolModels" :key="modelKey(m)" :value="modelKey(m)">
+          {{ m.provider ? `${m.provider} / ${m.name}` : m.name }}
+        </option>
       </select>
       <input
-        v-else
+        v-else-if="!quickStart || showRunOptions"
         v-model="runModel"
         class="model-input"
         :placeholder="modelPlaceholder"
@@ -37,12 +51,13 @@
         title="Model (optional)"
       />
       <input
-        v-if="runTool === 'pi'"
+        v-if="runTool === 'pi' && (!quickStart || showRunOptions)"
         v-model="runProvider"
         class="provider-input"
         placeholder="provider"
         :disabled="isRunning"
         title="Provider (anthropic, openai, google…)"
+        @input="runModel = ''"
       />
       <input
         v-model="runPrompt"
@@ -54,21 +69,26 @@
       <button
         v-if="!isRunning"
         class="pixel-btn run-btn"
-        :disabled="!runPrompt.trim() || runDisabled"
+        :disabled="(!quickStart && !runPrompt.trim()) || runDisabled"
         @click="handleRun"
         title="Start interactive task"
       >
-        {{ startingRun ? '…' : '▶ RUN' }}
+        {{ startingRun ? '…' : quickStart ? '▶ Start session' : '▶ RUN' }}
       </button>
       <button v-else class="pixel-btn stop-btn" @click="handleStop" title="Stop agent">
         ■ STOP
       </button>
     </div>
-    <div v-if="runError" class="action-error">{{ runError }}</div>
+    <div v-if="runError" class="action-error" role="alert">
+      {{ runError }}
+      <button v-if="quickStart && !capabilities" class="pixel-btn" @click="capabilitiesRefresh++">
+        Retry
+      </button>
+    </div>
   </div>
 
   <!-- Worker task management and shutdown. -->
-  <div v-if="kind === 'worker'" class="actions-panel">
+  <div v-if="kind === 'worker' && !quickStart" class="actions-panel">
     <button class="expand-toggle" :aria-expanded="expanded" @click="expanded = !expanded">
       <span class="expand-chevron">{{ expanded ? '▼' : '▶' }}</span>
       <span class="expand-label">WORKER ACTIONS</span>
@@ -229,7 +249,7 @@ import { useAgentsStore } from '../../stores/agents'
 import { useGuildStore } from '../../stores/guild'
 import { useTasksStore } from '../../stores/tasks'
 import { useUiStore } from '../../stores/ui'
-import { useModels } from '../../composables/useModels'
+import { useModels, type ModelEntry } from '../../composables/useModels'
 import { api } from '../../utils/api'
 
 type EntityKind = 'agent' | 'worker' | 'task'
@@ -238,6 +258,7 @@ const props = defineProps<{
   kind: EntityKind
   id: string
   entityState?: string
+  quickStart?: boolean
   // Task info: the task itself when kind === 'task', or the active task
   // belonging to the agent when kind === 'agent'.
   taskId?: string
@@ -262,8 +283,58 @@ const runModel = ref('')
 const runProvider = ref('')
 const runError = ref('')
 const startingRun = ref(false)
-
+const showRunOptions = ref(false)
+const loadingCapabilities = ref(false)
+const capabilitiesRefresh = ref(0)
+type WorkerModel = ModelEntry & { provider?: string }
+const capabilities = ref<{
+  tool: string | null
+  tools: string[]
+  models: Record<string, WorkerModel[]>
+}>()
+const availableTools = computed(() =>
+  capabilities.value?.tools.length ? capabilities.value.tools : ['claude', 'codex', 'pi'],
+)
 const canStartInteractive = computed(() => guildStore.currentGuild?.can_start_interactive !== false)
+const launchWorkerId = computed(() => {
+  if (props.taskId || !canStartInteractive.value) return undefined
+  return props.kind === 'worker'
+    ? props.id
+    : agentsStore.agents.find((a) => a.id === props.id)?.workerId
+})
+watch(
+  () => [guildStore.currentGuild?.id, launchWorkerId.value, capabilitiesRefresh.value] as const,
+  async ([guildId, workerId], _, onCleanup) => {
+    let stale = false
+    onCleanup(() => {
+      stale = true
+    })
+    capabilities.value = undefined
+    runTool.value = 'claude'
+    runModel.value = ''
+    runProvider.value = ''
+    runError.value = ''
+    loadingCapabilities.value = false
+    if (!guildId || !workerId) return
+    loadingCapabilities.value = true
+    try {
+      const result = await api<{
+        tool: string | null
+        tools: string[]
+        models: Record<string, WorkerModel[]>
+      }>(`/guilds/${guildId}/workers/${workerId}/capabilities`)
+      if (stale) return
+      capabilities.value = result
+      runTool.value = result.tool || result.tools[0] || 'claude'
+    } catch (e) {
+      if (!stale) runError.value = e instanceof Error ? e.message : String(e)
+    } finally {
+      if (!stale) loadingCapabilities.value = false
+    }
+  },
+  { immediate: true },
+)
+
 const freeWorkerAgents = computed(() =>
   agentsStore.agents.filter(
     (agent) =>
@@ -277,12 +348,16 @@ const runDisabled = computed(
   () =>
     !canStartInteractive.value ||
     startingRun.value ||
+    loadingCapabilities.value ||
+    (props.quickStart && !capabilities.value) ||
     isRunning.value ||
     (props.kind === 'worker' &&
       (props.entityState === 'offline' || !freeWorkerAgents.value.length)),
 )
 
-const promptPlaceholder = computed(() => `Start an interactive ${runTool.value} task…`)
+const promptPlaceholder = computed(() =>
+  props.quickStart ? 'Instructions (optional)…' : `Start an interactive ${runTool.value} task…`,
+)
 
 const modelPlaceholder = computed(() => {
   if (runTool.value === 'claude') return 'model (default)'
@@ -295,10 +370,33 @@ const TOOL_PROVIDER: Record<string, string> = {
   codex: 'openai',
 }
 
-const toolModels = computed(() => {
+const toolModels = computed<WorkerModel[]>(() => {
+  if (runTool.value === 'pi') return capabilities.value?.models.pi ?? []
   const providerId = TOOL_PROVIDER[runTool.value]
   if (!providerId) return []
   return modelsStore.modelsForProvider(providerId)
+})
+
+function resetRunModel() {
+  runModel.value = ''
+  runProvider.value = ''
+}
+
+function modelKey(model: WorkerModel) {
+  return model.provider ? `${model.provider}/${model.id}` : model.id
+}
+const modelSelection = computed({
+  get: () =>
+    runModel.value
+      ? runTool.value === 'pi' && runProvider.value
+        ? `${runProvider.value}/${runModel.value}`
+        : runModel.value
+      : '',
+  set: (value: string) => {
+    const model = toolModels.value.find((m) => modelKey(m) === value)
+    runModel.value = model?.id ?? ''
+    if (runTool.value === 'pi') runProvider.value = model?.provider ?? ''
+  },
 })
 
 onMounted(() => {
@@ -308,7 +406,7 @@ onMounted(() => {
 let launch: { key: string; requestId: string } | undefined
 
 async function handleRun() {
-  if (!runPrompt.value.trim() || runDisabled.value) return
+  if ((!props.quickStart && !runPrompt.value.trim()) || runDisabled.value) return
   const agentId = props.kind === 'worker' ? freeWorkerAgents.value[0]?.id : props.id
   if (!agentId) return
   if (!crypto.randomUUID) {
@@ -317,7 +415,7 @@ async function handleRun() {
   }
   const options = {
     tool: runTool.value,
-    prompt: runPrompt.value.trim(),
+    prompt: runPrompt.value.trim() || 'Start an interactive session and wait for my instructions.',
     model: runModel.value.trim(),
     provider: runProvider.value.trim(),
   }
@@ -330,6 +428,7 @@ async function handleRun() {
     launch = undefined
     runPrompt.value = ''
     if (result && typeof result === 'object' && 'taskId' in result) {
+      uiStore.selectTask(String(result.taskId))
       uiStore.openTaskTab(String(result.taskId))
     }
   } catch (e: unknown) {
