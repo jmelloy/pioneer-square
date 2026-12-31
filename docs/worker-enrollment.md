@@ -1,7 +1,7 @@
 # Optional DNSid agent creation and worker enrollment
 
 This change adds opt-in DNSid identity creation, owner-reviewed DNSid enrollment,
-and persistent worker credentials. Legacy `POST /guilds/{guild}/workers`
+and in-memory worker credentials. Legacy `POST /guilds/{guild}/workers`
 registration is unchanged, including its existing anonymous access and user-hint
 attribution. Requiring authentication on that legacy route is a separate,
 dependent change. This additive change does not close the legacy credential-access
@@ -27,7 +27,7 @@ Configure an existing worker at the top level of `pioneer-worker.toml`:
 dnsid_domain = "your-agent.example"
 # Optional assertion: reject a mapping to a different Pioneer worker.
 # worker_id = "w-yourworker"
-# Optional when saved state or the original DNSid identity can recover the token.
+# Optional when the original DNSid identity can recover the token.
 # auth_token = "env:PIONEER_AUTH_TOKEN"
 ```
 
@@ -55,47 +55,41 @@ worker. `.dnsid/identity.json` is only local automatic-provisioning/recovery sta
 not the authority for this mapping. First-time automatic signup can discover its
 domain there; you can pin that domain in TOML afterward.
 
-After successful registration or DNSid approval, the worker atomically saves its
-worker ID, bearer token and display name in `pioneer-worker.state.json` next to the
-config file, with mode `0600`. Preserve this private file across restarts. Without
-an explicit token, startup reuses the saved pair without re-registering or asking
-for approval again. It must match the backend URL, guild and any configured worker
-ID and DNSid domain. The state records the domain only after successful verified
-enrollment. An older state file without the configured domain, or an explicitly
-changed token, requires a fresh signed proof before the pinned mapping is cached.
-Owner approval is not repeated for the same approved identity. Corrupt or
-mismatched state stops startup rather than silently creating a new
-identity. Separate workers need separate config directories. The TOML file is not
-rewritten; neither a member login token nor the DNSid API key is saved here.
-Docker Compose persists `/config` in `worker-config` while mounting the TOML
-read-only. Preserve that volume on container recreation (`down -v` removes it).
+After successful registration or DNSid approval, the worker holds its ID, bearer
+token and display name only in process memory. A new process loads credentials
+from explicit configuration or requests them from the backend. DNSid workers
+prove their identity on each process start; the same approved identity recovers
+the same worker without repeating owner approval. Within a process, the verified
+mapping is reused only while backend, guild, worker ID, token and domain match.
+The TOML file is never rewritten.
 
-If an optional bootstrap token is configured for registration, use it only for
-the initial request and unset it on later starts so the saved worker credentials
-can be used. This change does not require a token for legacy registration. If a token without
-an ID is still explicitly configured alongside existing state, startup refuses to
-overwrite the saved identity; supply the worker's full ID/token pair for an
-intentional override instead. Bootstrap `DNSID_API_KEY` and ambient
-`PIONEER_AUTH_TOKEN` are consumed before tasks start. Shared/per-tool environment
-overrides cannot forward them; subprocesses receive only the registered worker's
-Pioneer token for worker operations and publication.
+**Upgrade from persisted registration:** `pioneer-worker.state.json` is no longer
+read or written, even if it exists or is corrupt. Before restarting an older
+worker, ensure its original DNSid identity is available or configure its full
+worker ID/token pair through a secret reference. Remove the obsolete sidecar
+securely after migrating; it contains a bearer token. No compatibility writes or
+automatic credential migration are performed. Legacy registration without either
+identity source creates a new worker on each process start.
 
-If the local worker state is lost, the configured `dnsid_domain` and its original
-`.dnsid/keys.json` can prove that identity again and recover the same approved
-worker, even without `identity.json`. Without a configured domain, the existing
-issued provisioning state can still select the original identity for recovery.
-`DNSID_API_KEY` is not required for this recovery. A configured
-`worker_id` is sent as an assertion and must match the already approved and
-claimed enrollment; a different identity cannot claim it, and an unknown or
-unclaimed ID does not create another pending request. If neither saved worker
-credentials nor the original DNSid identity is available, supply the worker token;
-a bare worker ID cannot recover credentials.
+An optional bootstrap token is forwarded for legacy registration; this change
+does not require one. Bootstrap `DNSID_API_KEY` and ambient `PIONEER_AUTH_TOKEN`
+are consumed before tasks start. Shared/per-tool environment overrides cannot
+forward them; subprocesses receive only the registered worker's Pioneer token
+for worker operations and publication.
+
+The configured `dnsid_domain` and its original `.dnsid/keys.json` prove the same
+approved worker on restart, even without `identity.json`. Without a configured
+domain, the existing issued provisioning record selects the original identity.
+`DNSID_API_KEY` is not required for this recovery. A configured `worker_id` is
+sent as an assertion and must match the already approved and claimed enrollment;
+a different identity cannot claim it, and an unknown or unclaimed ID does not
+create another pending request. Without the original DNSid identity, supply the
+worker ID/token pair; a bare worker ID cannot recover credentials.
 
 This change does not add token rotation or automatic fallback after token
-revocation. Do not delete state to work around an authentication failure. Saved
-bearers have the same access as manually configured worker tokens. Cached-token
-startup does not recheck DNSid identity status; revoking a DNSid identity does not
-invalidate an already issued worker bearer. Invalidate that credential separately.
+revocation. Explicit-token startup without a DNSid pin does not recheck DNSid
+identity status; revoking a DNSid identity does not invalidate an already issued
+worker bearer. Invalidate that credential separately.
 
 ## Optional DNSid self-service path
 
@@ -149,14 +143,14 @@ Precedence is explicit overrides, top-level TOML, legacy TOML `[env]` settings,
 then `DNSID_SERVER` / `DNSID_API_KEY`. The key accepts a literal string or an
 `env:VAR` reference; prefer a reference and never commit a literal secret. A
 missing or empty explicit key reference means no registry key, rather than
-silently falling back to another account's ambient key. Cached startup and
+silently falling back to another account's ambient key. Explicit-token startup and
 existing-domain proof do not need a registry API key. The configured key is
 consumed before tasks start, including its referenced environment source, and is
-never stored in worker credential state.
+never persisted by the worker.
 
 For first enrollment, do not set `PIONEER_AUTH_TOKEN` or a preassigned worker ID.
 After approval, you may pin the returned `worker_id` in TOML or
-`PIONEER_WORKER_ID`; saved credentials or verified recovery will reuse it.
+`PIONEER_WORKER_ID`; verified DNSid enrollment will reuse it.
 Only the worker receives the DNSid API key. It registers a managed sandbox DNSid identity,
 countersigns issuance with its local key, waits for publication, and exchanges a
 signed assertion for an OAuth access token using the pinned issuer's discovery
@@ -192,7 +186,7 @@ other workers. A verified identity does not mean its code is safe.
 
 After approval, the same verified issuer/subject can claim one worker and its
 credentials. Concurrent polls and verified recovery return that same worker rather than
-creating duplicates; normal restarts use the locally saved worker credentials. Claims retain the originally reviewed repos/org/hostname,
+creating duplicates, including on process restarts. Claims retain the originally reviewed repos/org/hostname,
 not replacement values sent after approval. A different identity or guild needs
 its own approval. Worker attribution records the approving owner.
 

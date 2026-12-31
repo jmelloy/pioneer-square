@@ -27,30 +27,34 @@ not an alternate configuration store for manually launched workers.
 
 Keep backend identity, auth, task ownership, enrollment, liveness, container/version
 and shutdown state. These are runtime records, not redundant TOML configuration.
-`registration_state.py` stores private restart credentials and identity bindings
-in `pioneer-worker.state.json`, not repos, tools, model or concurrency settings.
-Do not delete that file to apply a TOML edit: it can lose the worker's credentials.
+Registration results (worker ID, token, name and verified identity binding) live
+only in process memory. Each process start loads explicit credentials or obtains
+them through registration or DNSid proof. Old `pioneer-worker.state.json` files
+are ignored and never rewritten. Before upgrading, provide the original DNSid
+identity or explicit worker ID/token pair, then securely remove the old sidecar.
+See [enrollment and upgrade details](worker-enrollment.md).
 
 ## Directory constraints
 
-Each independent worker needs a separate config directory (one credential sidecar
-per directory), `work_dir` (worktrees and DNSid identity), and `repos_dir` (mutable
+Each independent worker needs a separate config directory,
+`work_dir` (worktrees and DNSid identity), and `repos_dir` (mutable
 Git cache). Multiple TOML filenames in one directory do not create independent
-workers. A restart with the same directories reuses the same worker identity.
+workers. A restart with the original DNSid identity or explicit credentials
+reuses the same backend worker.
 Separate workers may be launched from the same shell directory when each uses
 `--config` pointing to its own directory and separate storage paths. Startup holds
 nonblocking advisory locks in all three directories for the process lifetime,
 before registration or work begins. A second process using any of them exits with
 an error, even with explicit worker credentials. Locks release on exit or crash;
 do not delete `.pioneer-worker.lock` files while a worker is running. Different
-TOML filenames in the same config directory are deliberately rejected, not given
-new sidecars that would strand existing credentials.
+TOML filenames in the same config directory are deliberately rejected to prevent
+concurrent use of the same configuration.
 
 Relative `[paths].repos_dir` and `[paths].work_dir` are relative to the TOML file,
 not the shell's current directory. Explicit CLI `--repos-dir` and `--work-dir`
 overrides remain relative to the shell directory. Absolute paths remain absolute. Defaults remain
 `/tmp/pioneer-repos` and `/tmp/pioneer-work`; choose distinct paths for multiple
-workers. Do not copy a credential sidecar or reuse the same explicit worker ID/token
+workers. Do not reuse the same explicit worker ID/token
 for independent workers; directory locks do not prevent the same backend identity
 from being used in different directories or on another host. The backend's
 existing duplicate-identity join handling is not a storage-safety mechanism.
@@ -61,7 +65,7 @@ that does not acquire them.
 **Upgrade note:** older releases incorrectly interpreted relative storage paths
 from the shell directory. Before upgrading, stop the worker and either use absolute
 paths pointing to the existing storage or move that storage to the TOML-relative
-location. Preserve `{work_dir}/.dnsid` and the credential sidecar. Otherwise the
+location. Preserve `{work_dir}/.dnsid` or supply explicit worker credentials. Otherwise the
 worker may use a new empty work directory. Workers using shared default `/tmp`
 paths must choose separate storage before they can run concurrently.
 

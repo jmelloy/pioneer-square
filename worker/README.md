@@ -53,8 +53,8 @@ $EDITOR pioneer-worker.toml
 ```
 
 TOML settings are loaded once at startup: CLI overrides > TOML > supported
-environment fallbacks. Restart to apply edits; saved worker credentials do not
-cache configuration. See [configuration ownership and directory constraints](../docs/worker-configuration.md)
+environment fallbacks. Restart to apply edits; registration data stays in memory
+and does not cache configuration. See [configuration ownership and directory constraints](../docs/worker-configuration.md)
 for the DB audit and upgrade notes.
 
 Required keys:
@@ -71,18 +71,18 @@ Required keys:
 Optional:
 
 - `worker_id` — persistent `w-…` identity from the backend. Also reads
-  `PIONEER_WORKER_ID`. Startup reuses saved credentials or proves the original
+  `PIONEER_WORKER_ID`. Startup uses an explicit worker token or proves the original
   DNSid identity to reclaim this exact worker; an ID alone is not authorization.
 - `dnsid_domain` — the DNSid domain mapped to this worker, also read from
   `PIONEER_DNSID_DOMAIN`. This domain, not `identity.json`, selects the signing
   identity. Initial proof uses `.dnsid/keys.json` under `work_dir`; the backend
   checks the verified token subject matches this domain and its approved worker.
-  Matching verified state is reused; an older cache without the domain must be
-  verified once before reuse. No new DNSid identity is created for a configured domain.
+  Each process start verifies this mapping; it is then reused in memory.
+  No new DNSid identity is created for a configured domain.
 - `dnsid_server` — registry URL for managed-identity signup; defaults to
   `https://app.dnsid.ai`, with `DNSID_SERVER` as the environment fallback.
 - `dnsid_api_key` — organization API key for first signup; accepts `"env:VAR"`
-  and falls back to `DNSID_API_KEY` when not configured. Not needed for cached
+  and falls back to `DNSID_API_KEY` when not configured. Not needed for explicit-token
   startup or existing-domain proof. Explicit missing/empty references do not
   silently use another ambient key. The legacy `[env]` settings still work.
 - `auth_token` — the worker's bearer token when paired with `worker_id`; also
@@ -91,14 +91,15 @@ Optional:
   an ID, it is an optional bootstrap credential forwarded for initial registration;
   legacy registration does not require or validate it in this change.
   Explicit overrides take precedence over TOML, then env.
-- Successful enrollment saves the worker ID/token privately (mode `0600`) in
-  `pioneer-worker.state.json` next to the config. Preserve it across restarts and
-  unset any initial bootstrap token afterward. Saved state must match the
-  backend, guild and any configured ID; mismatches fail instead of registering
-  another worker. Never commit the state file or put a bearer token in logs.
+- Enrollment keeps the worker ID, token and name only in memory. Restarts use
+  explicit credentials or prove the original DNSid identity to reload them.
+  Legacy registration without either creates a new worker on each process start.
+  Old `pioneer-worker.state.json` files are ignored, not migrated or rewritten.
+  Before upgrading, configure the original DNSid identity or full ID/token pair,
+  then securely remove the obsolete sidecar. Never put bearer tokens in logs.
+  See [enrollment and upgrade details](../docs/worker-enrollment.md).
   Each independent worker needs separate config, work and repo directories.
-  Concurrent use of any of these directories fails before registration; different
-  TOML filenames in one config directory still share a single credential sidecar.
+  Concurrent use of any of these directories fails before registration.
   Relative storage paths resolve from the TOML directory, not the shell directory.
 - `pre_agents_prompt` — text prepended to every task description (all runners,
   follow-ups, reviews) so the agent sees it before reading `AGENTS.md`.
