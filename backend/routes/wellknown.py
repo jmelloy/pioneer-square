@@ -156,7 +156,16 @@ class JWKSConfig(BaseModel):
     private_key_jwk: dict | None = None  # stored for signing, never served
 
 
-@router.get("/guilds/{guild_id}/jwks")
+class JWKSConfigOut(BaseModel):
+    custom_jwks: dict | None
+    has_private_key: bool
+
+
+class JWKSUpdateOut(BaseModel):
+    ok: bool
+
+
+@router.get("/guilds/{guild_id}/jwks", response_model=JWKSConfigOut)
 async def get_jwks_config(
     guild_id: str,
     _: str = Depends(require_member("owner", "member")),
@@ -367,7 +376,12 @@ def _build_agent_card(
     )
 
 
-@router.get("/.well-known/agent.json")
+@router.get(
+    "/.well-known/agent.json",
+    response_model=AgentCard,
+    response_model_by_alias=True,
+    response_model_exclude_none=True,
+)
 async def agent_card(
     request: Request,
     db: AsyncSession = Depends(get_db_dep),
@@ -394,7 +408,12 @@ async def agent_card(
     )
 
 
-@router.get("/.well-known/agent-card.json")
+@router.get(
+    "/.well-known/agent-card.json",
+    response_model=AgentCard,
+    response_model_by_alias=True,
+    response_model_exclude_none=True,
+)
 async def standard_agent_card(
     request: Request,
     db: AsyncSession = Depends(get_db_dep),
@@ -416,7 +435,12 @@ async def dnsid_status(request: Request) -> JSONResponse:
     return JSONResponse(active_status_document())
 
 
-@router.get("/guilds/{guild_id}/agent-card")
+@router.get(
+    "/guilds/{guild_id}/agent-card",
+    response_model=AgentCard,
+    response_model_by_alias=True,
+    response_model_exclude_none=True,
+)
 async def guild_agent_card(
     guild_id: str,
     request: Request,
@@ -441,7 +465,7 @@ async def guild_agent_card(
     )
 
 
-@router.put("/guilds/{guild_id}/jwks")
+@router.put("/guilds/{guild_id}/jwks", response_model=JWKSUpdateOut)
 async def set_jwks_config(
     guild_id: str,
     body: JWKSConfig,
