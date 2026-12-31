@@ -54,21 +54,63 @@ def normalize_nullable(schema):
     return result
 
 
+def preserve_timestamp_strings(schema):
+    """Date-time is a wire string; Date conversion would lose its original precision/offset."""
+    if isinstance(schema, list):
+        return [preserve_timestamp_strings(value) for value in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {
+        key: value
+        if key in {"default", "example", "examples", "enum", "const"}
+        else preserve_timestamp_strings(value)
+        for key, value in schema.items()
+    }
+    if result.get("format") == "date-time":
+        del result["format"]
+    return result
+
+
+def selected_operations():
+    from pathlib import Path
+
+    # JSON is valid YAML; both tools read the same config without another parser dependency.
+    config = json.loads(Path(__file__).with_name("openapi-generator-config.yaml").read_text())
+    return set(config["filter"]["operations"])
+
+
 def prepare_document(document):
     result = copy.deepcopy(document)
-    # shortcut: only these pilot schemas/parameters are normalized; extend with the next pilot.
-    for name in ("AuthMeOut", "ConversationOut"):
-        schemas = result["components"]["schemas"]
-        schemas[name] = normalize_nullable(schemas[name])
+    selected = selected_operations()
+    pending = []
+
+    def collect_references(value):
+        if isinstance(value, dict):
+            reference = value.get("$ref", "")
+            if reference.startswith("#/components/schemas/"):
+                pending.append(reference.rsplit("/", 1)[1])
+            for child in value.values():
+                collect_references(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_references(child)
+
     for path in result["paths"].values():
-        for operation in path.values():
-            if isinstance(operation, dict) and operation.get("operationId") in {
-                "getAccount",
-                "listConversations",
-            }:
-                for parameter in operation.get("parameters", []):
-                    if "schema" in parameter:
-                        parameter["schema"] = normalize_nullable(parameter["schema"])
+        for method, operation in path.items():
+            if isinstance(operation, dict) and operation.get("operationId") in selected:
+                collect_references(operation)
+                path[method] = preserve_timestamp_strings(normalize_nullable(operation))
+    visited = set()
+    while pending:
+        name = pending.pop()
+        if name in visited:
+            continue
+        visited.add(name)
+        schema = result["components"]["schemas"][name]
+        collect_references(schema)
+        result["components"]["schemas"][name] = preserve_timestamp_strings(
+            normalize_nullable(schema)
+        )
     return result
 
 

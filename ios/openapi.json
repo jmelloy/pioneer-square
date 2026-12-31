@@ -3230,7 +3230,6 @@
           "task_id",
           "session_id",
           "model",
-          "models",
           "input_tokens",
           "output_tokens",
           "cache_read_tokens",

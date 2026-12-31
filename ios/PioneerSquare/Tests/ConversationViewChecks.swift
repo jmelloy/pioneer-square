@@ -28,8 +28,8 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
                 callbacks.append {
                     let json =
                         Self.freshResults.withLock { $0 }
-                        ? #"[{"id":2,"name":"Updated match","status":"archived"},{"id":3,"name":"New match","status":"active"}]"#
-                        : #"[{"id":2,"name":"Archived match","status":"archived"}]"#
+                        ? #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":2,"name":"Updated match","status":"archived"},{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":3,"name":"New match","status":"active"}]"#
+                        : #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":2,"name":"Archived match","status":"archived"}]"#
                     self.respond(json, status: Self.failRefresh.withLock { $0 } ? 503 : 200)
                 }
             }
@@ -39,7 +39,7 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
             respond(#"{"agents":[]}"#)
         } else if url.path.hasSuffix("/conversations") {
             Self.snapshots.withLock { $0 += 1 }
-            respond(#"[{"id":1,"name":"Active thread","status":"active"}]"#)
+            respond(#"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"name":"Active thread","status":"active"}]"#)
         } else {
             respond("[]")
         }

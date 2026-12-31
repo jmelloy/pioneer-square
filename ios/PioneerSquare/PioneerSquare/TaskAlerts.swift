@@ -140,7 +140,7 @@ final class TaskAlerts {
             registered = nil
         }
         if let desired, optedIn && authorized {
-            let wanted = PushRegistration(token: desired, questions: questions, results: results)
+            let wanted = PushRegistration(questions: questions, results: results, token: desired)
             if registered != wanted {
                 previousToken = desired
                 // A lost response leaves the server's choices unknown, so send again next time.

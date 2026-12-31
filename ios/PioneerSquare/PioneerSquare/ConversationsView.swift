@@ -39,8 +39,8 @@ struct ConversationsView: View {
                             }
                             Text(thread.title).font(.headline).lineLimit(2)
                         }
-                        if let status = thread.status, status != "active" {
-                            Text(status.capitalized).font(.caption).foregroundStyle(.secondary)
+                        if thread.status != "active" {
+                            Text(thread.status.capitalized).font(.caption).foregroundStyle(.secondary)
                         }
                         if let preview = workspace.livePreviews[thread.id] ?? thread.preview {
                             Text(preview).font(.subheadline).foregroundStyle(.secondary).lineLimit(

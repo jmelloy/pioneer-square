@@ -148,7 +148,7 @@ func checkNetworkDiagnostics() async throws {
     let alertPath = "/guilds/abc123/tasks/t-example/alert"
     try await until { DiagnosticsServer.paths == [alertPath, "/guilds"] }
     DiagnosticsServer.complete(alertPath, json: #"{"id":"t-example","state":"done","description":"Test"}"#)
-    DiagnosticsServer.complete("/guilds", json: #"[{"id":"abc123"}]"#)
+    DiagnosticsServer.complete("/guilds", json: #"[{"id":"abc123","created_at":"2026-01-01T00:00:00.123456Z","agent_count":0}]"#)
     let opened = await open.value
     precondition(opened == .opened && session.guildID == "abc123")
     session.workspace?.dismissAlert()

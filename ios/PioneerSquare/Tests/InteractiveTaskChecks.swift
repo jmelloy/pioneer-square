@@ -5,6 +5,7 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
     static let permission = Mutex<Bool?>(nil)
     static let busy = Mutex(false)
     static let attempts = Mutex<[[String: String]]>([])
+    static let startReceipt = Mutex<String?>(nil)
     static let visible = Mutex(false)
     static let taskState = Mutex("pending")
     static let options = Mutex(#"{"state":"pending","actions":["cancel"]}"#)
@@ -53,6 +54,8 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
             Self.submissions.withLock { $0.append(body) }
             json = #"{"taskId":"t-new","status":"accepted"}"#
         case ("POST", "/guilds/shop/agents/a-1/run"), ("POST", "/guilds/shop/agents/a-2/run"):
+            precondition(
+                request.value(forHTTPHeaderField: "Content-Type") == "application/json; charset=utf-8")
             let fields = request.testBody()
             precondition(UUID(uuidString: fields["request_id"] ?? "") != nil)
             Self.attempts.withLock { $0.append(fields) }
@@ -61,12 +64,14 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
                 json = "{}"
             } else {
                 precondition(url.path == "/guilds/shop/agents/a-2/run")
-                json = #"{"status":"started","taskId":"t-new","agentId":"a-2","tool":"codex"}"#
+                json = Self.startReceipt.withLock { $0 }
+                    ?? #"{"status":"started","taskId":"t-new","agentId":"a-2","tool":"codex"}"#
             }
         default: fatalError("Unexpected request: \(url.path)")
         }
         let response = HTTPURLResponse(
-            url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            url: url, statusCode: status, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -142,6 +147,21 @@ func checkInteractiveTask() async throws {
     precondition(
         attempts[3].filter { $0.key != "request_id" } == ["tool": "codex", "prompt": "Build"])
     try await checkInteractiveControls(workspace)
+
+    for receipt in [
+        #"{"status":"started","taskId":"","agentId":"a-2","tool":"codex"}"#,
+        #"{"status":"queued","taskId":"t-new","agentId":"a-2","tool":"codex"}"#,
+        #"{"status":"started","agentId":"a-2","tool":"codex"}"#,
+    ] {
+        InteractiveTaskServer.startReceipt.withLock { $0 = receipt }
+        do {
+            _ = try await workspace.api.startRun(
+                agentID: "a-2",
+                body: StartRequest(prompt: "Build", requestId: UUID().uuidString, tool: "codex"))
+            preconditionFailure("An invalid start receipt must not confirm a task")
+        } catch {}
+    }
+    InteractiveTaskServer.startReceipt.withLock { $0 = nil }
 }
 
 @MainActor

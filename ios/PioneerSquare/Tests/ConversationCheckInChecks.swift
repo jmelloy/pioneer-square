@@ -78,7 +78,9 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
 
     private static func conversation(_ state: State) -> [String: Any] {
         [
-            "id": 1, "name": state.name, "status": state.status,
+            "id": 1, "guild_id": 1, "name": state.name, "status": state.status,
+            "created_at": "2026-01-01T00:00:00.123456Z",
+            "updated_at": "2026-01-01T00:00:00.123456Z",
             "user_id": state.owner as Any? ?? NSNull(),
             "next_check_at": state.next as Any? ?? NSNull(),
         ]
@@ -88,27 +90,26 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
 @MainActor
 func checkConversationCheckIns() async throws {
     let decoder = JSONDecoder()
-    decoder.keyDecodingStrategy = .convertFromSnakeCase
     func conversation(_ json: String) throws -> Conversation {
         try decoder.decode(Conversation.self, from: Data(json.utf8))
     }
-    let legacy = try conversation(#"{"id":1}"#)
-    let unscheduled = try conversation(#"{"id":1,"next_check_at":null}"#)
-    precondition(legacy.nextCheckDate == nil && unscheduled.nextCheckDate == nil)
+    let withoutSchedule = try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"status":"active"}"#)
+    let unscheduled = try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"status":"active","next_check_at":null}"#)
+    precondition(withoutSchedule.nextCheckDate == nil && unscheduled.nextCheckDate == nil)
     let instant = try Date.ISO8601FormatStyle(includingFractionalSeconds: true)
         .parse("2099-06-01T00:30:00.123456Z")
     for timestamp in [
         "2099-06-01T00:30:00.123456Z", "2099-06-01T06:15:00.123456+05:45",
         "2099-05-31T17:30:00.123456-07:00",
     ] {
-        let parsed = try conversation("{\"id\":1,\"next_check_at\":\"\(timestamp)\"}")
+        let parsed = try conversation("{\"guild_id\":1,\"created_at\":\"2026-01-01T00:00:00.123456Z\",\"updated_at\":\"2026-01-01T00:00:00.123456Z\",\"id\":1,\"status\":\"active\",\"next_check_at\":\"\(timestamp)\"}")
         precondition(parsed.nextCheckDate == instant, "Offsets must identify the same instant")
         var local = Calendar(identifier: .gregorian)
         local.timeZone = TimeZone(identifier: "America/Los_Angeles")!
         let parts = local.dateComponents([.month, .day, .hour, .minute], from: parsed.nextCheckDate!)
         precondition(parts.month == 5 && parts.day == 31 && parts.hour == 17 && parts.minute == 30)
     }
-    let wholeSeconds = try conversation(#"{"id":1,"next_check_at":"2099-06-01T06:15:00+05:45"}"#)
+    let wholeSeconds = try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"status":"active","next_check_at":"2099-06-01T06:15:00+05:45"}"#)
     precondition(abs(wholeSeconds.nextCheckDate!.timeIntervalSince(instant) + 0.123456) < 0.00001)
 
     let configuration = URLSessionConfiguration.ephemeral
@@ -144,12 +145,12 @@ func checkConversationCheckIns() async throws {
     precondition(patches.count == 3 && patches[0]!.hasSuffix("Z") && patches[2] == nil)
 
     // Shared threads are editable; another owner's and inactive threads are not.
-    let shared = try conversation(#"{"id":1,"user_id":null,"status":"active"}"#)
+    let shared = try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"user_id":null,"status":"active"}"#)
     try await workspace.change(shared, to: .checkIn(instant))
     let denied = [
-        try conversation(#"{"id":1,"user_id":"other","status":"active"}"#),
-        try conversation(#"{"id":1,"user_id":"owner","status":"archived"}"#),
-        try conversation(#"{"id":1,"user_id":null,"status":"closed"}"#),
+        try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"user_id":"other","status":"active"}"#),
+        try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"user_id":"owner","status":"archived"}"#),
+        try conversation(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"user_id":null,"status":"closed"}"#),
     ]
     let patchCount = ConversationCheckInServer.state.withLock { $0.patches.count }
     for thread in denied {

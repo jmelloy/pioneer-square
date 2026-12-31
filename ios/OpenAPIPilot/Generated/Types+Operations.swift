@@ -2,13 +2,13 @@
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-@_spi(Generated) package import OpenAPIRuntime
+@_spi(Generated) public import OpenAPIRuntime
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-package import Foundation
+public import Foundation
 /// API operations, with input and output types, generated from `#/paths` in the OpenAPI document.
-package enum Operations {
+public enum Operations {
     /// List Conversations
     ///
     /// List a guild's conversations, most recently active first (#1298, #1380).
@@ -28,96 +28,96 @@ package enum Operations {
     ///
     /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations`.
     /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/get(listConversations)`.
-    package enum listConversations {
-        package static let id: Swift.String = "listConversations"
-        package struct Input: Sendable, Hashable {
+    public enum ListConversations {
+        public static let id: Swift.String = "listConversations"
+        public struct Input: Sendable, Hashable {
             /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/path`.
-            package struct Path: Sendable, Hashable {
+            public struct Path: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/path/guild_id`.
-                package var guild_id: Swift.String
+                public var guildId: Swift.String
                 /// Creates a new `Path`.
                 ///
                 /// - Parameters:
-                ///   - guild_id:
-                package init(guild_id: Swift.String) {
-                    self.guild_id = guild_id
+                ///   - guildId:
+                public init(guildId: Swift.String) {
+                    self.guildId = guildId
                 }
             }
-            package var path: Operations.listConversations.Input.Path
+            public var path: Operations.ListConversations.Input.Path
             /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query`.
-            package struct Query: Sendable, Hashable {
+            public struct Query: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query/status`.
-                package var status: Swift.String?
+                public var status: Swift.String?
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query/q`.
-                package var q: Swift.String?
+                public var q: Swift.String?
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query/updated_since`.
-                package var updated_since: Foundation.Date?
+                public var updatedSince: Swift.String?
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query/limit`.
-                package var limit: Swift.Int?
+                public var limit: Swift.Int?
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/query/offset`.
-                package var offset: Swift.Int?
+                public var offset: Swift.Int?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
                 ///   - status:
                 ///   - q:
-                ///   - updated_since:
+                ///   - updatedSince:
                 ///   - limit:
                 ///   - offset:
-                package init(
+                public init(
                     status: Swift.String? = nil,
                     q: Swift.String? = nil,
-                    updated_since: Foundation.Date? = nil,
+                    updatedSince: Swift.String? = nil,
                     limit: Swift.Int? = nil,
                     offset: Swift.Int? = nil
                 ) {
                     self.status = status
                     self.q = q
-                    self.updated_since = updated_since
+                    self.updatedSince = updatedSince
                     self.limit = limit
                     self.offset = offset
                 }
             }
-            package var query: Operations.listConversations.Input.Query
+            public var query: Operations.ListConversations.Input.Query
             /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/header`.
-            package struct Headers: Sendable, Hashable {
-                package var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listConversations.AcceptableContentType>]
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListConversations.AcceptableContentType>]
                 /// Creates a new `Headers`.
                 ///
                 /// - Parameters:
                 ///   - accept:
-                package init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listConversations.AcceptableContentType>] = .defaultValues()) {
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ListConversations.AcceptableContentType>] = .defaultValues()) {
                     self.accept = accept
                 }
             }
-            package var headers: Operations.listConversations.Input.Headers
+            public var headers: Operations.ListConversations.Input.Headers
             /// Creates a new `Input`.
             ///
             /// - Parameters:
             ///   - path:
             ///   - query:
             ///   - headers:
-            package init(
-                path: Operations.listConversations.Input.Path,
-                query: Operations.listConversations.Input.Query = .init(),
-                headers: Operations.listConversations.Input.Headers = .init()
+            public init(
+                path: Operations.ListConversations.Input.Path,
+                query: Operations.ListConversations.Input.Query = .init(),
+                headers: Operations.ListConversations.Input.Headers = .init()
             ) {
                 self.path = path
                 self.query = query
                 self.headers = headers
             }
         }
-        @frozen package enum Output: Sendable, Hashable {
-            package struct Ok: Sendable, Hashable {
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/responses/200/content`.
-                @frozen package enum Body: Sendable, Hashable {
+                @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/responses/200/content/application\/json`.
                     case json([Components.Schemas.ConversationOut])
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    package var json: [Components.Schemas.ConversationOut] {
+                    public var json: [Components.Schemas.ConversationOut] {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -127,12 +127,12 @@ package enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                package var body: Operations.listConversations.Output.Ok.Body
+                public var body: Operations.ListConversations.Output.Ok.Body
                 /// Creates a new `Ok`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                package init(body: Operations.listConversations.Output.Ok.Body) {
+                public init(body: Operations.ListConversations.Output.Ok.Body) {
                     self.body = body
                 }
             }
@@ -141,12 +141,12 @@ package enum Operations {
             /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/get(listConversations)/responses/200`.
             ///
             /// HTTP response code: `200 ok`.
-            case ok(Operations.listConversations.Output.Ok)
+            case ok(Operations.ListConversations.Output.Ok)
             /// The associated value of the enum case if `self` is `.ok`.
             ///
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
-            package var ok: Operations.listConversations.Output.Ok {
+            public var ok: Operations.ListConversations.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -159,16 +159,16 @@ package enum Operations {
                     }
                 }
             }
-            package struct UnprocessableContent: Sendable, Hashable {
+            public struct UnprocessableContent: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/responses/422/content`.
-                @frozen package enum Body: Sendable, Hashable {
+                @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/GET/responses/422/content/application\/json`.
                     case json(Components.Schemas.HTTPValidationError)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    package var json: Components.Schemas.HTTPValidationError {
+                    public var json: Components.Schemas.HTTPValidationError {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -178,12 +178,12 @@ package enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                package var body: Operations.listConversations.Output.UnprocessableContent.Body
+                public var body: Operations.ListConversations.Output.UnprocessableContent.Body
                 /// Creates a new `UnprocessableContent`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                package init(body: Operations.listConversations.Output.UnprocessableContent.Body) {
+                public init(body: Operations.ListConversations.Output.UnprocessableContent.Body) {
                     self.body = body
                 }
             }
@@ -192,12 +192,12 @@ package enum Operations {
             /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/get(listConversations)/responses/422`.
             ///
             /// HTTP response code: `422 unprocessableContent`.
-            case unprocessableContent(Operations.listConversations.Output.UnprocessableContent)
+            case unprocessableContent(Operations.ListConversations.Output.UnprocessableContent)
             /// The associated value of the enum case if `self` is `.unprocessableContent`.
             ///
             /// - Throws: An error if `self` is not `.unprocessableContent`.
             /// - SeeAlso: `.unprocessableContent`.
-            package var unprocessableContent: Operations.listConversations.Output.UnprocessableContent {
+            public var unprocessableContent: Operations.ListConversations.Output.UnprocessableContent {
                 get throws {
                     switch self {
                     case let .unprocessableContent(response):
@@ -215,10 +215,10 @@ package enum Operations {
             /// A response with a code that is not documented in the OpenAPI document.
             case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
         }
-        @frozen package enum AcceptableContentType: AcceptableProtocol {
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
             case json
             case other(Swift.String)
-            package init?(rawValue: Swift.String) {
+            public init?(rawValue: Swift.String) {
                 switch rawValue.lowercased() {
                 case "application/json":
                     self = .json
@@ -226,7 +226,7 @@ package enum Operations {
                     self = .other(rawValue)
                 }
             }
-            package var rawValue: Swift.String {
+            public var rawValue: Swift.String {
                 switch self {
                 case let .other(string):
                     return string
@@ -234,53 +234,80 @@ package enum Operations {
                     return "application/json"
                 }
             }
-            package static var allCases: [Self] {
+            public static var allCases: [Self] {
                 [
                     .json
                 ]
             }
         }
     }
-    /// Get Me
+    /// Start Conversation
     ///
-    /// Return the currently authenticated user's info.
+    /// Start a fresh Foreman conversation, optionally for an unlinked task.
     ///
-    /// - Remark: HTTP `GET /auth/me`.
-    /// - Remark: Generated from `#/paths//auth/me/get(getAccount)`.
-    package enum getAccount {
-        package static let id: Swift.String = "getAccount"
-        package struct Input: Sendable, Hashable {
-            /// - Remark: Generated from `#/paths/auth/me/GET/header`.
-            package struct Headers: Sendable, Hashable {
-                package var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccount.AcceptableContentType>]
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/post(start_conversation_api_guilds__guild_id__conversations_post)`.
+    public enum startConversation {
+        public static let id: Swift.String = "start_conversation_api_guilds__guild_id__conversations_post"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/path/guild_id`.
+                public var guildId: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                public init(guildId: Swift.String) {
+                    self.guildId = guildId
+                }
+            }
+            public var path: Operations.startConversation.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startConversation.AcceptableContentType>]
                 /// Creates a new `Headers`.
                 ///
                 /// - Parameters:
                 ///   - accept:
-                package init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getAccount.AcceptableContentType>] = .defaultValues()) {
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startConversation.AcceptableContentType>] = .defaultValues()) {
                     self.accept = accept
                 }
             }
-            package var headers: Operations.getAccount.Input.Headers
+            public var headers: Operations.startConversation.Input.Headers
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConversationStart)
+            }
+            public var body: Operations.startConversation.Input.Body
             /// Creates a new `Input`.
             ///
             /// - Parameters:
+            ///   - path:
             ///   - headers:
-            package init(headers: Operations.getAccount.Input.Headers = .init()) {
+            ///   - body:
+            public init(
+                path: Operations.startConversation.Input.Path,
+                headers: Operations.startConversation.Input.Headers = .init(),
+                body: Operations.startConversation.Input.Body
+            ) {
+                self.path = path
                 self.headers = headers
+                self.body = body
             }
         }
-        @frozen package enum Output: Sendable, Hashable {
-            package struct Ok: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/auth/me/GET/responses/200/content`.
-                @frozen package enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/auth/me/GET/responses/200/content/application\/json`.
-                    case json(Components.Schemas.AuthMeOut)
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationMessageOut)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    package var json: Components.Schemas.AuthMeOut {
+                    public var json: Components.Schemas.ConversationMessageOut {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -290,26 +317,26 @@ package enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                package var body: Operations.getAccount.Output.Ok.Body
+                public var body: Operations.startConversation.Output.Ok.Body
                 /// Creates a new `Ok`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                package init(body: Operations.getAccount.Output.Ok.Body) {
+                public init(body: Operations.startConversation.Output.Ok.Body) {
                     self.body = body
                 }
             }
             /// Successful Response
             ///
-            /// - Remark: Generated from `#/paths//auth/me/get(getAccount)/responses/200`.
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/post(start_conversation_api_guilds__guild_id__conversations_post)/responses/200`.
             ///
             /// HTTP response code: `200 ok`.
-            case ok(Operations.getAccount.Output.Ok)
+            case ok(Operations.startConversation.Output.Ok)
             /// The associated value of the enum case if `self` is `.ok`.
             ///
             /// - Throws: An error if `self` is not `.ok`.
             /// - SeeAlso: `.ok`.
-            package var ok: Operations.getAccount.Output.Ok {
+            public var ok: Operations.startConversation.Output.Ok {
                 get throws {
                     switch self {
                     case let .ok(response):
@@ -322,16 +349,16 @@ package enum Operations {
                     }
                 }
             }
-            package struct Unauthorized: Sendable, Hashable {
-                /// - Remark: Generated from `#/paths/auth/me/GET/responses/401/content`.
-                @frozen package enum Body: Sendable, Hashable {
-                    /// - Remark: Generated from `#/paths/auth/me/GET/responses/401/content/application\/json`.
-                    case json(Components.Schemas.AccountError)
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    package var json: Components.Schemas.AccountError {
+                    public var json: Components.Schemas.HTTPValidationError {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -341,12 +368,1979 @@ package enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                package var body: Operations.getAccount.Output.Unauthorized.Body
+                public var body: Operations.startConversation.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.startConversation.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/post(start_conversation_api_guilds__guild_id__conversations_post)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.startConversation.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.startConversation.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get Conversation
+    ///
+    /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/get(get_conversation_api_guilds__guild_id__conversations__conversation_id__get)`.
+    public enum getConversation {
+        public static let id: Swift.String = "get_conversation_api_guilds__guild_id__conversations__conversation_id__get"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/path/conversation_id`.
+                public var conversationId: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - conversationId:
+                public init(
+                    guildId: Swift.String,
+                    conversationId: Swift.Int
+                ) {
+                    self.guildId = guildId
+                    self.conversationId = conversationId
+                }
+            }
+            public var path: Operations.getConversation.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getConversation.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.getConversation.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.getConversation.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            public init(
+                path: Operations.getConversation.Input.Path,
+                headers: Operations.getConversation.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.ConversationOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getConversation.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getConversation.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/get(get_conversation_api_guilds__guild_id__conversations__conversation_id__get)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.getConversation.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.getConversation.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.getConversation.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.getConversation.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/get(get_conversation_api_guilds__guild_id__conversations__conversation_id__get)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.getConversation.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.getConversation.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Rename Conversation Route
+    ///
+    /// Rename a conversation, renaming its mirrored Discord thread to match.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/patch(rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch)`.
+    public enum renameConversation {
+        public static let id: Swift.String = "rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/path/conversation_id`.
+                public var conversationId: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - conversationId:
+                public init(
+                    guildId: Swift.String,
+                    conversationId: Swift.Int
+                ) {
+                    self.guildId = guildId
+                    self.conversationId = conversationId
+                }
+            }
+            public var path: Operations.renameConversation.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.renameConversation.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.renameConversation.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.renameConversation.Input.Headers
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConversationRename)
+            }
+            public var body: Operations.renameConversation.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.renameConversation.Input.Path,
+                headers: Operations.renameConversation.Input.Headers = .init(),
+                body: Operations.renameConversation.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.ConversationOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.renameConversation.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.renameConversation.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/patch(rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.renameConversation.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.renameConversation.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.renameConversation.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.renameConversation.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/patch(rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.renameConversation.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.renameConversation.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update Conversation Check In
+    ///
+    /// Replace or cancel the existing one-shot timer without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/check-in`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/check-in/patch(update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch)`.
+    public enum setConversationCheckIn {
+        public static let id: Swift.String = "update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/path/conversation_id`.
+                public var conversationId: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - conversationId:
+                public init(
+                    guildId: Swift.String,
+                    conversationId: Swift.Int
+                ) {
+                    self.guildId = guildId
+                    self.conversationId = conversationId
+                }
+            }
+            public var path: Operations.setConversationCheckIn.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setConversationCheckIn.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setConversationCheckIn.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setConversationCheckIn.Input.Headers
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConversationCheckInUpdate)
+            }
+            public var body: Operations.setConversationCheckIn.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setConversationCheckIn.Input.Path,
+                headers: Operations.setConversationCheckIn.Input.Headers = .init(),
+                body: Operations.setConversationCheckIn.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.ConversationOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setConversationCheckIn.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setConversationCheckIn.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/check-in/patch(update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setConversationCheckIn.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setConversationCheckIn.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/check-in/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setConversationCheckIn.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setConversationCheckIn.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/check-in/patch(update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setConversationCheckIn.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setConversationCheckIn.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Post Conversation Message
+    ///
+    /// Post a user message into an existing conversation and trigger the Foreman (#1297).
+    ///
+    /// Scoped explicitly by ``conversation_id`` rather than the (guild, user)
+    /// heuristic ``ensure_conversation_thread`` uses — a user can have more than
+    /// one open ``Conversation`` (#1296), so this always lands the message (and
+    /// the Foreman run it triggers) in the exact conversation the caller picked,
+    /// never a different one for the same user. The triggered run sees this
+    /// conversation's own tasks/events via the "This conversation" state block
+    /// (``foreman.runner._load_conversation_context``) and decides whether to
+    /// call ``send_followup`` on one of them or reply directly — the "followups
+    /// inside a conversation" pattern from Epic #1271.
+    ///
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations/{conversation_id}/messages`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/messages/post(post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post)`.
+    public enum postConversationMessage {
+        public static let id: Swift.String = "post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/path/conversation_id`.
+                public var conversationId: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - conversationId:
+                public init(
+                    guildId: Swift.String,
+                    conversationId: Swift.Int
+                ) {
+                    self.guildId = guildId
+                    self.conversationId = conversationId
+                }
+            }
+            public var path: Operations.postConversationMessage.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.postConversationMessage.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.postConversationMessage.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.postConversationMessage.Input.Headers
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConversationMessageCreate)
+            }
+            public var body: Operations.postConversationMessage.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.postConversationMessage.Input.Path,
+                headers: Operations.postConversationMessage.Input.Headers = .init(),
+                body: Operations.postConversationMessage.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationMessageOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.ConversationMessageOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.postConversationMessage.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.postConversationMessage.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/messages/post(post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.postConversationMessage.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.postConversationMessage.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/messages/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.postConversationMessage.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.postConversationMessage.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/messages/post(post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.postConversationMessage.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.postConversationMessage.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Update Conversation Status
+    ///
+    /// Archive or reopen a conversation without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/status`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/status/patch(update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch)`.
+    public enum setConversationStatus {
+        public static let id: Swift.String = "update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/path/conversation_id`.
+                public var conversationId: Swift.Int
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - conversationId:
+                public init(
+                    guildId: Swift.String,
+                    conversationId: Swift.Int
+                ) {
+                    self.guildId = guildId
+                    self.conversationId = conversationId
+                }
+            }
+            public var path: Operations.setConversationStatus.Input.Path
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setConversationStatus.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.setConversationStatus.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.setConversationStatus.Input.Headers
+            /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/requestBody/content/application\/json`.
+                case json(Components.Schemas.ConversationStatusUpdate)
+            }
+            public var body: Operations.setConversationStatus.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.setConversationStatus.Input.Path,
+                headers: Operations.setConversationStatus.Input.Headers = .init(),
+                body: Operations.setConversationStatus.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/responses/200/content/application\/json`.
+                    case json(Components.Schemas.ConversationOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.ConversationOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setConversationStatus.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setConversationStatus.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/status/patch(update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.setConversationStatus.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.setConversationStatus.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/guilds/{guild_id}/conversations/{conversation_id}/status/PATCH/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.setConversationStatus.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.setConversationStatus.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/status/patch(update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.setConversationStatus.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.setConversationStatus.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Register Push Token
+    ///
+    /// Register or refresh a device token for the authenticated user.
+    ///
+    /// Returns ``{"status": "ok"}`` on success. Re-registering the same token
+    /// is idempotent and bumps ``last_seen_at``; the row may also move between
+    /// users if a device is signed into a new account. ``questions`` and
+    /// ``results`` replace this device's alert choices and default to on, so one
+    /// account never inherits another's.
+    ///
+    /// - Remark: HTTP `POST /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/post(register_push_token_api_push_register_post)`.
+    public enum registerPush {
+        public static let id: Swift.String = "register_push_token_api_push_register_post"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/push/register/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.registerPush.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.registerPush.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.registerPush.Input.Headers
+            /// - Remark: Generated from `#/paths/api/push/register/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RegisterRequest)
+            }
+            public var body: Operations.registerPush.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            public init(
+                headers: Operations.registerPush.Input.Headers = .init(),
+                body: Operations.registerPush.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/push/register/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.PushStatusResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.PushStatusResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerPush.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerPush.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/push/register/post(register_push_token_api_push_register_post)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.registerPush.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.registerPush.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/push/register/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.registerPush.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.registerPush.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/push/register/post(register_push_token_api_push_register_post)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.registerPush.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.registerPush.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Unregister Push Token
+    ///
+    /// Delete the caller's row for ``token``.
+    ///
+    /// Only deletes when the token is owned by the authenticated user, so one
+    /// user can't silence another's device by guessing its token.
+    ///
+    /// - Remark: HTTP `DELETE /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/delete(unregister_push_token_api_push_register_delete)`.
+    public enum unregisterPush {
+        public static let id: Swift.String = "unregister_push_token_api_push_register_delete"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/api/push/register/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.unregisterPush.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.unregisterPush.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.unregisterPush.Input.Headers
+            /// - Remark: Generated from `#/paths/api/push/register/DELETE/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/DELETE/requestBody/content/application\/json`.
+                case json(Components.Schemas.UnregisterRequest)
+            }
+            public var body: Operations.unregisterPush.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            public init(
+                headers: Operations.unregisterPush.Input.Headers = .init(),
+                body: Operations.unregisterPush.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/push/register/DELETE/responses/200/content/application\/json`.
+                    case json(Components.Schemas.PushStatusResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.PushStatusResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.unregisterPush.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.unregisterPush.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//api/push/register/delete(unregister_push_token_api_push_register_delete)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.unregisterPush.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.unregisterPush.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/api/push/register/DELETE/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/api/push/register/DELETE/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.unregisterPush.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.unregisterPush.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//api/push/register/delete(unregister_push_token_api_push_register_delete)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.unregisterPush.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.unregisterPush.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Github Native Exchange
+    ///
+    /// - Remark: HTTP `POST /auth/github/native/exchange`.
+    /// - Remark: Generated from `#/paths//auth/github/native/exchange/post(github_native_exchange_auth_github_native_exchange_post)`.
+    public enum nativeExchange {
+        public static let id: Swift.String = "github_native_exchange_auth_github_native_exchange_post"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.nativeExchange.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.nativeExchange.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.nativeExchange.Input.Headers
+            /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.NativeCodeExchangeRequest)
+            }
+            public var body: Operations.nativeExchange.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            ///   - body:
+            public init(
+                headers: Operations.nativeExchange.Input.Headers = .init(),
+                body: Operations.nativeExchange.Input.Body
+            ) {
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.NativeExchangeOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.NativeExchangeOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.nativeExchange.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.nativeExchange.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//auth/github/native/exchange/post(github_native_exchange_auth_github_native_exchange_post)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.nativeExchange.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.nativeExchange.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/github/native/exchange/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.nativeExchange.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.nativeExchange.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//auth/github/native/exchange/post(github_native_exchange_auth_github_native_exchange_post)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.nativeExchange.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.nativeExchange.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Github Native Login
+    ///
+    /// - Remark: HTTP `GET /auth/github/native/login`.
+    /// - Remark: Generated from `#/paths//auth/github/native/login/get(github_native_login_auth_github_native_login_get)`.
+    public enum nativeLogin {
+        public static let id: Swift.String = "github_native_login_auth_github_native_login_get"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/auth/github/native/login/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/login/GET/query/code_challenge`.
+                public var codeChallenge: Swift.String
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - codeChallenge:
+                public init(codeChallenge: Swift.String) {
+                    self.codeChallenge = codeChallenge
+                }
+            }
+            public var query: Operations.nativeLogin.Input.Query
+            /// - Remark: Generated from `#/paths/auth/github/native/login/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.nativeLogin.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.nativeLogin.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.nativeLogin.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - query:
+            ///   - headers:
+            public init(
+                query: Operations.nativeLogin.Input.Query,
+                headers: Operations.nativeLogin.Input.Headers = .init()
+            ) {
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/login/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/github/native/login/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.NativeLoginOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.NativeLoginOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.nativeLogin.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.nativeLogin.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//auth/github/native/login/get(github_native_login_auth_github_native_login_get)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.nativeLogin.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.nativeLogin.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/github/native/login/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/github/native/login/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.nativeLogin.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.nativeLogin.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//auth/github/native/login/get(github_native_login_auth_github_native_login_get)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.nativeLogin.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.nativeLogin.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Logout
+    ///
+    /// Invalidate the current login_token.
+    ///
+    /// - Remark: HTTP `DELETE /auth/logout`.
+    /// - Remark: Generated from `#/paths//auth/logout/delete(logout_auth_logout_delete)`.
+    public enum logout {
+        public static let id: Swift.String = "logout_auth_logout_delete"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/auth/logout/DELETE/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.logout.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.logout.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.logout.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            public init(headers: Operations.logout.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/logout/DELETE/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/logout/DELETE/responses/200/content/application\/json`.
+                    case json(Components.Schemas.LogoutOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.LogoutOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.logout.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.logout.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//auth/logout/delete(logout_auth_logout_delete)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.logout.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.logout.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Get Me
+    ///
+    /// Return the currently authenticated user's info.
+    ///
+    /// - Remark: HTTP `GET /auth/me`.
+    /// - Remark: Generated from `#/paths//auth/me/get(getAccount)`.
+    public enum GetAccount {
+        public static let id: Swift.String = "getAccount"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/auth/me/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetAccount.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.GetAccount.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.GetAccount.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            public init(headers: Operations.GetAccount.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/me/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/me/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AuthMeOut)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AuthMeOut {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.GetAccount.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.GetAccount.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//auth/me/get(getAccount)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.GetAccount.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.GetAccount.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct Unauthorized: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/auth/me/GET/responses/401/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/auth/me/GET/responses/401/content/application\/json`.
+                    case json(Components.Schemas.AccountError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AccountError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.GetAccount.Output.Unauthorized.Body
                 /// Creates a new `Unauthorized`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                package init(body: Operations.getAccount.Output.Unauthorized.Body) {
+                public init(body: Operations.GetAccount.Output.Unauthorized.Body) {
                     self.body = body
                 }
             }
@@ -355,12 +2349,12 @@ package enum Operations {
             /// - Remark: Generated from `#/paths//auth/me/get(getAccount)/responses/401`.
             ///
             /// HTTP response code: `401 unauthorized`.
-            case unauthorized(Operations.getAccount.Output.Unauthorized)
+            case unauthorized(Operations.GetAccount.Output.Unauthorized)
             /// The associated value of the enum case if `self` is `.unauthorized`.
             ///
             /// - Throws: An error if `self` is not `.unauthorized`.
             /// - SeeAlso: `.unauthorized`.
-            package var unauthorized: Operations.getAccount.Output.Unauthorized {
+            public var unauthorized: Operations.GetAccount.Output.Unauthorized {
                 get throws {
                     switch self {
                     case let .unauthorized(response):
@@ -373,16 +2367,16 @@ package enum Operations {
                     }
                 }
             }
-            package struct NotFound: Sendable, Hashable {
+            public struct NotFound: Sendable, Hashable {
                 /// - Remark: Generated from `#/paths/auth/me/GET/responses/404/content`.
-                @frozen package enum Body: Sendable, Hashable {
+                @frozen public enum Body: Sendable, Hashable {
                     /// - Remark: Generated from `#/paths/auth/me/GET/responses/404/content/application\/json`.
                     case json(Components.Schemas.AccountError)
                     /// The associated value of the enum case if `self` is `.json`.
                     ///
                     /// - Throws: An error if `self` is not `.json`.
                     /// - SeeAlso: `.json`.
-                    package var json: Components.Schemas.AccountError {
+                    public var json: Components.Schemas.AccountError {
                         get throws {
                             switch self {
                             case let .json(body):
@@ -392,12 +2386,12 @@ package enum Operations {
                     }
                 }
                 /// Received HTTP response body
-                package var body: Operations.getAccount.Output.NotFound.Body
+                public var body: Operations.GetAccount.Output.NotFound.Body
                 /// Creates a new `NotFound`.
                 ///
                 /// - Parameters:
                 ///   - body: Received HTTP response body
-                package init(body: Operations.getAccount.Output.NotFound.Body) {
+                public init(body: Operations.GetAccount.Output.NotFound.Body) {
                     self.body = body
                 }
             }
@@ -406,12 +2400,12 @@ package enum Operations {
             /// - Remark: Generated from `#/paths//auth/me/get(getAccount)/responses/404`.
             ///
             /// HTTP response code: `404 notFound`.
-            case notFound(Operations.getAccount.Output.NotFound)
+            case notFound(Operations.GetAccount.Output.NotFound)
             /// The associated value of the enum case if `self` is `.notFound`.
             ///
             /// - Throws: An error if `self` is not `.notFound`.
             /// - SeeAlso: `.notFound`.
-            package var notFound: Operations.getAccount.Output.NotFound {
+            public var notFound: Operations.GetAccount.Output.NotFound {
                 get throws {
                     switch self {
                     case let .notFound(response):
@@ -429,10 +2423,10 @@ package enum Operations {
             /// A response with a code that is not documented in the OpenAPI document.
             case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
         }
-        @frozen package enum AcceptableContentType: AcceptableProtocol {
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
             case json
             case other(Swift.String)
-            package init?(rawValue: Swift.String) {
+            public init?(rawValue: Swift.String) {
                 switch rawValue.lowercased() {
                 case "application/json":
                     self = .json
@@ -440,7 +2434,7 @@ package enum Operations {
                     self = .other(rawValue)
                 }
             }
-            package var rawValue: Swift.String {
+            public var rawValue: Swift.String {
                 switch self {
                 case let .other(string):
                     return string
@@ -448,7 +2442,527 @@ package enum Operations {
                     return "application/json"
                 }
             }
-            package static var allCases: [Self] {
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// List Guilds
+    ///
+    /// - Remark: HTTP `GET /guilds`.
+    /// - Remark: Generated from `#/paths//guilds/get(list_guilds_guilds_get)`.
+    public enum listGuilds {
+        public static let id: Swift.String = "list_guilds_guilds_get"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/guilds/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listGuilds.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.listGuilds.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.listGuilds.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - headers:
+            public init(headers: Operations.listGuilds.Input.Headers = .init()) {
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/guilds/GET/responses/200/content/application\/json`.
+                    case json([Components.Schemas.GuildListItemOut])
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: [Components.Schemas.GuildListItemOut] {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.listGuilds.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.listGuilds.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//guilds/get(list_guilds_guilds_get)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.listGuilds.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.listGuilds.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Start Agent Run
+    ///
+    /// Create an interactive task for the selected agent's worker.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/agents/{agent_id}/run`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)`.
+    public enum startAgent {
+        public static let id: Swift.String = "start_agent_run_guilds__guild_id__agents__agent_id__run_post"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/path/guild_id`.
+                public var guildId: Swift.String
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/path/agent_id`.
+                public var agentId: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                ///   - agentId:
+                public init(
+                    guildId: Swift.String,
+                    agentId: Swift.String
+                ) {
+                    self.guildId = guildId
+                    self.agentId = agentId
+                }
+            }
+            public var path: Operations.startAgent.Input.Path
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startAgent.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.startAgent.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.startAgent.Input.Headers
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/requestBody`.
+            @frozen public enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.RunAgentRequest)
+            }
+            public var body: Operations.startAgent.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            public init(
+                path: Operations.startAgent.Input.Path,
+                headers: Operations.startAgent.Input.Headers = .init(),
+                body: Operations.startAgent.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/responses/200/content/application\/json`.
+                    case json(Components.Schemas.AgentRunStartedResponse)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.AgentRunStartedResponse {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.startAgent.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.startAgent.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.startAgent.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.startAgent.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/guilds/{guild_id}/agents/{agent_id}/run/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.startAgent.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.startAgent.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.startAgent.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.startAgent.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
+    /// Usage Summary
+    ///
+    /// Return a full stored snapshot, selecting exactly one task or conversation.
+    ///
+    /// Calls supply worker tokens; the run result supplies cost (never added to call
+    /// tokens). Result-only runs fall back to result tokens. Mixed-model runs retain
+    /// their model list without allocating the result's cost to individual models.
+    /// Run-start markers preserve interrupted invocations; historical unmarked runs
+    /// remain incomplete because their aggregate coverage cannot be established.
+    /// Foreman uses normalized audit columns; no server pricing source exists, so
+    /// its cost is unknown. known_cost retains priced worker subtotals even when
+    /// estimated_cost is withheld for incomplete pricing or usage.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/usage/summary`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/usage/summary/get(usage_summary_guilds__guild_id__usage_summary_get)`.
+    public enum usageSummary {
+        public static let id: Swift.String = "usage_summary_guilds__guild_id__usage_summary_get"
+        public struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/path`.
+            public struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/path/guild_id`.
+                public var guildId: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - guildId:
+                public init(guildId: Swift.String) {
+                    self.guildId = guildId
+                }
+            }
+            public var path: Operations.usageSummary.Input.Path
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/query`.
+            public struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/query/task_id`.
+                public var taskId: Swift.String?
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/query/conversation_id`.
+                public var conversationId: Swift.Int?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - taskId:
+                ///   - conversationId:
+                public init(
+                    taskId: Swift.String? = nil,
+                    conversationId: Swift.Int? = nil
+                ) {
+                    self.taskId = taskId
+                    self.conversationId = conversationId
+                }
+            }
+            public var query: Operations.usageSummary.Input.Query
+            /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/header`.
+            public struct Headers: Sendable, Hashable {
+                public var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.usageSummary.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                public init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.usageSummary.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            public var headers: Operations.usageSummary.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            public init(
+                path: Operations.usageSummary.Input.Path,
+                query: Operations.usageSummary.Input.Query = .init(),
+                headers: Operations.usageSummary.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        @frozen public enum Output: Sendable, Hashable {
+            public struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/responses/200/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.UsageSummary)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.UsageSummary {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.usageSummary.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.usageSummary.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//guilds/{guild_id}/usage/summary/get(usage_summary_guilds__guild_id__usage_summary_get)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.usageSummary.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            public var ok: Operations.usageSummary.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            public struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/responses/422/content`.
+                @frozen public enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/guilds/{guild_id}/usage/summary/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    public var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                public var body: Operations.usageSummary.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                public init(body: Operations.usageSummary.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//guilds/{guild_id}/usage/summary/get(usage_summary_guilds__guild_id__usage_summary_get)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.usageSummary.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            public var unprocessableContent: Operations.usageSummary.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        @frozen public enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            public init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            public var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            public static var allCases: [Self] {
                 [
                     .json
                 ]

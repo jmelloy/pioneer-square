@@ -38,14 +38,14 @@ private final class AuthServer: URLProtocol, @unchecked Sendable {
         case ("GET", "/guilds"):
             json =
                 auth == "Bearer one"
-                ? #"[{"id":"a","name":"A"},{"id":"b","name":null},{"id":"abc123"}]"#
-                : #"[{"id":"c","name":"C"},{"id":"abc123"}]"#
+                ? #"[{"id":"a","name":"A","created_at":"2026-01-01T00:00:00.123456Z","agent_count":0},{"id":"b","name":null,"created_at":"2026-01-01T00:00:00Z","agent_count":0},{"id":"abc123","created_at":"2026-01-01T00:00:00Z","agent_count":0}]"#
+                : #"[{"id":"c","name":"C","created_at":"2026-01-01T00:00:00Z","agent_count":0},{"id":"abc123","created_at":"2026-01-01T00:00:00Z","agent_count":0}]"#
         case ("GET", "/guilds/a"), ("GET", "/guilds/b"):
             json = #"{"agents":[]}"#
         case ("GET", "/guilds/a/tasks/inbox"):
             json = #"[{"id":"t-a","description":"Saved task","state":"working"}]"#
         case ("GET", "/api/guilds/a/conversations"):
-            json = #"[{"id":1,"name":"Saved conversation","status":"active"}]"#
+            json = #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"name":"Saved conversation","status":"active"}]"#
         case ("GET", "/guilds/abc123/tasks/t-example/alert"):
             if auth == "Bearer one" {
                 json =

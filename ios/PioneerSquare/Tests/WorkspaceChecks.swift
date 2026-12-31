@@ -165,14 +165,14 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             if filters.contains(where: { $0.name == "q" }) {
                 precondition(filters.contains(URLQueryItem(name: "q", value: "old & new")))
                 json =
-                    activeOnly ? "[]" : #"[{"id":2000,"name":"Older result","status":"archived"}]"#
+                    activeOnly ? "[]" : #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":2000,"name":"Older result","status":"archived"}]"#
             } else if activeOnly {
-                json = #"[{"id":7,"name":"Testing","user_id":"user","status":"active"}]"#
+                json = #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"Testing","user_id":"user","status":"active"}]"#
             } else {
                 Self.heldConversations.withLock { callback in
                     callback = {
                         self.respond(
-                            #"[{"id":8,"status":"archived"},{"id":7,"name":"Testing","user_id":"user","status":"active"},{"id":9,"status":"closed"}]"#,
+                            #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":8,"status":"archived"},{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"Testing","user_id":"user","status":"active"},{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":9,"status":"closed"}]"#,
                             status: 200)
                     }
                 }
@@ -183,11 +183,11 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             let body = request.testBody()
             precondition(url.path.hasSuffix("/status") == (body["status"] != nil))
             Self.changes.withLock { $0.append(body) }
-            json = #"{"id":7,"name":"New name","status":"active"}"#
+            json = #"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"New name","status":"active"}"#
         case ("GET", "/api/guilds/legacy/conversations"):
-            json = #"[{"id":7,"name":"Testing","user_id":"user"}]"#
+            json = #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"Testing","user_id":"user","status":"active"}]"#
         case ("GET", "/api/guilds/a/conversations/7"):
-            json = #"{"id":7,"name":"Testing","user_id":"user"}"#
+            json = #"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"Testing","user_id":"user","status":"active"}"#
         case ("GET", "/api/guilds/a/conversations/10/messages"):
             if url.query != nil {
                 let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems
@@ -205,7 +205,11 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             json =
                 #"{"messages":[{"id":"00000000000000000000000008","created_at":"2026-01-01T00:00:00.123456Z","content":"Which branch?","from_agent":"foreman"}],"has_previous":\#(url.query == nil)}"#
         case ("POST", "/api/guilds/a/conversations/7/messages"):
-            json = #"{"conversationId":7,"id":"00000000000000000000000009"}"#
+            json = String(decoding: try! JSONSerialization.data(withJSONObject: [
+                "conversationId": 7, "id": "00000000000000000000000009",
+                "content": request.testBody()["content"]!,
+                "createdAt": "2026-01-01T00:00:01.123456Z",
+            ]), as: UTF8.self)
         case ("POST", "/api/guilds/a/conversations"):
             let body = request.testBody()
             if body["task_id"] == nil {
@@ -214,9 +218,13 @@ private final class WorkspaceServer: URLProtocol, @unchecked Sendable {
             } else {
                 precondition(body["task_id"] == "t4" && body["name"] == nil)
             }
-            json = #"{"conversationId":7,"id":"00000000000000000000000009"}"#
+            json = String(decoding: try! JSONSerialization.data(withJSONObject: [
+                "conversationId": 7, "id": "00000000000000000000000009",
+                "content": body["content"]!,
+                "createdAt": "2026-01-01T00:00:01.123456Z",
+            ]), as: UTF8.self)
         case ("GET", "/api/guilds/a/conversations/8"):
-            json = #"{"id":8,"user_id":"other"}"#
+            json = #"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":8,"user_id":"other","status":"active"}"#
         case ("GET", "/api/guilds/a/conversations/8/messages"):
             json = #"{"messages":[],"has_previous":false}"#
         case ("GET", "/guilds/b"):

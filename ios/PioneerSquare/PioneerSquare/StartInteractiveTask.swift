@@ -1,16 +1,16 @@
+import GeneratedAPI
 import SwiftUI
 
+typealias StartRequest = Components.Schemas.RunAgentRequest
+
 extension WorkspaceAPI {
-    func startRun(agentID: String, body: [String: String]) async throws -> String {
-        struct Receipt: Decodable {
-            let status: String
-            let taskId: String
+    func startRun(agentID: String, body: StartRequest) async throws -> String {
+        let receipt = try await client.generated(token: token) {
+            try await $0.startAgent(
+                path: .init(guildId: guild, agentId: agentID), body: .json(body)
+            ).ok.body.json
         }
-        let url = base.appending(path: "agents").appending(component: agentID).appending(
-            path: "run")
-        let receipt: Receipt = try await client.request(
-            url, method: "POST", token: token, body: body)
-        guard receipt.status == "started", !receipt.taskId.isEmpty else {
+        guard receipt.status == .started, !receipt.taskId.isEmpty else {
             throw URLError(.badServerResponse)
         }
         return receipt.taskId
@@ -30,7 +30,7 @@ final class InteractiveTaskModel {
     private(set) var starting = false
     private(set) var taskID: String?
     private(set) var error: String?
-    private var previous: (agentID: String, fields: [String: String], requestID: String)?
+    private var previous: (agentID: String, fields: StartRequest, requestID: String)?
 
     init(workspace: GuildWorkspace) {
         self.workspace = workspace
@@ -66,20 +66,19 @@ final class InteractiveTaskModel {
                 await workspace.refresh()
                 return
             }
-            var fields = [
-                "tool": tool.rawValue,
-                "prompt": prompt.trimmingCharacters(in: .whitespacesAndNewlines),
-            ]
             let model = model.trimmingCharacters(in: .whitespacesAndNewlines)
             let provider = provider.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !model.isEmpty { fields["model"] = model }
-            if tool == .pi && !provider.isEmpty { fields["provider"] = provider }
+            var fields = StartRequest(
+                model: model.isEmpty ? nil : model,
+                prompt: prompt.trimmingCharacters(in: .whitespacesAndNewlines),
+                provider: tool == .pi && !provider.isEmpty ? provider : nil,
+                tool: tool.rawValue)
             if let previous, previous.agentID == slot.id, previous.fields == fields {
-                fields["request_id"] = previous.requestID
+                fields.requestId = previous.requestID
             } else {
                 let requestID = UUID().uuidString
                 previous = (slot.id, fields, requestID)
-                fields["request_id"] = requestID
+                fields.requestId = requestID
             }
             taskID = try await workspace.api.startRun(agentID: slot.id, body: fields)
             prompt = ""

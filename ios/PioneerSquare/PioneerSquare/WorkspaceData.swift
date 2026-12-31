@@ -1,4 +1,5 @@
 import Foundation
+import GeneratedAPI
 
 struct Run: Identifiable, Decodable {
     let id: String
@@ -59,13 +60,9 @@ struct Run: Identifiable, Decodable {
     }
 }
 
-struct Conversation: Identifiable, Decodable, Equatable {
-    let id: Int
-    let userId: String?
-    let name: String?
-    let preview: String?
-    let status: String?
-    let nextCheckAt: String?
+typealias Conversation = Components.Schemas.ConversationOut
+
+extension GeneratedAPI.Components.Schemas.ConversationOut: Swift.Identifiable {
     var title: String { name ?? "Conversation #\(id)" }
 
     var nextCheckDate: Date? {
@@ -313,11 +310,12 @@ struct WorkspaceAPI {
 
     func conversations(query: String = "", activeOnly: Bool = false) async throws -> [Conversation]
     {
-        var filters: [URLQueryItem] = []
-        if !query.isEmpty { filters.append(URLQueryItem(name: "q", value: query)) }
-        if activeOnly { filters.append(URLQueryItem(name: "status", value: "active")) }
-        let url = filters.isEmpty ? threads : threads.appending(queryItems: filters)
-        return try await client.request(url, token: token)
+        try await client.generated(token: token) {
+            try await $0.listConversations(
+                path: .init(guildId: guild),
+                query: .init(status: activeOnly ? "active" : nil, q: query.isEmpty ? nil : query)
+            ).ok.body.json
+        }
     }
 
     enum ConversationChange: Equatable {
@@ -327,24 +325,32 @@ struct WorkspaceAPI {
     }
 
     func updateConversation(_ id: Int, change: ConversationChange) async throws {
-        var url = threads.appending(component: String(id))
-        let body: [String: String?]
-        switch change {
-        case .rename(let name): body = ["name": Conversation.normalizedName(name)]
-        case .archive, .reopen:
-            url.append(path: "status")
-            body = ["status": change == .archive ? "archived" : "active"]
-        case .checkIn(let date):
-            url.append(path: "check-in")
-            body = ["next_check_at": date?.ISO8601Format(
-                Date.ISO8601FormatStyle(includingFractionalSeconds: true))]
+        let _: Conversation = try await client.generated(token: token) { api in
+            switch change {
+            case .rename(let name):
+                return try await api.renameConversation(
+                    path: .init(guildId: guild, conversationId: id),
+                    body: .json(.init(name: Conversation.normalizedName(name)))
+                ).ok.body.json
+            case .archive, .reopen:
+                return try await api.setConversationStatus(
+                    path: .init(guildId: guild, conversationId: id),
+                    body: .json(.init(status: change == .archive ? .archived : .active))
+                ).ok.body.json
+            case .checkIn(let date):
+                return try await api.setConversationCheckIn(
+                    path: .init(guildId: guild, conversationId: id),
+                    body: .json(.init(nextCheckAt: date?.ISO8601Format(
+                        Date.ISO8601FormatStyle(includingFractionalSeconds: true))))
+                ).ok.body.json
+            }
         }
-        let _: Conversation = try await client.request(
-            url, method: "PATCH", token: token, body: body)
     }
 
     func conversation(_ id: Int) async throws -> Conversation {
-        try await client.request(threads.appending(component: String(id)), token: token)
+        try await client.generated(token: token) {
+            try await $0.getConversation(path: .init(guildId: guild, conversationId: id)).ok.body.json
+        }
     }
 
     // Preserve the server's timestamp string: Date round-trips can lose cursor precision.
@@ -366,13 +372,17 @@ struct WorkspaceAPI {
     func post(_ content: String, to id: Int?, taskID: String?, name: String = "") async throws
         -> Int
     {
-        struct Receipt: Decodable { let conversationId: Int }
-        let url = id.map { threads.appending(path: "\($0)/messages") } ?? threads
-        var body = ["content": content]
-        body["task_id"] = taskID
-        if id == nil && !name.isEmpty { body["name"] = name }
-        let receipt: Receipt = try await client.request(
-            url, method: "POST", token: token, body: body)
-        return receipt.conversationId
+        try await client.generated(token: token) { api in
+            if let id {
+                return try await api.postConversationMessage(
+                    path: .init(guildId: guild, conversationId: id),
+                    body: .json(.init(content: content, taskId: taskID))
+                ).ok.body.json.conversationId
+            }
+            return try await api.startConversation(
+                path: .init(guildId: guild),
+                body: .json(.init(content: content, name: name.isEmpty ? nil : name, taskId: taskID))
+            ).ok.body.json.conversationId
+        }
     }
 }

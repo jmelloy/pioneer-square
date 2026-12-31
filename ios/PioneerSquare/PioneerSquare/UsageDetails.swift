@@ -1,45 +1,36 @@
 import Foundation
+import GeneratedAPI
 import Observation
 import SwiftUI
 
-struct UsageSummary: Decodable {
-    let currency: String
-    let inputTokens: Int
-    let outputTokens: Int
-    let cacheReadTokens: Int
-    let cacheWriteTokens: Int
-    let estimatedCost: Double?
-    let knownCost: Double?
-    let pricingComplete: Bool
-    let usageComplete: Bool
-    let contributions: [Contribution]
+typealias UsageSummary = Components.Schemas.UsageSummary
+typealias UsageContribution = Components.Schemas.UsageContribution
 
-    struct Contribution: Decodable, Identifiable {
-        let id: String
-        let source: String
-        let taskId: String?
-        let sessionId: String?
-        let model: String?
-        let models: [String]?
-        let inputTokens: Int
-        let outputTokens: Int
-        let cacheReadTokens: Int
-        let cacheWriteTokens: Int
-        let estimatedCost: Double?
-        let pricingComplete: Bool
-        let usageComplete: Bool
-
-        var modelLabel: String {
-            let names = (models ?? []).filter { !$0.isEmpty }
-            if !names.isEmpty { return names.joined(separator: ", ") }
-            return model.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown model"
+extension GeneratedAPI.Components.Schemas.UsageContribution: Swift.Identifiable {
+    var sourceLabel: String {
+        switch source {
+        case .worker: "Worker run"
+        case .foreman: "Foreman turn"
+        case .unknown(let value): "Unknown source (\(value))"
         }
     }
 
+    var modelLabel: String {
+        let names = (models ?? []).filter { !$0.isEmpty }
+        if !names.isEmpty { return names.joined(separator: ", ") }
+        return model.flatMap { $0.isEmpty ? nil : $0 } ?? "Unknown model"
+    }
+}
+
+extension UsageSummary {
+    typealias Contribution = UsageContribution
+
+    var currencyLabel: String { currency?.rawValue ?? "USD" }
+
     var costLabel: String {
-        if let estimatedCost { return Self.money(estimatedCost, currency: currency) }
+        if let estimatedCost { return Self.money(estimatedCost, currency: currencyLabel) }
         if let knownCost {
-            return "\(Self.money(knownCost, currency: currency)) known subtotal · total incomplete"
+            return "\(Self.money(knownCost, currency: currencyLabel)) known subtotal · total incomplete"
         }
         return "Unavailable · pricing missing or usage incomplete"
     }
@@ -54,18 +45,19 @@ enum UsageScope: Hashable {
     case task(String)
     case conversation(Int)
 
-    var query: URLQueryItem {
+    var query: Operations.usageSummary.Input.Query {
         switch self {
-        case .task(let id): URLQueryItem(name: "task_id", value: id)
-        case .conversation(let id): URLQueryItem(name: "conversation_id", value: String(id))
+        case .task(let id): .init(taskId: id)
+        case .conversation(let id): .init(conversationId: id)
         }
     }
 }
 
 extension WorkspaceAPI {
     func usage(_ scope: UsageScope) async throws -> UsageSummary {
-        try await client.request(
-            base.appending(path: "usage/summary").appending(queryItems: [scope.query]), token: token)
+        try await client.generated(token: token) {
+            try await $0.usageSummary(path: .init(guildId: guild), query: scope.query).ok.body.json
+        }
     }
 }
 
@@ -122,7 +114,7 @@ struct UsageDetails: View {
                     }
                     ForEach(summary.contributions) { item in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("\(item.source == "worker" ? "Worker run" : "Foreman turn") · \(item.id)")
+                            Text("\(item.sourceLabel) · \(item.id)")
                                 .font(.subheadline.bold())
                             Text(
                                 [item.taskId, item.sessionId, item.modelLabel]
@@ -132,7 +124,7 @@ struct UsageDetails: View {
                                 input: item.inputTokens, output: item.outputTokens,
                                 read: item.cacheReadTokens, write: item.cacheWriteTokens)
                             Text(item.estimatedCost.map {
-                                UsageSummary.money($0, currency: summary.currency)
+                                UsageSummary.money($0, currency: summary.currencyLabel)
                             } ?? "Cost unavailable")
                             if !item.usageComplete { Text("Usage incomplete") }
                         }
