@@ -85,6 +85,6 @@ def test_repository_cache_routes_review_credentials_and_webhook_revocation(clien
         {**repositories["app-70001"][0], "installation_id": "70001"}
     ]
     response = http.get("/auth/github/token", params=token_params, headers=headers)
-    assert response.status_code == 200, response.text
-    assert response.json() == {"access_token": "gh_tok_fake", "username": "testuser"}
+    assert response.status_code == 403, response.text
+    assert response.json()["detail"]["code"] == "repository_grant_denied"
     assert requested == ["app-70001", "app-70002", "app-70002"]

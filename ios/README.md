@@ -207,39 +207,46 @@ and Foreman portrait are crops of `*1779516448.jpg` and `*1779516013.jpg` in
 The small worker is the first idle frame in `frontend/src/components/factory-floor/assets/robots-atlas.png`.
 Keep the iOS icon opaque and square; the Mac sizes include the rounded corners and margin.
 
-## OpenAPI types pilot (#1871)
+## Generated REST client (#1871)
 
-The server-owned contract is [`openapi.json`](openapi.json), a full offline FastAPI
-export, not a hand-maintained mobile spec. Account generation reuses the server's
-existing `AuthMeOut` response model. Only `GET /auth/me` (`getAccount`) and
-`GET /api/guilds/{guild_id}/conversations` (`listConversations`) are selected by
-`OpenAPIPilot/openapi-generator-config.yaml`, with `generate: [types]`.
-JSON is accepted directly by Apple's generator and is valid YAML 1.2; keeping the
-server's native format avoids adding a Python YAML serializer solely for export.
-The exporter calls `app.openapi()` without entering lifespan, connecting to a database
-or starting background tasks. It disables `.env` loading, debug routes, the Vite proxy
-and Sentry, and supplies a dummy database URL. `scripts/openapi-constraints.txt` pins
-the schema-producing packages; backend CI checks the artifact for drift using those
-pins. Swift CI also runs when the export tooling changes.
+[`openapi.json`](openapi.json) is the full server-owned FastAPI contract, not a
+hand-maintained mobile spec. `OpenAPIPilot/openapi-generator-config.yaml` selects
+22 schema-backed operations with `generate: [types, client]`: account, guild list,
+native login/exchange/logout, push registration/removal, usage summary, interactive
+start, conversation list/get/start/post/rename/status/check-in, PR summary/file,
+task-action options/submission, and single/bulk notification acknowledgement.
 
-`ios/Package.swift` is **validation-only**, not an Xcode app dependency. It pins
-Apple's `swift-openapi-generator` **1.14.4** and `swift-openapi-runtime` **1.13.4**
-exactly; `Package.resolved` locks transitive dependencies. It requires Swift 6.2+
-and a Mac (the real app sources use SwiftUI). It compiles the checked-in generated
-types and actual handwritten app sources, excluding only the app entry point and
-assets. Fixtures exercise the existing `PioneerClient.account` and
-`WorkspaceAPI.conversations` through injected ephemeral URLSession/URLProtocol,
-then compare generated and handwritten models. No parallel production facade,
-app package/plugin integration, generated transport or Alamofire was added.
-URLSession already provides authentication, redirect refusal, diagnostics and error
-mapping; Alamofire would not generate DTOs or solve a demonstrated networking gap.
+The app imports the local `GeneratedAPI` Swift package product. Generated DTOs
+replace account, guild, native login, conversation, push registration, usage summary
+and contribution, interactive request/receipt, conversation receipts/bodies, PRs and
+nested files/checks/comments, task-action options/requests/receipts, and notifications.
+Typealiases and extensions keep existing app names and UI behavior without copying
+their wire fields. `PioneerClient` and `WorkspaceAPI` stay the app-facing entry points;
+selected methods delegate path/query/body serialization and decoding to the generated
+client. All JSON string-value enums include `.unknown(String)` and round-trip the
+unrecognized value; a server adding a status, source or currency does not break decoding.
+`PioneerTransport` is the shared execution path for generated calls and remaining
+handwritten GETs. It bridges to the same injected URLSession and retains bearer
+authentication, redirect refusal, HTTP/HTML error mapping and diagnostics through
+response decoding. Writes are generated and never automatically retried. The remaining
+handwritten path is GET-only: roster, Inbox/task lists, logs/history, alert lookup and
+the small discovery-card projection. WebSockets and UI/domain behavior stay handwritten.
+Alamofire and another transport dependency are not needed.
+
+`ios/Package.swift` pins Apple's generator **1.14.4** and runtime **1.13.4**; the lockfile
+also pins transitive dependencies. `GeneratedAPI` is a dynamic library embedded by the
+Xcode app and linked by the raw Swift checks. Tools require Swift 6.2+, iOS 18/macOS 15;
+app fixture tests require a Mac. JSON input avoids adding a YAML serializer dependency.
+The offline exporter never enters app lifespan or connects to a database; it controls
+`.env`, debug routes, Vite and Sentry. Schema-producing Python versions are pinned in
+`scripts/openapi-constraints.txt`. CI checks both exported contract and generated code.
 
 From the repository root:
 
 ```sh
 # Install schema-export dependencies in your development virtualenv:
 uv pip install -e 'cli[test]' -c scripts/openapi-constraints.txt
-# On a Mac, update the schema and Swift types together, then run the pilot tests:
+# On a Mac, update the schema and Swift client/types, then run integration tests:
 python scripts/export_openapi.py --swift
 
 # Python-only export remains available on any platform:
@@ -253,54 +260,56 @@ python scripts/export_openapi.py --check --swift
 ```
 
 `--check` regenerates into a temporary directory and diffs every generated file,
-then builds/runs five Swift fixture tests and four Python preparation tests. Both
-modes enforce the resolved Swift dependency versions. Initial execution needs
-network access to resolve the pinned packages. `bash ios/test.sh --checks-only`
-includes this check before the unchanged raw-`swiftc` Debug/Release fixture checks;
-without `--checks-only`, it also runs the existing simulator UI suite. The shipping
-Xcode project and raw-`swiftc` sources do not import the runtime or generated types.
+then runs Swift integration tests and Python preparation tests. Both modes enforce
+resolved Swift versions; the first run needs network access. `bash ios/test.sh
+--checks-only` also runs the existing Debug/Release fixture checks against the
+same generated module; without the option it runs the simulator UI suite too.
 
-### Explicit pilot limitations
+### Decoder, dates and compatibility
 
-- The full export is OpenAPI 3.1.0 with 108 paths and 132 operations at this revision;
-  **63 operations still have empty 200 JSON response schemas**. They are not selected
-  for Swift generation. Add concrete response models and compatibility tests before
-  extending the operation filter; this pilot is not evidence that every endpoint is
-  ready for generation.
-- FastAPI emits nullable primitives as `anyOf: [{type: string}, {type: null}]`.
-  The pinned Apple generator warns and **drops those properties**. The narrowly
-  tested `OpenAPIPilot/prepare_openapi.py` converts only two-branch primitive/null
-  unions to equivalent OpenAPI 3.1 `type: [string, null]` (also integer/number/boolean)
-  in the two pilot component schemas and selected operations' parameters. It keeps
-  formats, scalar bounds, required arrays, metadata and examples. It refuses conflicting
-  metadata and unsupported branch constraints (including enum/const and schema applicators), which
-  cannot safely be lifted onto the nullable union.
-  This happens in temporary input only: no second committed contract, server schema
-  change or generated-source hand edits. Prepared generation currently emits no
-  schema warnings. Remove this workaround when upstream handles the original form.
-- Generated CodingKeys use wire names: use JSONDecoder's **default key strategy**,
-  not the app's `.convertFromSnakeCase`. Tests prove these are not interchangeable.
-  Date-time fields generate `Date`, so the harness configures ISO-8601 parsing with
-  and without fractional seconds. The app still preserves original timestamp strings;
-  generated `Date` is not a lossless pagination cursor representation.
-- Generated synthesized Codable accepts missing nullable fields even when the
-  contract requires their presence, collapsing omission and explicit null. Tests
-  expose this limitation; preparation retains the server's required arrays. Non-null
-  required fields still fail when absent. These DTOs are not a schema validator.
-- Account includes required `github_user_id` and required-nullable `github_username`
-  and `scope` (not `avatar_url`); the app intentionally consumes only ID/username.
-  Conversation fixtures cover nullable ownership/name/preview/check-in, fractional
-  timestamps, open-ended statuses and nested arbitrary task JSON. Existing sparse
-  app fixtures remain valid for the handwritten subset but need not satisfy the
-  stricter generated DTOs. Account 401/404 models and existing HTTP mapping are tested.
-- This is validation, not migration: paths/query construction remain handwritten,
-  and no live-server, login, write, WebSocket or push behavior is generated or changed.
-  Full-client generation and broader schema coverage remain outside this pilot.
+- Generated CodingKeys spell the actual wire names; the generated client uses its
+  default decoder. The remaining handwritten REST DTOs retain their existing
+  `.convertFromSnakeCase` decoder. Do not feed generated types into that decoder.
+- Date-time values remain **exact strings**, including fractional seconds and UTC
+  offsets. Temporary generator input removes the date-time format annotation on
+  selected schemas so the generator emits `String`, not `Date`. The canonical server
+  contract is unchanged. Existing UI helpers parse those strings for display and
+  comparisons; history pagination sends the original timestamp and ID without a
+  Date round-trip. Tests include nanoseconds and non-UTC offsets. Wire decoding does
+  not validate date syntax; existing display helpers retain their invalid-date fallback.
+- FastAPI's primitive/null `anyOf` form loses fields with the pinned generator.
+  `prepare_openapi.py` converts only equivalent two-branch primitive/null unions
+  in selected operations and their referenced schemas, retaining required keys and
+  scalar bounds. Unsupported constraints are left intact. Remove this workaround
+  when the upstream generator supports the original form.
+- Synthesized optional encoding omits null keys even when the schema requires them.
+  `Support/RequiredCheckInUpdate.swift` is the one explicit type override: cancelling
+  a timer must send `{"next_check_at":null}`. Tests exercise it through the generated
+  client and the real transport. No generated source is edited by hand.
+- The pinned generator emits closed JSON string enums. The deterministic
+  `extend_enums.py` generation step replaces their synthesized decoding with
+  known cases plus `.unknown(String)`, preserving raw values on encoding. It does
+  not change the canonical schema or UI-only enums. Known-case iteration excludes
+  the unbounded unknown values. New usage sources get an explicit unknown label,
+  not a misleading worker/foreman label. Unknown status values still must pass
+  existing semantic success checks before the app treats a write as confirmed.
+- Required non-null response fields now follow the server contract. Guilds need their
+  creation timestamp/count; conversations need guild ID, timestamps and status;
+  write/start receipts need their full documented fields. Tests use complete server
+  fixtures rather than accepting only IDs. Servers omitting required fields now fail
+  decoding rather than constructing partial models. Nullable values can still collapse
+  missing and null, so generated Codable is not a full schema validator.
+- Usage `models` defaults to an empty list in the backend schema. The server keeps
+  emitting the list; generated clients can also read older summaries that omit it
+  and preserve the singular-model display fallback.
+- 31 of 132 operations still have empty 200 JSON schemas. Extend generation only
+  when the response schema and compatibility tests exist; do not substitute a worker
+  response model for an Inbox or UI/domain model.
 
 ## Build and check
 
 Run `bash ios/test.sh` from the repository root on a Mac with Xcode 27 and an
-installed iPhone simulator. It first checks OpenAPI generation and the validation-only
+installed iPhone simulator. It first checks OpenAPI generation and the production
 Swift package, then runs the existing Swift unit and fixture checks with and
 without `DEBUG`, followed by XCUITest on an available iPhone. The UI tests use a
 separate backend origin to check signed-out navigation and invalid configuration

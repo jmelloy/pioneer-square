@@ -187,3 +187,28 @@ def test_artifact_metadata_preserves_links_nulls_and_casing(response_api, artifa
     suffix = "" if artifact_type == "image" else f"?type={artifact_type}"
     assert data["artifactUri"] == data["public_url"] + suffix
     assert data["markdown"] == f"[artifact]({data['artifactUri']})"
+
+
+def test_usage_model_list_can_be_omitted_without_changing_serialized_output():
+    payload = {
+        "id": "worker:1",
+        "source": "worker",
+        "task_id": "t-1",
+        "session_id": None,
+        "model": "legacy-model",
+        "input_tokens": 1,
+        "output_tokens": 2,
+        "cache_read_tokens": 0,
+        "cache_write_tokens": 0,
+        "estimated_cost": None,
+        "pricing_complete": False,
+        "usage_complete": True,
+    }
+    first = usage.UsageContribution.model_validate(payload)
+    second = usage.UsageContribution.model_validate(payload)
+    assert first.model_dump() == payload | {"models": []}
+    first.models.append("new-model")
+    assert second.models == []
+    schema = usage.UsageContribution.model_json_schema()
+    assert "models" not in schema["required"]
+    assert schema["properties"]["models"]["type"] == "array"

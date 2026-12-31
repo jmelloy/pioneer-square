@@ -104,7 +104,7 @@ private final class PiStreamViewServer: URLProtocol, @unchecked Sendable {
                     .utf8)
         case "/api/guilds/pi-view/conversations":
             data = Data(
-                #"[{"id":71,"name":"Pi fixture thread","user_id":"fixture-reader","status":"active"}]"#
+                #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":71,"name":"Pi fixture thread","user_id":"fixture-reader","status":"active"}]"#
                     .utf8)
         case "/guilds/pi-view/usage/summary":
             data = Data(
@@ -121,7 +121,7 @@ private final class PiStreamViewServer: URLProtocol, @unchecked Sendable {
             data = Self.logs
         case "/api/guilds/pi-view/conversations/71":
             data = Data(
-                #"{"id":71,"name":"Pi fixture thread","user_id":"fixture-reader","status":"active"}"#
+                #"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":71,"name":"Pi fixture thread","user_id":"fixture-reader","status":"active"}"#
                     .utf8)
         case "/api/guilds/pi-view/conversations/71/messages":
             Self.historyRequests.withLock { $0 += 1 }

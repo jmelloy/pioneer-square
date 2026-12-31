@@ -109,7 +109,7 @@ func checkRefreshCycles() async throws {
             #"[{"id":"question","description":"Task","state":"working","question":"Which branch?","inbox_kind":"needs-input"},{"id":"result","description":"Done","state":"done","notification_id":42,"inbox_kind":"notification"}]"#
     }
     RefreshCycleServer.conversations.withLock {
-        $0 = #"[{"id":7,"status":"active","preview":"Snapshot reply"}]"#
+        $0 = #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"status":"active","preview":"Snapshot reply"}]"#
     }
     await workspace.refresh(includeRoster: false)
     precondition(workspace.livePreviews[7] == nil, "Snapshots must replace older live previews")

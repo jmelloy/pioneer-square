@@ -1,7 +1,56 @@
-generate:
-  - types
-accessModifier: package
-filter:
-  operations:
-    - getAccount
-    - listConversations
+{
+  "generate": ["types", "client"],
+  "accessModifier": "public",
+  "namingStrategy": "idiomatic",
+  "filter": {
+    "operations": [
+      "getAccount",
+      "listConversations",
+      "get_conversation_api_guilds__guild_id__conversations__conversation_id__get",
+      "github_native_login_auth_github_native_login_get",
+      "github_native_exchange_auth_github_native_exchange_post",
+      "logout_auth_logout_delete",
+      "list_guilds_guilds_get",
+      "register_push_token_api_push_register_post",
+      "unregister_push_token_api_push_register_delete",
+      "usage_summary_guilds__guild_id__usage_summary_get",
+      "start_agent_run_guilds__guild_id__agents__agent_id__run_post",
+      "rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch",
+      "update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch",
+      "update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch",
+      "start_conversation_api_guilds__guild_id__conversations_post",
+      "post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post",
+      "get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get",
+      "get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get",
+      "get_task_actions_guilds__guild_id__tasks__task_id__actions_get",
+      "post_task_action_guilds__guild_id__tasks__task_id__actions_post",
+      "read_task_notifications_guilds__guild_id__tasks_notifications_read_post",
+      "read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post"
+    ]
+  },
+  "typeOverrides": {
+    "schemas": {"ConversationCheckInUpdate": "RequiredCheckInUpdate"}
+  },
+  "nameOverrides": {
+    "get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get": "getPullRequest",
+    "get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get": "getPullRequestFile",
+    "get_task_actions_guilds__guild_id__tasks__task_id__actions_get": "getTaskActions",
+    "post_task_action_guilds__guild_id__tasks__task_id__actions_post": "submitTaskAction",
+    "read_task_notifications_guilds__guild_id__tasks_notifications_read_post": "readNotifications",
+    "read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post": "readNotification",
+    "get_conversation_api_guilds__guild_id__conversations__conversation_id__get": "getConversation",
+    "github_native_login_auth_github_native_login_get": "nativeLogin",
+    "github_native_exchange_auth_github_native_exchange_post": "nativeExchange",
+    "logout_auth_logout_delete": "logout",
+    "list_guilds_guilds_get": "listGuilds",
+    "register_push_token_api_push_register_post": "registerPush",
+    "unregister_push_token_api_push_register_delete": "unregisterPush",
+    "usage_summary_guilds__guild_id__usage_summary_get": "usageSummary",
+    "start_agent_run_guilds__guild_id__agents__agent_id__run_post": "startAgent",
+    "rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch": "renameConversation",
+    "update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch": "setConversationStatus",
+    "update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch": "setConversationCheckIn",
+    "start_conversation_api_guilds__guild_id__conversations_post": "startConversation",
+    "post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post": "postConversationMessage"
+  }
+}

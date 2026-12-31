@@ -11,9 +11,9 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 echo '=== OpenAPI preparation tests ==='
-/usr/bin/time -p python3 -m unittest discover -s OpenAPIPilot -p 'test_*.py'
+/usr/bin/time -p python3 -B -m unittest discover -s OpenAPIPilot -p 'test_*.py'
 echo '=== OpenAPI schema preparation ==='
-/usr/bin/time -p python3 OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
+/usr/bin/time -p python3 -B OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
 generator=${OPENAPI_GENERATOR:-}
 if [[ -z $generator ]]; then
     echo '=== OpenAPI generator: build ==='
@@ -23,6 +23,8 @@ fi
 echo '=== OpenAPI generator: execute ==='
 /usr/bin/time -p "$generator" generate "$scratch/openapi.json" \
     --config OpenAPIPilot/openapi-generator-config.yaml --output-directory "$scratch/generated"
+echo '=== OpenAPI enum extensions ==='
+/usr/bin/time -p python3 -B OpenAPIPilot/extend_enums.py "$scratch/generated"
 
 if [[ ${1:-} == --check ]]; then
     diff -ru OpenAPIPilot/Generated "$scratch/generated"

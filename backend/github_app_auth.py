@@ -130,18 +130,14 @@ def _app_key_credentials() -> tuple[str, str] | None:
     if not private_key_pem:
         key_path = os.environ.get(GITHUB_APP_PRIVATE_KEY_PATH)
         if key_path:
-            try:
-                private_key_pem = Path(key_path).read_text()
-            except OSError:
-                logger.warning(
-                    "Failed to read GITHUB_APP_PRIVATE_KEY_PATH %r; falling back to GITHUB_TOKEN",
-                    key_path,
-                    exc_info=True,
-                )
-                return None
+            private_key_pem = Path(key_path).read_text()
     if app_id and private_key_pem:
         return app_id, private_key_pem
     return None
+
+
+class GithubAppNotConfigured(ValueError):
+    """Absent App configuration, not an authorization or transport failure."""
 
 
 def is_app_configured() -> bool:

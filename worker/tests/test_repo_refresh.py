@@ -35,6 +35,7 @@ def _make_cfg(**kwargs) -> Config:
 def _make_worker(**kwargs) -> Worker:
     worker = Worker(_make_cfg(**kwargs))
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     return worker
 
 

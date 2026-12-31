@@ -3,7 +3,7 @@
 Lists and counts require guild_id, membership, and a repository in the guild's
 shared list (or its primary repo). kind=issues|pulls selects independent cached
 pages; totals come only from /counts. Webhooks/reconciliation populate the cache.
-Details prefer a guild-bound App token and fall back to the user's OAuth token.
+Details prefer a guild-bound App token; only absent App configuration uses user OAuth.
 Comments and updates use the backend's stored user OAuth token.
 
 Routes:
@@ -16,18 +16,14 @@ Routes:
 
 from __future__ import annotations
 
-import asyncio
-import logging
 from typing import Annotated, Literal
 
 import httpx
 from auth_deps import ensure_membership, require_member, require_user
 from database import get_db_dep
-from db.github_installations import list_installation_ids
 from fastapi import APIRouter, Depends, HTTPException, Query
-from github_app_auth import get_app_installation_token
+from github_credentials import GithubCredentialError, GithubOperation, resolve_github_credential
 from github_errors import github_http_error
-from github_installations import resolve_repo_installation
 from github_log import EVENT_HOOKS, register_token
 from models import GithubIssue, GithubPullRequest, GithubToken, Guild
 from pydantic import BaseModel
@@ -35,7 +31,6 @@ from sqlalchemy import func, or_
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-logger = logging.getLogger(__name__)
 router = APIRouter()
 
 GH_API = "https://api.github.com"
@@ -60,32 +55,23 @@ async def _get_github_token(github_user_id: str, db: AsyncSession) -> str:
     return token
 
 
-async def _get_issue_app_token(
+async def _get_issue_token(
     github_user_id: str, guild_id: str | None, repo: str, db: AsyncSession
-) -> str | None:
+) -> str:
     if guild_id is None:
-        return None
+        return await _get_github_token(github_user_id, db)
     await ensure_membership(db, guild_id, github_user_id)
     guild = (
         await db.exec(select(Guild).where(Guild.slug == guild_id, col(Guild.deleted_at).is_(None)))
     ).one()
     if repo not in {guild.primary_repo, *(guild.browse_repos or [])}:
-        return None
-    installation_ids = await list_installation_ids(db, guild.id)
-    if not installation_ids:
-        return None
-    try:
-        installation_id = await resolve_repo_installation(db, repo, installation_ids)
-        await db.commit()
-        return await asyncio.to_thread(get_app_installation_token, installation_id)
-    except (httpx.HTTPError, ValueError) as exc:
-        logger.warning(
-            "Issue read App token lookup failed guild=%s repo=%s error=%s; trying user OAuth",
-            guild_id,
-            repo,
-            type(exc).__name__,
-        )
-        return None
+        return await _get_github_token(github_user_id, db)
+    credential = await resolve_github_credential(
+        db, guild.id, repo, GithubOperation.READ, github_user_id
+    )
+    if credential is None:
+        raise HTTPException(status_code=404, detail="GitHub token not found")
+    return credential.access_token
 
 
 def _gh_headers(token: str) -> dict[str, str]:
@@ -291,28 +277,30 @@ async def get_issue(
     db: AsyncSession = Depends(get_db_dep),
 ):
     """Fetch issue details and comments, preferring authorized guild App access."""
-    app_token = await _get_issue_app_token(github_user_id, guild_id, f"{owner}/{repo}", db)
-    token = app_token or await _get_github_token(github_user_id, db)
-    async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
-        while True:
-            headers = _gh_headers(token)
+    try:
+        token = await _get_issue_token(github_user_id, guild_id, f"{owner}/{repo}", db)
+        headers = _gh_headers(token)
+        async with httpx.AsyncClient(timeout=15, event_hooks=EVENT_HOOKS) as client:
             issue_res = await client.get(
                 f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}", headers=headers
             )
-            failed = issue_res
-            if issue_res.is_success:
-                comments_res = await client.get(
-                    f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=100",
-                    headers=headers,
-                )
-                if comments_res.is_success:
-                    return {"issue": issue_res.json(), "comments": comments_res.json()}
-                failed = comments_res
-            if app_token and failed.status_code in {401, 403, 404}:
-                app_token = None
-                token = await _get_github_token(github_user_id, db)
-                continue
-            raise github_http_error(failed)
+            if not issue_res.is_success:
+                raise github_http_error(issue_res)
+            comments_res = await client.get(
+                f"{GH_API}/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page=100",
+                headers=headers,
+            )
+            if not comments_res.is_success:
+                raise github_http_error(comments_res)
+        return {"issue": issue_res.json(), "comments": comments_res.json()}
+    except GithubCredentialError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail={"code": exc.reason, "message": str(exc)}
+        ) from exc
+    except httpx.HTTPStatusError as exc:
+        raise github_http_error(exc.response) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="GitHub is unavailable") from exc
 
 
 @router.post("/api/issues/{owner}/{repo}/{issue_number}/comments")

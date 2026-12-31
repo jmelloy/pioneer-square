@@ -39,7 +39,7 @@ from foreman.tool_context import ToolContext
 from foreman.tools_schema import (
     FOREMAN_TOOLS,  # noqa: F401 — re-exported for test compatibility
 )
-from github_credentials import GithubOperation, resolve_github_credential
+from github_credentials import GithubCredentialError, GithubOperation, resolve_github_credential
 from github_installations import validate_repository
 from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels, finalize_issue_phase
 from github_log import urlopen_logged
@@ -433,7 +433,9 @@ async def _guild_github_token(
                 )
             ).first()
             if member is None:
-                user_id = None
+                raise GithubCredentialError(
+                    "acting_user_not_member", "The acting user is not a member of this guild."
+                )
         credential = await resolve_github_credential(db, guild_pk, repo, operation, user_id)
         if credential:
             return credential.access_token, credential.username

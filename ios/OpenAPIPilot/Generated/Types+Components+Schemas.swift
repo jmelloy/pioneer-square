@@ -2,236 +2,1617 @@
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-@_spi(Generated) package import OpenAPIRuntime
+@_spi(Generated) public import OpenAPIRuntime
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-package import Foundation
+public import Foundation
 extension Components {
     /// Types generated from the `#/components/schemas` section of the OpenAPI document.
-    package enum Schemas {
+    public enum Schemas {
         /// - Remark: Generated from `#/components/schemas/AccountError`.
-        package struct AccountError: Codable, Hashable, Sendable {
+        public struct AccountError: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AccountError/detail`.
-            package var detail: Swift.String
+            public var detail: Swift.String
             /// Creates a new `AccountError`.
             ///
             /// - Parameters:
             ///   - detail:
-            package init(detail: Swift.String) {
+            public init(detail: Swift.String) {
                 self.detail = detail
             }
-            package enum CodingKeys: String, CodingKey {
+            public enum CodingKeys: String, CodingKey {
                 case detail
             }
         }
+        /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse`.
+        public struct AgentRunStartedResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse/agentId`.
+            public var agentId: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse/status`.
+            @frozen public enum StatusPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case started
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "started": self = .started
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .started: return "started"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.started] }
+            }
+            /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse/status`.
+            public var status: Components.Schemas.AgentRunStartedResponse.StatusPayload
+            /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse/taskId`.
+            public var taskId: Swift.String
+            /// - Remark: Generated from `#/components/schemas/AgentRunStartedResponse/tool`.
+            public var tool: Swift.String
+            /// Creates a new `AgentRunStartedResponse`.
+            ///
+            /// - Parameters:
+            ///   - agentId:
+            ///   - status:
+            ///   - taskId:
+            ///   - tool:
+            public init(
+                agentId: Swift.String,
+                status: Components.Schemas.AgentRunStartedResponse.StatusPayload,
+                taskId: Swift.String,
+                tool: Swift.String
+            ) {
+                self.agentId = agentId
+                self.status = status
+                self.taskId = taskId
+                self.tool = tool
+            }
+            public enum CodingKeys: String, CodingKey {
+                case agentId
+                case status
+                case taskId
+                case tool
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/AuthMeOut`.
-        package struct AuthMeOut: Codable, Hashable, Sendable {
+        public struct AuthMeOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/AuthMeOut/github_user_id`.
-            package var github_user_id: Swift.String
+            public var githubUserId: Swift.String
             /// - Remark: Generated from `#/components/schemas/AuthMeOut/github_username`.
-            package var github_username: Swift.String?
+            public var githubUsername: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AuthMeOut/scope`.
-            package var scope: Swift.String?
+            public var scope: Swift.String?
             /// Creates a new `AuthMeOut`.
             ///
             /// - Parameters:
-            ///   - github_user_id:
-            ///   - github_username:
+            ///   - githubUserId:
+            ///   - githubUsername:
             ///   - scope:
-            package init(
-                github_user_id: Swift.String,
-                github_username: Swift.String? = nil,
+            public init(
+                githubUserId: Swift.String,
+                githubUsername: Swift.String? = nil,
                 scope: Swift.String? = nil
             ) {
-                self.github_user_id = github_user_id
-                self.github_username = github_username
+                self.githubUserId = githubUserId
+                self.githubUsername = githubUsername
                 self.scope = scope
             }
-            package enum CodingKeys: String, CodingKey {
-                case github_user_id
-                case github_username
+            public enum CodingKeys: String, CodingKey {
+                case githubUserId = "github_user_id"
+                case githubUsername = "github_username"
                 case scope
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ConversationCheckInUpdate`.
+        public typealias ConversationCheckInUpdate = RequiredCheckInUpdate
+        /// - Remark: Generated from `#/components/schemas/ConversationMessageCreate`.
+        public struct ConversationMessageCreate: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageCreate/content`.
+            public var content: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageCreate/task_id`.
+            public var taskId: Swift.String?
+            /// Creates a new `ConversationMessageCreate`.
+            ///
+            /// - Parameters:
+            ///   - content:
+            ///   - taskId:
+            public init(
+                content: Swift.String,
+                taskId: Swift.String? = nil
+            ) {
+                self.content = content
+                self.taskId = taskId
+            }
+            public enum CodingKeys: String, CodingKey {
+                case content
+                case taskId = "task_id"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConversationMessageOut`.
+        public struct ConversationMessageOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/authorAvatar`.
+            public var authorAvatar: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/authorName`.
+            public var authorName: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/content`.
+            public var content: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/conversationId`.
+            public var conversationId: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/createdAt`.
+            public var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConversationMessageOut/id`.
+            public var id: Swift.String
+            /// Creates a new `ConversationMessageOut`.
+            ///
+            /// - Parameters:
+            ///   - authorAvatar:
+            ///   - authorName:
+            ///   - content:
+            ///   - conversationId:
+            ///   - createdAt:
+            ///   - id:
+            public init(
+                authorAvatar: Swift.String? = nil,
+                authorName: Swift.String? = nil,
+                content: Swift.String,
+                conversationId: Swift.Int,
+                createdAt: Swift.String,
+                id: Swift.String
+            ) {
+                self.authorAvatar = authorAvatar
+                self.authorName = authorName
+                self.content = content
+                self.conversationId = conversationId
+                self.createdAt = createdAt
+                self.id = id
+            }
+            public enum CodingKeys: String, CodingKey {
+                case authorAvatar
+                case authorName
+                case content
+                case conversationId
+                case createdAt
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ConversationOut`.
-        package struct ConversationOut: Codable, Hashable, Sendable {
+        public struct ConversationOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ConversationOut/created_at`.
-            package var created_at: Foundation.Date
+            public var createdAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/ConversationOut/discord_thread_id`.
-            package var discord_thread_id: Swift.String?
+            public var discordThreadId: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/guild_id`.
-            package var guild_id: Swift.Int
+            public var guildId: Swift.Int
             /// - Remark: Generated from `#/components/schemas/ConversationOut/id`.
-            package var id: Swift.Int
+            public var id: Swift.Int
             /// - Remark: Generated from `#/components/schemas/ConversationOut/kind`.
-            package var kind: Swift.String?
+            public var kind: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/linked_issues`.
-            package var linked_issues: [Components.Schemas.LinkedIssueOut]?
+            public var linkedIssues: [Components.Schemas.LinkedIssueOut]?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/name`.
-            package var name: Swift.String?
+            public var name: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/next_check_at`.
-            package var next_check_at: Foundation.Date?
+            public var nextCheckAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/participants`.
-            package var participants: [Swift.String]?
+            public var participants: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/preview`.
-            package var preview: Swift.String?
+            public var preview: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/status`.
-            package var status: Swift.String
-            /// - Remark: Generated from `#/components/schemas/ConversationOut/tasksPayload`.
-            package struct tasksPayloadPayload: Codable, Hashable, Sendable {
+            public var status: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConversationOut/TasksPayload`.
+            public struct TasksPayloadPayload: Codable, Hashable, Sendable {
                 /// A container of undocumented properties.
-                package var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
-                /// Creates a new `tasksPayloadPayload`.
+                public var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `TasksPayloadPayload`.
                 ///
                 /// - Parameters:
                 ///   - additionalProperties: A container of undocumented properties.
-                package init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                public init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
                     self.additionalProperties = additionalProperties
                 }
-                package init(from decoder: any Swift.Decoder) throws {
+                public init(from decoder: any Swift.Decoder) throws {
                     additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
                 }
-                package func encode(to encoder: any Swift.Encoder) throws {
+                public func encode(to encoder: any Swift.Encoder) throws {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
             /// - Remark: Generated from `#/components/schemas/ConversationOut/tasks`.
-            package typealias tasksPayload = [Components.Schemas.ConversationOut.tasksPayloadPayload]
+            public typealias TasksPayload = [Components.Schemas.ConversationOut.TasksPayloadPayload]
             /// - Remark: Generated from `#/components/schemas/ConversationOut/tasks`.
-            package var tasks: Components.Schemas.ConversationOut.tasksPayload?
+            public var tasks: Components.Schemas.ConversationOut.TasksPayload?
             /// - Remark: Generated from `#/components/schemas/ConversationOut/updated_at`.
-            package var updated_at: Foundation.Date
+            public var updatedAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/ConversationOut/user_id`.
-            package var user_id: Swift.String?
+            public var userId: Swift.String?
             /// Creates a new `ConversationOut`.
             ///
             /// - Parameters:
-            ///   - created_at:
-            ///   - discord_thread_id:
-            ///   - guild_id:
+            ///   - createdAt:
+            ///   - discordThreadId:
+            ///   - guildId:
             ///   - id:
             ///   - kind:
-            ///   - linked_issues:
+            ///   - linkedIssues:
             ///   - name:
-            ///   - next_check_at:
+            ///   - nextCheckAt:
             ///   - participants:
             ///   - preview:
             ///   - status:
             ///   - tasks:
-            ///   - updated_at:
-            ///   - user_id:
-            package init(
-                created_at: Foundation.Date,
-                discord_thread_id: Swift.String? = nil,
-                guild_id: Swift.Int,
+            ///   - updatedAt:
+            ///   - userId:
+            public init(
+                createdAt: Swift.String,
+                discordThreadId: Swift.String? = nil,
+                guildId: Swift.Int,
                 id: Swift.Int,
                 kind: Swift.String? = nil,
-                linked_issues: [Components.Schemas.LinkedIssueOut]? = nil,
+                linkedIssues: [Components.Schemas.LinkedIssueOut]? = nil,
                 name: Swift.String? = nil,
-                next_check_at: Foundation.Date? = nil,
+                nextCheckAt: Swift.String? = nil,
                 participants: [Swift.String]? = nil,
                 preview: Swift.String? = nil,
                 status: Swift.String,
-                tasks: Components.Schemas.ConversationOut.tasksPayload? = nil,
-                updated_at: Foundation.Date,
-                user_id: Swift.String? = nil
+                tasks: Components.Schemas.ConversationOut.TasksPayload? = nil,
+                updatedAt: Swift.String,
+                userId: Swift.String? = nil
             ) {
-                self.created_at = created_at
-                self.discord_thread_id = discord_thread_id
-                self.guild_id = guild_id
+                self.createdAt = createdAt
+                self.discordThreadId = discordThreadId
+                self.guildId = guildId
                 self.id = id
                 self.kind = kind
-                self.linked_issues = linked_issues
+                self.linkedIssues = linkedIssues
                 self.name = name
-                self.next_check_at = next_check_at
+                self.nextCheckAt = nextCheckAt
                 self.participants = participants
                 self.preview = preview
                 self.status = status
                 self.tasks = tasks
-                self.updated_at = updated_at
-                self.user_id = user_id
+                self.updatedAt = updatedAt
+                self.userId = userId
             }
-            package enum CodingKeys: String, CodingKey {
-                case created_at
-                case discord_thread_id
-                case guild_id
+            public enum CodingKeys: String, CodingKey {
+                case createdAt = "created_at"
+                case discordThreadId = "discord_thread_id"
+                case guildId = "guild_id"
                 case id
                 case kind
-                case linked_issues
+                case linkedIssues = "linked_issues"
                 case name
-                case next_check_at
+                case nextCheckAt = "next_check_at"
                 case participants
                 case preview
                 case status
                 case tasks
-                case updated_at
-                case user_id
+                case updatedAt = "updated_at"
+                case userId = "user_id"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConversationRename`.
+        public struct ConversationRename: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConversationRename/name`.
+            public var name: Swift.String
+            /// Creates a new `ConversationRename`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            public init(name: Swift.String) {
+                self.name = name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case name
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConversationStart`.
+        public struct ConversationStart: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConversationStart/content`.
+            public var content: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ConversationStart/name`.
+            public var name: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/ConversationStart/task_id`.
+            public var taskId: Swift.String?
+            /// Creates a new `ConversationStart`.
+            ///
+            /// - Parameters:
+            ///   - content:
+            ///   - name:
+            ///   - taskId:
+            public init(
+                content: Swift.String,
+                name: Swift.String? = nil,
+                taskId: Swift.String? = nil
+            ) {
+                self.content = content
+                self.name = name
+                self.taskId = taskId
+            }
+            public enum CodingKeys: String, CodingKey {
+                case content
+                case name
+                case taskId = "task_id"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ConversationStatusUpdate`.
+        public struct ConversationStatusUpdate: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ConversationStatusUpdate/status`.
+            @frozen public enum StatusPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case archived
+                case active
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "archived": self = .archived
+                    case "active": self = .active
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .archived: return "archived"
+                    case .active: return "active"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.archived, .active] }
+            }
+            /// - Remark: Generated from `#/components/schemas/ConversationStatusUpdate/status`.
+            public var status: Components.Schemas.ConversationStatusUpdate.StatusPayload
+            /// Creates a new `ConversationStatusUpdate`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            public init(status: Components.Schemas.ConversationStatusUpdate.StatusPayload) {
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GuildListItemOut`.
+        public struct GuildListItemOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GuildListItemOut/agent_count`.
+            public var agentCount: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/GuildListItemOut/created_at`.
+            public var createdAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/GuildListItemOut/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/GuildListItemOut/name`.
+            public var name: Swift.String?
+            /// Creates a new `GuildListItemOut`.
+            ///
+            /// - Parameters:
+            ///   - agentCount:
+            ///   - createdAt:
+            ///   - id:
+            ///   - name:
+            public init(
+                agentCount: Swift.Int,
+                createdAt: Swift.String,
+                id: Swift.String,
+                name: Swift.String? = nil
+            ) {
+                self.agentCount = agentCount
+                self.createdAt = createdAt
+                self.id = id
+                self.name = name
+            }
+            public enum CodingKeys: String, CodingKey {
+                case agentCount = "agent_count"
+                case createdAt = "created_at"
+                case id
+                case name
             }
         }
         /// - Remark: Generated from `#/components/schemas/HTTPValidationError`.
-        package struct HTTPValidationError: Codable, Hashable, Sendable {
+        public struct HTTPValidationError: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/HTTPValidationError/detail`.
-            package var detail: [Components.Schemas.ValidationError]?
+            public var detail: [Components.Schemas.ValidationError]?
             /// Creates a new `HTTPValidationError`.
             ///
             /// - Parameters:
             ///   - detail:
-            package init(detail: [Components.Schemas.ValidationError]? = nil) {
+            public init(detail: [Components.Schemas.ValidationError]? = nil) {
                 self.detail = detail
             }
-            package enum CodingKeys: String, CodingKey {
+            public enum CodingKeys: String, CodingKey {
                 case detail
             }
         }
         /// - Remark: Generated from `#/components/schemas/LinkedIssueOut`.
-        package struct LinkedIssueOut: Codable, Hashable, Sendable {
+        public struct LinkedIssueOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/LinkedIssueOut/issue_number`.
-            package var issue_number: Swift.Int
+            public var issueNumber: Swift.Int
             /// - Remark: Generated from `#/components/schemas/LinkedIssueOut/repo`.
-            package var repo: Swift.String
+            public var repo: Swift.String
             /// Creates a new `LinkedIssueOut`.
             ///
             /// - Parameters:
-            ///   - issue_number:
+            ///   - issueNumber:
             ///   - repo:
-            package init(
-                issue_number: Swift.Int,
+            public init(
+                issueNumber: Swift.Int,
                 repo: Swift.String
             ) {
-                self.issue_number = issue_number
+                self.issueNumber = issueNumber
                 self.repo = repo
             }
-            package enum CodingKeys: String, CodingKey {
-                case issue_number
+            public enum CodingKeys: String, CodingKey {
+                case issueNumber = "issue_number"
                 case repo
             }
         }
+        /// - Remark: Generated from `#/components/schemas/LogoutOut`.
+        public struct LogoutOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/LogoutOut/status`.
+            @frozen public enum StatusPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case loggedOut
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "logged_out": self = .loggedOut
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .loggedOut: return "logged_out"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.loggedOut] }
+            }
+            /// - Remark: Generated from `#/components/schemas/LogoutOut/status`.
+            public var status: Components.Schemas.LogoutOut.StatusPayload
+            /// Creates a new `LogoutOut`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            public init(status: Components.Schemas.LogoutOut.StatusPayload) {
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NativeCodeExchangeRequest`.
+        public struct NativeCodeExchangeRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NativeCodeExchangeRequest/code`.
+            public var code: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NativeCodeExchangeRequest/code_verifier`.
+            public var codeVerifier: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NativeCodeExchangeRequest/state`.
+            public var state: Swift.String
+            /// Creates a new `NativeCodeExchangeRequest`.
+            ///
+            /// - Parameters:
+            ///   - code:
+            ///   - codeVerifier:
+            ///   - state:
+            public init(
+                code: Swift.String,
+                codeVerifier: Swift.String,
+                state: Swift.String
+            ) {
+                self.code = code
+                self.codeVerifier = codeVerifier
+                self.state = state
+            }
+            public enum CodingKeys: String, CodingKey {
+                case code
+                case codeVerifier = "code_verifier"
+                case state
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NativeExchangeOut`.
+        public struct NativeExchangeOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NativeExchangeOut/login_token`.
+            public var loginToken: Swift.String
+            /// Creates a new `NativeExchangeOut`.
+            ///
+            /// - Parameters:
+            ///   - loginToken:
+            public init(loginToken: Swift.String) {
+                self.loginToken = loginToken
+            }
+            public enum CodingKeys: String, CodingKey {
+                case loginToken = "login_token"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NativeLoginOut`.
+        public struct NativeLoginOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NativeLoginOut/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NativeLoginOut/url`.
+            public var url: Swift.String
+            /// Creates a new `NativeLoginOut`.
+            ///
+            /// - Parameters:
+            ///   - state:
+            ///   - url:
+            public init(
+                state: Swift.String,
+                url: Swift.String
+            ) {
+                self.state = state
+                self.url = url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case state
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NotificationsRead`.
+        public struct NotificationsRead: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NotificationsRead/notification_ids`.
+            public var notificationIds: [Swift.Int]
+            /// Creates a new `NotificationsRead`.
+            ///
+            /// - Parameters:
+            ///   - notificationIds:
+            public init(notificationIds: [Swift.Int]) {
+                self.notificationIds = notificationIds
+            }
+            public enum CodingKeys: String, CodingKey {
+                case notificationIds = "notification_ids"
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.notificationIds = try container.decode(
+                    [Swift.Int].self,
+                    forKey: .notificationIds
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "notification_ids"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestCheckOut`.
+        public struct PullRequestCheckOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestCheckOut/name`.
+            public var name: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestCheckOut/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestCheckOut/url`.
+            public var url: Swift.String?
+            /// Creates a new `PullRequestCheckOut`.
+            ///
+            /// - Parameters:
+            ///   - name:
+            ///   - state:
+            ///   - url:
+            public init(
+                name: Swift.String,
+                state: Swift.String,
+                url: Swift.String? = nil
+            ) {
+                self.name = name
+                self.state = state
+                self.url = url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case name
+                case state
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestChecksOut`.
+        public struct PullRequestChecksOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestChecksOut/items`.
+            public var items: [Components.Schemas.PullRequestCheckOut]
+            /// - Remark: Generated from `#/components/schemas/PullRequestChecksOut/truncated`.
+            public var truncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PullRequestChecksOut/unavailable`.
+            public var unavailable: [Swift.String]
+            /// Creates a new `PullRequestChecksOut`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - truncated:
+            ///   - unavailable:
+            public init(
+                items: [Components.Schemas.PullRequestCheckOut],
+                truncated: Swift.Bool,
+                unavailable: [Swift.String]
+            ) {
+                self.items = items
+                self.truncated = truncated
+                self.unavailable = unavailable
+            }
+            public enum CodingKeys: String, CodingKey {
+                case items
+                case truncated
+                case unavailable
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut`.
+        public struct PullRequestCommentOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/author`.
+            public var author: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/body`.
+            public var body: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/created_at`.
+            public var createdAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/file_level`.
+            public var fileLevel: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/id`.
+            public var id: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/in_reply_to_id`.
+            public var inReplyToId: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/line`.
+            public var line: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/original_line`.
+            public var originalLine: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/PullRequestCommentOut/side`.
+            public var side: Swift.String?
+            /// Creates a new `PullRequestCommentOut`.
+            ///
+            /// - Parameters:
+            ///   - author:
+            ///   - body:
+            ///   - createdAt:
+            ///   - fileLevel:
+            ///   - id:
+            ///   - inReplyToId:
+            ///   - line:
+            ///   - originalLine:
+            ///   - side:
+            public init(
+                author: Swift.String? = nil,
+                body: Swift.String,
+                createdAt: Swift.String? = nil,
+                fileLevel: Swift.Bool,
+                id: Swift.Int,
+                inReplyToId: Swift.Int? = nil,
+                line: Swift.Int? = nil,
+                originalLine: Swift.Int? = nil,
+                side: Swift.String? = nil
+            ) {
+                self.author = author
+                self.body = body
+                self.createdAt = createdAt
+                self.fileLevel = fileLevel
+                self.id = id
+                self.inReplyToId = inReplyToId
+                self.line = line
+                self.originalLine = originalLine
+                self.side = side
+            }
+            public enum CodingKeys: String, CodingKey {
+                case author
+                case body
+                case createdAt = "created_at"
+                case fileLevel = "file_level"
+                case id
+                case inReplyToId = "in_reply_to_id"
+                case line
+                case originalLine = "original_line"
+                case side
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestFileOut`.
+        public struct PullRequestFileOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/additions`.
+            public var additions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/comments`.
+            public var comments: [Components.Schemas.PullRequestCommentOut]
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/comments_truncated`.
+            public var commentsTruncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/deletions`.
+            public var deletions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/diff_state`.
+            @frozen public enum DiffStatePayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case text
+                case truncated
+                case tooLarge
+                case unchanged
+                case binary
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "text": self = .text
+                    case "truncated": self = .truncated
+                    case "too_large": self = .tooLarge
+                    case "unchanged": self = .unchanged
+                    case "binary": self = .binary
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .text: return "text"
+                    case .truncated: return "truncated"
+                    case .tooLarge: return "too_large"
+                    case .unchanged: return "unchanged"
+                    case .binary: return "binary"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.text, .truncated, .tooLarge, .unchanged, .binary] }
+            }
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/diff_state`.
+            public var diffState: Components.Schemas.PullRequestFileOut.DiffStatePayload
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/head_sha`.
+            public var headSha: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/patch`.
+            public var patch: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/path`.
+            public var path: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/previous_path`.
+            public var previousPath: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileOut/status`.
+            public var status: Swift.String
+            /// Creates a new `PullRequestFileOut`.
+            ///
+            /// - Parameters:
+            ///   - additions:
+            ///   - comments:
+            ///   - commentsTruncated:
+            ///   - deletions:
+            ///   - diffState:
+            ///   - headSha:
+            ///   - patch:
+            ///   - path:
+            ///   - previousPath:
+            ///   - status:
+            public init(
+                additions: Swift.Int,
+                comments: [Components.Schemas.PullRequestCommentOut],
+                commentsTruncated: Swift.Bool,
+                deletions: Swift.Int,
+                diffState: Components.Schemas.PullRequestFileOut.DiffStatePayload,
+                headSha: Swift.String,
+                patch: Swift.String? = nil,
+                path: Swift.String,
+                previousPath: Swift.String? = nil,
+                status: Swift.String
+            ) {
+                self.additions = additions
+                self.comments = comments
+                self.commentsTruncated = commentsTruncated
+                self.deletions = deletions
+                self.diffState = diffState
+                self.headSha = headSha
+                self.patch = patch
+                self.path = path
+                self.previousPath = previousPath
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case additions
+                case comments
+                case commentsTruncated = "comments_truncated"
+                case deletions
+                case diffState = "diff_state"
+                case headSha = "head_sha"
+                case patch
+                case path
+                case previousPath = "previous_path"
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut`.
+        public struct PullRequestFileSummaryOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut/additions`.
+            public var additions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut/deletions`.
+            public var deletions: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut/path`.
+            public var path: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut/previous_path`.
+            public var previousPath: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PullRequestFileSummaryOut/status`.
+            public var status: Swift.String
+            /// Creates a new `PullRequestFileSummaryOut`.
+            ///
+            /// - Parameters:
+            ///   - additions:
+            ///   - deletions:
+            ///   - path:
+            ///   - previousPath:
+            ///   - status:
+            public init(
+                additions: Swift.Int,
+                deletions: Swift.Int,
+                path: Swift.String,
+                previousPath: Swift.String? = nil,
+                status: Swift.String
+            ) {
+                self.additions = additions
+                self.deletions = deletions
+                self.path = path
+                self.previousPath = previousPath
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case additions
+                case deletions
+                case path
+                case previousPath = "previous_path"
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PullRequestOut`.
+        public struct PullRequestOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/base`.
+            public var base: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/changed_files`.
+            public var changedFiles: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/checks`.
+            public var checks: Components.Schemas.PullRequestChecksOut
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/files`.
+            public var files: [Components.Schemas.PullRequestFileSummaryOut]
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/files_truncated`.
+            public var filesTruncated: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/head`.
+            public var head: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/head_sha`.
+            public var headSha: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/number`.
+            public var number: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/repo`.
+            public var repo: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/state`.
+            public var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/title`.
+            public var title: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PullRequestOut/url`.
+            public var url: Swift.String
+            /// Creates a new `PullRequestOut`.
+            ///
+            /// - Parameters:
+            ///   - base:
+            ///   - changedFiles:
+            ///   - checks:
+            ///   - files:
+            ///   - filesTruncated:
+            ///   - head:
+            ///   - headSha:
+            ///   - number:
+            ///   - repo:
+            ///   - state:
+            ///   - title:
+            ///   - url:
+            public init(
+                base: Swift.String,
+                changedFiles: Swift.Int,
+                checks: Components.Schemas.PullRequestChecksOut,
+                files: [Components.Schemas.PullRequestFileSummaryOut],
+                filesTruncated: Swift.Bool,
+                head: Swift.String,
+                headSha: Swift.String,
+                number: Swift.Int,
+                repo: Swift.String,
+                state: Swift.String,
+                title: Swift.String,
+                url: Swift.String
+            ) {
+                self.base = base
+                self.changedFiles = changedFiles
+                self.checks = checks
+                self.files = files
+                self.filesTruncated = filesTruncated
+                self.head = head
+                self.headSha = headSha
+                self.number = number
+                self.repo = repo
+                self.state = state
+                self.title = title
+                self.url = url
+            }
+            public enum CodingKeys: String, CodingKey {
+                case base
+                case changedFiles = "changed_files"
+                case checks
+                case files
+                case filesTruncated = "files_truncated"
+                case head
+                case headSha = "head_sha"
+                case number
+                case repo
+                case state
+                case title
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/PushStatusResponse`.
+        public struct PushStatusResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/PushStatusResponse/status`.
+            public var status: Swift.String
+            /// Creates a new `PushStatusResponse`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            public init(status: Swift.String) {
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RegisterRequest`.
+        public struct RegisterRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RegisterRequest/platform`.
+            public var platform: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RegisterRequest/questions`.
+            public var questions: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/RegisterRequest/results`.
+            public var results: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/RegisterRequest/token`.
+            public var token: Swift.String
+            /// Creates a new `RegisterRequest`.
+            ///
+            /// - Parameters:
+            ///   - platform:
+            ///   - questions:
+            ///   - results:
+            ///   - token:
+            public init(
+                platform: Swift.String? = nil,
+                questions: Swift.Bool? = nil,
+                results: Swift.Bool? = nil,
+                token: Swift.String
+            ) {
+                self.platform = platform
+                self.questions = questions
+                self.results = results
+                self.token = token
+            }
+            public enum CodingKeys: String, CodingKey {
+                case platform
+                case questions
+                case results
+                case token
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RunAgentRequest`.
+        public struct RunAgentRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/conversation_id`.
+            public var conversationId: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/model`.
+            public var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/prompt`.
+            public var prompt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/provider`.
+            public var provider: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/request_id`.
+            public var requestId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/RunAgentRequest/tool`.
+            public var tool: Swift.String
+            /// Creates a new `RunAgentRequest`.
+            ///
+            /// - Parameters:
+            ///   - conversationId:
+            ///   - model:
+            ///   - prompt:
+            ///   - provider:
+            ///   - requestId:
+            ///   - tool:
+            public init(
+                conversationId: Swift.Int? = nil,
+                model: Swift.String? = nil,
+                prompt: Swift.String,
+                provider: Swift.String? = nil,
+                requestId: Swift.String? = nil,
+                tool: Swift.String
+            ) {
+                self.conversationId = conversationId
+                self.model = model
+                self.prompt = prompt
+                self.provider = provider
+                self.requestId = requestId
+                self.tool = tool
+            }
+            public enum CodingKeys: String, CodingKey {
+                case conversationId = "conversation_id"
+                case model
+                case prompt
+                case provider
+                case requestId = "request_id"
+                case tool
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TaskActionCreate`.
+        public struct TaskActionCreate: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TaskActionCreate/action`.
+            @frozen public enum ActionPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case retry
+                case redirect
+                case followup
+                case cancel
+                case message
+                case finalize
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "retry": self = .retry
+                    case "redirect": self = .redirect
+                    case "followup": self = .followup
+                    case "cancel": self = .cancel
+                    case "message": self = .message
+                    case "finalize": self = .finalize
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .retry: return "retry"
+                    case .redirect: return "redirect"
+                    case .followup: return "followup"
+                    case .cancel: return "cancel"
+                    case .message: return "message"
+                    case .finalize: return "finalize"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.retry, .redirect, .followup, .cancel, .message, .finalize] }
+            }
+            /// - Remark: Generated from `#/components/schemas/TaskActionCreate/action`.
+            public var action: Components.Schemas.TaskActionCreate.ActionPayload
+            /// - Remark: Generated from `#/components/schemas/TaskActionCreate/instructions`.
+            public var instructions: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/TaskActionCreate/request_id`.
+            public var requestId: Swift.String
+            /// - Remark: Generated from `#/components/schemas/TaskActionCreate/state`.
+            public var state: Swift.String
+            /// Creates a new `TaskActionCreate`.
+            ///
+            /// - Parameters:
+            ///   - action:
+            ///   - instructions:
+            ///   - requestId:
+            ///   - state:
+            public init(
+                action: Components.Schemas.TaskActionCreate.ActionPayload,
+                instructions: Swift.String? = nil,
+                requestId: Swift.String,
+                state: Swift.String
+            ) {
+                self.action = action
+                self.instructions = instructions
+                self.requestId = requestId
+                self.state = state
+            }
+            public enum CodingKeys: String, CodingKey {
+                case action
+                case instructions
+                case requestId = "request_id"
+                case state
+            }
+            public init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.action = try container.decode(
+                    Components.Schemas.TaskActionCreate.ActionPayload.self,
+                    forKey: .action
+                )
+                self.instructions = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .instructions
+                )
+                self.requestId = try container.decode(
+                    Swift.String.self,
+                    forKey: .requestId
+                )
+                self.state = try container.decode(
+                    Swift.String.self,
+                    forKey: .state
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "action",
+                    "instructions",
+                    "request_id",
+                    "state"
+                ])
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TaskActionResponse`.
+        public struct TaskActionResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TaskActionResponse/status`.
+            @frozen public enum StatusPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case queuedForForeman
+                case redirected
+                case sent
+                case cancelled
+                case finalized
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "queued_for_foreman": self = .queuedForForeman
+                    case "redirected": self = .redirected
+                    case "sent": self = .sent
+                    case "cancelled": self = .cancelled
+                    case "finalized": self = .finalized
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .queuedForForeman: return "queued_for_foreman"
+                    case .redirected: return "redirected"
+                    case .sent: return "sent"
+                    case .cancelled: return "cancelled"
+                    case .finalized: return "finalized"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.queuedForForeman, .redirected, .sent, .cancelled, .finalized] }
+            }
+            /// - Remark: Generated from `#/components/schemas/TaskActionResponse/status`.
+            public var status: Components.Schemas.TaskActionResponse.StatusPayload
+            /// - Remark: Generated from `#/components/schemas/TaskActionResponse/taskId`.
+            public var taskId: Swift.String
+            /// Creates a new `TaskActionResponse`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            ///   - taskId:
+            public init(
+                status: Components.Schemas.TaskActionResponse.StatusPayload,
+                taskId: Swift.String
+            ) {
+                self.status = status
+                self.taskId = taskId
+            }
+            public enum CodingKeys: String, CodingKey {
+                case status
+                case taskId
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TaskActionsResponse`.
+        public struct TaskActionsResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TaskActionsResponse/ActionsPayload`.
+            @frozen public enum ActionsPayloadPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case retry
+                case redirect
+                case followup
+                case cancel
+                case message
+                case finalize
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "retry": self = .retry
+                    case "redirect": self = .redirect
+                    case "followup": self = .followup
+                    case "cancel": self = .cancel
+                    case "message": self = .message
+                    case "finalize": self = .finalize
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .retry: return "retry"
+                    case .redirect: return "redirect"
+                    case .followup: return "followup"
+                    case .cancel: return "cancel"
+                    case .message: return "message"
+                    case .finalize: return "finalize"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.retry, .redirect, .followup, .cancel, .message, .finalize] }
+            }
+            /// - Remark: Generated from `#/components/schemas/TaskActionsResponse/actions`.
+            public typealias ActionsPayload = [Components.Schemas.TaskActionsResponse.ActionsPayloadPayload]
+            /// - Remark: Generated from `#/components/schemas/TaskActionsResponse/actions`.
+            public var actions: Components.Schemas.TaskActionsResponse.ActionsPayload
+            /// - Remark: Generated from `#/components/schemas/TaskActionsResponse/state`.
+            public var state: Swift.String
+            /// Creates a new `TaskActionsResponse`.
+            ///
+            /// - Parameters:
+            ///   - actions:
+            ///   - state:
+            public init(
+                actions: Components.Schemas.TaskActionsResponse.ActionsPayload,
+                state: Swift.String
+            ) {
+                self.actions = actions
+                self.state = state
+            }
+            public enum CodingKeys: String, CodingKey {
+                case actions
+                case state
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/TaskNotificationReadResponse`.
+        public struct TaskNotificationReadResponse: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/TaskNotificationReadResponse/status`.
+            @frozen public enum StatusPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case ok
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "ok": self = .ok
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .ok: return "ok"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.ok] }
+            }
+            /// - Remark: Generated from `#/components/schemas/TaskNotificationReadResponse/status`.
+            public var status: Components.Schemas.TaskNotificationReadResponse.StatusPayload
+            /// Creates a new `TaskNotificationReadResponse`.
+            ///
+            /// - Parameters:
+            ///   - status:
+            public init(status: Components.Schemas.TaskNotificationReadResponse.StatusPayload) {
+                self.status = status
+            }
+            public enum CodingKeys: String, CodingKey {
+                case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UnregisterRequest`.
+        public struct UnregisterRequest: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UnregisterRequest/token`.
+            public var token: Swift.String
+            /// Creates a new `UnregisterRequest`.
+            ///
+            /// - Parameters:
+            ///   - token:
+            public init(token: Swift.String) {
+                self.token = token
+            }
+            public enum CodingKeys: String, CodingKey {
+                case token
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UsageContribution`.
+        public struct UsageContribution: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/cache_read_tokens`.
+            public var cacheReadTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/cache_write_tokens`.
+            public var cacheWriteTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/estimated_cost`.
+            public var estimatedCost: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/id`.
+            public var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/input_tokens`.
+            public var inputTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/model`.
+            public var model: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/models`.
+            public var models: [Swift.String]?
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/output_tokens`.
+            public var outputTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/pricing_complete`.
+            public var pricingComplete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/session_id`.
+            public var sessionId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/source`.
+            @frozen public enum SourcePayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case worker
+                case foreman
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "worker": self = .worker
+                    case "foreman": self = .foreman
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .worker: return "worker"
+                    case .foreman: return "foreman"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.worker, .foreman] }
+            }
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/source`.
+            public var source: Components.Schemas.UsageContribution.SourcePayload
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/task_id`.
+            public var taskId: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/UsageContribution/usage_complete`.
+            public var usageComplete: Swift.Bool
+            /// Creates a new `UsageContribution`.
+            ///
+            /// - Parameters:
+            ///   - cacheReadTokens:
+            ///   - cacheWriteTokens:
+            ///   - estimatedCost:
+            ///   - id:
+            ///   - inputTokens:
+            ///   - model:
+            ///   - models:
+            ///   - outputTokens:
+            ///   - pricingComplete:
+            ///   - sessionId:
+            ///   - source:
+            ///   - taskId:
+            ///   - usageComplete:
+            public init(
+                cacheReadTokens: Swift.Int,
+                cacheWriteTokens: Swift.Int,
+                estimatedCost: Swift.Double? = nil,
+                id: Swift.String,
+                inputTokens: Swift.Int,
+                model: Swift.String? = nil,
+                models: [Swift.String]? = nil,
+                outputTokens: Swift.Int,
+                pricingComplete: Swift.Bool,
+                sessionId: Swift.String? = nil,
+                source: Components.Schemas.UsageContribution.SourcePayload,
+                taskId: Swift.String? = nil,
+                usageComplete: Swift.Bool
+            ) {
+                self.cacheReadTokens = cacheReadTokens
+                self.cacheWriteTokens = cacheWriteTokens
+                self.estimatedCost = estimatedCost
+                self.id = id
+                self.inputTokens = inputTokens
+                self.model = model
+                self.models = models
+                self.outputTokens = outputTokens
+                self.pricingComplete = pricingComplete
+                self.sessionId = sessionId
+                self.source = source
+                self.taskId = taskId
+                self.usageComplete = usageComplete
+            }
+            public enum CodingKeys: String, CodingKey {
+                case cacheReadTokens = "cache_read_tokens"
+                case cacheWriteTokens = "cache_write_tokens"
+                case estimatedCost = "estimated_cost"
+                case id
+                case inputTokens = "input_tokens"
+                case model
+                case models
+                case outputTokens = "output_tokens"
+                case pricingComplete = "pricing_complete"
+                case sessionId = "session_id"
+                case source
+                case taskId = "task_id"
+                case usageComplete = "usage_complete"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/UsageSummary`.
+        public struct UsageSummary: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/cache_read_tokens`.
+            public var cacheReadTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/cache_write_tokens`.
+            public var cacheWriteTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/contributions`.
+            public var contributions: [Components.Schemas.UsageContribution]
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/currency`.
+            @frozen public enum CurrencyPayload: RawRepresentable, Codable, Hashable, Sendable, CaseIterable {
+                case usd
+                case unknown(Swift.String)
+
+                public init(rawValue: Swift.String) {
+                    switch rawValue {
+                    case "USD": self = .usd
+                    default: self = .unknown(rawValue)
+                    }
+                }
+
+                public var rawValue: Swift.String {
+                    switch self {
+                    case .usd: return "USD"
+                    case .unknown(let value): return value
+                    }
+                }
+
+                public init(from decoder: any Decoder) throws {
+                    self.init(rawValue: try decoder.singleValueContainer().decode(Swift.String.self))
+                }
+
+                public func encode(to encoder: any Encoder) throws {
+                    var container = encoder.singleValueContainer()
+                    try container.encode(rawValue)
+                }
+
+                public static var allCases: [Self] { [.usd] }
+            }
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/currency`.
+            public var currency: Components.Schemas.UsageSummary.CurrencyPayload?
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/estimated_cost`.
+            public var estimatedCost: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/input_tokens`.
+            public var inputTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/known_cost`.
+            public var knownCost: Swift.Double?
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/output_tokens`.
+            public var outputTokens: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/pricing_complete`.
+            public var pricingComplete: Swift.Bool
+            /// - Remark: Generated from `#/components/schemas/UsageSummary/usage_complete`.
+            public var usageComplete: Swift.Bool
+            /// Creates a new `UsageSummary`.
+            ///
+            /// - Parameters:
+            ///   - cacheReadTokens:
+            ///   - cacheWriteTokens:
+            ///   - contributions:
+            ///   - currency:
+            ///   - estimatedCost:
+            ///   - inputTokens:
+            ///   - knownCost:
+            ///   - outputTokens:
+            ///   - pricingComplete:
+            ///   - usageComplete:
+            public init(
+                cacheReadTokens: Swift.Int,
+                cacheWriteTokens: Swift.Int,
+                contributions: [Components.Schemas.UsageContribution],
+                currency: Components.Schemas.UsageSummary.CurrencyPayload? = nil,
+                estimatedCost: Swift.Double? = nil,
+                inputTokens: Swift.Int,
+                knownCost: Swift.Double? = nil,
+                outputTokens: Swift.Int,
+                pricingComplete: Swift.Bool,
+                usageComplete: Swift.Bool
+            ) {
+                self.cacheReadTokens = cacheReadTokens
+                self.cacheWriteTokens = cacheWriteTokens
+                self.contributions = contributions
+                self.currency = currency
+                self.estimatedCost = estimatedCost
+                self.inputTokens = inputTokens
+                self.knownCost = knownCost
+                self.outputTokens = outputTokens
+                self.pricingComplete = pricingComplete
+                self.usageComplete = usageComplete
+            }
+            public enum CodingKeys: String, CodingKey {
+                case cacheReadTokens = "cache_read_tokens"
+                case cacheWriteTokens = "cache_write_tokens"
+                case contributions
+                case currency
+                case estimatedCost = "estimated_cost"
+                case inputTokens = "input_tokens"
+                case knownCost = "known_cost"
+                case outputTokens = "output_tokens"
+                case pricingComplete = "pricing_complete"
+                case usageComplete = "usage_complete"
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ValidationError`.
-        package struct ValidationError: Codable, Hashable, Sendable {
+        public struct ValidationError: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ValidationError/ctx`.
-            package var ctx: OpenAPIRuntime.OpenAPIObjectContainer?
+            public var ctx: OpenAPIRuntime.OpenAPIObjectContainer?
             /// - Remark: Generated from `#/components/schemas/ValidationError/input`.
-            package var input: OpenAPIRuntime.OpenAPIValueContainer?
-            /// - Remark: Generated from `#/components/schemas/ValidationError/locPayload`.
-            package struct locPayloadPayload: Codable, Hashable, Sendable {
-                /// - Remark: Generated from `#/components/schemas/ValidationError/locPayload/value1`.
-                package var value1: Swift.String?
-                /// - Remark: Generated from `#/components/schemas/ValidationError/locPayload/value2`.
-                package var value2: Swift.Int?
-                /// Creates a new `locPayloadPayload`.
+            public var input: OpenAPIRuntime.OpenAPIValueContainer?
+            /// - Remark: Generated from `#/components/schemas/ValidationError/LocPayload`.
+            public struct LocPayloadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/ValidationError/LocPayload/value1`.
+                public var value1: Swift.String?
+                /// - Remark: Generated from `#/components/schemas/ValidationError/LocPayload/value2`.
+                public var value2: Swift.Int?
+                /// Creates a new `LocPayloadPayload`.
                 ///
                 /// - Parameters:
                 ///   - value1:
                 ///   - value2:
-                package init(
+                public init(
                     value1: Swift.String? = nil,
                     value2: Swift.Int? = nil
                 ) {
                     self.value1 = value1
                     self.value2 = value2
                 }
-                package init(from decoder: any Swift.Decoder) throws {
+                public init(from decoder: any Swift.Decoder) throws {
                     var errors: [any Swift.Error] = []
                     do {
                         self.value1 = try decoder.decodeFromSingleValueContainer()
@@ -253,7 +1634,7 @@ extension Components {
                         errors: errors
                     )
                 }
-                package func encode(to encoder: any Swift.Encoder) throws {
+                public func encode(to encoder: any Swift.Encoder) throws {
                     try encoder.encodeFirstNonNilValueToSingleValueContainer([
                         self.value1,
                         self.value2
@@ -261,13 +1642,13 @@ extension Components {
                 }
             }
             /// - Remark: Generated from `#/components/schemas/ValidationError/loc`.
-            package typealias locPayload = [Components.Schemas.ValidationError.locPayloadPayload]
+            public typealias LocPayload = [Components.Schemas.ValidationError.LocPayloadPayload]
             /// - Remark: Generated from `#/components/schemas/ValidationError/loc`.
-            package var loc: Components.Schemas.ValidationError.locPayload
+            public var loc: Components.Schemas.ValidationError.LocPayload
             /// - Remark: Generated from `#/components/schemas/ValidationError/msg`.
-            package var msg: Swift.String
+            public var msg: Swift.String
             /// - Remark: Generated from `#/components/schemas/ValidationError/type`.
-            package var _type: Swift.String
+            public var _type: Swift.String
             /// Creates a new `ValidationError`.
             ///
             /// - Parameters:
@@ -276,10 +1657,10 @@ extension Components {
             ///   - loc:
             ///   - msg:
             ///   - _type:
-            package init(
+            public init(
                 ctx: OpenAPIRuntime.OpenAPIObjectContainer? = nil,
                 input: OpenAPIRuntime.OpenAPIValueContainer? = nil,
-                loc: Components.Schemas.ValidationError.locPayload,
+                loc: Components.Schemas.ValidationError.LocPayload,
                 msg: Swift.String,
                 _type: Swift.String
             ) {
@@ -289,7 +1670,7 @@ extension Components {
                 self.msg = msg
                 self._type = _type
             }
-            package enum CodingKeys: String, CodingKey {
+            public enum CodingKeys: String, CodingKey {
                 case ctx
                 case input
                 case loc

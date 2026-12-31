@@ -1,4 +1,6 @@
 import Foundation
+import GeneratedAPI
+import OpenAPIRuntime
 
 struct AgentCard: Decodable {
     let name: String
@@ -21,34 +23,13 @@ struct GuildEvent: Decodable {
     let detail: LogPage.Entry.Detail?
 }
 
-struct Account: Decodable {
-    let githubUserId: String
-    let githubUsername: String?
-}
+typealias Account = Components.Schemas.AuthMeOut
+typealias PushRegistration = Components.Schemas.RegisterRequest
+typealias Guild = Components.Schemas.GuildListItemOut
 
-/// This device's registration, including which alerts the signed-in account wants.
-struct PushRegistration: Encodable, Equatable {
-    let token: String
-    let questions: Bool
-    let results: Bool
-}
+extension GeneratedAPI.Components.Schemas.GuildListItemOut: Swift.Identifiable {}
 
-struct Guild: Identifiable, Decodable {
-    let id: String
-    let name: String?
-}
-
-// A redirected POST must not forward the verifier or credentials to another origin.
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
-    ) async -> URLRequest? { nil }
-}
-
-private struct Failure: Decodable { let detail: PioneerClient.Rejected }
-
-struct PioneerClient {
+struct PioneerClient: Sendable {
     let origin: URL
     var session: URLSession = URLSession(configuration: .ephemeral)
 
@@ -63,42 +44,37 @@ struct PioneerClient {
     }
 
     func request<T: Decodable>(
-        _ url: URL, method: String = "GET", token: String? = nil, body: (any Encodable)? = nil
+        _ url: URL, token: String? = nil
     ) async throws -> T {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.httpMethod = method
-        if let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
-        }
-        let diagnostics = await NetworkDiagnostics.shared
-        let call = await diagnostics.begin(url, method: method)
-        var status: Int?
-        do {
-            let (data, response) = try await session.data(for: request, delegate: NoRedirects())
-            status = (response as? HTTPURLResponse)?.statusCode
-            if status == 401 { throw Unauthorized() }
-            if status == 403 || status == 404 { throw Unavailable() }
-            guard let status, (200...299).contains(status) else {
-                if let failure = try? JSONDecoder().decode(Failure.self, from: data),
-                    failure.detail.code.hasPrefix("pull_")
-                {
-                    throw failure.detail
-                }
-                throw URLError(.badServerResponse)
-            }
-            if response.mimeType == "text/html" { throw HTMLResponse() }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        return try await perform(token: token) { transport in
+            let (data, _) = try await transport.send(request)
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let result = try decoder.decode(T.self, from: data)
-            await diagnostics.finish(call, status: status)
+            return try decoder.decode(T.self, from: data)
+        }
+    }
+
+    func generated<T>(
+        token: String? = nil, _ operation: (GeneratedAPI.Client) async throws -> T
+    ) async throws -> T {
+        try await perform(token: token) {
+            try await operation(GeneratedAPI.Client(serverURL: origin, transport: $0))
+        }
+    }
+
+    private func perform<T>(
+        token: String?, _ operation: (PioneerTransport) async throws -> T
+    ) async throws -> T {
+        let transport = PioneerTransport(client: self, token: token)
+        do {
+            let result = try await operation(transport)
+            await transport.finish()
             return result
         } catch {
-            await diagnostics.finish(call, status: status, error: error)
-            throw error
+            let underlying = (error as? ClientError)?.underlyingError ?? error
+            await transport.finish(error: underlying)
+            throw underlying
         }
     }
 
@@ -107,53 +83,49 @@ struct PioneerClient {
     }
 
     func startLogin(verifier: String) async throws -> NativeLogin {
-        let url = origin.appending(path: "auth/github/native/login").appending(queryItems: [
-            URLQueryItem(name: "code_challenge", value: NativeLogin.challenge(for: verifier))
-        ])
-        let login: NativeLogin = try await request(url)
-        guard login.url.scheme == "https", login.url.host == "github.com",
-            login.url.path == "/login/oauth/authorize", !login.state.isEmpty
-        else { throw URLError(.badServerResponse) }
+        let login = try await generated {
+            try await $0.nativeLogin(query: .init(codeChallenge: NativeLogin.challenge(for: verifier)))
+                .ok.body.json
+        }
+        _ = try login.authorizationURL
         return login
     }
 
     func exchange(login: NativeLogin, callback: URL, verifier: String) async throws -> String {
-        struct Session: Decodable { let loginToken: String }
-        let result: Session = try await request(
-            origin.appending(path: "auth/github/native/exchange"), method: "POST",
-            body: [
-                "code": try login.handoffCode(from: callback), "state": login.state,
-                "code_verifier": verifier,
-            ])
+        let code = try login.handoffCode(from: callback)
+        let result = try await generated {
+            try await $0.nativeExchange(body: .json(.init(
+                code: code, codeVerifier: verifier, state: login.state
+            ))).ok.body.json
+        }
         guard !result.loginToken.isEmpty else { throw URLError(.badServerResponse) }
         return result.loginToken
     }
 
     func account(token: String) async throws -> Account {
-        try await request(origin.appending(path: "auth/me"), token: token)
+        try await generated(token: token) { try await $0.getAccount().ok.body.json }
     }
 
     func guilds(token: String) async throws -> [Guild] {
-        try await request(origin.appending(path: "guilds"), token: token)
+        try await generated(token: token) { try await $0.listGuilds().ok.body.json }
     }
 
     func registerPush(_ registration: PushRegistration, token: String) async throws {
-        try await updatePush(method: "POST", token: token, body: registration)
+        let result = try await generated(token: token) {
+            try await $0.registerPush(body: .json(registration)).ok.body.json
+        }
+        guard result.status == "ok" else { throw URLError(.badServerResponse) }
     }
 
     func unregisterPush(device: String, token: String) async throws {
-        try await updatePush(method: "DELETE", token: token, body: ["token": device])
-    }
-
-    private func updatePush(method: String, token: String, body: any Encodable) async throws {
-        let result: [String: String] = try await request(
-            origin.appending(path: "api/push/register"), method: method, token: token, body: body)
-        guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+        let result = try await generated(token: token) {
+            try await $0.unregisterPush(body: .json(.init(token: device))).ok.body.json
+        }
+        guard result.status == "ok" else { throw URLError(.badServerResponse) }
     }
 
     func logout(token: String) async throws {
-        let _: [String: String] = try await request(
-            origin.appending(path: "auth/logout"), method: "DELETE", token: token)
+        _ = try await generated(token: token) { try await $0.logout().ok.body.json }
     }
 
     func guildSocket(guild: String, token: String) throws -> URLSessionWebSocketTask {

@@ -3,19 +3,16 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 from dataclasses import dataclass
 from enum import StrEnum
 
 from db.github_installations import list_installation_ids
-from github_app_auth import get_app_installation_token, get_app_slug
+from github_app_auth import GithubAppNotConfigured, get_app_installation_token, get_app_slug
 from github_installations import resolve_repo_installation, validate_repository
 from github_log import register_token
 from models import GithubToken, GuildMember
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
-
-logger = logging.getLogger(__name__)
 
 
 class GithubOperation(StrEnum):
@@ -25,6 +22,21 @@ class GithubOperation(StrEnum):
     REVIEW = "review"
     AUTOMATION_WRITE = "automation_write"
     DISMISS_REVIEW = "dismiss_review"
+
+
+class GithubCredentialError(RuntimeError):
+    def __init__(self, reason: str, message: str, status_code: int = 403):
+        super().__init__(message)
+        self.reason = reason
+        self.status_code = status_code
+
+
+# Only absent App configuration permits these legacy human identities. Lookup
+# failures (including expired/revoked tokens, missing grants and outages) do not.
+_APP_TO_HUMAN_WHEN_UNCONFIGURED = frozenset(
+    (GithubOperation.READ, GithubOperation.REVIEW, GithubOperation.AUTOMATION_WRITE)
+)
+_APP_OPERATIONS = _APP_TO_HUMAN_WHEN_UNCONFIGURED | {GithubOperation.DISMISS_REVIEW}
 
 
 @dataclass(frozen=True)
@@ -41,37 +53,36 @@ async def resolve_github_credential(
     operation: GithubOperation,
     user_id: str | None = None,
 ) -> GithubCredential | None:
-    """Resolve a granted automation identity or an authorized acting human, then owner.
+    """Select an identity before the operation; never recover a denial as another user.
 
     Callers authorize the guild and acting user (membership or a guild-scoped task).
-    Missing grants never select an unrelated installation or the process-wide default.
+    A background operation without an acting user retains the legacy owner identity.
     """
     operation = GithubOperation(operation)
     if repo is not None:
         validate_repository(repo)
-    if repo is not None and operation in (
-        GithubOperation.READ,
-        GithubOperation.REVIEW,
-        GithubOperation.AUTOMATION_WRITE,
-        GithubOperation.DISMISS_REVIEW,
-    ):
+    if repo is not None and operation in _APP_OPERATIONS:
         try:
             installation_ids = await list_installation_ids(db, guild_pk)
-            installation_id = await resolve_repo_installation(db, repo, installation_ids)
-            # Persist refreshed grants and release reads before a blocking token refresh.
-            await db.commit()
-            token = await asyncio.to_thread(get_app_installation_token, installation_id)
-            if token:
-                return GithubCredential(token, get_app_slug(), is_app=True)
-        except Exception as exc:
+            if installation_ids:
+                try:
+                    installation_id = await resolve_repo_installation(db, repo, installation_ids)
+                except GithubAppNotConfigured:
+                    raise
+                except ValueError as exc:
+                    raise GithubCredentialError("repository_grant_denied", str(exc)) from exc
+                # Release reads before a blocking token refresh.
+                await db.commit()
+                token = await asyncio.to_thread(get_app_installation_token, installation_id)
+                if token:
+                    return GithubCredential(token, get_app_slug(), is_app=True)
+        except GithubAppNotConfigured:
             await db.rollback()
-            logger.warning(
-                "App credential lookup failed (%s)",
-                type(exc).__name__,
-            )
+        except Exception:
+            await db.rollback()
+            raise
 
-    # A human fallback would let automated dismissal remove the owner's review.
-    if operation == GithubOperation.DISMISS_REVIEW:
+    if operation in _APP_OPERATIONS and operation not in _APP_TO_HUMAN_WHEN_UNCONFIGURED:
         return None
 
     if user_id is not None:
@@ -82,9 +93,14 @@ async def resolve_github_credential(
                 )
             )
         ).first()
-        if row:
-            register_token(row.access_token, f"oauth-user:{row.github_username}")
-            return GithubCredential(row.access_token, row.github_username)
+        if not row or not row.access_token:
+            raise GithubCredentialError(
+                "acting_user_token_missing",
+                "The acting user has no GitHub token. Reconnect GitHub.",
+                401,
+            )
+        register_token(row.access_token, f"oauth-user:{row.github_username}")
+        return GithubCredential(row.access_token, row.github_username)
 
     row = (
         await db.exec(

@@ -1,7 +1,14 @@
 #!/bin/bash
 set -euo pipefail
-bash "$(dirname "$0")/check-openapi.sh" --check
-cd "$(dirname "$0")/PioneerSquare"
+cd "$(dirname "$0")"
+bash check-openapi.sh --check
+echo '=== Generated API library: build ==='
+/usr/bin/time -p swift build --force-resolved-versions --product GeneratedAPI
+echo '=== Generated API library: locate ==='
+package_bin=$(/usr/bin/time -p swift build --force-resolved-versions --show-bin-path)
+link_flags=(-target "$(uname -m)-apple-macosx15.0" -I "$package_bin" -I "$package_bin/Modules"
+    -L "$package_bin" -lGeneratedAPI -Xlinker -rpath -Xlinker "$package_bin")
+cd PioneerSquare
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -14,11 +21,11 @@ done
 
 # Exercise both the shipping HTTPS policy and the debug loopback exception.
 echo '=== Release checks: compile ==='
-/usr/bin/time -p swiftc -swift-version 6 "${sources[@]}" Tests/*.swift -o "$scratch/checks"
+/usr/bin/time -p swiftc -swift-version 6 "${link_flags[@]}" "${sources[@]}" Tests/*.swift -o "$scratch/checks"
 echo '=== Release checks: execute ==='
 /usr/bin/time -p "$scratch/checks"
 echo '=== Debug checks: compile ==='
-/usr/bin/time -p swiftc -swift-version 6 -D DEBUG "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
+/usr/bin/time -p swiftc -swift-version 6 -D DEBUG "${link_flags[@]}" "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
 echo '=== Debug checks: execute ==='
 PIONEER_BACKEND_URL=http://localhost:8000 /usr/bin/time -p "$scratch/debug-checks"
 

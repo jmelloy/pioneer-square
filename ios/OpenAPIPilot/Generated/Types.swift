@@ -2,13 +2,13 @@
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-@_spi(Generated) package import OpenAPIRuntime
+@_spi(Generated) public import OpenAPIRuntime
 #if compiler(>=6.4)
 @diagnose(UnusedImportAccess, as: ignored)
 #endif
-package import Foundation
+public import Foundation
 /// A type that performs HTTP operations defined by the OpenAPI document.
-package protocol APIProtocol: Sendable {
+public protocol APIProtocol: Sendable {
     /// List Conversations
     ///
     /// List a guild's conversations, most recently active first (#1298, #1380).
@@ -28,14 +28,171 @@ package protocol APIProtocol: Sendable {
     ///
     /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations`.
     /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/get(listConversations)`.
-    func listConversations(_ input: Operations.listConversations.Input) async throws -> Operations.listConversations.Output
+    func listConversations(_ input: Operations.ListConversations.Input) async throws -> Operations.ListConversations.Output
+    /// Start Conversation
+    ///
+    /// Start a fresh Foreman conversation, optionally for an unlinked task.
+    ///
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/post(start_conversation_api_guilds__guild_id__conversations_post)`.
+    func startConversation(_ input: Operations.startConversation.Input) async throws -> Operations.startConversation.Output
+    /// Get Conversation
+    ///
+    /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/get(get_conversation_api_guilds__guild_id__conversations__conversation_id__get)`.
+    func getConversation(_ input: Operations.getConversation.Input) async throws -> Operations.getConversation.Output
+    /// Rename Conversation Route
+    ///
+    /// Rename a conversation, renaming its mirrored Discord thread to match.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/patch(rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch)`.
+    func renameConversation(_ input: Operations.renameConversation.Input) async throws -> Operations.renameConversation.Output
+    /// Update Conversation Check In
+    ///
+    /// Replace or cancel the existing one-shot timer without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/check-in`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/check-in/patch(update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch)`.
+    func setConversationCheckIn(_ input: Operations.setConversationCheckIn.Input) async throws -> Operations.setConversationCheckIn.Output
+    /// Post Conversation Message
+    ///
+    /// Post a user message into an existing conversation and trigger the Foreman (#1297).
+    ///
+    /// Scoped explicitly by ``conversation_id`` rather than the (guild, user)
+    /// heuristic ``ensure_conversation_thread`` uses — a user can have more than
+    /// one open ``Conversation`` (#1296), so this always lands the message (and
+    /// the Foreman run it triggers) in the exact conversation the caller picked,
+    /// never a different one for the same user. The triggered run sees this
+    /// conversation's own tasks/events via the "This conversation" state block
+    /// (``foreman.runner._load_conversation_context``) and decides whether to
+    /// call ``send_followup`` on one of them or reply directly — the "followups
+    /// inside a conversation" pattern from Epic #1271.
+    ///
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations/{conversation_id}/messages`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/messages/post(post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post)`.
+    func postConversationMessage(_ input: Operations.postConversationMessage.Input) async throws -> Operations.postConversationMessage.Output
+    /// Update Conversation Status
+    ///
+    /// Archive or reopen a conversation without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/status`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/status/patch(update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch)`.
+    func setConversationStatus(_ input: Operations.setConversationStatus.Input) async throws -> Operations.setConversationStatus.Output
+    /// Register Push Token
+    ///
+    /// Register or refresh a device token for the authenticated user.
+    ///
+    /// Returns ``{"status": "ok"}`` on success. Re-registering the same token
+    /// is idempotent and bumps ``last_seen_at``; the row may also move between
+    /// users if a device is signed into a new account. ``questions`` and
+    /// ``results`` replace this device's alert choices and default to on, so one
+    /// account never inherits another's.
+    ///
+    /// - Remark: HTTP `POST /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/post(register_push_token_api_push_register_post)`.
+    func registerPush(_ input: Operations.registerPush.Input) async throws -> Operations.registerPush.Output
+    /// Unregister Push Token
+    ///
+    /// Delete the caller's row for ``token``.
+    ///
+    /// Only deletes when the token is owned by the authenticated user, so one
+    /// user can't silence another's device by guessing its token.
+    ///
+    /// - Remark: HTTP `DELETE /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/delete(unregister_push_token_api_push_register_delete)`.
+    func unregisterPush(_ input: Operations.unregisterPush.Input) async throws -> Operations.unregisterPush.Output
+    /// Github Native Exchange
+    ///
+    /// - Remark: HTTP `POST /auth/github/native/exchange`.
+    /// - Remark: Generated from `#/paths//auth/github/native/exchange/post(github_native_exchange_auth_github_native_exchange_post)`.
+    func nativeExchange(_ input: Operations.nativeExchange.Input) async throws -> Operations.nativeExchange.Output
+    /// Github Native Login
+    ///
+    /// - Remark: HTTP `GET /auth/github/native/login`.
+    /// - Remark: Generated from `#/paths//auth/github/native/login/get(github_native_login_auth_github_native_login_get)`.
+    func nativeLogin(_ input: Operations.nativeLogin.Input) async throws -> Operations.nativeLogin.Output
+    /// Logout
+    ///
+    /// Invalidate the current login_token.
+    ///
+    /// - Remark: HTTP `DELETE /auth/logout`.
+    /// - Remark: Generated from `#/paths//auth/logout/delete(logout_auth_logout_delete)`.
+    func logout(_ input: Operations.logout.Input) async throws -> Operations.logout.Output
     /// Get Me
     ///
     /// Return the currently authenticated user's info.
     ///
     /// - Remark: HTTP `GET /auth/me`.
     /// - Remark: Generated from `#/paths//auth/me/get(getAccount)`.
-    func getAccount(_ input: Operations.getAccount.Input) async throws -> Operations.getAccount.Output
+    func getAccount(_ input: Operations.GetAccount.Input) async throws -> Operations.GetAccount.Output
+    /// List Guilds
+    ///
+    /// - Remark: HTTP `GET /guilds`.
+    /// - Remark: Generated from `#/paths//guilds/get(list_guilds_guilds_get)`.
+    func listGuilds(_ input: Operations.listGuilds.Input) async throws -> Operations.listGuilds.Output
+    /// Start Agent Run
+    ///
+    /// Create an interactive task for the selected agent's worker.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/agents/{agent_id}/run`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)`.
+    func startAgent(_ input: Operations.startAgent.Input) async throws -> Operations.startAgent.Output
+    /// Read Task Notifications
+    ///
+    /// Mark exactly the listed results read, so later arrivals stay unread.
+    ///
+    /// IDs that are already read, replaced by a newer result or not the caller's
+    /// in this guild are skipped rather than failing the whole batch.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/notifications/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/notifications/read/post(read_task_notifications_guilds__guild_id__tasks_notifications_read_post)`.
+    func readNotifications(_ input: Operations.readNotifications.Input) async throws -> Operations.readNotifications.Output
+    /// Get Task Actions
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/get(get_task_actions_guilds__guild_id__tasks__task_id__actions_get)`.
+    func getTaskActions(_ input: Operations.getTaskActions.Input) async throws -> Operations.getTaskActions.Output
+    /// Post Task Action
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/post(post_task_action_guilds__guild_id__tasks__task_id__actions_post)`.
+    func submitTaskAction(_ input: Operations.submitTaskAction.Input) async throws -> Operations.submitTaskAction.Output
+    /// Read Task Notification
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read/post(read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post)`.
+    func readNotification(_ input: Operations.readNotification.Input) async throws -> Operations.readNotification.Output
+    /// Get Pull Request
+    ///
+    /// State, branches, files and checks of the task's PR at its current head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/get(get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get)`.
+    func getPullRequest(_ input: Operations.getPullRequest.Input) async throws -> Operations.getPullRequest.Output
+    /// Get Pull Request File
+    ///
+    /// One file's diff and review comments, only while ``head_sha`` is still the head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request/file`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/file/get(get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get)`.
+    func getPullRequestFile(_ input: Operations.getPullRequestFile.Input) async throws -> Operations.getPullRequestFile.Output
+    /// Usage Summary
+    ///
+    /// Return a full stored snapshot, selecting exactly one task or conversation.
+    ///
+    /// Calls supply worker tokens; the run result supplies cost (never added to call
+    /// tokens). Result-only runs fall back to result tokens. Mixed-model runs retain
+    /// their model list without allocating the result's cost to individual models.
+    /// Run-start markers preserve interrupted invocations; historical unmarked runs
+    /// remain incomplete because their aggregate coverage cannot be established.
+    /// Foreman uses normalized audit columns; no server pricing source exists, so
+    /// its cost is unknown. known_cost retains priced worker subtotals even when
+    /// estimated_cost is withheld for incomplete pricing or usage.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/usage/summary`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/usage/summary/get(usage_summary_guilds__guild_id__usage_summary_get)`.
+    func usageSummary(_ input: Operations.usageSummary.Input) async throws -> Operations.usageSummary.Output
 }
 
 /// Convenience overloads for operation inputs.
@@ -59,16 +216,198 @@ extension APIProtocol {
     ///
     /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations`.
     /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/get(listConversations)`.
-    package func listConversations(
-        path: Operations.listConversations.Input.Path,
-        query: Operations.listConversations.Input.Query = .init(),
-        headers: Operations.listConversations.Input.Headers = .init()
-    ) async throws -> Operations.listConversations.Output {
-        try await listConversations(Operations.listConversations.Input(
+    public func listConversations(
+        path: Operations.ListConversations.Input.Path,
+        query: Operations.ListConversations.Input.Query = .init(),
+        headers: Operations.ListConversations.Input.Headers = .init()
+    ) async throws -> Operations.ListConversations.Output {
+        try await listConversations(Operations.ListConversations.Input(
             path: path,
             query: query,
             headers: headers
         ))
+    }
+    /// Start Conversation
+    ///
+    /// Start a fresh Foreman conversation, optionally for an unlinked task.
+    ///
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/post(start_conversation_api_guilds__guild_id__conversations_post)`.
+    public func startConversation(
+        path: Operations.startConversation.Input.Path,
+        headers: Operations.startConversation.Input.Headers = .init(),
+        body: Operations.startConversation.Input.Body
+    ) async throws -> Operations.startConversation.Output {
+        try await startConversation(Operations.startConversation.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Conversation
+    ///
+    /// - Remark: HTTP `GET /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/get(get_conversation_api_guilds__guild_id__conversations__conversation_id__get)`.
+    public func getConversation(
+        path: Operations.getConversation.Input.Path,
+        headers: Operations.getConversation.Input.Headers = .init()
+    ) async throws -> Operations.getConversation.Output {
+        try await getConversation(Operations.getConversation.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Rename Conversation Route
+    ///
+    /// Rename a conversation, renaming its mirrored Discord thread to match.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/patch(rename_conversation_route_api_guilds__guild_id__conversations__conversation_id__patch)`.
+    public func renameConversation(
+        path: Operations.renameConversation.Input.Path,
+        headers: Operations.renameConversation.Input.Headers = .init(),
+        body: Operations.renameConversation.Input.Body
+    ) async throws -> Operations.renameConversation.Output {
+        try await renameConversation(Operations.renameConversation.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Update Conversation Check In
+    ///
+    /// Replace or cancel the existing one-shot timer without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/check-in`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/check-in/patch(update_conversation_check_in_api_guilds__guild_id__conversations__conversation_id__check_in_patch)`.
+    public func setConversationCheckIn(
+        path: Operations.setConversationCheckIn.Input.Path,
+        headers: Operations.setConversationCheckIn.Input.Headers = .init(),
+        body: Operations.setConversationCheckIn.Input.Body
+    ) async throws -> Operations.setConversationCheckIn.Output {
+        try await setConversationCheckIn(Operations.setConversationCheckIn.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Post Conversation Message
+    ///
+    /// Post a user message into an existing conversation and trigger the Foreman (#1297).
+    ///
+    /// Scoped explicitly by ``conversation_id`` rather than the (guild, user)
+    /// heuristic ``ensure_conversation_thread`` uses — a user can have more than
+    /// one open ``Conversation`` (#1296), so this always lands the message (and
+    /// the Foreman run it triggers) in the exact conversation the caller picked,
+    /// never a different one for the same user. The triggered run sees this
+    /// conversation's own tasks/events via the "This conversation" state block
+    /// (``foreman.runner._load_conversation_context``) and decides whether to
+    /// call ``send_followup`` on one of them or reply directly — the "followups
+    /// inside a conversation" pattern from Epic #1271.
+    ///
+    /// - Remark: HTTP `POST /api/guilds/{guild_id}/conversations/{conversation_id}/messages`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/messages/post(post_conversation_message_api_guilds__guild_id__conversations__conversation_id__messages_post)`.
+    public func postConversationMessage(
+        path: Operations.postConversationMessage.Input.Path,
+        headers: Operations.postConversationMessage.Input.Headers = .init(),
+        body: Operations.postConversationMessage.Input.Body
+    ) async throws -> Operations.postConversationMessage.Output {
+        try await postConversationMessage(Operations.postConversationMessage.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Update Conversation Status
+    ///
+    /// Archive or reopen a conversation without posting a message.
+    ///
+    /// - Remark: HTTP `PATCH /api/guilds/{guild_id}/conversations/{conversation_id}/status`.
+    /// - Remark: Generated from `#/paths//api/guilds/{guild_id}/conversations/{conversation_id}/status/patch(update_conversation_status_api_guilds__guild_id__conversations__conversation_id__status_patch)`.
+    public func setConversationStatus(
+        path: Operations.setConversationStatus.Input.Path,
+        headers: Operations.setConversationStatus.Input.Headers = .init(),
+        body: Operations.setConversationStatus.Input.Body
+    ) async throws -> Operations.setConversationStatus.Output {
+        try await setConversationStatus(Operations.setConversationStatus.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Register Push Token
+    ///
+    /// Register or refresh a device token for the authenticated user.
+    ///
+    /// Returns ``{"status": "ok"}`` on success. Re-registering the same token
+    /// is idempotent and bumps ``last_seen_at``; the row may also move between
+    /// users if a device is signed into a new account. ``questions`` and
+    /// ``results`` replace this device's alert choices and default to on, so one
+    /// account never inherits another's.
+    ///
+    /// - Remark: HTTP `POST /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/post(register_push_token_api_push_register_post)`.
+    public func registerPush(
+        headers: Operations.registerPush.Input.Headers = .init(),
+        body: Operations.registerPush.Input.Body
+    ) async throws -> Operations.registerPush.Output {
+        try await registerPush(Operations.registerPush.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Unregister Push Token
+    ///
+    /// Delete the caller's row for ``token``.
+    ///
+    /// Only deletes when the token is owned by the authenticated user, so one
+    /// user can't silence another's device by guessing its token.
+    ///
+    /// - Remark: HTTP `DELETE /api/push/register`.
+    /// - Remark: Generated from `#/paths//api/push/register/delete(unregister_push_token_api_push_register_delete)`.
+    public func unregisterPush(
+        headers: Operations.unregisterPush.Input.Headers = .init(),
+        body: Operations.unregisterPush.Input.Body
+    ) async throws -> Operations.unregisterPush.Output {
+        try await unregisterPush(Operations.unregisterPush.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Github Native Exchange
+    ///
+    /// - Remark: HTTP `POST /auth/github/native/exchange`.
+    /// - Remark: Generated from `#/paths//auth/github/native/exchange/post(github_native_exchange_auth_github_native_exchange_post)`.
+    public func nativeExchange(
+        headers: Operations.nativeExchange.Input.Headers = .init(),
+        body: Operations.nativeExchange.Input.Body
+    ) async throws -> Operations.nativeExchange.Output {
+        try await nativeExchange(Operations.nativeExchange.Input(
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Github Native Login
+    ///
+    /// - Remark: HTTP `GET /auth/github/native/login`.
+    /// - Remark: Generated from `#/paths//auth/github/native/login/get(github_native_login_auth_github_native_login_get)`.
+    public func nativeLogin(
+        query: Operations.nativeLogin.Input.Query,
+        headers: Operations.nativeLogin.Input.Headers = .init()
+    ) async throws -> Operations.nativeLogin.Output {
+        try await nativeLogin(Operations.nativeLogin.Input(
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Logout
+    ///
+    /// Invalidate the current login_token.
+    ///
+    /// - Remark: HTTP `DELETE /auth/logout`.
+    /// - Remark: Generated from `#/paths//auth/logout/delete(logout_auth_logout_delete)`.
+    public func logout(headers: Operations.logout.Input.Headers = .init()) async throws -> Operations.logout.Output {
+        try await logout(Operations.logout.Input(headers: headers))
     }
     /// Get Me
     ///
@@ -76,10 +415,153 @@ extension APIProtocol {
     ///
     /// - Remark: HTTP `GET /auth/me`.
     /// - Remark: Generated from `#/paths//auth/me/get(getAccount)`.
-    package func getAccount(headers: Operations.getAccount.Input.Headers = .init()) async throws -> Operations.getAccount.Output {
-        try await getAccount(Operations.getAccount.Input(headers: headers))
+    public func getAccount(headers: Operations.GetAccount.Input.Headers = .init()) async throws -> Operations.GetAccount.Output {
+        try await getAccount(Operations.GetAccount.Input(headers: headers))
+    }
+    /// List Guilds
+    ///
+    /// - Remark: HTTP `GET /guilds`.
+    /// - Remark: Generated from `#/paths//guilds/get(list_guilds_guilds_get)`.
+    public func listGuilds(headers: Operations.listGuilds.Input.Headers = .init()) async throws -> Operations.listGuilds.Output {
+        try await listGuilds(Operations.listGuilds.Input(headers: headers))
+    }
+    /// Start Agent Run
+    ///
+    /// Create an interactive task for the selected agent's worker.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/agents/{agent_id}/run`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)`.
+    public func startAgent(
+        path: Operations.startAgent.Input.Path,
+        headers: Operations.startAgent.Input.Headers = .init(),
+        body: Operations.startAgent.Input.Body
+    ) async throws -> Operations.startAgent.Output {
+        try await startAgent(Operations.startAgent.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Read Task Notifications
+    ///
+    /// Mark exactly the listed results read, so later arrivals stay unread.
+    ///
+    /// IDs that are already read, replaced by a newer result or not the caller's
+    /// in this guild are skipped rather than failing the whole batch.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/notifications/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/notifications/read/post(read_task_notifications_guilds__guild_id__tasks_notifications_read_post)`.
+    public func readNotifications(
+        path: Operations.readNotifications.Input.Path,
+        headers: Operations.readNotifications.Input.Headers = .init(),
+        body: Operations.readNotifications.Input.Body
+    ) async throws -> Operations.readNotifications.Output {
+        try await readNotifications(Operations.readNotifications.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Task Actions
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/get(get_task_actions_guilds__guild_id__tasks__task_id__actions_get)`.
+    public func getTaskActions(
+        path: Operations.getTaskActions.Input.Path,
+        headers: Operations.getTaskActions.Input.Headers = .init()
+    ) async throws -> Operations.getTaskActions.Output {
+        try await getTaskActions(Operations.getTaskActions.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Post Task Action
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/post(post_task_action_guilds__guild_id__tasks__task_id__actions_post)`.
+    public func submitTaskAction(
+        path: Operations.submitTaskAction.Input.Path,
+        headers: Operations.submitTaskAction.Input.Headers = .init(),
+        body: Operations.submitTaskAction.Input.Body
+    ) async throws -> Operations.submitTaskAction.Output {
+        try await submitTaskAction(Operations.submitTaskAction.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Read Task Notification
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read/post(read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post)`.
+    public func readNotification(
+        path: Operations.readNotification.Input.Path,
+        headers: Operations.readNotification.Input.Headers = .init()
+    ) async throws -> Operations.readNotification.Output {
+        try await readNotification(Operations.readNotification.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Pull Request
+    ///
+    /// State, branches, files and checks of the task's PR at its current head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/get(get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get)`.
+    public func getPullRequest(
+        path: Operations.getPullRequest.Input.Path,
+        headers: Operations.getPullRequest.Input.Headers = .init()
+    ) async throws -> Operations.getPullRequest.Output {
+        try await getPullRequest(Operations.getPullRequest.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Pull Request File
+    ///
+    /// One file's diff and review comments, only while ``head_sha`` is still the head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request/file`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/file/get(get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get)`.
+    public func getPullRequestFile(
+        path: Operations.getPullRequestFile.Input.Path,
+        query: Operations.getPullRequestFile.Input.Query,
+        headers: Operations.getPullRequestFile.Input.Headers = .init()
+    ) async throws -> Operations.getPullRequestFile.Output {
+        try await getPullRequestFile(Operations.getPullRequestFile.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Usage Summary
+    ///
+    /// Return a full stored snapshot, selecting exactly one task or conversation.
+    ///
+    /// Calls supply worker tokens; the run result supplies cost (never added to call
+    /// tokens). Result-only runs fall back to result tokens. Mixed-model runs retain
+    /// their model list without allocating the result's cost to individual models.
+    /// Run-start markers preserve interrupted invocations; historical unmarked runs
+    /// remain incomplete because their aggregate coverage cannot be established.
+    /// Foreman uses normalized audit columns; no server pricing source exists, so
+    /// its cost is unknown. known_cost retains priced worker subtotals even when
+    /// estimated_cost is withheld for incomplete pricing or usage.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/usage/summary`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/usage/summary/get(usage_summary_guilds__guild_id__usage_summary_get)`.
+    public func usageSummary(
+        path: Operations.usageSummary.Input.Path,
+        query: Operations.usageSummary.Input.Query = .init(),
+        headers: Operations.usageSummary.Input.Headers = .init()
+    ) async throws -> Operations.usageSummary.Output {
+        try await usageSummary(Operations.usageSummary.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
     }
 }
 
 /// Server URLs defined in the OpenAPI document.
-package enum Servers {}
+public enum Servers {}

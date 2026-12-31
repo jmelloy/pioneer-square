@@ -1,3 +1,4 @@
+import GeneratedAPI
 import SwiftUI
 
 enum RunAction: String, CaseIterable {
@@ -17,28 +18,22 @@ enum RunAction: String, CaseIterable {
     }
 }
 
-struct RunOptions: Decodable {
-    let state: String
-    let actions: [String]
-}
+typealias RunOptions = Components.Schemas.TaskActionsResponse
 
 extension WorkspaceAPI {
-    private func actionsURL(_ id: String) -> URL {
-        base.appending(path: "tasks").appending(component: id).appending(path: "actions")
-    }
-
     func options(_ id: String) async throws -> RunOptions {
-        try await client.request(actionsURL(id), token: token)
+        try await client.generated(token: token) {
+            try await $0.getTaskActions(path: .init(guildId: guild, taskId: id)).ok.body.json
+        }
     }
 
-    func submit(_ id: String, body: [String: String]) async throws {
-        struct Receipt: Decodable {
-            let taskId: String
-            let status: String
+    func submit(_ id: String, body: Components.Schemas.TaskActionCreate) async throws {
+        let receipt = try await client.generated(token: token) {
+            try await $0.submitTaskAction(
+                path: .init(guildId: guild, taskId: id), body: .json(body)
+            ).ok.body.json
         }
-        let receipt: Receipt = try await client.request(
-            actionsURL(id), method: "POST", token: token, body: body)
-        guard receipt.taskId == id, !receipt.status.isEmpty else {
+        guard receipt.taskId == id, !receipt.status.rawValue.isEmpty else {
             throw URLError(.badServerResponse)
         }
     }
@@ -69,12 +64,12 @@ final class RunControls {
     private(set) var unavailable = false
     private(set) var cancelled = false
     private var options: RunOptions?
-    private var pending: [String: String]?
+    private var pending: Components.Schemas.TaskActionCreate?
     private var revision = 0
 
     func actions(for run: Run) -> [RunAction] {
         guard let options, options.state == run.state else { return [] }
-        return RunAction.allCases.filter { options.actions.contains($0.rawValue) }
+        return RunAction.allCases.filter { options.actions.contains(.init(rawValue: $0.rawValue)) }
     }
 
     func load(_ workspace: GuildWorkspace, run: Run) async {
@@ -110,13 +105,15 @@ final class RunControls {
             await workspace.refresh()
             return
         }
-        var body = ["action": action.rawValue, "state": run.state]
-        if action.needsText || action == .retry { body["instructions"] = text }
+        var body = Components.Schemas.TaskActionCreate(
+            action: .init(rawValue: action.rawValue),
+            instructions: action.needsText || action == .retry ? text : nil,
+            requestId: UUID().uuidString, state: run.state)
         // An explicit retry of an unconfirmed submission must not dispatch it twice.
-        if let pending, pending.filter({ $0.key != "request_id" }) == body {
+        if let pending, pending.action == body.action, pending.state == body.state,
+            pending.instructions == body.instructions
+        {
             body = pending
-        } else {
-            body["request_id"] = UUID().uuidString
         }
         pending = body
         feedback = nil
@@ -124,7 +121,7 @@ final class RunControls {
             try await workspace.api.submit(run.id, body: body)
             pending = nil
             if action == .cancel { cancelled = true }
-            if body["instructions"] != nil { draft = "" }
+            if body.instructions != nil { draft = "" }
             feedback =
                 action == .retry || action == .followup
                 ? "Requested from the Foreman." : "Request accepted."
