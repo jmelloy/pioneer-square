@@ -515,6 +515,70 @@ class TestSweepConversations:
         await _backdate(conv_id, datetime.now(UTC) - timedelta(days=40))
         assert await conversation_maintenance.sweep_conversations("g-recent-bind") == ZERO
 
+    @pytest.mark.parametrize("failure", [None, "missing", "credentials", "read"])
+    async def test_mixed_installations_archive_only_successful_reads(self, db_session, failure):
+        from github_credentials import GithubOperation
+
+        guild_id = "g-mixed-installations"
+        insert_guild(db_session, guild_id)
+        now = datetime.now(UTC)
+        conversations = {}
+        guild_pk = await _guild_pk(guild_id)
+        for repo in ("first/repo", "second/repo"):
+            async with database_module.AsyncSessionLocal() as db:
+                conversation, _ = await get_or_create_active_conversation(db, guild_pk, repo)
+                conv_id = conversation.id
+            conversations[repo] = conv_id
+            await _backdate(conv_id, now - timedelta(hours=5))
+            async with database_module.AsyncSessionLocal() as db:
+                for number in (1, 2):
+                    db.add(
+                        ConversationTask(
+                            conversation_id=conv_id,
+                            repo=repo,
+                            issue_number=number,
+                            last_message_at=now - timedelta(hours=5),
+                        )
+                    )
+                await db.commit()
+
+        async def credentials(slug, *, repo, operation):
+            assert slug == guild_id
+            assert operation == GithubOperation.READ
+            if repo == "first/repo":
+                if failure == "credentials":
+                    raise RuntimeError("Installation unavailable")
+                if failure == "missing":
+                    return None
+            return (f"token:{repo}", "app")
+
+        def read(path, token):
+            repo = "/".join(path.split("/")[2:4])
+            assert token == f"token:{repo}"
+            if repo == "first/repo" and failure == "read":
+                raise RuntimeError("Repository unavailable")
+            return {"number": int(path.rsplit("/", 1)[1]), "state": "closed"}
+
+        with (
+            patch("foreman.tools._guild_github_token", side_effect=credentials) as resolve,
+            patch("foreman.tools._gh_api", side_effect=read) as api,
+            patch("discord_notifier.is_configured", return_value=False),
+        ):
+            result = await conversation_maintenance.sweep_conversations(guild_id)
+
+        assert result == {"archived": 1 if failure else 2, "closed": 0}
+        assert await _status(conversations["second/repo"]) == "archived"
+        assert await _status(conversations["first/repo"]) == ("active" if failure else "archived")
+        second_calls = [c for c in resolve.await_args_list if c.kwargs["repo"] == "second/repo"]
+        assert len(second_calls) == 1
+        assert api.call_count == (2 if failure in {"missing", "credentials"} else 4)
+        async with database_module.AsyncSessionLocal() as db:
+            bindings = (await db.exec(select(ConversationTask))).all()
+        assert all(
+            (binding.archived_at is not None) == (binding.repo == "second/repo" or not failure)
+            for binding in bindings
+        )
+
     async def test_missing_credentials_keep_binding_active(self, db_session):
         insert_guild(db_session, "g-no-token")
         conv_id = await _new_conversation("g-no-token")
