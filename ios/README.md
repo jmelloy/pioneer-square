@@ -411,10 +411,14 @@ CI starts an iPhone 17 simulator and runs `ios/test.sh --checks-only` while the
 phone boots. It waits for the phone before building and running UI tests.
 Logs record runner resources and elapsed, user and system time for OpenAPI
 preparation, generation and package tests, standalone release/debug compilation
-and execution, and simulator build/UI execution. No build cache is restored or
-saved: the comparison in PR #1891 measured 237s for restore plus build versus 82s
-for a cold build. The old cache covered Xcode simulator products, intermediates
-and modules, not the standalone `swiftc` checks or simulator state.
+and execution, and simulator build/UI execution. PR #1891 compares cold versus
+restored `ios/.build` directories, which contain the SwiftPM generator and pilot
+builds. The first attempt seeds an exact-revision cache; rerun that revision for
+a cache-hit comparison, including restoration time. Keys include architecture,
+Xcode build, package manifest/lockfile and the tested revision. Other events run
+only the cold variant. The Xcode simulator cache remains disabled: the earlier
+comparison measured 237s for restore plus build versus 82s for a cold build.
+Neither cache covers the standalone raw-`swiftc` builds or simulator state.
 Keep the Xcode and simulator versions aligned when updating the image.
 Only `main` runs the distribution job. After the tests pass, it archives the
 Release app for iPhone and iPad and uploads an internal-only build.
