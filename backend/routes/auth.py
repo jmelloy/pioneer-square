@@ -101,6 +101,19 @@ class GuestLoginOut(BaseModel):
     gh_avatar: str
 
 
+class GithubTokenOut(BaseModel):
+    access_token: str
+    username: str | None
+    git_author_name: str | None = None
+    git_author_email: str | None = None
+
+
+class GithubPublishTokenOut(BaseModel):
+    access_token: str
+    username: str
+    expires_at: str
+
+
 class GitIdentityOut(BaseModel):
     name: str
     email: str
@@ -194,7 +207,7 @@ async def github_callback(state: str, code: str | None = None, error: str | None
     return RedirectResponse(url=f"{base}/?{qs}")
 
 
-@router.get("/auth/github/token")
+@router.get("/auth/github/token", response_model=GithubTokenOut, response_model_exclude_unset=True)
 async def get_github_token(
     guild_id: str = Query(...),
     task_id: str | None = Query(None),
@@ -249,7 +262,7 @@ async def get_github_token(
     return resp
 
 
-@router.get("/auth/github/publish-token")
+@router.get("/auth/github/publish-token", response_model=GithubPublishTokenOut)
 async def get_publish_token(
     response: Response,
     guild_id: str = Query(...),

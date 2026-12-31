@@ -97,6 +97,13 @@ struct UsageDetails: View {
     let scope: UsageScope
     @State private var model = UsageDetailsModel()
     @State private var retry = 0
+    @State private var expanded: Bool
+
+    init(workspace: GuildWorkspace, scope: UsageScope, expanded: Bool = false) {
+        self.workspace = workspace
+        self.scope = scope
+        _expanded = State(initialValue: expanded)
+    }
 
     private struct Refresh: Equatable {
         let workspace: UUID
@@ -106,7 +113,7 @@ struct UsageDetails: View {
     }
 
     var body: some View {
-        DisclosureGroup("Token usage and estimated cost") {
+        DisclosureGroup("Token usage and estimated cost", isExpanded: $expanded) {
             if let summary = model.summary {
                 VStack(alignment: .leading, spacing: 8) {
                     LabeledContent("Estimated cost", value: summary.costLabel)
@@ -143,6 +150,8 @@ struct UsageDetails: View {
             } else if model.failed {
                 Text("Couldn’t load usage. No total is available.")
                 Button("Retry usage") { retry += 1 }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Retry usage")
             } else {
                 ProgressView("Loading usage")
             }
