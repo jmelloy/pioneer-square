@@ -3,7 +3,12 @@ import json
 import unittest
 from pathlib import Path
 
-from prepare_openapi import normalize_nullable, prepare_document
+from prepare_openapi import (
+    normalize_nullable,
+    prepare_document,
+    preserve_timestamp_strings,
+    selected_operations,
+)
 
 
 class PrepareOpenAPITests(unittest.TestCase):
@@ -60,7 +65,25 @@ class PrepareOpenAPITests(unittest.TestCase):
         for schema in schemas:
             self.assertEqual(normalize_nullable(schema), schema)
 
-    def test_canonical_input_only_pilot_schemas_and_parameters_change(self):
+    def test_timestamp_mapping_keeps_strings_and_leaves_examples_unchanged(self):
+        schema = {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Exact cursor",
+            "example": {"format": "date-time"},
+        }
+        original = copy.deepcopy(schema)
+        self.assertEqual(
+            preserve_timestamp_strings(schema),
+            {
+                "type": ["string", "null"],
+                "description": "Exact cursor",
+                "example": {"format": "date-time"},
+            },
+        )
+        self.assertEqual(schema, original)
+
+    def test_canonical_input_only_selected_schemas_and_operations_change(self):
         source = Path(__file__).resolve().parents[1] / "openapi.json"
         document = json.loads(source.read_text())
         original = copy.deepcopy(document)
@@ -80,17 +103,22 @@ class PrepareOpenAPITests(unittest.TestCase):
         account = prepared["components"]["schemas"]["AuthMeOut"]
         self.assertEqual(account["properties"]["github_username"]["type"], ["string", "null"])
         self.assertEqual(account["properties"]["scope"]["type"], ["string", "null"])
-        for name in ("AuthMeOut", "ConversationOut"):
-            prepared["components"]["schemas"][name] = original["components"]["schemas"][name]
+        conversation = prepared["components"]["schemas"]["ConversationOut"]
+        self.assertEqual(conversation["properties"]["created_at"]["type"], "string")
+        self.assertNotIn("format", conversation["properties"]["created_at"])
+        self.assertNotIn("format", conversation["properties"]["next_check_at"])
+        self.assertEqual(
+            prepared["components"]["schemas"]["WorkerTaskResponse"],
+            original["components"]["schemas"]["WorkerTaskResponse"],
+        )
         for path, item in prepared["paths"].items():
             for method, operation in item.items():
                 if (
                     isinstance(operation, dict)
-                    and operation.get("operationId") in {"getAccount", "listConversations"}
-                    and "parameters" in operation
+                    and operation.get("operationId") not in selected_operations()
                 ):
-                    operation["parameters"] = original["paths"][path][method]["parameters"]
-        self.assertEqual(prepared, original)
+                    self.assertEqual(operation, original["paths"][path][method])
+        self.assertEqual(len(selected_operations()), 22)
 
 
 if __name__ == "__main__":

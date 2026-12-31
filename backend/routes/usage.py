@@ -17,7 +17,7 @@ from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException
 from models import ApiRequestLog, Conversation, ConversationTask, LlmUsage, Task
-from pydantic import BaseModel, ValidationError, field_serializer
+from pydantic import BaseModel, Field, ValidationError, field_serializer
 from sqlmodel import col, or_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from utils import row_to_dict
@@ -181,7 +181,7 @@ class UsageContribution(BaseModel):
     task_id: str | None
     session_id: str | None
     model: str | None
-    models: list[str]
+    models: list[str] = Field(default_factory=list)
     input_tokens: int
     output_tokens: int
     cache_read_tokens: int

@@ -62,10 +62,34 @@ func checkUsage() async throws {
     precondition(model.summary?.inputTokens == 100)
     precondition(model.summary?.cacheWriteTokens == 40)
     precondition(model.summary?.contributions.first?.models == ["model-a", "model-b"])
-    let unknown = try JSONDecoder().decode(
-        UsageSummary.Contribution.self,
-        from: Data(#"{"id":"foreman:2","source":"foreman","models":[],"inputTokens":0,"outputTokens":0,"cacheReadTokens":0,"cacheWriteTokens":0,"pricingComplete":false,"usageComplete":false}"#.utf8))
+    precondition(model.summary?.contributions.first?.modelLabel == "model-a, model-b")
+    let taskRequest = UsageServer.requests.withLock { $0.last! }
+    precondition(taskRequest.url?.path == "/guilds/first/usage/summary")
+    precondition(taskRequest.url?.query == "task_id=t1")
+    precondition(taskRequest.value(forHTTPHeaderField: "Authorization") == "Bearer account-one")
+    var unknown = try JSONDecoder().decode(
+        UsageContribution.self,
+        from: Data(#"{"id":"foreman:2","source":"foreman","models":[],"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"pricing_complete":false,"usage_complete":false}"#.utf8))
     precondition(unknown.modelLabel == "Unknown model")
+    for models in ["", #","models":null"#] {
+        let legacy = try JSONDecoder().decode(
+            UsageContribution.self,
+            from: Data(#"{"id":"foreman:2","source":"foreman","model":"legacy-model"\#(models),"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"pricing_complete":false,"usage_complete":false}"#.utf8))
+        precondition(legacy.models == nil && legacy.modelLabel == "legacy-model")
+    }
+    unknown.model = "legacy-model"
+    precondition(unknown.modelLabel == "legacy-model")
+    unknown.models = ["", "current-model"]
+    precondition(unknown.modelLabel == "current-model")
+    unknown.models = []
+    unknown.model = ""
+    precondition(unknown.modelLabel == "Unknown model")
+    var subtotal = model.summary!
+    subtotal.currency = nil
+    subtotal.estimatedCost = nil
+    precondition(subtotal.currencyLabel == "USD")
+    precondition(
+        subtotal.costLabel == "\(UsageSummary.money(0.25, currency: "USD")) known subtotal · total incomplete")
     precondition(UsageSummary.money(0.000001, currency: "USD") == "<0.0001 USD")
     precondition(!UsageSummary.money(0, currency: "USD").contains("<"))
     precondition(model.summary?.costLabel.contains("USD") == true)

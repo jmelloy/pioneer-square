@@ -24,7 +24,7 @@ private final class ConversationPaginationServer: URLProtocol, @unchecked Sendab
         let status: Int
         var held = false
         if url.path == "/api/guilds/pagination/conversations/1" {
-            data = Data(#"{"id":1}"#.utf8)
+            data = Data(#"{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":1,"status":"active"}"#.utf8)
             status = 200
         } else {
             precondition(url.path == "/api/guilds/pagination/conversations/1/messages")

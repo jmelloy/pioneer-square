@@ -56,9 +56,14 @@ func checkNetworkDiagnostics() async throws {
         origin: URL(string: "https://diagnostics.invalid")!, session: URLSession(configuration: config))
 
     let success = Task {
-        let result: [String: String] = try await client.request(
-            URL(string: "https://user:password@test.invalid:8443/test?code=secret#private")!,
-            method: "POST", token: "secret", body: ["code_verifier": "private"])
+        var request = URLRequest(url:
+            URL(string: "https://user:password@test.invalid:8443/test?code=secret#private")!)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["code_verifier": "private"])
+        let transport = PioneerTransport(client: client, token: "secret")
+        let (data, _) = try await transport.send(request)
+        let result = try JSONDecoder().decode([String: String].self, from: data)
+        await transport.finish()
         return result
     }
     try await until { DiagnosticsServer.paths == ["/test"] }
@@ -148,7 +153,7 @@ func checkNetworkDiagnostics() async throws {
     let alertPath = "/guilds/abc123/tasks/t-example/alert"
     try await until { DiagnosticsServer.paths == [alertPath, "/guilds"] }
     DiagnosticsServer.complete(alertPath, json: #"{"id":"t-example","state":"done","description":"Test"}"#)
-    DiagnosticsServer.complete("/guilds", json: #"[{"id":"abc123"}]"#)
+    DiagnosticsServer.complete("/guilds", json: #"[{"id":"abc123","created_at":"2026-01-01T00:00:00.123456Z","agent_count":0}]"#)
     let opened = await open.value
     precondition(opened == .opened && session.guildID == "abc123")
     session.workspace?.dismissAlert()

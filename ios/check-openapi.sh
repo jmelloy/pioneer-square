@@ -10,10 +10,11 @@ esac
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-python3 -m unittest discover -s OpenAPIPilot -p 'test_*.py'
-python3 OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
+python3 -B -m unittest discover -s OpenAPIPilot -p 'test_*.py'
+python3 -B OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
 swift run --force-resolved-versions swift-openapi-generator generate "$scratch/openapi.json" \
     --config OpenAPIPilot/openapi-generator-config.yaml --output-directory "$scratch/generated"
+python3 -B OpenAPIPilot/extend_enums.py "$scratch/generated"
 
 if [[ ${1:-} == --check ]]; then
     diff -ru OpenAPIPilot/Generated "$scratch/generated"

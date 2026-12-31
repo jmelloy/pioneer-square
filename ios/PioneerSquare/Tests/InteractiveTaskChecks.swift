@@ -5,11 +5,14 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
     static let permission = Mutex<Bool?>(nil)
     static let busy = Mutex(false)
     static let attempts = Mutex<[[String: String]]>([])
+    static let startReceipt = Mutex<String?>(nil)
     static let visible = Mutex(false)
     static let taskState = Mutex("pending")
     static let options = Mutex(#"{"state":"pending","actions":["cancel"]}"#)
     static let controlsUnavailable = Mutex(false)
     static let submissions = Mutex<[[String: String]]>([])
+    static let actionReceipt = Mutex(#"{"taskId":"t-new","status":"accepted"}"#)
+    static let actionFailure = Mutex(false)
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -51,8 +54,11 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
             let body = request.testBody()
             precondition(UUID(uuidString: body["request_id"] ?? "") != nil)
             Self.submissions.withLock { $0.append(body) }
-            json = #"{"taskId":"t-new","status":"accepted"}"#
+            json = Self.actionReceipt.withLock { $0 }
+            if Self.actionFailure.withLock({ $0 }) { status = 503 }
         case ("POST", "/guilds/shop/agents/a-1/run"), ("POST", "/guilds/shop/agents/a-2/run"):
+            precondition(
+                request.value(forHTTPHeaderField: "Content-Type") == "application/json; charset=utf-8")
             let fields = request.testBody()
             precondition(UUID(uuidString: fields["request_id"] ?? "") != nil)
             Self.attempts.withLock { $0.append(fields) }
@@ -61,12 +67,14 @@ private final class InteractiveTaskServer: URLProtocol, @unchecked Sendable {
                 json = "{}"
             } else {
                 precondition(url.path == "/guilds/shop/agents/a-2/run")
-                json = #"{"status":"started","taskId":"t-new","agentId":"a-2","tool":"codex"}"#
+                json = Self.startReceipt.withLock { $0 }
+                    ?? #"{"status":"started","taskId":"t-new","agentId":"a-2","tool":"codex"}"#
             }
         default: fatalError("Unexpected request: \(url.path)")
         }
         let response = HTTPURLResponse(
-            url: url, statusCode: status, httpVersion: nil, headerFields: nil)!
+            url: url, statusCode: status, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
         client?.urlProtocolDidFinishLoading(self)
@@ -142,6 +150,21 @@ func checkInteractiveTask() async throws {
     precondition(
         attempts[3].filter { $0.key != "request_id" } == ["tool": "codex", "prompt": "Build"])
     try await checkInteractiveControls(workspace)
+
+    for receipt in [
+        #"{"status":"started","taskId":"","agentId":"a-2","tool":"codex"}"#,
+        #"{"status":"queued","taskId":"t-new","agentId":"a-2","tool":"codex"}"#,
+        #"{"status":"started","agentId":"a-2","tool":"codex"}"#,
+    ] {
+        InteractiveTaskServer.startReceipt.withLock { $0 = receipt }
+        do {
+            _ = try await workspace.api.startRun(
+                agentID: "a-2",
+                body: StartRequest(prompt: "Build", requestId: UUID().uuidString, tool: "codex"))
+            preconditionFailure("An invalid start receipt must not confirm a task")
+        } catch {}
+    }
+    InteractiveTaskServer.startReceipt.withLock { $0 = nil }
 }
 
 @MainActor
@@ -169,7 +192,9 @@ private func checkInteractiveControls(_ workspace: GuildWorkspace) async throws 
     precondition(InteractiveTaskServer.submissions.withLock { $0.isEmpty })
     controls.draft = " Continue the session "
     await controls.send(.message, run: working, workspace: workspace)
-    precondition(controls.draft.isEmpty && controls.feedback == "Request accepted.")
+    precondition(
+        controls.draft.isEmpty && controls.feedback == "Request accepted.",
+        "Unknown nonempty receipt statuses such as accepted remain valid")
 
     let paused = await load("awaiting-review", actions: ["redirect", "cancel", "finalize"])
     precondition(controls.actions(for: paused) == [.redirect, .finalize, .cancel])
@@ -214,4 +239,32 @@ private func checkInteractiveControls(_ workspace: GuildWorkspace) async throws 
     precondition(submissions[1]["instructions"] == "Resume with these instructions")
     precondition(submissions[2]["instructions"] == nil && submissions[3]["instructions"] == nil)
     precondition(Set(submissions.compactMap { $0["request_id"] }).count == 4)
+
+    for receipt in [
+        #"{"taskId":"another-task","status":"sent"}"#,
+        #"{"taskId":"t-new","status":""}"#,
+    ] {
+        InteractiveTaskServer.actionReceipt.withLock { $0 = receipt }
+        do {
+            try await workspace.api.submit(
+                "t-new", body: .init(action: .message, requestId: UUID().uuidString, state: "working"))
+            preconditionFailure("An invalid receipt must not confirm an action")
+        } catch {}
+    }
+    InteractiveTaskServer.actionReceipt.withLock {
+        $0 = #"{"taskId":"t-new","status":"accepted"}"#
+    }
+    let retryControls = RunControls()
+    await retryControls.load(workspace, run: active)
+    retryControls.draft = "Retried directive"
+    InteractiveTaskServer.actionFailure.withLock { $0 = true }
+    await retryControls.send(.message, run: active, workspace: workspace)
+    precondition(retryControls.draft == "Retried directive")
+    let first = InteractiveTaskServer.submissions.withLock { $0.last! }
+    InteractiveTaskServer.actionFailure.withLock { $0 = false }
+    await retryControls.send(.message, run: active, workspace: workspace)
+    let retried = InteractiveTaskServer.submissions.withLock { $0.last! }
+    precondition(first == retried, "An explicit retry must reuse the exact typed request and UUID")
+    precondition(retryControls.draft.isEmpty)
+    precondition(InteractiveTaskServer.submissions.withLock { $0.count } == 8)
 }

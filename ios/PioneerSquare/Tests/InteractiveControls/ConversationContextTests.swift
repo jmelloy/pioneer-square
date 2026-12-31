@@ -100,11 +100,12 @@ final class ConversationContextTests: XCTestCase {
         openContext(app)
         let input = text("Input tokens", in: app)
         let form = app.collectionViews.firstMatch
+        // Short drags avoid skipping the target row on smaller iPhones at large text sizes.
         for _ in 0..<28 {
             if input.exists && input.isHittable { break }
             form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75))
                 .press(forDuration: 0.05, thenDragTo:
-                    form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+                    form.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)))
         }
         XCTAssertTrue(input.exists && input.isHittable, app.debugDescription)
         XCTAssertTrue(app.buttons["Done"].isHittable)

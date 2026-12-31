@@ -13,7 +13,7 @@ struct ConversationContext: View {
                         LabeledContent("Name", value: conversation.title)
                         LabeledContent("ID", value: String(conversation.id))
                         LabeledContent(
-                            "Status", value: conversation.status?.capitalized ?? "Unavailable")
+                            "Status", value: conversation.status.capitalized)
                         LabeledContent("Owner", value: conversation.userId ?? "Shared conversation")
                     } else if let error = model.loadError {
                         Text(error)

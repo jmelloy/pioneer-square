@@ -132,7 +132,7 @@ final class WorkspaceSession {
         do {
             let verifier = NativeLogin.newVerifier()
             let login = try await client.startLogin(verifier: verifier)
-            let callback = try await authenticate(login.url)
+            let callback = try await authenticate(login.authorizationURL)
             let credential = try await client.exchange(
                 login: login, callback: callback, verifier: verifier)
             do {

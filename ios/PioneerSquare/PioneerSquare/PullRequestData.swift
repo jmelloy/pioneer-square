@@ -1,118 +1,78 @@
 import Foundation
+import GeneratedAPI
 import Observation
 
-struct PullRequest: Decodable {
-    struct File: Decodable, Identifiable {
-        let path: String
-        let previousPath: String?
-        let status: String
-        let additions: Int
-        let deletions: Int
-        var id: String { path }
+typealias PullRequest = Components.Schemas.PullRequestOut
+typealias PullRequestFile = Components.Schemas.PullRequestFileOut
+
+extension PullRequest {
+    typealias File = Components.Schemas.PullRequestFileSummaryOut
+    typealias Check = Components.Schemas.PullRequestCheckOut
+
+    var link: URL? {
+        guard let link = URL(string: url), link.scheme == "https" else { return nil }
+        return link
     }
-
-    struct Check: Decodable {
-        let name: String
-        let state: String
-        let url: String?
-
-        enum Outcome { case passed, failed, waiting }
-        var outcome: Outcome {
-            switch state {
-            case "success", "neutral", "skipped": .passed
-            case "queued", "in_progress", "pending", "waiting", "requested": .waiting
-            default: .failed
-            }
-        }
-        var link: URL? {
-            guard let url, let link = URL(string: url), link.scheme == "https" else { return nil }
-            return link
-        }
-    }
-
-    struct Checks: Decodable {
-        let items: [Check]
-        /// Sources the server could not read. Their absence is not a passing result.
-        let unavailable: [String]
-        let truncated: Bool
-    }
-
-    let repo: String
-    let number: Int
-    let title: String
-    let state: String
-    let url: URL
-    let base: String
-    let head: String
-    let headSha: String
-    let files: [File]
-    let changedFiles: Int
-    let filesTruncated: Bool
-    let checks: Checks
 }
 
-struct PullRequestFile: Decodable {
-    struct Comment: Decodable, Identifiable {
-        let id: Int
-        let author: String?
-        let body: String
-        let line: Int?
-        let originalLine: Int?
-        let side: String?
-        let fileLevel: Bool
-        let inReplyToId: Int?
+extension GeneratedAPI.Components.Schemas.PullRequestFileSummaryOut: Swift.Identifiable {
+    public var id: String { path }
+}
 
-        var location: String {
-            if fileLevel { return "File comment" }
-            let side = side == "LEFT" ? "old line" : "line"
-            if let line { return "\(side.capitalized) \(line)" }
-            if let originalLine { return "Outdated · \(side) \(originalLine)" }
-            return "Outdated"
+extension PullRequest.Check {
+    enum Outcome { case passed, failed, waiting }
+    var outcome: Outcome {
+        switch state {
+        case "success", "neutral", "skipped": .passed
+        case "queued", "in_progress", "pending", "waiting", "requested": .waiting
+        default: .failed
         }
     }
+    var link: URL? {
+        guard let url, let link = URL(string: url), link.scheme == "https" else { return nil }
+        return link
+    }
+}
 
-    let path: String
-    let headSha: String
-    let diffState: String
-    let patch: String?
-    let comments: [Comment]
-    let commentsTruncated: Bool
+extension GeneratedAPI.Components.Schemas.PullRequestCommentOut: Swift.Identifiable {
+    var location: String {
+        if fileLevel { return "File comment" }
+        let side = side == "LEFT" ? "old line" : "line"
+        if let line { return "\(side.capitalized) \(line)" }
+        if let originalLine { return "Outdated · \(side) \(originalLine)" }
+        return "Outdated"
+    }
+}
 
+extension PullRequestFile {
     /// Why there is no diff, or why it is incomplete. A diff is never silently blank.
     var notice: String? {
         switch diffState {
-        case "text": patch == nil ? "Diff unavailable." : nil
-        case "truncated": "This diff is truncated. Open in GitHub to see the rest."
-        case "too_large": "This diff is too large to show here. Open in GitHub to see it."
-        case "binary": "Binary or empty file. There is no text diff."
-        case "unchanged": "Renamed or copied without content changes."
-        default: "Diff unavailable."
+        case .text: patch == nil ? "Diff unavailable." : nil
+        case .truncated: "This diff is truncated. Open in GitHub to see the rest."
+        case .tooLarge: "This diff is too large to show here. Open in GitHub to see it."
+        case .binary: "Binary or empty file. There is no text diff."
+        case .unchanged: "Renamed or copied without content changes."
+        case .unknown: "Diff unavailable."
         }
     }
 }
 
 extension WorkspaceAPI {
-    private func pullRequestURL(_ taskID: String) -> URL {
-        base.appending(path: "tasks").appending(component: taskID).appending(path: "pull-request")
-    }
-
     func pullRequest(_ taskID: String) async throws -> PullRequest {
-        try await client.request(pullRequestURL(taskID), token: token)
+        try await client.generated(token: token) {
+            try await $0.getPullRequest(path: .init(guildId: guild, taskId: taskID)).ok.body.json
+        }
     }
 
     func pullRequestFile(_ taskID: String, path: String, headSHA: String) async throws
         -> PullRequestFile
     {
-        var url = URLComponents(
-            url: pullRequestURL(taskID).appending(path: "file"), resolvingAgainstBaseURL: false)!
-        url.queryItems = [
-            URLQueryItem(name: "path", value: path),
-            URLQueryItem(name: "head_sha", value: headSHA),
-        ]
-        // Servers read a literal plus as a space, and file names may contain one.
-        url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(
-            of: "+", with: "%2B")
-        return try await client.request(url.url!, token: token)
+        try await client.generated(token: token) {
+            try await $0.getPullRequestFile(
+                path: .init(guildId: guild, taskId: taskID),
+                query: .init(path: path, headSha: headSHA)).ok.body.json
+        }
     }
 }
 
@@ -134,11 +94,12 @@ final class ReviewModel<Value> {
         defer { if current == revision { loading = false } }
         do {
             let result = try await fetch()
-            guard current == revision, !Task.isCancelled else { return }
-            value = result
+            guard current == revision else { return }
+            value = Task.isCancelled ? nil : result
         } catch {
-            guard current == revision, !Task.isCancelled else { return }
+            guard current == revision else { return }
             value = nil
+            guard !Task.isCancelled else { return }
             if let rejected = error as? PioneerClient.Rejected {
                 failure = rejected.message
                 headChanged =

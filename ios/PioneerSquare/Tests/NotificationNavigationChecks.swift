@@ -23,16 +23,21 @@
             let json: String
             switch request.url!.path {
             case "/auth/me": json = #"{"github_user_id":"notification-check"}"#
-            case "/guilds": json = #"[{"id":"abc123"},{"id":"other"}]"#
+            case "/guilds": json = #"[{"id":"abc123","created_at":"2026-01-01T00:00:00.123456Z","agent_count":0},{"id":"other","created_at":"2026-01-01T00:00:00Z","agent_count":0}]"#
             case "/guilds/abc123", "/guilds/other": json = #"{"agents":[],"workers":[]}"#
             case "/guilds/abc123/tasks/inbox", "/guilds/other/tasks/inbox": json = "[]"
             case "/api/guilds/abc123/conversations", "/api/guilds/other/conversations": json = "[]"
+            case "/guilds/abc123/usage/summary", "/guilds/other/usage/summary":
+                json = #"{"currency":"USD","input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"estimated_cost":null,"known_cost":null,"pricing_complete":false,"usage_complete":false,"contributions":[]}"#
             case let path where path.hasSuffix("/alert"):
                 let task = request.url!.deletingLastPathComponent().lastPathComponent
                 json = "{\"id\":\"\(task)\",\"state\":\"done\",\"description\":\"Completed task\"}"
             case let path where path.hasSuffix("/actions"):
                 json = #"{"state":"done","actions":[]}"#
-            default: preconditionFailure("Unexpected notification-check request")
+            case let path where path.hasSuffix("/logs"):
+                json = #"{"logs":[],"next_cursor":null}"#
+            default:
+                preconditionFailure("Unexpected notification-check request: \(request.url!.path)")
             }
             let response = HTTPURLResponse(
                 url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!

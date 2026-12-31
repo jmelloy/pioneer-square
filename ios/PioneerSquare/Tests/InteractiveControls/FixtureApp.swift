@@ -33,7 +33,7 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
             let count = Self.conversationReads.withLock { $0 += 1; return $0 }
             if Self.scenario == "context-failure" && count == 1 { status = 503 }
             let owner = Self.scenario == "context-viewer" ? "another-user" : "fixture"
-            json = #"{"id":42,"name":"Context fixture","status":"active","user_id":"\#(owner)"}"#
+            json = #"{"id":42,"guild_id":1,"name":"Context fixture","status":"active","user_id":"\#(owner)","discord_thread_id":null,"created_at":"2026-12-31T06:00:00Z","updated_at":"2026-12-31T06:00:00Z"}"#
         case ("GET", "/api/guilds/fixture/conversations/42/messages"):
             json = #"{"messages":[],"has_previous":false}"#
         case ("GET", "/guilds/fixture/tasks/inbox"):
@@ -71,7 +71,7 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
             if body["action"] == "cancel" { Self.state.withLock { $0 = "cancelled" } }
             if body["action"] == "finalize" { Self.state.withLock { $0 = "done" } }
             if body["action"] == "redirect" { Self.state.withLock { $0 = "working" } }
-            json = #"{"taskId":"t-ui","status":"accepted"}"#
+            json = #"{"taskId":"t-ui","status":"sent"}"#
         case ("GET", "/guilds/fixture/tasks/t-ui/logs"):
             json =
                 #"{"logs":[{"line":"Fixture worker output","timestamp":null}],"next_cursor":null}"#
@@ -86,7 +86,8 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
         default: fatalError("Unexpected fixture request: \(request.httpMethod!) \(request.url!)")
         }
         let response = HTTPURLResponse(
-            url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+            url: request.url!, statusCode: status, httpVersion: nil,
+            headerFields: ["Content-Type": "application/json"])!
         let data = Data(json.utf8)
         let reply: @Sendable () -> Void = {
             self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)

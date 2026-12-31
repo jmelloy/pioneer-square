@@ -1,10 +1,21 @@
 import CryptoKit
 import Foundation
+import GeneratedAPI
 
-struct NativeLogin: Decodable {
+typealias NativeLogin = Components.Schemas.NativeLoginOut
+
+extension NativeLogin {
     static let scheme = "pioneersquare"
-    let url: URL
-    let state: String
+
+    var authorizationURL: URL {
+        get throws {
+            guard let url = URL(string: url), url.scheme == "https", url.host == "github.com",
+                url.path == "/login/oauth/authorize", url.user == nil, url.password == nil,
+                !state.isEmpty
+            else { throw URLError(.badServerResponse) }
+            return url
+        }
+    }
 
     static func newVerifier() -> String {
         SymmetricKey(size: .bits256).withUnsafeBytes { base64URL(Data($0)) }

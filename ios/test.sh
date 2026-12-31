@@ -1,7 +1,12 @@
 #!/bin/bash
 set -euo pipefail
-bash "$(dirname "$0")/check-openapi.sh" --check
-cd "$(dirname "$0")/PioneerSquare"
+cd "$(dirname "$0")"
+bash check-openapi.sh --check
+swift build --force-resolved-versions --product GeneratedAPI
+package_bin=$(swift build --force-resolved-versions --show-bin-path)
+link_flags=(-target "$(uname -m)-apple-macosx15.0" -I "$package_bin" -I "$package_bin/Modules"
+    -L "$package_bin" -lGeneratedAPI -Xlinker -rpath -Xlinker "$package_bin")
+cd PioneerSquare
 
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
@@ -13,9 +18,9 @@ for file in PioneerSquare/*.swift; do
 done
 
 # Exercise both the shipping HTTPS policy and the debug loopback exception.
-swiftc -swift-version 6 "${sources[@]}" Tests/*.swift -o "$scratch/checks"
+swiftc -swift-version 6 "${link_flags[@]}" "${sources[@]}" Tests/*.swift -o "$scratch/checks"
 "$scratch/checks"
-swiftc -swift-version 6 -D DEBUG "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
+swiftc -swift-version 6 -D DEBUG "${link_flags[@]}" "${sources[@]}" Tests/*.swift -o "$scratch/debug-checks"
 PIONEER_BACKEND_URL=http://localhost:8000 "$scratch/debug-checks"
 
 # CI runs simulator boot, build and execution as separately timed steps.

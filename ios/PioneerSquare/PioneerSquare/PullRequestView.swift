@@ -37,8 +37,10 @@ struct PullRequestView: View {
                 LabeledContent("State", value: pull.state.capitalized)
                 LabeledContent("Base", value: pull.base)
                 LabeledContent("Head", value: "\(pull.head) · \(pull.headSha.prefix(7))")
-                Link(destination: pull.url) {
-                    Label("Open in GitHub", systemImage: "arrow.up.right.square")
+                if let url = pull.link {
+                    Link(destination: url) {
+                        Label("Open in GitHub", systemImage: "arrow.up.right.square")
+                    }
                 }
             }
             Section("Checks") {
@@ -67,7 +69,7 @@ struct PullRequestView: View {
                         PullRequestFileView(
                             workspace: workspace, taskID: taskID, fromAlert: fromAlert,
                             file: file, headSHA: pull.headSha,
-                            url: pull.url.appending(path: "files"))
+                            url: pull.link?.appending(path: "files"))
                     } label: {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(file.path).font(.callout.monospaced())
@@ -138,7 +140,7 @@ private struct PullRequestFileView: View {
     let fromAlert: Bool
     let file: PullRequest.File
     let headSHA: String
-    let url: URL
+    let url: URL?
     @State private var model = ReviewModel<PullRequestFile>()
     @Environment(\.dismiss) private var dismiss
 
@@ -183,8 +185,10 @@ private struct PullRequestFileView: View {
                 if let notice = diff.notice {
                     Label(notice, systemImage: "info.circle")
                 }
-                Link(destination: url) {
-                    Label("Open in GitHub", systemImage: "arrow.up.right.square")
+                if let url {
+                    Link(destination: url) {
+                        Label("Open in GitHub", systemImage: "arrow.up.right.square")
+                    }
                 }
             }
             // Above the diff, so a long patch does not bury the discussion.
