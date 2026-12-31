@@ -48,13 +48,13 @@ def pinned_worker(tmp_path, monkeypatch):
             return httpx.Response(
                 200, json={"issuer": "https://issuer.example", "audience": "guild-enrollment"}
             )
-        assert request.url.path == "/guilds/guild/worker-enrollments"
+        assert request.url.path == f"/guilds/{config.guild_id}/worker-enrollments"
         assert request.headers["Authorization"] == "Bearer oauth-proof"
         if config.worker_id:
             assert json.loads(request.content)["worker_id"] == "w-approved"
         else:
             assert "worker_id" not in json.loads(request.content)
-        assert json.loads(request.content)["dnsid_domain"] == "agent.example"
+        assert json.loads(request.content)["dnsid_domain"] == config.dnsid_domain
         return httpx.Response(
             200, json={"status": "approved", "id": "w-approved", "auth_token": "worker-secret"}
         )
@@ -71,24 +71,10 @@ def pinned_worker(tmp_path, monkeypatch):
     return config, worker, mint, provision
 
 
-@pytest.mark.parametrize("legacy_state", [False, True])
 @pytest.mark.parametrize("explicit_token", [False, True])
-async def test_dnsid_mapping_is_verified_then_reused(
-    pinned_worker, monkeypatch, legacy_state, explicit_token
-):
+async def test_dnsid_mapping_is_verified_then_reused_in_memory(pinned_worker, explicit_token):
     config, worker, mint, provision = pinned_worker
     state_path = config.config_path.with_name("pioneer-worker.state.json")
-    if legacy_state:
-        state_path.write_text(
-            json.dumps(
-                {
-                    "backend_url": config.http_url,
-                    "guild_id": config.guild_id,
-                    "worker_id": config.worker_id,
-                    "auth_token": "worker-secret",
-                }
-            )
-        )
     if explicit_token:
         config.auth_token = "worker-secret"
     await worker._register()
@@ -100,22 +86,18 @@ async def test_dnsid_mapping_is_verified_then_reused(
     provision.assert_not_called()
     assert config.worker_id == "w-approved"
     assert config.auth_token == "worker-secret"
-    assert json.loads(state_path.read_text())["dnsid_domain"] == "agent.example"
+    assert not state_path.exists()
 
-    config.auth_token = "worker-secret" if explicit_token else None
-    restarted = Worker(config)
-    no_http = AsyncMock(side_effect=AssertionError("Verified cached mapping needs no reenrollment"))
-    monkeypatch.setattr(restarted, "_http", no_http)
-    await restarted._register()
-    no_http.assert_not_called()
+    await worker._register()
+    mint.assert_called_once()
     assert config.worker_id == "w-approved"
     assert config.dnsid_domain == "agent.example"
     assert config.auth_token == "worker-secret"
 
 
 @pytest.mark.parametrize("explicit_token", [False, True])
-async def test_configured_domain_cannot_label_unrelated_cached_credentials(
-    pinned_worker, monkeypatch, explicit_token
+async def test_obsolete_cached_credentials_do_not_replace_live_domain_proof(
+    pinned_worker, explicit_token
 ):
     config, worker, mint, provision = pinned_worker
     path = config.config_path.with_name("pioneer-worker.state.json")
@@ -131,13 +113,11 @@ async def test_configured_domain_cannot_label_unrelated_cached_credentials(
     path.write_text(original)
     if explicit_token:
         config.auth_token = "worker-secret"
-    no_http = AsyncMock(side_effect=AssertionError("Mismatched DNSid must fail before HTTP"))
-    monkeypatch.setattr(worker, "_http", no_http)
-    with pytest.raises(ValueError, match="dnsid_domain"):
-        await worker._register()
+    await worker._register()
     assert path.read_text() == original
-    no_http.assert_not_called()
-    mint.assert_not_called()
+    assert config.dnsid_domain == "agent.example"
+    assert config.auth_token == "worker-secret"
+    mint.assert_called_once()
     provision.assert_not_called()
 
 
@@ -153,21 +133,27 @@ async def test_domain_only_config_recovers_the_worker_id(pinned_worker, monkeypa
     config.worker_id = None
     config.auth_token = None
     restarted = Worker(config)
-    no_http = AsyncMock(
-        side_effect=AssertionError("Domain-only restart must reuse its verified mapping")
-    )
-    monkeypatch.setattr(restarted, "_http", no_http)
+    monkeypatch.setattr(restarted, "_http", worker._http)
     await restarted._register()
     assert config.worker_id == "w-approved"
     assert config.auth_token == "worker-secret"
-    no_http.assert_not_called()
+    assert mint.call_count == 2
 
 
-async def test_changed_explicit_token_requires_fresh_domain_proof(pinned_worker):
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("auth_token", "different-worker-token"),
+        ("backend_url", "https://other.example"),
+        ("guild_id", "other-guild"),
+        ("dnsid_domain", "another.example"),
+    ],
+)
+async def test_changed_registration_requires_fresh_domain_proof(pinned_worker, field, value):
     config, worker, mint, provision = pinned_worker
     await worker._register()
     mint.reset_mock()
-    config.auth_token = "different-worker-token"
+    setattr(config, field, value)
     await worker._register()
     mint.assert_called_once()
     assert config.auth_token == "worker-secret"

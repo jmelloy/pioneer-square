@@ -1,7 +1,7 @@
-"""A restart reuses worker credentials; configuration never changes identity silently."""
+"""Registration is loaded at startup and credentials stay in process memory."""
 
-import json
 import os
+from dataclasses import replace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -40,10 +40,7 @@ def registration_client(worker, monkeypatch, response):
     )
 
 
-@pytest.mark.parametrize("configured_id", [None, "w-persistent"])
-async def test_registration_is_private_and_reused_after_restart(
-    config, monkeypatch, caplog, configured_id
-):
+async def test_registration_stays_in_memory(config, monkeypatch, caplog):
     worker = Worker(config)
     config.auth_token = "member-login"
     monkeypatch.setenv("PIONEER_AUTH_TOKEN", "member-login")
@@ -54,84 +51,49 @@ async def test_registration_is_private_and_reused_after_restart(
     )
     await worker._register()
     path = config.config_path.with_name("pioneer-worker.state.json")
-    assert path.stat().st_mode & 0o777 == 0o600
-    saved = json.loads(path.read_text())
-    assert saved["worker_id"] == "w-persistent"
-    assert saved["auth_token"] == "worker-secret"
-    assert "member-login" not in path.read_text()
+    assert not path.exists()
+    assert config.worker_id == "w-persistent"
+    assert config.auth_token == "worker-secret"
     assert "worker-secret" not in caplog.text
     assert os.environ.get("PIONEER_AUTH_TOKEN") is None
     assert worker._env_for_tool("codex")["PIONEER_AUTH_TOKEN"] == "worker-secret"
 
-    config.worker_id = configured_id
-    config.auth_token = None
-    restarted = Worker(config)
-    no_http = AsyncMock(side_effect=AssertionError("Restart must not register again"))
-    monkeypatch.setattr(restarted, "_http", no_http)
-    monkeypatch.setenv("DNSID_API_KEY", "not-needed-on-restart")
-    await restarted._register()
-    no_http.assert_not_called()
-    assert config.worker_id == "w-persistent"
-    assert config.auth_token == "worker-secret"
-    assert restarted._worker_name == "Builder"
-    assert os.environ.get("DNSID_API_KEY") is None
-
-
-async def test_bootstrap_token_does_not_overwrite_existing_registration(config, monkeypatch):
-    config.auth_token = "member-login"
-    worker = Worker(config)
-    registration_client(worker, monkeypatch, {"id": "w-original", "auth_token": "worker-secret"})
+    no_http = AsyncMock(side_effect=AssertionError("In-memory registration must be reused"))
+    monkeypatch.setattr(worker, "_http", no_http)
     await worker._register()
-    path = config.config_path.with_name("pioneer-worker.state.json")
-    original = path.read_text()
-    config.worker_id = None
-    config.auth_token = "member-login"
-    restarted = Worker(config)
-    no_http = AsyncMock(
-        side_effect=AssertionError("Explicit bootstrap token must not replace saved identity")
-    )
-    monkeypatch.setattr(restarted, "_http", no_http)
-    with pytest.raises(ValueError, match="unset the bootstrap"):
-        await restarted._register()
-    assert path.read_text() == original
     no_http.assert_not_called()
+    assert worker._worker_name == "Builder"
+    assert not path.exists()
 
 
-@pytest.mark.parametrize(
-    "field,value",
-    [("backend_url", "https://other.example"), ("guild_id", "other"), ("worker_id", "w-other")],
-)
-async def test_saved_credentials_cannot_cross_backend_guild_or_worker(
-    config, monkeypatch, field, value
-):
-    worker = Worker(config)
-    config.auth_token = "member-login"
-    registration_client(worker, monkeypatch, {"id": "w-original", "auth_token": "worker-secret"})
-    await worker._register()
-    path = config.config_path.with_name("pioneer-worker.state.json")
-    original = path.read_text()
-    config.auth_token = None
-    setattr(config, field, value)
-    restarted = Worker(config)
-    no_http = AsyncMock(side_effect=AssertionError("Mismatched state must fail before HTTP"))
-    monkeypatch.setattr(restarted, "_http", no_http)
-    with pytest.raises(ValueError, match="state"):
-        await restarted._register()
-    assert path.read_text() == original
-    no_http.assert_not_called()
+async def test_restart_loads_fresh_registration(config, monkeypatch):
+    startup = replace(config, auth_token="member-login")
+    for wid, token, name in (
+        ("w-first", "first-token", "First"),
+        ("w-second", "second-token", "Second"),
+    ):
+        worker = Worker(replace(startup))
+        registration_client(worker, monkeypatch, {"id": wid, "auth_token": token, "name": name})
+        await worker._register()
+        assert worker.cfg.worker_id == wid
+        assert worker.cfg.auth_token == token
+        assert worker._worker_name == name
+        assert not config.config_path.with_name("pioneer-worker.state.json").exists()
+    assert startup.worker_id is None
+    assert startup.auth_token == "member-login"
 
 
 @pytest.mark.parametrize("contents", ["not json", "[]", "{}", '{"auth_token": 3}'])
-async def test_invalid_state_fails_without_registering(config, monkeypatch, contents):
+async def test_obsolete_state_is_ignored_without_reading_or_writing(config, monkeypatch, contents):
     path = config.config_path.with_name("pioneer-worker.state.json")
     path.write_text(contents)
+    config.auth_token = "member-login"
     worker = Worker(config)
-    no_http = AsyncMock(side_effect=AssertionError("Invalid state must not trigger registration"))
-    monkeypatch.setattr(worker, "_http", no_http)
-    with pytest.raises(ValueError, match="state"):
-        await worker._register()
+    registration_client(worker, monkeypatch, {"id": "w-fresh", "auth_token": "fresh-token"})
+    await worker._register()
+    assert config.worker_id == "w-fresh"
+    assert config.auth_token == "fresh-token"
     assert path.read_text() == contents
-    no_http.assert_not_called()
 
 
 async def test_explicit_credentials_win_without_loading_state(config, monkeypatch):
@@ -272,7 +234,7 @@ async def test_worker_id_alone_never_creates_a_new_worker(config, monkeypatch):
     no_http.assert_not_called()
 
 
-async def test_incomplete_registration_is_not_persisted(config, monkeypatch):
+async def test_incomplete_registration_does_not_update_memory(config, monkeypatch):
     config.auth_token = "member-login"
     worker = Worker(config)
     registration_client(worker, monkeypatch, {"id": "w-incomplete"})
