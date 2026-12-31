@@ -160,11 +160,19 @@ Retrying the same submission in the open form reuses its request ID. The server 
 ambiguous deliveries rather than sending them again. Changing the instructions or reopening
 this form creates a new request.
 
-All windows share one guild connection. The app closes it in the background, then
-rechecks membership and refreshes tasks, open conversations and log pages when it
-returns or the network changes. If live updates stop, the app retries with backoff
-(up to 30 seconds). **Retry** starts another attempt immediately when online.
-Drafts stay in memory during reconnects; the app never resends a directive for you.
+All windows share one guild connection. Actual backgrounding closes the socket and cancels
+pending list refreshes; brief inactive transitions do not reconnect it. On foreground or a
+network change, the app rechecks membership, opens a fresh socket and accepts one workspace
+snapshot (one Inbox request and one active conversation-list request). Repeated reports of the
+same connectivity do not start another connection. Open conversation history resumes from its
+last fetched `since` timestamp, paging through a larger gap before advancing that timestamp;
+open logs and archive/search results also refresh after reconnect. There is no guild-wide
+WebSocket replay cursor or incremental Inbox API, so wake recovery needs that list snapshot.
+Ordinary live chat updates its own history and plain Foreman preview, not both workspace lists.
+Task/lifecycle events and the owner's task-scoped answers can still invalidate the snapshot.
+On socket errors, the app retries with backoff (up to 30 seconds). **Retry** starts another
+attempt immediately when online. Drafts stay in memory during reconnects; the app never
+resends a directive for you.
 Previously visited guilds retain their workspace snapshots in memory for the signed-in
 session. Switching back shows that guild's last snapshot while membership and fresh data
 load; a guild not yet visited still shows initial loading. Sign-out discards these snapshots.
