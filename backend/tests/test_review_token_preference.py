@@ -2,14 +2,17 @@
 
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 from unittest.mock import Mock
 
 import github_credentials as credentials
+import httpx
 import pytest
 from helpers import _sync_session, insert_guild, insert_member, make_auth_token
 from installation_helpers import set_bindings, set_repository_grants
-from models import Guild, Task
+from models import GithubToken, Guild, Task, UserSession
 from routes import auth
+from sqlalchemy import delete
 from sqlmodel import select
 
 
@@ -211,6 +214,77 @@ def test_invalid_repository_rejected_before_credentials(review_task, repo):
     response = token_request(review_task, repo=repo, operation="write")
     assert response.status_code == 422
     review_task[3].assert_not_called()
+
+
+def shipped_worker(review_task, monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "worker"))
+    from pioneer_worker.config import Config
+    from pioneer_worker.worker import Worker
+
+    http, _, registered, _ = review_task
+    worker = Worker(
+        Config(
+            backend_url="ws://testserver",
+            guild_id="g-review-token",
+            worker_id=registered["id"],
+            auth_token=registered["auth_token"],
+            max_agents=1,
+        )
+    )
+
+    async def client(**kwargs):
+        return httpx.AsyncClient(
+            base_url=worker.cfg.http_url,
+            headers={"Authorization": f"Bearer {worker.cfg.auth_token}"},
+            transport=httpx.ASGITransport(app=http.app),
+        )
+
+    monkeypatch.setattr(worker, "_http", client)
+    return worker
+
+
+@pytest.mark.parametrize("order", [["123", "456"], ["456", "123"]])
+async def test_shipped_worker_can_review_the_acting_humans_own_pr_as_app(
+    review_task, monkeypatch, order
+):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+        set_bindings(db, guild, order)
+        db.commit()
+    worker = shipped_worker(review_task, monkeypatch)
+    # The PR author is the task's triggering human; using their OAuth token
+    # would make GitHub reject APPROVE/REQUEST_CHANGES as a self-review.
+    assert (
+        await worker._task_github_token("t-review-token", repo="owner/repo", operation="review")
+        == "app-token"
+    )
+    app.assert_called_once_with("456")
+    app.reset_mock()
+    assert (
+        await worker._task_github_token("t-review-token", repo="owner/repo", operation="write")
+        == "gh_tok_fake"
+    )
+    app.assert_not_called()
+
+
+@pytest.mark.parametrize("order", [["123", "456"], ["456", "123"]])
+async def test_shipped_worker_reads_private_repositories_without_owner_oauth(
+    review_task, monkeypatch, order
+):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+        set_bindings(db, guild, order)
+        db.execute(delete(UserSession).where(UserSession.github_user_id == "review-token-owner"))
+        db.execute(delete(GithubToken).where(GithubToken.github_user_id == "review-token-owner"))
+        db.commit()
+    app.side_effect = lambda installation_id: f"app-{installation_id}"
+    worker = shipped_worker(review_task, monkeypatch)
+    for repo, expected in (("owner/other", "app-123"), ("owner/repo", "app-456")):
+        assert await worker._task_github_token(repo=repo, operation="read") == expected
+    assert [call.args[0] for call in app.call_args_list] == ["123", "456"]
+    assert worker.cfg.github_token is None
 
 
 def test_task_must_belong_to_guild(review_task):
