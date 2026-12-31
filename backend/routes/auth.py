@@ -27,12 +27,10 @@ from fastapi.responses import RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials
 from github_app_auth import (
     get_app_bot_identity,
-    get_app_installation_token,
     get_app_publish_credentials,
-    get_app_slug,
 )
+from github_credentials import GithubOperation, resolve_github_credential
 from github_installations import resolve_repo_installation
-from github_log import describe_token, register_token
 from models import (
     GithubToken,
     Guild,
@@ -129,136 +127,57 @@ async def github_callback(state: str, code: str | None = None, error: str | None
 async def get_github_token(
     guild_id: str = Query(...),
     task_id: str | None = Query(None),
+    repo: str | None = Query(None),
+    operation: GithubOperation | None = Query(None),
     _principal: str = Depends(require_worker_or_member),
     db: AsyncSession = Depends(get_db_dep),
 ):
-    """Return a GitHub token for the guild, for workers to use.
+    """Return repository credentials to an authenticated worker or guild member.
 
-    Review tasks prefer the repository's guild-bound App installation token, falling back to the
-    triggering human's OAuth token (then the guild owner's) if the App is
-    unavailable. Other task-scoped requests (push / PR creation) prefer the
-    triggering human so branches and PRs remain attributed to them.
-    Without ``task_id`` (guild-level reads: clone / fetch / webhook),
-    prefers the GitHub App installation token so automation is attributed to the
-    App identity; otherwise falls back to the guild owner's OAuth token.
-
-    Requires a worker auth_token (from registration) or a member login_token.
-    Without auth, anyone knowing a guild_id could exfiltrate the GitHub token."""
-    guild_res = await db.exec(select(Guild).where(col(Guild.slug) == guild_id))
-    guild = guild_res.one_or_none()
-    installation_ids = await list_installation_ids(db, guild.id) if guild else []
-    installation_id = next(iter(installation_ids), None)
-
-    is_review = False
-    review_repo = None
-    user_token = None
-    if task_id and guild is not None:
+    ``read`` and automated ``review`` prefer a guild-bound repository grant;
+    ``write`` and ``claim`` retain human attribution. The task supplies the acting
+    human and a default repository, never the operation identity. Legacy requests
+    default to writes with a task, reads otherwise. Without a repository, only
+    human credentials can be selected; catalog discovery is a separate API.
+    """
+    guild = (
+        await db.exec(select(Guild).where(Guild.slug == guild_id, col(Guild.deleted_at).is_(None)))
+    ).one_or_none()
+    if guild is None:
+        raise HTTPException(status_code=404, detail="No GitHub account linked to this guild")
+    user_id = None
+    if task_id:
         task = (
-            await db.exec(
-                select(
-                    col(Task.user_id), col(Task.phase), col(Task.pr_repo), col(Task.issue_repo)
-                ).where(col(Task.id) == task_id, col(Task.guild_id) == guild.id)
-            )
+            await db.exec(select(Task).where(Task.id == task_id, Task.guild_id == guild.id))
         ).one_or_none()
-        is_review = task is not None and task.phase == "review"
-        if is_review:
-            review_repo = task.pr_repo or task.issue_repo
-        logger.info(
-            "GitHub credential selection guild=%s task=%s phase=%s review=%s",
-            guild_id,
-            task_id,
-            task.phase if task is not None else None,
-            is_review,
-        )
-        if task is not None and task.user_id:
-            row = (
-                await db.exec(
-                    select(col(GithubToken.access_token), col(GithubToken.github_username)).where(
-                        col(GithubToken.github_user_id) == task.user_id
-                    )
-                )
-            ).first()
-            if row:
-                register_token(row.access_token, f"oauth-user:{row.github_username}")
-                user_token = {"access_token": row.access_token, "username": row.github_username}
-                if not is_review:
-                    logger.info(
-                        "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
-                        guild_id,
-                        task_id,
-                        row.github_username,
-                    )
-                    return user_token
-
+        if task is None:
+            raise HTTPException(status_code=404, detail="Task not found in this guild")
+        user_id = task.user_id
+        if repo is None:
+            repo = task.pr_repo or task.issue_repo
+    elif _principal.startswith("user:"):
+        user_id = _principal.removeprefix("user:")
+    operation = operation or (GithubOperation.WRITE if task_id else GithubOperation.READ)
     try:
-        if review_repo:
-            installation_id = await resolve_repo_installation(db, review_repo, installation_ids)
-            await db.commit()
-        app_token = await asyncio.to_thread(get_app_installation_token, installation_id)
-    except Exception as exc:
-        if not is_review:
-            raise
-        logger.warning(
-            "Review task %s: App token lookup failed (%s)",
-            task_id,
-            type(exc).__name__,
-        )
-        app_token = None
-    if app_token:
-        logger.info(
-            "GitHub credentials returned guild=%s task=%s source=%s username=%s",
-            guild_id,
-            task_id,
-            "app-review" if is_review else "app-guild",
-            get_app_slug(),
-        )
-        logger.info("GitHub App credential handed out token=%s", describe_token(app_token))
-        resp = {"access_token": app_token, "username": get_app_slug()}
-        # Author name/email so the worker can `git config` commits as the bot.
+        credential = await resolve_github_credential(db, guild.id, repo, operation, user_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if credential is None:
+        raise HTTPException(status_code=404, detail="GitHub token not found")
+    logger.info(
+        "GitHub credentials returned guild=%s task=%s operation=%s identity=%s username=%s",
+        guild_id,
+        task_id,
+        operation,
+        "app" if credential.is_app else "human",
+        credential.username,
+    )
+    resp = {"access_token": credential.access_token, "username": credential.username}
+    if credential.is_app:
         identity = get_app_bot_identity()
         if identity:
             resp["git_author_name"], resp["git_author_email"] = identity
-        return resp
-
-    if is_review:
-        logger.warning("Review task %s: no App token; falling back to human credentials", task_id)
-        if user_token:
-            logger.info(
-                "GitHub credentials returned guild=%s task=%s source=task-user username=%s",
-                guild_id,
-                task_id,
-                user_token["username"],
-            )
-            return user_token
-
-    if guild is None:
-        raise HTTPException(status_code=404, detail="No GitHub account linked to this guild")
-    guild_pk = guild.id
-    owner_res = await db.exec(
-        select(col(GuildMember.user_id))
-        .where(col(GuildMember.guild_id) == guild_pk, col(GuildMember.role) == "owner")
-        .limit(1)
-    )
-    owner_user_id = owner_res.one_or_none()
-    if not owner_user_id:
-        raise HTTPException(status_code=404, detail="No GitHub account linked to this guild")
-    result = await db.exec(
-        select(col(GithubToken.access_token), col(GithubToken.github_username)).where(
-            col(GithubToken.github_user_id) == owner_user_id
-        )
-    )
-    token_row = result.first()
-    if not token_row:
-        raise HTTPException(status_code=404, detail="GitHub token not found")
-    register_token(token_row.access_token, f"oauth-guild-owner:{token_row.github_username}")
-    logger.info(
-        "GitHub credentials returned guild=%s task=%s source=guild-owner username=%s token=%s",
-        guild_id,
-        task_id,
-        token_row.github_username,
-        describe_token(token_row.access_token),
-    )
-    return {"access_token": token_row.access_token, "username": token_row.github_username}
+    return resp
 
 
 @router.get("/auth/github/publish-token")

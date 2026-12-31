@@ -10,12 +10,14 @@ from test_github_catalog import mock_github
 def test_repository_cache_routes_review_credentials_and_webhook_revocation(client, monkeypatch):
     http, db_url = client
     slug = "installation-flow"
-    insert_guild(db_url, slug)
-    headers = {"Authorization": f"Bearer {make_auth_token(db_url)}"}
+    insert_guild(db_url, slug, owner_user_id="installation-flow-user")
+    headers = {
+        "Authorization": f"Bearer {make_auth_token(db_url, user_id='installation-flow-user')}"
+    }
     monkeypatch.setenv("GITHUB_APP_WEBHOOK_SECRET", "app-secret")
     monkeypatch.setattr("github_installations.get_app_installation_token", lambda i: f"app-{i}")
-    monkeypatch.setattr("routes.auth.get_app_installation_token", lambda i: f"app-{i}")
-    monkeypatch.setattr("routes.auth.get_app_slug", lambda: "pioneer-square[bot]")
+    monkeypatch.setattr("github_credentials.get_app_installation_token", lambda i: f"app-{i}")
+    monkeypatch.setattr("github_credentials.get_app_slug", lambda: "pioneer-square[bot]")
     monkeypatch.setattr("routes.auth.get_app_bot_identity", lambda: None)
     repositories = {
         "app-70001": [{"id": 1, "full_name": "first/repo", "private": True}],
@@ -49,9 +51,9 @@ def test_repository_cache_routes_review_credentials_and_webhook_revocation(clien
         phase="review",
         pr_repo="second/repo",
         pr_number=7,
-        user_id="gh-user-test",
+        user_id="installation-flow-user",
     )
-    token_params = {"guild_id": slug, "task_id": "t-installation-flow"}
+    token_params = {"guild_id": slug, "task_id": "t-installation-flow", "operation": "review"}
     response = http.get("/auth/github/token", params=token_params, headers=headers)
     assert response.status_code == 200, response.text
     assert response.json() == {"access_token": "app-70002", "username": "pioneer-square[bot]"}

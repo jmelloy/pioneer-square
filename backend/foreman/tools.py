@@ -27,7 +27,6 @@ import worker_runtime
 from database import get_db
 from db import github_cache
 from db.github_events import link_task_context
-from db.github_installations import list_installation_ids
 from events import (
     broadcast,  # noqa: F401 — looked up as foreman.tools.broadcast by ports.RealEvents
     broadcast_msg,
@@ -40,16 +39,16 @@ from foreman.tool_context import ToolContext
 from foreman.tools_schema import (
     FOREMAN_TOOLS,  # noqa: F401 — re-exported for test compatibility
 )
-from github_app_auth import get_app_installation_token, get_app_slug
+from github_credentials import GithubOperation, resolve_github_credential
+from github_installations import validate_repository
 from github_labels import PICKUP_TRANSITIONS, PS_WORKING, ensure_ps_labels, finalize_issue_phase
-from github_log import register_token, urlopen_logged
+from github_log import urlopen_logged
 from guild_settings import get_guild_pre_agents_prompt
 from lock_service import LockService
 from models import (
     Agent,
     Conversation,
     ConversationTask,
-    GithubToken,
     Guild,
     GuildKey,
     GuildMember,
@@ -405,21 +404,11 @@ async def _guild_github_token(
     guild_id: str,
     user_id: str | None = None,
     *,
-    prefer_app: bool = False,
+    repo: str | None = None,
+    operation: GithubOperation = GithubOperation.WRITE,
     guild_pk: int | None = None,
 ) -> tuple[str, str] | None:
-    """Return (access_token, github_username) to act as for this guild, or None.
-
-    When *user_id* is given, prefer that member's own GitHub token so actions
-    (issue claims, PR reviews, etc.) attribute to the acting human rather than
-    the guild owner. For background/automated operations (*user_id* is None),
-    prefer the GitHub App installation token when configured — so automated
-    comments/reviews are attributed to the App identity — and fall back to
-    the guild owner's token when the App isn't configured or has no token on
-    file. Issue reads and automated reviews set *prefer_app* to try the App
-    first even when triggered by a human, falling back to that human on
-    missing/failed App auth.
-    """
+    """Resolve repository credentials, retaining Foreman's member/owner authorization."""
     from auth_deps import get_guild_pk
 
     db = await get_db()
@@ -428,55 +417,20 @@ async def _guild_github_token(
             guild_pk = await get_guild_pk(db, guild_id)
         if guild_pk is None:
             return None
-
-        if prefer_app or user_id is None:
-            installation_ids = await list_installation_ids(db, guild_pk)
-            installation_id = next(iter(installation_ids), None)
-            await db.commit()
-            try:
-                app_token = await _to_thread(get_app_installation_token, installation_id)
-            except Exception as exc:
-                if not prefer_app:
-                    raise
-                logger.warning(
-                    "guild=%s App token lookup failed (%s)",
-                    guild_id,
-                    type(exc).__name__,
-                )
-                app_token = None
-            if app_token:
-                return (app_token, get_app_slug())
-            if prefer_app:
-                logger.warning(
-                    "guild=%s has no App token; falling back to human credentials", guild_id
-                )
-
         if user_id is not None:
-            result = await db.exec(
-                select(col(GithubToken.access_token), col(GithubToken.github_username))
-                .join(GuildMember, col(GuildMember.user_id) == col(GithubToken.github_user_id))
-                .where(
-                    col(GuildMember.guild_id) == guild_pk,
-                    col(GithubToken.github_user_id) == user_id,
+            member = (
+                await db.exec(
+                    select(GuildMember).where(
+                        GuildMember.guild_id == guild_pk, GuildMember.user_id == user_id
+                    )
                 )
-                .limit(1)
-            )
-            row = result.first()
-            if row:
-                register_token(row.access_token, f"oauth-user:{row.github_username}")
-                return (row.access_token, row.github_username)
-
-        result = await db.exec(
-            select(col(GithubToken.access_token), col(GithubToken.github_username))
-            .join(GuildMember, col(GuildMember.user_id) == col(GithubToken.github_user_id))
-            .where(col(GuildMember.guild_id) == guild_pk, col(GuildMember.role) == "owner")
-            .limit(1)
-        )
-        row = result.first()
-        if not row:
-            return None
-        register_token(row.access_token, f"oauth-guild-owner:{row.github_username}")
-        return (row.access_token, row.github_username)
+            ).first()
+            if member is None:
+                user_id = None
+        credential = await resolve_github_credential(db, guild_pk, repo, operation, user_id)
+        if credential:
+            return credential.access_token, credential.username
+        return None
     finally:
         await db.close()
 
@@ -912,6 +866,16 @@ async def notify_discord_task_finalized(
 # ---------------------------------------------------------------------------
 
 _PR_URL_RE = re.compile(r"https://github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)/?$")
+
+
+def _parse_pr_url(pr_url: str) -> tuple[str, int]:
+    match = _PR_URL_RE.fullmatch(pr_url)
+    if not match:
+        raise ValueError(
+            f"Invalid GitHub PR URL: {pr_url!r}. Expected https://github.com/owner/repo/pull/N"
+        )
+    return match.group(1), int(match.group(2))
+
 
 _GQL_PR_THREADS = """
 query GetPRThreads($owner: String!, $repo: String!, $number: Int!) {
@@ -2913,14 +2877,10 @@ async def _handle_review_pr_internal(inp: dict, ctx: ToolContext) -> tuple[str, 
         explicit_action = explicit_action.upper()
         if explicit_action not in ("APPROVE", "REQUEST_CHANGES", "COMMENT"):
             explicit_action = None
-    pr_match = _PR_URL_RE.match(pr_url.rstrip("/"))
-    if not pr_match:
-        return (
-            f"Invalid GitHub PR URL: {pr_url!r}. Expected https://github.com/owner/repo/pull/N",
-            True,
-        )
-    pr_repo = pr_match.group(1)
-    pr_number = int(pr_match.group(2))
+    try:
+        pr_repo, pr_number = _parse_pr_url(pr_url)
+    except ValueError as exc:
+        return str(exc), True
     pr_data, diff_text = await asyncio.gather(
         ctx.github.get(
             f"/repos/{pr_repo}/pulls/{pr_number}",
@@ -3414,6 +3374,21 @@ async def _handle_schedule_check_in(inp: dict, ctx: ToolContext) -> tuple[str, b
     return (f"Checking back in {minutes} minutes." if minutes else "No check-in scheduled."), False
 
 
+_GITHUB_TOOL_OPERATIONS = {
+    "list_github_issues": GithubOperation.READ,
+    "get_github_issue": GithubOperation.READ,
+    "list_github_prs": GithubOperation.READ,
+    "get_pr_status": GithubOperation.READ,
+    "search_github_issues": GithubOperation.READ,
+    "review_pr_internal": GithubOperation.REVIEW,
+    "claim_github_issue": GithubOperation.CLAIM,
+    "create_github_issue": GithubOperation.WRITE,
+    "edit_github_issue": GithubOperation.WRITE,
+    "create_pr": GithubOperation.WRITE,
+    "analyze_epic": GithubOperation.WRITE,
+}
+
+
 _TOOL_REGISTRY: dict[str, ForemanTool] = {
     t.name: t
     for t in [
@@ -3540,18 +3515,14 @@ async def _dispatch_tool(
                 logger.info("Executing GitHub tool %s with input %s", tu.name, inp)
                 creds = None
                 if ctx.guild_pk is not None:
-                    creds = (
-                        await _guild_github_token(
-                            guild_id, user_id, prefer_app=True, guild_pk=ctx.guild_pk
-                        )
-                        if tu.name
-                        in {
-                            "review_pr_internal",
-                            "list_github_issues",
-                            "get_github_issue",
-                            "search_github_issues",
-                        }
-                        else await _guild_github_token(guild_id, user_id, guild_pk=ctx.guild_pk)
+                    repo = inp.get("repo")
+                    if tu.name == "review_pr_internal":
+                        repo, _ = _parse_pr_url(inp.get("pr_url", ""))
+                    if tu.name in _GITHUB_TOOL_OPERATIONS:
+                        validate_repository(repo)
+                    operation = _GITHUB_TOOL_OPERATIONS.get(tu.name, GithubOperation.WRITE)
+                    creds = await _guild_github_token(
+                        guild_id, user_id, repo=repo, operation=operation, guild_pk=ctx.guild_pk
                     )
                 if not creds:
                     result_text = (

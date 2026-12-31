@@ -16,10 +16,22 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 import database as database_module
+import github_credentials as credentials
 from _test_config import TEST_DATABASE_URL  # noqa: E402
 from foreman import tools
 from foreman.tools import _guild_github_token
-from helpers import create_db, insert_guild, insert_member, make_auth_token, truncate_all
+from github_credentials import GithubOperation
+from helpers import (
+    _sync_session,
+    create_db,
+    insert_guild,
+    insert_member,
+    make_auth_token,
+    truncate_all,
+)
+from installation_helpers import set_bindings, set_repository_grants
+from models import Guild
+from sqlmodel import select
 
 
 @pytest.fixture()
@@ -70,11 +82,21 @@ async def test_user_id_without_token_falls_back_to_owner(db_session):
     assert creds == ("gh_tok_fake", "owner-login")
 
 
+@pytest.fixture
+def granted_guild(db_session):
+    insert_guild(db_session, "g1")
+    with _sync_session(db_session) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g1"))
+        set_bindings(db, guild, ["123", "456"])
+        set_repository_grants(db, "123", ["owner/other"])
+        set_repository_grants(db, "456", ["owner/repo"])
+        db.commit()
+
+
 @pytest.mark.asyncio
 async def test_app_token_refresh_releases_connection_and_runs_off_event_loop(
-    db_session, monkeypatch
+    db_session, granted_guild, monkeypatch
 ):
-    insert_guild(db_session, "g1")
     session = database_module.AsyncSessionLocal()
     main_thread = threading.get_ident()
 
@@ -84,15 +106,18 @@ async def test_app_token_refresh_releases_connection_and_runs_off_event_loop(
         return "app-token"
 
     monkeypatch.setattr(tools, "get_db", AsyncMock(return_value=session))
-    monkeypatch.setattr(tools, "get_app_installation_token", refresh_token)
-    monkeypatch.setattr(tools, "get_app_slug", lambda: "pioneer")
-    assert await _guild_github_token("g1") == ("app-token", "pioneer")
+    monkeypatch.setattr(credentials, "get_app_installation_token", refresh_token)
+    monkeypatch.setattr(credentials, "get_app_slug", lambda: "pioneer")
+    assert await _guild_github_token("g1", repo="owner/repo", operation=GithubOperation.READ) == (
+        "app-token",
+        "pioneer",
+    )
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("app_result", ["app-token", None, RuntimeError("secret must not leak")])
 async def test_review_prefers_app_then_triggering_member(
-    db_session, monkeypatch, caplog, app_result
+    db_session, granted_guild, monkeypatch, caplog, app_result
 ):
     from unittest.mock import Mock
 
@@ -100,14 +125,16 @@ async def test_review_prefers_app_then_triggering_member(
     insert_guild(db_session, "g1", owner_user_id="owner-1")
     make_auth_token(db_session, user_id="member-1", username="member-login")
     insert_member(db_session, "g1", "member-1")
-    monkeypatch.setattr(tools.logger, "disabled", False)
+    monkeypatch.setattr(credentials.logger, "disabled", False)
     app = Mock(return_value=app_result)
     if isinstance(app_result, Exception):
         app.side_effect = app_result
-    monkeypatch.setattr(tools, "get_app_installation_token", app)
-    monkeypatch.setattr(tools, "get_app_slug", lambda: "pioneer-square[bot]")
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    monkeypatch.setattr(credentials, "get_app_slug", lambda: "pioneer-square[bot]")
 
-    creds = await _guild_github_token("g1", user_id="member-1", prefer_app=True)
+    creds = await _guild_github_token(
+        "g1", user_id="member-1", repo="owner/repo", operation=GithubOperation.REVIEW
+    )
 
     expected = (
         ("app-token", "pioneer-square[bot]")
@@ -116,13 +143,13 @@ async def test_review_prefers_app_then_triggering_member(
     )
     assert creds == expected
     app.assert_called_once()
-    if app_result != "app-token":
+    if isinstance(app_result, Exception):
         assert "falling back" in caplog.text
     assert "secret must not leak" not in caplog.text
 
 
 @pytest.mark.asyncio
-async def test_review_dispatch_requests_app_first_even_for_human(db_session, monkeypatch):
+async def test_invalid_review_url_does_not_resolve_credentials(db_session, monkeypatch):
     from types import SimpleNamespace
 
     insert_guild(db_session, "g1")
@@ -133,11 +160,20 @@ async def test_review_dispatch_requests_app_first_even_for_human(db_session, mon
     result = await tools._exec_one_tool("g1", tool, user_id="member-1")
 
     assert "Invalid GitHub PR URL" in result["content"]
-    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True, guild_pk=ANY)
+    lookup.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("name", ["list_github_issues", "get_github_issue", "search_github_issues"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "list_github_issues",
+        "get_github_issue",
+        "search_github_issues",
+        "list_github_prs",
+        "get_pr_status",
+    ],
+)
 async def test_issue_reads_prefer_app_for_human(db_session, monkeypatch, name):
     from types import SimpleNamespace
 
@@ -148,33 +184,48 @@ async def test_issue_reads_prefer_app_for_human(db_session, monkeypatch, name):
     monkeypatch.setitem(
         tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_GITHUB, handler)
     )
-    tool = SimpleNamespace(name=name, id="issue-call", input={})
+    tool = SimpleNamespace(name=name, id="issue-call", input={"repo": "owner/repo"})
 
     result = await tools._exec_one_tool("g1", tool, user_id="member-1")
 
     assert result["content"] == "issues"
-    lookup.assert_awaited_once_with("g1", "member-1", prefer_app=True, guild_pk=ANY)
+    lookup.assert_awaited_once_with(
+        "g1", "member-1", repo="owner/repo", operation=GithubOperation.READ, guild_pk=ANY
+    )
     assert handler.call_args.args[1].github_token == "app-token"
 
 
 @pytest.mark.asyncio
-async def test_issue_writes_keep_human_credentials(db_session, monkeypatch):
+@pytest.mark.parametrize(
+    "name,operation",
+    [
+        ("create_github_issue", GithubOperation.WRITE),
+        ("edit_github_issue", GithubOperation.WRITE),
+        ("create_pr", GithubOperation.WRITE),
+        ("analyze_epic", GithubOperation.WRITE),
+        ("claim_github_issue", GithubOperation.CLAIM),
+    ],
+)
+async def test_issue_writes_keep_human_credentials(db_session, monkeypatch, name, operation):
     from types import SimpleNamespace
 
     insert_guild(db_session, "g1")
     lookup = AsyncMock(return_value=("human-token", "member-login"))
     handler = AsyncMock(return_value=("created", False))
-    name = "create_github_issue"
     monkeypatch.setattr(tools, "_guild_github_token", lookup)
     monkeypatch.setitem(
         tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_GITHUB, handler)
     )
 
     await tools._exec_one_tool(
-        "g1", SimpleNamespace(name=name, id="write-call", input={}), user_id="member-1"
+        "g1",
+        SimpleNamespace(name=name, id="write-call", input={"repo": "owner/repo"}),
+        user_id="member-1",
     )
 
-    lookup.assert_awaited_once_with("g1", "member-1", guild_pk=ANY)
+    lookup.assert_awaited_once_with(
+        "g1", "member-1", repo="owner/repo", operation=operation, guild_pk=ANY
+    )
 
 
 @pytest.mark.parametrize("batch_size", [1, 3])
@@ -319,6 +370,96 @@ async def test_tool_batch_keeps_lookup_errors_in_individual_results(monkeypatch)
     results = await tools.exec_tools("guild", calls)
     assert [result["tool_use_id"] for result in results] == ["0", "1"]
     assert all(result.get("is_error") and "db down" in result["content"] for result in results)
+
+
+@pytest.mark.parametrize("order", [["123", "456"], ["456", "123"]])
+@pytest.mark.parametrize("name", ["list_github_issues", "review_pr_internal"])
+async def test_dispatch_resolves_target_before_credential_selection(
+    db_session, granted_guild, monkeypatch, order, name
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    with _sync_session(db_session) as db:
+        guild = db.scalar(select(Guild).where(Guild.slug == "g1"))
+        set_bindings(db, guild, order)
+        db.commit()
+    app = Mock(return_value="app-token")
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    handler = AsyncMock(return_value=("ok", False))
+    monkeypatch.setitem(
+        tools._TOOL_REGISTRY, name, tools.ForemanTool(name, tools._CTX_GITHUB, handler)
+    )
+    inp = (
+        {"pr_url": "https://github.com/owner/repo/pull/7/", "repo": "owner/other"}
+        if name == "review_pr_internal"
+        else {"repo": "OWNER/REPO"}
+    )
+    result = await tools._exec_one_tool("g1", SimpleNamespace(name=name, id="target", input=inp))
+    assert not result.get("is_error"), result
+    assert handler.call_args.args[1].github_token == "app-token"
+    app.assert_called_once_with("456")
+
+
+@pytest.mark.parametrize("operation", [GithubOperation.WRITE, GithubOperation.CLAIM])
+async def test_human_identity_requires_member_and_never_uses_app(
+    db_session, granted_guild, monkeypatch, operation
+):
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="gh-user-test", username="owner-login")
+    make_auth_token(db_session, user_id="member-1", username="member-login")
+    insert_member(db_session, "g1", "member-1")
+    make_auth_token(db_session, user_id="stranger", username="stranger-login")
+    app = Mock(side_effect=AssertionError("Human operations must not mint an App token"))
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    for user_id, expected in (
+        ("member-1", "member-login"),
+        ("stranger", "owner-login"),
+        (None, "owner-login"),
+    ):
+        assert await _guild_github_token("g1", user_id, repo="owner/repo", operation=operation) == (
+            "gh_tok_fake",
+            expected,
+        )
+    app.assert_not_called()
+
+
+@pytest.mark.parametrize("operation", [GithubOperation.READ, GithubOperation.REVIEW])
+async def test_missing_grants_fall_back_to_member_not_unrelated_installation(
+    db_session, granted_guild, monkeypatch, operation
+):
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="member-1", username="member-login")
+    insert_member(db_session, "g1", "member-1")
+    app = Mock()
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    assert await _guild_github_token(
+        "g1", "member-1", repo="ungranted/repo", operation=operation
+    ) == ("gh_tok_fake", "member-login")
+    app.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "inp",
+    [
+        {"pr_url": "https://evil.example/owner/repo/pull/1"},
+        {"pr_url": "https://github.com/owner/repo/pull/1?repo=other"},
+        {"pr_url": "https://github.com/owner/../pull/1"},
+    ],
+)
+async def test_invalid_targets_never_resolve_credentials(db_session, monkeypatch, inp):
+    from types import SimpleNamespace
+
+    insert_guild(db_session, "g1")
+    lookup = AsyncMock()
+    monkeypatch.setattr(tools, "_guild_github_token", lookup)
+    result = await tools._exec_one_tool(
+        "g1", SimpleNamespace(name="review_pr_internal", id="invalid", input=inp)
+    )
+    assert result["is_error"]
+    lookup.assert_not_awaited()
 
 
 @pytest.mark.asyncio
