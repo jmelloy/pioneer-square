@@ -46,6 +46,16 @@ def db_session(monkeypatch):
     yield db_url
 
 
+def test_every_github_tool_has_a_typed_repository_operation():
+    assert set(tools._GITHUB_TOOL_OPERATIONS) == {
+        name for name, tool in tools._TOOL_REGISTRY.items() if tool.context == tools._CTX_GITHUB
+    }
+    assert all(
+        isinstance(operation, GithubOperation)
+        for operation in tools._GITHUB_TOOL_OPERATIONS.values()
+    )
+
+
 @pytest.mark.asyncio
 async def test_no_user_id_uses_owner_token(db_session):
     db_url = db_session
@@ -460,6 +470,70 @@ async def test_invalid_targets_never_resolve_credentials(db_session, monkeypatch
     )
     assert result["is_error"]
     lookup.assert_not_awaited()
+
+
+async def test_auto_dismiss_uses_app_identity_not_owner_when_app_has_grant(
+    db_session, granted_guild, monkeypatch
+):
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="gh-user-test", username="human-owner")
+    monkeypatch.setenv("AUTO_DISMISS_CHANGES_REQUESTED", "true")
+    monkeypatch.setenv("AUTO_DISMISS_REQUIRE_FIX_KEYWORD", "false")
+    app = Mock(return_value="app-token")
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    monkeypatch.setattr(credentials, "get_app_slug", lambda: "pioneer[bot]")
+    reviews = [
+        {
+            "id": number,
+            "user": {"login": login},
+            "state": "CHANGES_REQUESTED",
+            "submitted_at": "2026-08-10T10:00:00Z",
+        }
+        for number, login in ((1, "pioneer[bot]"), (99, "human-owner"))
+    ]
+    monkeypatch.setattr(tools, "_gh_api", Mock(return_value=reviews))
+    post = Mock()
+    monkeypatch.setattr(tools, "_gh_api_post", post)
+    result = await tools.maybe_dismiss_stale_changes_requested_review(
+        "g1", "owner/repo", 7, "2026-08-10T12:00:00Z", "sha"
+    )
+    assert result == "pioneer[bot]"
+    app.assert_called_once_with("456")
+    assert post.call_count == 1
+    assert post.call_args.args[:2] == (
+        "/repos/owner/repo/pulls/7/reviews/1/dismissals",
+        "app-token",
+    )
+
+
+async def test_background_pr_reads_use_each_repository_grant_without_owner_oauth(
+    db_session, granted_guild, monkeypatch
+):
+    from unittest.mock import Mock
+
+    from foreman import runner
+
+    app = Mock(side_effect=lambda installation_id: f"app-{installation_id}")
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    fetch = AsyncMock(return_value={"state": "open", "merged": False})
+    monkeypatch.setattr(tools, "fetch_pr_status", fetch)
+    tasks = [
+        {
+            "id": f"t-{number}",
+            "pr_repo": repo,
+            "pr_number": number,
+            "pr_url": f"https://github.com/{repo}/pull/{number}",
+        }
+        for number, repo in ((1, "owner/other"), (2, "owner/repo"))
+    ]
+    lines = await runner._fetch_pr_status_lines("g1", tasks)
+    assert len(lines) == 2
+    assert [call.args[:3] for call in fetch.await_args_list] == [
+        ("owner/other", 1, "app-123"),
+        ("owner/repo", 2, "app-456"),
+    ]
+    assert [call.args[0] for call in app.call_args_list] == ["123", "456"]
 
 
 @pytest.mark.asyncio

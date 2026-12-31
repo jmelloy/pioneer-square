@@ -23,6 +23,7 @@ class GithubOperation(StrEnum):
     WRITE = "write"
     CLAIM = "claim"
     REVIEW = "review"
+    AUTOMATION_WRITE = "automation_write"
 
 
 @dataclass(frozen=True)
@@ -47,7 +48,11 @@ async def resolve_github_credential(
     operation = GithubOperation(operation)
     if repo is not None:
         validate_repository(repo)
-    if repo is not None and operation in (GithubOperation.READ, GithubOperation.REVIEW):
+    if repo is not None and operation in (
+        GithubOperation.READ,
+        GithubOperation.REVIEW,
+        GithubOperation.AUTOMATION_WRITE,
+    ):
         try:
             installation_ids = await list_installation_ids(db, guild_pk)
             installation_id = await resolve_repo_installation(db, repo, installation_ids)

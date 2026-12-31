@@ -7,15 +7,24 @@ structured review posted directly to a GitHub pull request.
 
 ## GitHub identity for worker and internal reviews
 
-Worker review tasks and the Foreman's `review_pr_internal` tool prefer the
-Pioneer Square GitHub App token, even when a human triggers the review. If the
-App is unconfigured or token lookup fails, they log the fallback and use the
-triggering human's token, then the guild owner's token if needed. Credentials
-and exception messages are not included in these fallback logs.
+The Foreman's `review_pr_internal` tool uses the repository's guild-bound
+GitHub App installation, even when a human triggers the review. If no matching
+App grant or token is available, it falls back to the triggering human's token,
+then the guild owner's token. Lookup failures log only the exception type,
+not credentials or exception messages.
 
-Worker reviews use `/auth/github/token?guild_id=...&task_id=...`; the endpoint
-selects App-first authentication from the task's `review` phase. Normal execution
-tasks and PR creation remain human-first. No worker upgrade is required.
+Worker clients can request the same policy with
+`/auth/github/token?guild_id=...&task_id=...&operation=review`.
+The task supplies the default repository and acting human; an explicit
+`repo=owner/repo` overrides that repository. Operation, not task phase, selects
+identity: `read`, `review`, and `automation_write` prefer a matching App grant;
+`write` and `claim` use human credentials. A missing repository never selects an
+arbitrary installation or the server's default installation.
+
+Legacy worker clients send only `guild_id` and `task_id`. Task requests without
+an operation default to human `write` credentials, including review-phase tasks.
+Guild requests without an operation default to `read`, but need a repository to
+use an App grant. Worker-client migration to explicit operations is separate work.
 
 This is credential-selection fallback, not an automatic retry of a rejected
 review submission. A valid App token without permission to post reviews still
@@ -26,9 +35,9 @@ The App needs repository access and Pull requests: write permission.
 
 Correlate backend and worker logs by task ID:
 
-- The backend logs the stored phase and selected credential source: `app-review`,
-  `task-user`, `app-guild`, or `guild-owner`. A stored `phase=execute` explains
-  human-first selection even if the task description asks for a review.
+- The backend logs the requested operation, selected identity (`app` or `human`),
+  and username. An omitted operation on a task request defaults to `write`, even
+  if the task description or stored phase asks for a review.
 - The worker logs the returned username and token presence, then checks whether
   `GH_TOKEN` and `GITHUB_TOKEN` match the fetched task token before each runner
   invocation. A false match with a fetched token points to an environment

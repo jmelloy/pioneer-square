@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import github_credentials as credentials
 import pytest
-from helpers import _sync_session, insert_guild, make_auth_token
+from helpers import _sync_session, insert_guild, insert_member, make_auth_token
 from installation_helpers import set_bindings, set_repository_grants
 from models import Guild, Task
 from routes import auth
@@ -61,7 +61,7 @@ def token_request(review_task, **params):
 
 
 @pytest.mark.parametrize("order", [["123", "456"], ["456", "123"]])
-@pytest.mark.parametrize("operation", ["read", "review"])
+@pytest.mark.parametrize("operation", ["read", "review", "automation_write"])
 @pytest.mark.parametrize("phase", ["review", "execute"])
 def test_automation_selects_repository_grant_independently_of_order_and_phase(
     review_task, order, operation, phase
@@ -151,6 +151,20 @@ def test_no_repository_uses_human_not_first_binding_or_environment(review_task, 
     )
     assert response.status_code == 200, response.text
     assert response.json()["username"] == ("triggerer" if task_scoped else "owner")
+    app.assert_not_called()
+
+
+def test_guild_credentials_keep_owner_fallback_for_member_requests(review_task):
+    http, db_url, _, app = review_task
+    token = make_auth_token(db_url, user_id="credential-member", username="member")
+    insert_member(db_url, "g-review-token", "credential-member")
+    response = http.get(
+        "/auth/github/token",
+        params={"guild_id": "g-review-token", "repo": "ungranted/repo", "operation": "read"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["username"] == "owner"
     app.assert_not_called()
 
 

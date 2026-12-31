@@ -134,8 +134,8 @@ async def get_github_token(
 ):
     """Return repository credentials to an authenticated worker or guild member.
 
-    ``read`` and automated ``review`` prefer a guild-bound repository grant;
-    ``write`` and ``claim`` retain human attribution. The task supplies the acting
+    ``read``, ``review``, and ``automation_write`` prefer a guild-bound repository
+    grant; ``write`` and ``claim`` retain human attribution. The task supplies the acting
     human and a default repository, never the operation identity. Legacy requests
     default to writes with a task, reads otherwise. Without a repository, only
     human credentials can be selected; catalog discovery is a separate API.
@@ -155,8 +155,6 @@ async def get_github_token(
         user_id = task.user_id
         if repo is None:
             repo = task.pr_repo or task.issue_repo
-    elif _principal.startswith("user:"):
-        user_id = _principal.removeprefix("user:")
     operation = operation or (GithubOperation.WRITE if task_id else GithubOperation.READ)
     try:
         credential = await resolve_github_credential(db, guild.id, repo, operation, user_id)

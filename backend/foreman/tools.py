@@ -171,7 +171,9 @@ async def post_issue_close_summary_comment(
     failure here must not block finalizing the root task.
     """
     try:
-        creds = await _guild_github_token(guild_id)
+        creds = await _guild_github_token(
+            guild_id, repo=issue_repo, operation=GithubOperation.AUTOMATION_WRITE
+        )
         if not creds:
             logger.warning(
                 "issue close summary: no GitHub token for guild=%s %s#%s",
@@ -187,7 +189,12 @@ async def post_issue_close_summary_comment(
         unmerged = 0
         for t in with_pr:
             try:
-                status = await fetch_pr_status(t.pr_repo, t.pr_number, token)
+                pr_creds = await _guild_github_token(
+                    guild_id, repo=t.pr_repo, operation=GithubOperation.READ
+                )
+                if not pr_creds:
+                    raise ValueError("No GitHub credentials for descendant repository")
+                status = await fetch_pr_status(t.pr_repo, t.pr_number, pr_creds[0])
                 merged = bool(status.get("merged"))
             except Exception:
                 merged = False
@@ -657,7 +664,9 @@ async def maybe_post_plan_comment(guild_id: str, task_id: str, last_text: str) -
             logger.warning("plan comment: task %s has no output to post", task_id)
             return
 
-        creds = await _guild_github_token(guild_id)
+        creds = await _guild_github_token(
+            guild_id, repo=issue_repo, operation=GithubOperation.AUTOMATION_WRITE
+        )
         if not creds:
             logger.warning("plan comment: no GitHub token for guild %s", guild_id)
             return
@@ -685,7 +694,7 @@ async def _resolve_issue_title(
     thread creation.
     """
     try:
-        creds = await _guild_github_token(guild_id)
+        creds = await _guild_github_token(guild_id, repo=issue_repo, operation=GithubOperation.READ)
         if not creds:
             return fallback
         token, _ = creds
@@ -1043,7 +1052,7 @@ async def maybe_dismiss_stale_changes_requested_review(
     except ValueError:
         return None
 
-    creds = await _guild_github_token(guild_id)
+    creds = await _guild_github_token(guild_id, repo=pr_repo, operation=GithubOperation.REVIEW)
     if creds is None:
         return None
     token, bot_login = creds

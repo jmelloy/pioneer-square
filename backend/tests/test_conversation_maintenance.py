@@ -343,7 +343,7 @@ class TestSweepConversations:
             db.add(binding)
             await db.commit()
 
-        async def token_lookup(*args):
+        async def token_lookup(*args, **kwargs):
             assert not any(session.in_transaction() for session in tracked_sessions)
             return ("token", "user")
 
