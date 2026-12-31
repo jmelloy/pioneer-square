@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 from datetime import UTC, datetime
+from typing import Annotated
 
 import httpx
 from auth_deps import get_guild_pk, require_member, require_user, require_worker_or_member_path
@@ -21,7 +22,7 @@ from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException
 from message_artifacts import message_payloads
 from models import Agent, Guild, GuildInvite, GuildMember, Message, User, Worker
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, PlainSerializer, field_validator
 from sqlalchemy import delete, func, text
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -54,6 +55,91 @@ def _message_dict(m: Message) -> dict:
     d["taskId"] = d.pop("task_id", None)
     d["conversationId"] = d.pop("conversation_id", None)
     return d
+
+
+# Match FastAPI's existing datetime encoding, including UTC's +00:00 (not Z).
+GuildResponseTimestamp = Annotated[datetime, PlainSerializer(lambda value: value.isoformat())]
+
+
+class GuildCreatedOut(BaseModel):
+    id: str
+    created_at: GuildResponseTimestamp
+    name: str
+
+
+class GuildListItemOut(GuildCreatedOut):
+    name: str | None
+    agent_count: int
+
+
+class GuildUpdatedOut(BaseModel):
+    id: str
+    name: str | None
+    primary_repo: str | None
+    description: str | None
+    url: str | None
+    version: str | None
+
+
+class GuildMemberOut(BaseModel):
+    user_id: str
+    role: str
+    created_at: GuildResponseTimestamp
+    github_login: str | None
+    display_name: str | None
+    avatar_url: str | None
+
+
+class GuildMemberChangedOut(BaseModel):
+    slug: str
+    user_id: str
+    role: str
+
+
+class GuildMemberRemovedOut(BaseModel):
+    status: str
+    user_id: str
+
+
+class GuildWebhookSecretOut(BaseModel):
+    slug: str
+    webhook_secret: str
+
+
+class GuildAppInstallationOut(BaseModel):
+    slug: str
+    github_app_installation_id: str | None
+
+
+class GuildAppInstallationsOut(GuildAppInstallationOut):
+    github_app_installation_ids: list[str]
+
+
+class GuildSettingsOut(BaseModel):
+    pre_agents_prompt: str | None
+    pre_agents_prompt_updated_at: str | None
+
+
+class GuildBrowseReposOut(BaseModel):
+    browse_repos: list[str]
+
+
+class GuildInviteOut(BaseModel):
+    id: int
+    github_login: str | None
+    github_id: str | None
+    role: str
+    created_at: GuildResponseTimestamp
+    status: str
+
+
+class GuildInviteCreatedOut(GuildInviteOut):
+    guild_id: str
+
+
+class GuildInviteCancelledOut(BaseModel):
+    status: str
+    id: int
 
 
 class GuildCreate(BaseModel):
@@ -242,7 +328,7 @@ class InviteCreate(BaseModel):
     role: str = "member"  # owner | member | viewer
 
 
-@router.post("/guilds")
+@router.post("/guilds", response_model=GuildCreatedOut)
 async def create_guild(
     data: GuildCreate | None = None,
     github_user_id: str = Depends(require_user),
@@ -279,7 +365,7 @@ async def create_guild(
     return {"id": guild_id, "created_at": created_at, "name": guild_name}
 
 
-@router.get("/guilds")
+@router.get("/guilds", response_model=list[GuildListItemOut])
 async def list_guilds(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
@@ -310,7 +396,7 @@ async def list_guilds(
     return [dict(r._mapping) for r in result.all()]
 
 
-@router.patch("/guilds/{guild_id}")
+@router.patch("/guilds/{guild_id}", response_model=GuildUpdatedOut)
 async def update_guild(
     guild_id: str,
     data: GuildUpdate,
@@ -434,7 +520,7 @@ async def get_guild(
     }
 
 
-@router.get("/api/guilds/{guild_id}/members")
+@router.get("/api/guilds/{guild_id}/members", response_model=list[GuildMemberOut])
 async def list_guild_members(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -460,7 +546,7 @@ async def list_guild_members(
     return [dict(r._mapping) for r in result.all()]
 
 
-@router.post("/api/guilds/{guild_id}/members")
+@router.post("/api/guilds/{guild_id}/members", response_model=GuildMemberChangedOut)
 async def add_guild_member(
     guild_id: str,
     data: MemberCreate,
@@ -501,7 +587,7 @@ async def add_guild_member(
     return {"slug": guild_id, "user_id": target_id, "role": data.role}
 
 
-@router.patch("/api/guilds/{guild_id}/members/{user_id}")
+@router.patch("/api/guilds/{guild_id}/members/{user_id}", response_model=GuildMemberChangedOut)
 async def update_guild_member(
     guild_id: str,
     user_id: str,
@@ -551,7 +637,7 @@ async def _ensure_webhook_secret(db, guild_id: str) -> str:
     return guild.webhook_secret
 
 
-@router.post("/guilds/{guild_id}/webhook-secret")
+@router.post("/guilds/{guild_id}/webhook-secret", response_model=GuildWebhookSecretOut)
 async def rotate_webhook_secret(
     guild_id: str,
     github_user_id: str = Depends(require_member("owner")),
@@ -571,7 +657,7 @@ async def rotate_webhook_secret(
     return {"slug": guild_id, "webhook_secret": guild.webhook_secret}
 
 
-@router.get("/guilds/{guild_id}/webhook-secret")
+@router.get("/guilds/{guild_id}/webhook-secret", response_model=GuildWebhookSecretOut)
 async def get_webhook_secret(
     guild_id: str,
     principal: str = Depends(require_worker_or_member_path),
@@ -592,7 +678,7 @@ class GithubAppInstallation(BaseModel):
     installation_id: str = Field(pattern=r"^\d*$")
 
 
-@router.put("/guilds/{guild_id}/github-app-installation")
+@router.put("/guilds/{guild_id}/github-app-installation", response_model=GuildAppInstallationOut)
 async def set_github_app_installation(
     guild_id: str,
     body: GithubAppInstallation,
@@ -627,7 +713,7 @@ class GithubAppInstallations(BaseModel):
         return list(dict.fromkeys(values))
 
 
-@router.put("/guilds/{guild_id}/github-app-installations")
+@router.put("/guilds/{guild_id}/github-app-installations", response_model=GuildAppInstallationsOut)
 async def set_github_app_installations(
     guild_id: str,
     body: GithubAppInstallations,
@@ -766,7 +852,7 @@ class BrowseReposUpdate(BaseModel):
         return list(dict.fromkeys(repos))
 
 
-@router.put("/api/guilds/{guild_id}/browse-repos")
+@router.put("/api/guilds/{guild_id}/browse-repos", response_model=GuildBrowseReposOut)
 async def set_browse_repos(
     guild_id: str,
     data: BrowseReposUpdate,
@@ -796,7 +882,11 @@ class BrowseProjectsUpdate(BaseModel):
     projects: list[LinkedProject] = Field(max_length=50)
 
 
-@router.put("/api/guilds/{guild_id}/browse-projects")
+class GuildBrowseProjectsOut(BaseModel):
+    browse_projects: list[LinkedProject]
+
+
+@router.put("/api/guilds/{guild_id}/browse-projects", response_model=GuildBrowseProjectsOut)
 async def set_browse_projects(
     guild_id: str,
     data: BrowseProjectsUpdate,
@@ -878,7 +968,7 @@ async def sync_project_issues(
     return {"issues": await list_project_issues(db, project_id)}
 
 
-@router.get("/api/guilds/{guild_id}/settings")
+@router.get("/api/guilds/{guild_id}/settings", response_model=GuildSettingsOut)
 async def get_guild_settings(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -892,7 +982,7 @@ async def get_guild_settings(
     return _guild_settings_dict(guild)
 
 
-@router.patch("/api/guilds/{guild_id}/settings")
+@router.patch("/api/guilds/{guild_id}/settings", response_model=GuildSettingsOut)
 async def update_guild_settings(
     guild_id: str,
     data: GuildSettingsUpdate,
@@ -912,7 +1002,7 @@ async def update_guild_settings(
     return _guild_settings_dict(guild)
 
 
-@router.post("/api/guilds/{guild_id}/invites")
+@router.post("/api/guilds/{guild_id}/invites", response_model=GuildInviteCreatedOut)
 async def create_guild_invite(
     guild_id: str,
     data: InviteCreate,
@@ -998,7 +1088,7 @@ async def create_guild_invite(
     }
 
 
-@router.get("/api/guilds/{guild_id}/invites")
+@router.get("/api/guilds/{guild_id}/invites", response_model=list[GuildInviteOut])
 async def list_guild_invites(
     guild_id: str,
     github_user_id: str = Depends(require_member("owner")),
@@ -1029,7 +1119,7 @@ async def list_guild_invites(
     ]
 
 
-@router.delete("/api/guilds/{guild_id}/invites/{invite_id}")
+@router.delete("/api/guilds/{guild_id}/invites/{invite_id}", response_model=GuildInviteCancelledOut)
 async def cancel_guild_invite(
     guild_id: str,
     invite_id: int,
@@ -1054,7 +1144,7 @@ async def cancel_guild_invite(
     return {"status": "cancelled", "id": invite_id}
 
 
-@router.delete("/api/guilds/{guild_id}/members/{user_id}")
+@router.delete("/api/guilds/{guild_id}/members/{user_id}", response_model=GuildMemberRemovedOut)
 async def remove_guild_member(
     guild_id: str,
     user_id: str,

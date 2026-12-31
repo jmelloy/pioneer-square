@@ -19,11 +19,27 @@ from events import broadcast_msg
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from models import Artifact, Task, TaskLog, Worker, task_conversation_id
+from pydantic import BaseModel
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from ws_types import TerminalOutputMsg
 
 router = APIRouter()
+
+
+class ArtifactResponse(BaseModel):
+    id: str
+    key: str
+    url: str
+    public_url: str
+    contentType: str
+    type: str
+    sizeBytes: int
+    taskId: str | None
+    uploadedByWorkerId: str | None
+    createdAt: str
+    artifactUri: str
+    markdown: str
 
 
 def _link_text(name: str | None) -> str:
@@ -55,7 +71,7 @@ def _payload(a: Artifact, request: Request, name: str | None = None) -> dict:
     }
 
 
-@router.post("/guilds/{guild_id}/artifacts")
+@router.post("/guilds/{guild_id}/artifacts", response_model=ArtifactResponse)
 async def upload_artifact(
     guild_id: str,
     request: Request,
@@ -156,7 +172,7 @@ async def upload_artifact(
     return payload
 
 
-@router.get("/guilds/{guild_id}/artifacts/{artifact_id}")
+@router.get("/guilds/{guild_id}/artifacts/{artifact_id}", response_model=ArtifactResponse)
 async def get_artifact(
     guild_id: str,
     artifact_id: str,

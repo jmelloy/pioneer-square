@@ -12,6 +12,7 @@ import os
 import secrets
 import urllib.parse
 from datetime import UTC, datetime
+from typing import Literal
 
 import httpx
 import sentry_sdk
@@ -72,7 +73,77 @@ class NativeCodeExchangeRequest(CodeExchangeRequest):
     code_verifier: str = Field(pattern=r"^[A-Za-z0-9._~-]{43,128}$")
 
 
-@router.get("/auth/github/native/login")
+class GithubLoginOut(BaseModel):
+    url: str
+
+
+class NativeLoginOut(GithubLoginOut):
+    state: str
+
+
+class NativeExchangeOut(BaseModel):
+    login_token: str
+
+
+class GithubExchangeOut(BaseModel):
+    login_token: str
+    gh_token: str
+    gh_user_id: str
+    gh_login: str
+    gh_name: str
+    gh_avatar: str
+
+
+class GuestLoginOut(BaseModel):
+    login_token: str
+    slug: str
+    gh_user_id: str
+    gh_login: str
+    gh_name: str
+    gh_avatar: str
+
+
+class GitIdentityOut(BaseModel):
+    name: str
+    email: str
+
+
+class TaskIdentityOut(BaseModel):
+    author: GitIdentityOut | None
+    committer: GitIdentityOut | None
+
+
+class AuthMeOut(BaseModel):
+    github_user_id: str
+    github_username: str | None
+    scope: str | None
+
+
+class UserProfileOut(BaseModel):
+    id: str
+    github_id: str
+    github_login: str | None
+    email: str | None
+    display_name: str | None
+    avatar_url: str | None
+
+
+class UserMembershipOut(BaseModel):
+    guild_id: str
+    guild_name: str | None
+    role: str
+
+
+class ApiMeOut(BaseModel):
+    user: UserProfileOut
+    memberships: list[UserMembershipOut]
+
+
+class LogoutOut(BaseModel):
+    status: Literal["logged_out"]
+
+
+@router.get("/auth/github/native/login", response_model=NativeLoginOut)
 async def github_native_login(
     response: Response, code_challenge: str = Query(pattern=r"^[A-Za-z0-9_-]{43}$")
 ):
@@ -84,13 +155,13 @@ async def github_native_login(
     return start_native_login(code_challenge)
 
 
-@router.post("/auth/github/native/exchange")
+@router.post("/auth/github/native/exchange", response_model=NativeExchangeOut)
 async def github_native_exchange(body: NativeCodeExchangeRequest, response: Response):
     response.headers["Cache-Control"] = "no-store"
     return await exchange_native_login(body.code, body.state, body.code_verifier)
 
 
-@router.get("/auth/github/login")
+@router.get("/auth/github/login", response_model=GithubLoginOut)
 async def github_login(return_to: str | None = Query(None)):
     """Start the GitHub OAuth flow. Returns the authorization URL.
 
@@ -104,7 +175,7 @@ async def github_login(return_to: str | None = Query(None)):
     return {"url": make_authorize_url(return_to)}
 
 
-@router.post("/auth/github/exchange")
+@router.post("/auth/github/exchange", response_model=GithubExchangeOut)
 async def github_exchange(body: CodeExchangeRequest):
     """Exchange a GitHub OAuth code+state for a login session. Called by the frontend."""
     return await create_session(body.code, body.state)
@@ -334,7 +405,7 @@ def _user_git_identity(user: User) -> tuple[str, str] | None:
     return None
 
 
-@router.get("/auth/github/task-identity")
+@router.get("/auth/github/task-identity", response_model=TaskIdentityOut)
 async def get_task_identity(
     response: Response,
     guild_id: str = Query(...),
@@ -378,7 +449,7 @@ async def get_task_identity(
     }
 
 
-@router.get("/auth/me")
+@router.get("/auth/me", response_model=AuthMeOut)
 async def get_me(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
@@ -401,7 +472,7 @@ async def get_me(
     }
 
 
-@router.get("/api/me")
+@router.get("/api/me", response_model=ApiMeOut)
 async def api_me(
     github_user_id: str = Depends(require_user),
     db: AsyncSession = Depends(get_db_dep),
@@ -434,7 +505,7 @@ async def api_me(
     }
 
 
-@router.post("/auth/guest")
+@router.post("/auth/guest", response_model=GuestLoginOut)
 async def guest_login(db: AsyncSession = Depends(get_db_dep)):
     """Create a dev session without GitHub OAuth.
 
@@ -526,7 +597,7 @@ async def guest_login(db: AsyncSession = Depends(get_db_dep)):
     }
 
 
-@router.delete("/auth/logout")
+@router.delete("/auth/logout", response_model=LogoutOut)
 async def logout(
     credentials: HTTPAuthorizationCredentials = Depends(http_bearer),
     db: AsyncSession = Depends(get_db_dep),
