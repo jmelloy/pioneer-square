@@ -58,9 +58,7 @@ def _message_dict(m: Message) -> dict:
 
 
 # Match FastAPI's existing datetime encoding, including UTC's +00:00 (not Z).
-GuildResponseTimestamp = Annotated[
-    datetime, PlainSerializer(lambda value: value.isoformat(), return_type=str)
-]
+GuildResponseTimestamp = Annotated[datetime, PlainSerializer(lambda value: value.isoformat())]
 
 
 class GuildCreatedOut(BaseModel):

@@ -79,7 +79,9 @@ def test_profiles_preserve_nullable_fields(auth_client, nullable):
     username = None if nullable else "octocat"
     scope = None if nullable else "repo"
     db.exec.return_value = Mock(
-        first=Mock(return_value=SimpleNamespace(github_user_id="42", github_username=username, scope=scope))
+        first=Mock(
+            return_value=SimpleNamespace(github_user_id="42", github_username=username, scope=scope)
+        )
     )
     response = client.get("/auth/me")
     assert response.status_code == 200
@@ -109,10 +111,16 @@ def test_profiles_preserve_nullable_fields(auth_client, nullable):
 def test_task_identity_serialization(auth_client, monkeypatch, known):
     client, db = auth_client
     db.exec.return_value = Mock(one_or_none=Mock(return_value=SimpleNamespace(id=1)))
-    task = SimpleNamespace(guild_id=1, worker_id="w-test", finished_at=None, user_id="42" if known else None)
+    task = SimpleNamespace(
+        guild_id=1, worker_id="w-test", finished_at=None, user_id="42" if known else None
+    )
     db.get.side_effect = [task, User(id="42", github_id="42", github_login="ada")]
-    monkeypatch.setattr(auth, "get_app_bot_identity", lambda: ("app[bot]", "bot@example.com") if known else None)
-    response = client.get("/auth/github/task-identity", params={"guild_id": "guild", "task_id": "task"})
+    monkeypatch.setattr(
+        auth, "get_app_bot_identity", lambda: ("app[bot]", "bot@example.com") if known else None
+    )
+    response = client.get(
+        "/auth/github/task-identity", params={"guild_id": "guild", "task_id": "task"}
+    )
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     assert response.json() == {
@@ -147,8 +155,18 @@ def test_guest_and_logout_serialization(auth_client, monkeypatch):
         ("/auth/github/login", "get", "GithubLoginOut", {"url"}),
         ("/auth/github/native/login", "get", "NativeLoginOut", {"url", "state"}),
         ("/auth/github/native/exchange", "post", "NativeExchangeOut", {"login_token"}),
-        ("/auth/github/exchange", "post", "GithubExchangeOut", {"login_token", "gh_token", "gh_user_id", "gh_login", "gh_name", "gh_avatar"}),
-        ("/auth/guest", "post", "GuestLoginOut", {"login_token", "slug", "gh_user_id", "gh_login", "gh_name", "gh_avatar"}),
+        (
+            "/auth/github/exchange",
+            "post",
+            "GithubExchangeOut",
+            {"login_token", "gh_token", "gh_user_id", "gh_login", "gh_name", "gh_avatar"},
+        ),
+        (
+            "/auth/guest",
+            "post",
+            "GuestLoginOut",
+            {"login_token", "slug", "gh_user_id", "gh_login", "gh_name", "gh_avatar"},
+        ),
         ("/auth/github/task-identity", "get", "TaskIdentityOut", {"author", "committer"}),
         ("/auth/me", "get", "AuthMeOut", {"github_user_id", "github_username", "scope"}),
         ("/api/me", "get", "ApiMeOut", {"user", "memberships"}),
@@ -159,7 +177,9 @@ def test_auth_openapi_response_contracts(auth_client, path, method, model, field
     client, _ = auth_client
     document = client.get("/openapi.json").json()
     response = document["paths"][path][method]["responses"]["200"]
-    assert response["content"]["application/json"]["schema"] == {"$ref": f"#/components/schemas/{model}"}
+    assert response["content"]["application/json"]["schema"] == {
+        "$ref": f"#/components/schemas/{model}"
+    }
     schema = document["components"]["schemas"][model]
     assert schema["type"] == "object"
     assert set(schema["properties"]) == fields
@@ -170,17 +190,35 @@ def test_auth_openapi_nested_types_and_nullability(auth_client):
     client, _ = auth_client
     schemas = client.get("/openapi.json").json()["components"]["schemas"]
     profile = schemas["UserProfileOut"]
-    assert set(profile["required"]) == {"id", "github_id", "github_login", "email", "display_name", "avatar_url"}
+    assert set(profile["required"]) == {
+        "id",
+        "github_id",
+        "github_login",
+        "email",
+        "display_name",
+        "avatar_url",
+    }
     for field in ("github_login", "email", "display_name", "avatar_url"):
         assert profile["properties"][field]["anyOf"] == [{"type": "string"}, {"type": "null"}]
     for field in ("github_username", "scope"):
-        assert schemas["AuthMeOut"]["properties"][field]["anyOf"] == [{"type": "string"}, {"type": "null"}]
-    assert schemas["ApiMeOut"]["properties"]["user"] == {"$ref": "#/components/schemas/UserProfileOut"}
-    assert schemas["ApiMeOut"]["properties"]["memberships"] ["items"] == {"$ref": "#/components/schemas/UserMembershipOut"}
-    assert schemas["UserMembershipOut"]["properties"]["guild_name"]["anyOf"] == [{"type": "string"}, {"type": "null"}]
+        assert schemas["AuthMeOut"]["properties"][field]["anyOf"] == [
+            {"type": "string"},
+            {"type": "null"},
+        ]
+    assert schemas["ApiMeOut"]["properties"]["user"] == {
+        "$ref": "#/components/schemas/UserProfileOut"
+    }
+    assert schemas["ApiMeOut"]["properties"]["memberships"]["items"] == {
+        "$ref": "#/components/schemas/UserMembershipOut"
+    }
+    assert schemas["UserMembershipOut"]["properties"]["guild_name"]["anyOf"] == [
+        {"type": "string"},
+        {"type": "null"},
+    ]
     for field in ("author", "committer"):
         assert schemas["TaskIdentityOut"]["properties"][field]["anyOf"] == [
-            {"$ref": "#/components/schemas/GitIdentityOut"}, {"type": "null"}
+            {"$ref": "#/components/schemas/GitIdentityOut"},
+            {"type": "null"},
         ]
     assert set(schemas["GitIdentityOut"]["required"]) == {"name", "email"}
     assert schemas["LogoutOut"]["properties"]["status"]["const"] == "logged_out"

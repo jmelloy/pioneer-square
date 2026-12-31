@@ -571,7 +571,12 @@ def test_foreman_config_get_does_not_write(client):
         stored = session.execute(
             select(col(Guild.foreman_config)).where(col(Guild.slug) == "g-fget")
         ).scalar_one()
-        spawn_rows = session.execute(select(func.count()).select_from(SpawnSettings)).scalar_one()
+        spawn_rows = session.execute(
+            select(func.count())
+            .select_from(SpawnSettings)
+            .join(Guild, col(SpawnSettings.guild_id) == col(Guild.id))
+            .where(col(Guild.slug) == "g-fget")
+        ).scalar_one()
     assert stored == legacy
     assert spawn_rows == 0
 

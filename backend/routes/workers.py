@@ -954,9 +954,7 @@ async def save_spawn_defaults(
     return _spawn_defaults_payload(row)
 
 
-@router.post(
-    "/guilds/{guild_id}/workers/{worker_id}/message", response_model=WorkerMessageResponse
-)
+@router.post("/guilds/{guild_id}/workers/{worker_id}/message", response_model=WorkerMessageResponse)
 async def message_worker(
     guild_id: str,
     worker_id: str,
