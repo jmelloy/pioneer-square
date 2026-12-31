@@ -13,7 +13,7 @@ import socket
 import string
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 
 import anyio
 import httpx
@@ -99,14 +99,9 @@ WORKTREE_SWEEP_INTERVAL_SECONDS = 60 * 60
 # list current if new repos are added or permissions change without a restart.
 REPO_REFRESH_INTERVAL_SECONDS = 20 * 60
 
-# How often to re-fetch the worker's GitHub token from the backend. The
-# backend prefers minting GitHub App installation tokens, which GitHub expires
-# after an hour; a worker process is designed to run for days (see
-# WORKTREE_TTL_SECONDS), so without a periodic re-fetch the cached token goes
-# stale partway through the worker's life and every `gh` CLI call and idle repo
-# pull relying on it starts failing. The backend re-mints App tokens every 15
-# minutes, so this also bounds how long new App permissions take to reach us. Task-scoped push/PR tokens are unaffected — those are
-# already re-fetched fresh per task by _task_github_token.
+# Refresh the guild's human fallback credentials for ambient CLI use. Repository
+# reads and task actions request their own target-and-operation credentials at
+# each boundary; an App token must never become the fallback for another repo.
 GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS = 15 * 60
 
 # Cancelled ids linger only until the cancellation is honoured (see
@@ -466,22 +461,22 @@ class Worker:
             logger.info("GITHUB_TOKEN set in environment for gh CLI and subprocesses")
 
     async def _refresh_github_token(self) -> None:
-        """Fetch the guild's current GitHub token from the backend and cache it.
+        """Refresh the guild's human fallback token for ambient CLI use.
 
         Called once at startup by _fetch_github_token_if_needed, and then
         periodically from _idle_puller (gated on _github_token_dynamic) so a
         long-lived worker keeps a valid token — see
         GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS. Unlike the startup path, this
         unconditionally overwrites both self.cfg.github_token and the
-        GITHUB_TOKEN env var so `gh` CLI calls and idle repo pulls
-        pick up the new token immediately.
+        GITHUB_TOKEN env var for ambient CLI calls. Repository reads use
+        separate target-specific credentials, never this token as an App identity.
         """
         self._last_github_token_refresh = asyncio.get_event_loop().time()
         try:
             async with await self._http(authed=True) as client:
                 resp = await client.get(
                     "/auth/github/token",
-                    params={"guild_id": self.cfg.guild_id},
+                    params={"guild_id": self.cfg.guild_id, "operation": "write"},
                 )
             if resp.status_code != 200:
                 logger.warning("No GitHub token from backend (status %d)", resp.status_code)
@@ -508,29 +503,38 @@ class Worker:
         except Exception as exc:
             logger.warning("Could not fetch GitHub token: %s", exc)
 
-    async def _task_github_token(self, task_id: str) -> str | None:
-        """Fetch a fresh token to push/PR *task_id* as its triggering user.
+    async def _task_github_token(
+        self,
+        task_id: str | None = None,
+        *,
+        operation: Literal["read", "review", "write"],
+        repo: str | None = None,
+    ) -> str | None:
+        """Fetch operation credentials without caching a repo's App token globally.
 
-        The backend prefers the App token for review tasks, with a human-token
-        fallback. Other tasks prefer the triggering user's OAuth token so the
-        branch and PR are attributed to that human, falling back to the App.
-        Fetched per task and used in an explicit push
-        URL — never persisted in the shared ``origin`` remote — so concurrent
-        agents pushing as different users don't collide, and the token is never
-        stale the way a clone-time embedded token was.
+        Reads/reviews prefer the repository's granted App installation; writes
+        retain the task's human identity. Without a task, reads use the explicit
+        repository. Configured/guild human credentials remain the outage fallback.
         """
+        params = {"guild_id": self.cfg.guild_id, "operation": operation}
+        if task_id is not None:
+            params["task_id"] = task_id
+        if repo is not None:
+            params["repo"] = repo
         try:
             async with await self._http(authed=True) as client:
                 resp = await client.get(
                     "/auth/github/token",
-                    params={"guild_id": self.cfg.guild_id, "task_id": task_id},
+                    params=params,
                 )
             if resp.status_code == 200:
                 data = resp.json()
                 token = data.get("access_token")
                 logger.info(
-                    "Task %s GitHub credentials received username=%s token_present=%s",
+                    "Task %s GitHub credentials received operation=%s repo=%s username=%s token_present=%s",
                     task_id,
+                    operation,
+                    repo,
                     data.get("username"),
                     bool(token),
                 )
@@ -1334,10 +1338,14 @@ class Worker:
 
         if self.cfg.repos:
             logger.info("Cloning/fetching %d configured repo(s) at startup", len(self.cfg.repos))
+            read_tokens = {
+                repo: await self._task_github_token(repo=repo, operation="read")
+                for repo in self.cfg.repos
+            }
             await asyncio.gather(
                 *(
-                    git_ops.ensure_repo(self.cfg.repos_dir, r, self.cfg.github_token)
-                    for r in self.cfg.repos
+                    git_ops.ensure_repo(self.cfg.repos_dir, repo, read_tokens[repo])
+                    for repo in self.cfg.repos
                 )
             )
 
@@ -1595,7 +1603,7 @@ class Worker:
                     active = any(s.current_task_id == task_id for s in self.agents)
                     if msg.get("outcome") == "done" and not active and self.task_queue.empty():
                         try:
-                            token = await self._task_github_token(task_id)
+                            token = await self._task_github_token(task_id, operation="read")
                             removed = await self.worktrees.finalize(
                                 task_id, branch=msg.get("branch") or "", token=token
                             )
@@ -1894,12 +1902,9 @@ class Worker:
                 known = self._known_repos()
                 if known:
                     try:
-                        await git_ops.pull_repos(
-                            self.cfg.repos_dir,
-                            known,
-                            self.cfg.github_token,
-                            self._emit,
-                        )
+                        for repo in known:
+                            token = await self._task_github_token(repo=repo, operation="read")
+                            await git_ops.pull_repos(self.cfg.repos_dir, [repo], token, self._emit)
                     except Exception as exc:
                         logger.warning("Idle repo pull failed: %s", exc)
 
@@ -1967,11 +1972,6 @@ class Worker:
     async def _execute_task(self, task: dict, agent: Agent) -> None:
         task_id = task["id"]
         desc = task.get("description") or ""
-        # Clone/fetch as the triggering user's OAuth token, same as push does
-        # below. The App installation token (self.cfg.github_token) is scoped to
-        # one org, so a remote worker can't clone a repo the App isn't installed
-        # on; the user's token can. Falls back to the App token per _task_github_token.
-        token = await self._task_github_token(task_id)
         issue_repo = task.get("issue_repo") or ""
         explicit_repos = task.get("repos") or []
         org_prefixes = tuple(f"{org}/" for org in self.cfg.orgs)
@@ -2061,6 +2061,11 @@ class Worker:
             await self._set_state("idle", agent)
             return
 
+        target_repo = pr_repo or issue_repo or (repos[0] if repos else None)
+        token = await self._task_github_token(
+            task_id, repo=target_repo, operation="review" if is_review else "write"
+        )
+        read_tokens: dict[str, str | None] = {}
         name = task.get("name") or desc
         targets_existing_branch = False
         if is_review:
@@ -2091,7 +2096,10 @@ class Worker:
             # doing so would silently review the wrong code. Always re-resolve
             # live via the GitHub API rather than trusting task.get("pr_head_ref"):
             # the PR may have been force-pushed since the webhook fired.
-            branch = await git_ops.get_pr_head_branch(pr_repo, pr_number, token)
+            read_tokens[pr_repo] = await self._task_github_token(
+                task_id, repo=pr_repo, operation="read"
+            )
+            branch = await git_ops.get_pr_head_branch(pr_repo, pr_number, read_tokens[pr_repo])
             if not branch:
                 logger.error(
                     "Task %s: could not resolve PR branch for review via GitHub API "
@@ -2115,7 +2123,13 @@ class Worker:
             elif (
                 task.get("pr_number")
                 and pr_repo
-                and (pr_head := await git_ops.get_pr_head_branch(pr_repo, task["pr_number"], token))
+                and (
+                    pr_head := await git_ops.get_pr_head_branch(
+                        pr_repo,
+                        task["pr_number"],
+                        await self._task_github_token(task_id, repo=pr_repo, operation="read"),
+                    )
+                )
             ):
                 # Task targets an existing PR: reuse its head branch rather than
                 # generating a new name (which would fail to push to that PR).
@@ -2176,7 +2190,13 @@ class Worker:
                 await emit(
                     f"Cloning {repo_full} (first run, may take a moment)…", level=LEVEL_WORKER
                 )
-            repo_path = await git_ops.ensure_repo(self.cfg.repos_dir, repo_full, token)
+            if repo_full not in read_tokens:
+                read_tokens[repo_full] = await self._task_github_token(
+                    task_id, repo=repo_full, operation="read"
+                )
+            repo_path = await git_ops.ensure_repo(
+                self.cfg.repos_dir, repo_full, read_tokens[repo_full]
+            )
             if not repo_path:
                 logger.error("Task %s: clone/fetch failed for %s", task_id, repo_full)
                 await emit(f"✗ Clone failed: {repo_full}", level=LEVEL_WORKER)
@@ -2193,7 +2213,7 @@ class Worker:
             cloned_repos,
             mode=mode,
             branch=branch,
-            token=token,
+            repo_tokens=read_tokens,
             pr_repo=pr_repo,
             pr_number=pr_number,
             emit=emit,
@@ -2431,8 +2451,8 @@ class Worker:
             tool_env = self._env_for_tool(tool)
             # Pin gh (and anything reading GITHUB_TOKEN) in the agent subprocess
             # to this task's token, not the process-wide ambient one.
-            tool_env.update(git_ops.gh_token_env(token))
             tool_env.update(toolchain_envs.get(primary_wt, {}))
+            tool_env.update(git_ops.gh_token_env(token))
             if not is_review:
                 tool_env.update(publish_context.environment())
 
@@ -2617,8 +2637,6 @@ class Worker:
                     records=usage_records,
                 )
 
-            # PR authentication remains task-user scoped; checkpoint publication is App-only.
-            push_token = await self._task_github_token(task_id)
             if is_review:
                 # Review tasks only read the PR and post a `gh pr review` —
                 # never push commits or auto-commit stray local changes. Preserve
@@ -2631,10 +2649,20 @@ class Worker:
                     else None
                 )
                 if not pr_url:
+                    read_token = await self._task_github_token(
+                        task_id, repo=pr_repo, operation="read"
+                    )
                     pr_url = await github_pr.find_existing_pr(
-                        branch=branch, worktree_path=primary_wt, token=push_token
+                        branch=branch, worktree_path=primary_wt, token=read_token
                     )
             else:
+                # PR authentication remains human-scoped; checkpoint publication is App-only.
+                primary_repo = next(
+                    entry.repo_full for entry in acquired.entries if entry.wt_path == primary_wt
+                )
+                push_token = await self._task_github_token(
+                    task_id, repo=primary_repo, operation="write"
+                )
                 # Push the branch so partial work is visible and a follow-up can
                 # build on it. push_branch returns "pushed" | "nothing" | "failed".
                 publication_results = {

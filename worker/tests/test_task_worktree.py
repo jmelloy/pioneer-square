@@ -115,6 +115,40 @@ async def test_acquire_fresh_creates_worktree(tmp_path, repo_path):
     assert "t-1" in tw
 
 
+async def test_acquire_fetches_each_repository_with_its_own_read_token(
+    tmp_path, repo_path, origin, monkeypatch
+):
+    from pioneer_worker import git_ops
+
+    second_path = tmp_path / "cache" / "other" / "private"
+    second_path.parent.mkdir(parents=True)
+    _clone(origin, second_path)
+    repos = [("acme/widgets", str(repo_path)), ("other/private", str(second_path))]
+    tokens = {"acme/widgets": "app-acme", "other/private": "app-other"}
+    fetch_tokens = []
+    run_git = git_ops.run_git
+
+    async def record_git(args, **kwargs):
+        if args[0] == "fetch":
+            fetch_tokens.append(kwargs.get("token"))
+        return await run_git(args, **kwargs)
+
+    monkeypatch.setattr(git_ops, "run_git", record_git)
+    tw = _tw(tmp_path)
+    for mode in ("fresh", "followup"):
+        result = await tw.acquire(
+            "t-tokens",
+            repos,
+            mode=mode,
+            branch="feature/tokens",
+            token="wrong-installation",
+            repo_tokens=tokens,
+        )
+        assert result.failed == []
+        assert len(result.entries) == 2
+    assert fetch_tokens == ["app-acme", "app-other", "app-acme", "app-other"]
+
+
 async def test_acquire_reuses_existing_worktree_without_recreating(tmp_path, repo_path):
     tw = _tw(tmp_path)
     first = await tw.acquire(

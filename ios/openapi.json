@@ -1913,6 +1913,18 @@
         "title": "GithubLoginOut",
         "type": "object"
       },
+      "GithubOperation": {
+        "enum": [
+          "read",
+          "write",
+          "claim",
+          "review",
+          "automation_write",
+          "dismiss_review"
+        ],
+        "title": "GithubOperation",
+        "type": "string"
+      },
       "GithubProjectOut": {
         "properties": {
           "id": {
@@ -9269,7 +9281,7 @@
     },
     "/auth/github/token": {
       "get": {
-        "description": "Return a GitHub token for the guild, for workers to use.\n\nReview tasks prefer the repository's guild-bound App installation token, falling back to the\ntriggering human's OAuth token (then the guild owner's) if the App is\nunavailable. Other task-scoped requests (push / PR creation) prefer the\ntriggering human so branches and PRs remain attributed to them.\nWithout ``task_id`` (guild-level reads: clone / fetch / webhook),\nprefers the GitHub App installation token so automation is attributed to the\nApp identity; otherwise falls back to the guild owner's OAuth token.\n\nRequires a worker auth_token (from registration) or a member login_token.\nWithout auth, anyone knowing a guild_id could exfiltrate the GitHub token.",
+        "description": "Return repository credentials to an authenticated worker or guild member.\n\n``read``, ``review``, and ``automation_write`` prefer a guild-bound repository\ngrant; ``write`` and ``claim`` retain human attribution. The task supplies the acting\nhuman and a default repository, never the operation identity. Legacy requests\ndefault to writes with a task, reads otherwise. Without a repository, only\nhuman credentials can be selected; catalog discovery is a separate API.",
         "operationId": "get_github_token_auth_github_token_get",
         "parameters": [
           {
@@ -9295,6 +9307,38 @@
                 }
               ],
               "title": "Task Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repo"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GithubOperation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation"
             }
           }
         ],

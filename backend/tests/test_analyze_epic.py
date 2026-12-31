@@ -73,7 +73,7 @@ async def test_analyze_epic_dispatches(monkeypatch):
     async def _fake_guild_pk(db, guild_id):
         return 0
 
-    async def _fake_token(guild_id, user_id=None, *, guild_pk=None):
+    async def _fake_token(guild_id, user_id=None, *, repo=None, operation=None, guild_pk=None):
         return None  # no creds -> handler returns the token error, proving dispatch
 
     monkeypatch.setattr(tools, "get_db", _fake_get_db)

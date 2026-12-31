@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import github_credentials as credentials
 import pytest
 from auth_deps import require_worker_or_member
 from database import get_db_dep
@@ -22,7 +23,9 @@ def token_client(monkeypatch):
     app.dependency_overrides[require_worker_or_member] = lambda: "worker:w-test"
     monkeypatch.setattr(auth, "list_installation_ids", AsyncMock(return_value=["123"]))
     monkeypatch.setattr(auth, "resolve_repo_installation", AsyncMock(return_value="123"))
-    monkeypatch.setattr(auth, "get_app_installation_token", Mock(return_value=None))
+    monkeypatch.setattr(credentials, "list_installation_ids", AsyncMock(return_value=["123"]))
+    monkeypatch.setattr(credentials, "resolve_repo_installation", AsyncMock(return_value="123"))
+    monkeypatch.setattr(credentials, "get_app_installation_token", Mock(return_value=None))
     with TestClient(app) as client:
         yield client, db
 
@@ -48,8 +51,8 @@ def test_oauth_token_preserves_null_username_and_omits_identity(token_client, so
                 )
             )
         )
-    else:
-        results.append(Mock(one_or_none=Mock(return_value="42")))
+    if source == "review-fallback":
+        params.update(repo="owner/repo", operation="review")
     results.append(Mock(first=Mock(return_value=token)))
     db.exec.side_effect = results
 
@@ -72,13 +75,16 @@ def test_app_token_preserves_optional_identity(token_client, monkeypatch, slug, 
     monkeypatch.delenv("GITHUB_APP_SLUG", raising=False)
     if slug:
         monkeypatch.setenv("GITHUB_APP_SLUG", slug)
-    monkeypatch.setattr(auth, "get_app_installation_token", Mock(return_value="app-token"))
+    monkeypatch.setattr(credentials, "get_app_installation_token", Mock(return_value="app-token"))
     monkeypatch.setattr(auth, "get_app_bot_identity", Mock(return_value=identity))
     expected = {"access_token": "app-token", "username": slug or "github-app[bot]"}
     if identity:
         expected.update(git_author_name=identity[0], git_author_email=identity[1])
 
-    response = client.get("/auth/github/token", params={"guild_id": "guild"})
+    response = client.get(
+        "/auth/github/token",
+        params={"guild_id": "guild", "repo": "owner/repo", "operation": "read"},
+    )
 
     assert response.status_code == 200
     assert response.json() == expected

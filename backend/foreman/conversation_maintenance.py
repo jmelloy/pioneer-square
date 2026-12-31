@@ -86,6 +86,7 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
     Missing credentials, deleted resources, and GitHub failures leave unresolved bindings active.
     """
     from foreman.tools import _gh_api, _guild_github_token  # noqa: PLC0415
+    from github_credentials import GithubOperation
 
     cutoff = now - timedelta(seconds=CONVERSATION_AUTO_ARCHIVE_AFTER_SECONDS)
     bindings = (
@@ -103,7 +104,7 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
     for binding in bindings:
         db.expunge(binding)
     await db.commit()
-    token_info = None
+    credentials_by_repo = {}
     for binding in bindings:
         try:
             if binding.task_id is not None:
@@ -123,8 +124,11 @@ async def _archive_stale_bindings(db, guild_id: str, guild_pk: int, now: datetim
                 )
                 await db.commit()
                 if not settled and not fresh:
-                    if token_info is None:
-                        token_info = await _guild_github_token(guild_id)
+                    if binding.repo not in credentials_by_repo:
+                        credentials_by_repo[binding.repo] = await _guild_github_token(
+                            guild_id, repo=binding.repo, operation=GithubOperation.READ
+                        )
+                    token_info = credentials_by_repo[binding.repo]
                     if not token_info:
                         continue
                     kind = "pulls" if is_pr else "issues"
