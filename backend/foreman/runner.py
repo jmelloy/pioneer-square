@@ -891,15 +891,25 @@ async def _fetch_devready_issues(guild_id: str, linked_issues: set[tuple[str, in
         await db.close()
     if not primary_repo:
         return []
-    creds = await _guild_github_token(
-        guild_id, repo=primary_repo, operation=GithubOperation.AUTOMATION_WRITE
-    )
+    try:
+        creds = await _guild_github_token(
+            guild_id, repo=primary_repo, operation=GithubOperation.READ
+        )
+    except Exception:
+        logger.warning(
+            "guild=%s ready issue credentials failed on %s", guild_id, primary_repo, exc_info=True
+        )
+        return []
     if not creds:
         return []
     token, _username = creds
 
     try:
-        await _to_thread(ensure_ps_labels, primary_repo, token, _gh_api_post)
+        write_creds = await _guild_github_token(
+            guild_id, repo=primary_repo, operation=GithubOperation.AUTOMATION_WRITE
+        )
+        if write_creds:
+            await _to_thread(ensure_ps_labels, primary_repo, write_creds[0], _gh_api_post)
     except Exception:
         logger.warning(
             "guild=%s ps: label setup failed on %s", guild_id, primary_repo, exc_info=True
@@ -967,27 +977,26 @@ async def _sweep_closed_issues(guild_id: str, linked_issues: set[tuple[str, int]
                 if not creds:
                     continue
                 state = await fetch_issue_state(repo, number, creds[0], db=db)
+                if state != "closed":
+                    continue
+
+                finalized = await finalize_closed_issue(db, guild_pk_val, guild_id, repo, number)
+                if finalized:
+                    logger.info(
+                        "guild=%s finalized %d task(s) for closed issue %s#%s",
+                        guild_id,
+                        len(finalized),
+                        repo,
+                        number,
+                    )
             except Exception:
+                await db.rollback()
                 logger.warning(
-                    "guild=%s failed to fetch issue status for %s#%s",
+                    "guild=%s failed to sweep issue status for %s#%s",
                     guild_id,
                     repo,
                     number,
                     exc_info=True,
-                )
-                continue
-
-            if state != "closed":
-                continue
-
-            finalized = await finalize_closed_issue(db, guild_pk_val, guild_id, repo, number)
-            if finalized:
-                logger.info(
-                    "guild=%s finalized %d task(s) for closed issue %s#%s",
-                    guild_id,
-                    len(finalized),
-                    repo,
-                    number,
                 )
     finally:
         await db.close()
@@ -1078,6 +1087,7 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
                     continue
                 await fetch_issue_state(repo, number, creds[0], db=db)
             except Exception:
+                await db.rollback()
                 logger.warning(
                     "guild=%s failed to refresh cached issue status for %s#%s",
                     guild_id,
@@ -1095,6 +1105,7 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
                     continue
                 await fetch_pr_status(repo, number, creds[0], db=db)
             except Exception:
+                await db.rollback()
                 logger.warning(
                     "guild=%s failed to refresh cached PR status for %s#%s",
                     guild_id,
