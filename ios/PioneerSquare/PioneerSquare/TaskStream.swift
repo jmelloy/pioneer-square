@@ -15,6 +15,9 @@ struct TaskStream: View {
     @State private var frozen: [LogPage.Entry]?
     @State private var frozenState: PiStreamState?
     @State private var failed = false
+    #if os(iOS)
+        @State private var showingControls = false
+    #endif
 
     private var run: Run? {
         workspace.currentRun(taskID, fromAlert: fromAlert)
@@ -49,6 +52,14 @@ struct TaskStream: View {
             }
             .navigationTitle(run.title)
             .toolbar {
+                #if os(iOS)
+                    if run.taskType == "interactive" {
+                        Button("Task controls", systemImage: "slider.horizontal.3") {
+                            showingControls = true
+                        }
+                        .accessibilityIdentifier("interactive-task-controls")
+                    }
+                #endif
                 Button(
                     frozen == nil ? "Pause display" : "Resume display",
                     systemImage: frozen == nil ? "pause.fill" : "play.fill"
@@ -62,31 +73,39 @@ struct TaskStream: View {
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                if controls.actions(for: run).contains(.message) {
-                    VStack(alignment: .leading) {
-                        if let feedback = controls.feedback { Text(feedback).font(.caption) }
-                        HStack {
-                            TextField("Message the worker…", text: $controls.draft, axis: .vertical)
-                                .lineLimit(1...5).textFieldStyle(.roundedBorder)
-                            Button("Send message", systemImage: "arrow.up.circle.fill") {
-                                Task {
-                                    await controls.send(.message, run: run, workspace: workspace)
-                                }
+            #if os(iOS)
+                .sheet(isPresented: $showingControls) {
+                    NavigationStack {
+                        Form {
+                            TaskButtons(workspace: workspace, run: run, controls: controls)
+                            if controls.actions(for: run).isEmpty && !controls.unavailable {
+                                Text("No task controls available for this session.")
+                                    .foregroundStyle(.secondary)
                             }
-                            .labelStyle(.iconOnly).font(.title)
-                            .disabled(
-                                controls.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    .isEmpty)
+                        }
+                        .navigationTitle("Task controls")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { showingControls = false }
+                            }
                         }
                     }
-                    .disabled(controls.sending).padding().background(.bar)
+                    .presentationDetents([.medium, .large])
                 }
-            }
+            #endif
             .task(id: "\(workspace.syncRevision):\(run.state)") { await load() }
             .task(id: workspace.controlKey(for: run)) { await controls.load(workspace, run: run) }
         } else {
-            ContentUnavailableView("Task unavailable", systemImage: "lock")
+            #if os(iOS)
+                if controls.cancelled {
+                    ContentUnavailableView("Task cancelled", systemImage: "stop.circle")
+                } else {
+                    ContentUnavailableView("Task unavailable", systemImage: "lock")
+                }
+            #else
+                ContentUnavailableView("Task unavailable", systemImage: "lock")
+            #endif
         }
     }
 

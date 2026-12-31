@@ -133,7 +133,12 @@ clears local credentials but cannot revoke the server session.
 - **Start interactive task** lets a guild owner or member pick a free agent, tool and optional
   model (and provider for Pi). Enter a prompt and choose Start. In **Interactive session**,
   messages go to the worker, not the Foreman. To resume a paused session, reconnect its
-  original worker and send instructions. **Close session** cancels the task.
+  original worker and send instructions. Task detail and the stream share the same
+  **Interactive session** controls: **Send message** while working, **Resume session**
+  with instructions when paused, and **Close session** with confirmation. Available
+  controls come from the server; a disconnected worker cannot receive messages or
+  resume instructions. Viewers and finished sessions show no available controls.
+  **Refresh task controls** retries a failed availability lookup without losing your draft.
 - **Retry task** and **Send follow-up** ask the Foreman to schedule work; acceptance is not
   confirmation that a worker started. **Redirect** interrupts a running task. **Mark done**
   ends review without closing the GitHub issue. Cancellation requires confirmation and
