@@ -93,6 +93,7 @@ struct ChatLine: Identifiable, Decodable {
     var level: String? = nil
     var detail: LogPage.Entry.Detail? = nil
     var taskId: String? = nil
+    var isError: Bool? = nil
 
     var isLog: Bool { id.hasPrefix("log:") }
 

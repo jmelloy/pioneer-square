@@ -6,7 +6,7 @@ enum ConversationBubbleKind: String, CaseIterable {
 
     init(row: PiConversationRow) {
         let message = row.message
-        if row.tool?.priority == 3 || message.detail?.isError == true {
+        if row.tool?.priority == 3 || message.isError == true || message.detail?.isError == true {
             self = .error
         } else if row.tool != nil {
             self = .tool
@@ -144,7 +144,9 @@ struct ConversationBubble: View {
                     .clipShape(Circle())
             }
             Text(
-                mine ? "You" : row.message.authorName ?? row.message.fromAgent?.capitalized ?? "System"
+                mine
+                    ? "You"
+                    : row.message.authorName ?? row.message.fromAgent?.capitalized ?? "System"
             )
         }
     }
