@@ -246,12 +246,17 @@ From the repository root:
 ```sh
 # Install schema-export dependencies in your development virtualenv:
 uv pip install -e 'cli[test]' -c scripts/openapi-constraints.txt
-python scripts/export_openapi.py           # update canonical full server export
-bash ios/check-openapi.sh                   # regenerate client/types + run integration tests
+# On a Mac, update the schema and Swift client/types, then run integration tests:
+python scripts/export_openapi.py --swift
+
+# Python-only export remains available on any platform:
+python scripts/export_openapi.py
 
 # Non-mutating drift checks (also run by CI):
 python scripts/export_openapi.py --check
 bash ios/check-openapi.sh --check
+# On a Mac, run both checks with one command:
+python scripts/export_openapi.py --check --swift
 ```
 
 `--check` regenerates into a temporary directory and diffs every generated file,
@@ -416,11 +421,21 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 
 `.github/workflows/testflight.yml` runs the tests on the `xcode-27` runner for
 PRs and pushes to `main` that change `ios/**` or the workflow, and for manual runs.
-CI starts an iPhone 17 simulator, restores the simulator build cache and runs
-`ios/test.sh --checks-only` while the phone boots. It waits for the phone before
-building and running UI tests. Only successful test jobs on `main` save cache
-entries. PRs can reuse the latest `main` build for the same Xcode build and CPU
-architecture. Keep the Xcode and simulator versions aligned when updating the image.
+CI starts an iPhone 17 simulator and runs `ios/test.sh --checks-only` while the
+phone boots. It waits for the phone before building and running UI tests.
+Logs record runner resources and elapsed, user and system time for OpenAPI
+preparation, generation and package tests, standalone release/debug compilation
+and execution, and simulator build/UI execution. CI caches only the built OpenAPI
+generator executable, keyed by architecture, Xcode build and package manifest/lockfile.
+A miss builds the pinned tool; a hit executes it directly without `swift run`.
+`OPENAPI_GENERATOR` selects that executable; without it, `check-openapi.sh` builds
+the tool locally before execution. Regenerate committed Swift types with the
+schema export command above when the backend schema or generation inputs change.
+CI still verifies generated-code drift and runs all pilot tests.
+The full SwiftPM `.build` and Xcode simulator caches remain disabled: their restore
+cost exceeded their measured savings in PR #1891. Neither covers the standalone
+raw-`swiftc` builds or simulator state.
+Keep the Xcode and simulator versions aligned when updating the image.
 Only `main` runs the distribution job. After the tests pass, it archives the
 Release app for iPhone and iPad and uploads an internal-only build.
 The archive starts with the workflow run number and attempt; Xcode can increase the

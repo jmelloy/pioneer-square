@@ -1,5 +1,6 @@
 """Offline export and actual response serialization for the Swift types pilot."""
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -16,6 +17,63 @@ from routes.auth import router
 from starlette.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def exporter(tmp_path, monkeypatch):
+    spec = importlib.util.spec_from_file_location(
+        "export_openapi", ROOT / "scripts/export_openapi.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "ROOT", tmp_path)
+    monkeypatch.setattr(module, "DEFAULT_OUTPUT", tmp_path / "openapi.json")
+    monkeypatch.setattr(module, "render_schema", Mock(return_value="{}\n"))
+    monkeypatch.setattr(sys, "argv", ["export_openapi.py"])
+    monkeypatch.setattr(
+        module, "sys", SimpleNamespace(argv=sys.argv, platform="darwin", stderr=sys.stderr)
+    )
+    monkeypatch.setattr(module, "subprocess", SimpleNamespace(call=Mock(return_value=0)))
+    return module
+
+
+@pytest.mark.parametrize("check", [False, True])
+@pytest.mark.parametrize("exit_code", [0, 7])
+def test_export_with_swift_preserves_check_mode_and_exit_status(exporter, check, exit_code):
+    exporter.DEFAULT_OUTPUT.write_text("{}\n")
+    exporter.sys.argv += ["--swift", *(["--check"] if check else [])]
+    exporter.subprocess.call.return_value = exit_code
+    assert exporter.main() == exit_code
+    assert exporter.DEFAULT_OUTPUT.read_text() == "{}\n"
+    exporter.subprocess.call.assert_called_once_with(
+        ["bash", str(exporter.ROOT / "ios/check-openapi.sh"), *(["--check"] if check else [])]
+    )
+
+
+def test_default_export_remains_python_only_on_linux(exporter):
+    exporter.sys.platform = "linux"
+    assert exporter.main() == 0
+    exporter.subprocess.call.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", ["platform", "output"])
+def test_swift_export_rejects_unsupported_invocations_before_writing(exporter, invalid):
+    exporter.sys.argv.append("--swift")
+    if invalid == "platform":
+        exporter.sys.platform = "linux"
+    else:
+        exporter.sys.argv += ["--output", str(exporter.ROOT / "other.json")]
+    with pytest.raises(SystemExit, match="2"):
+        exporter.main()
+    exporter.render_schema.assert_not_called()
+    exporter.subprocess.call.assert_not_called()
+    assert not exporter.DEFAULT_OUTPUT.exists()
+
+
+def test_stale_export_skips_swift_check(exporter):
+    exporter.sys.argv += ["--check", "--swift"]
+    assert exporter.main() == 1
+    exporter.subprocess.call.assert_not_called()
 
 
 @pytest.mark.parametrize(("username", "scope"), [("native-user", "repo read:user"), (None, None)])
