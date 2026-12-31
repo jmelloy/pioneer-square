@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Literal
 
 import httpx
 from auth_deps import require_member
@@ -17,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from github_log import EVENT_HOOKS
 from github_task_links import task_targets
 from models import Guild, Task
+from pydantic import BaseModel
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -30,6 +32,61 @@ MAX_PAGES = 30
 # Keeps a single diff readable on a phone. GitHub has the rest.
 MAX_PATCH_CHARS = 200_000
 _REPO = re.compile(r"[A-Za-z0-9-]+/(?!\.{1,2}$)[A-Za-z0-9._-]+")
+
+
+class PullRequestFileSummaryOut(BaseModel):
+    path: str
+    previous_path: str | None
+    status: str
+    additions: int
+    deletions: int
+
+
+class PullRequestCheckOut(BaseModel):
+    name: str
+    state: str
+    url: str | None
+
+
+class PullRequestChecksOut(BaseModel):
+    items: list[PullRequestCheckOut]
+    unavailable: list[str]
+    truncated: bool
+
+
+class PullRequestOut(BaseModel):
+    repo: str
+    number: int
+    title: str
+    state: str
+    url: str
+    base: str
+    head: str
+    head_sha: str
+    files: list[PullRequestFileSummaryOut]
+    changed_files: int
+    files_truncated: bool
+    checks: PullRequestChecksOut
+
+
+class PullRequestCommentOut(BaseModel):
+    id: int
+    author: str | None
+    body: str
+    line: int | None
+    original_line: int | None
+    side: str | None
+    file_level: bool
+    in_reply_to_id: int | None
+    created_at: str | None
+
+
+class PullRequestFileOut(PullRequestFileSummaryOut):
+    head_sha: str
+    diff_state: Literal["text", "truncated", "too_large", "unchanged", "binary"]
+    patch: str | None
+    comments: list[PullRequestCommentOut]
+    comments_truncated: bool
 
 
 def _error(status: int, code: str, message: str) -> HTTPException:
@@ -260,7 +317,7 @@ async def _snapshot(github: _GitHub) -> dict:
     }
 
 
-@router.get("/guilds/{guild_id}/tasks/{task_id}/pull-request")
+@router.get("/guilds/{guild_id}/tasks/{task_id}/pull-request", response_model=PullRequestOut)
 async def get_pull_request(
     guild_id: str,
     task_id: str,
@@ -282,7 +339,9 @@ async def get_pull_request(
         return await _snapshot(github)
 
 
-@router.get("/guilds/{guild_id}/tasks/{task_id}/pull-request/file")
+@router.get(
+    "/guilds/{guild_id}/tasks/{task_id}/pull-request/file", response_model=PullRequestFileOut
+)
 async def get_pull_request_file(
     guild_id: str,
     task_id: str,

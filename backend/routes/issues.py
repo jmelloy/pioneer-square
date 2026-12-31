@@ -127,6 +127,24 @@ class IssueSummary(BaseModel):
     comments: int | None = None
 
 
+class IssuePageOut(BaseModel):
+    issues: list[IssueSummary]
+    has_more: bool
+    limit: int
+    offset: int
+
+
+class StateCountsOut(BaseModel):
+    open: int
+    closed: int
+    all: int
+
+
+class IssueCountsOut(StateCountsOut):
+    issues: StateCountsOut
+    pulls: StateCountsOut
+
+
 async def _require_repo(db: AsyncSession, guild_id: str, repo: str) -> None:
     result = await db.exec(
         select(col(Guild.primary_repo), col(Guild.browse_repos)).where(col(Guild.slug) == guild_id)
@@ -157,7 +175,7 @@ async def _issue_count(
     return tuple(result.one())
 
 
-@router.get("/api/issues/{owner}/{repo}/counts")
+@router.get("/api/issues/{owner}/{repo}/counts", response_model=IssueCountsOut)
 async def issue_counts(
     owner: str,
     repo: str,
@@ -176,7 +194,11 @@ async def issue_counts(
     return {**{k: v + pulls[k] for k, v in counts.items()}, "issues": counts, "pulls": pulls}
 
 
-@router.get("/api/issues/{owner}/{repo}")
+@router.get(
+    "/api/issues/{owner}/{repo}",
+    response_model=IssuePageOut,
+    response_model_exclude_unset=True,
+)
 async def list_issues(
     owner: str,
     repo: str,
