@@ -94,104 +94,128 @@
         <div v-else-if="groupedMessages.length === 0" class="chat-empty">
           No messages in this conversation yet.
         </div>
-        <div
-          v-for="(msg, i) in groupedMessages"
-          :key="isToolUseGroup(msg) ? i : workerMessageKey(msg)"
-          class="chat-message"
-          :class="[
-            messageClasses(msg),
-            { 'msg-tool': isToolUseGroup(msg) },
-            { 'worker-continuation': isWorkerContinuation(msg, i) },
-          ]"
+        <component
+          :is="entry.taskId ? TaskLogInset : 'div'"
+          v-for="entry in timelineEntries"
+          :key="entry.key"
+          :class="{ 'timeline-message': !entry.taskId }"
+          v-bind="entry.taskId ? { taskId: entry.taskId, activity: entry.messages } : {}"
         >
-          <div v-if="!isWorkerContinuation(msg, i)" class="msg-header">
-            <ForemanAvatar
-              v-if="msgSender(msg) === 'foreman'"
-              :src="(msg as ChatMessage).authorAvatar"
-            />
-            <MessageAvatar
-              v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
-              :src="(msg as ChatMessage).authorAvatar"
-              :name="(msg as ChatMessage).authorName"
-            />
-            <span class="msg-from" :class="'msg-from--' + msgSender(msg)">{{
-              isToolUseGroup(msg) ? msg.from.toUpperCase() : senderLabel(msg)
-            }}</span>
-            <button
-              v-if="taskBadge(msg)"
-              class="msg-task-badge"
-              :title="'Open task ' + taskBadge(msg)"
-              @click="openTask(taskBadge(msg)!)"
+          <div
+            v-for="(msg, i) in entry.messages"
+            :key="isToolUseGroup(msg) ? i : workerMessageKey(msg)"
+            class="chat-message"
+            :data-conversation-entry="!entry.taskId ? entry.key : undefined"
+            :class="[
+              messageClasses(msg),
+              { 'msg-tool': isToolUseGroup(msg) },
+              {
+                'worker-continuation': isWorkerContinuation(
+                  msg,
+                  i ? entry.messages[i - 1] : entry.previous,
+                ),
+              },
+            ]"
+          >
+            <div
+              v-if="!isWorkerContinuation(msg, i ? entry.messages[i - 1] : entry.previous)"
+              class="msg-header"
             >
-              ⛬ {{ taskBadge(msg) }}
-            </button>
-            <span v-if="!isToolUseGroup(msg) && sourceLabel(msg as ChatMessage)" class="msg-source">
-              via {{ sourceLabel(msg as ChatMessage) }}
-            </span>
-            <span v-if="(msg as ChatMessage).source !== 'worker'" class="msg-time">{{
-              formatTime(
-                isToolUseGroup(msg)
-                  ? msg.createdAt || msg.created_at
-                  : (msg as ChatMessage).createdAt || (msg as ChatMessage).created_at,
-              )
-            }}</span>
-          </div>
-
-          <template v-if="isToolUseGroup(msg)">
-            <span class="tool-use-summary">
-              <span class="tool-use-label">{{ msg.tools.join(', ') }}</span>
-              <span v-if="msg.pending" class="typing-indicator" aria-label="Tool call in progress">
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
-                <span class="typing-dot"></span>
+              <ForemanAvatar
+                v-if="msgSender(msg) === 'foreman'"
+                :src="(msg as ChatMessage).authorAvatar"
+              />
+              <MessageAvatar
+                v-else-if="!isToolUseGroup(msg) && ['user', 'github'].includes(msgSender(msg))"
+                :src="(msg as ChatMessage).authorAvatar"
+                :name="(msg as ChatMessage).authorName"
+              />
+              <span class="msg-from" :class="'msg-from--' + msgSender(msg)">{{
+                isToolUseGroup(msg) ? msg.from.toUpperCase() : senderLabel(msg)
+              }}</span>
+              <button
+                v-if="!entry.taskId && taskBadge(msg)"
+                class="msg-task-badge"
+                :title="'Open task ' + taskBadge(msg)"
+                @click="openTask(taskBadge(msg)!)"
+              >
+                ⛬ {{ taskBadge(msg) }}
+              </button>
+              <span
+                v-if="!isToolUseGroup(msg) && sourceLabel(msg as ChatMessage)"
+                class="msg-source"
+              >
+                via {{ sourceLabel(msg as ChatMessage) }}
               </span>
-              <span v-else class="tool-use-done" aria-label="Tool call complete">✓</span>
-            </span>
-          </template>
+              <span v-if="(msg as ChatMessage).source !== 'worker'" class="msg-time">{{
+                formatTime(
+                  isToolUseGroup(msg)
+                    ? msg.createdAt || msg.created_at
+                    : (msg as ChatMessage).createdAt || (msg as ChatMessage).created_at,
+                )
+              }}</span>
+            </div>
 
-          <GithubCheckGroup v-else-if="isGithubCheckGroup(msg)" :checks="msg.checks" />
+            <template v-if="isToolUseGroup(msg)">
+              <span class="tool-use-summary">
+                <span class="tool-use-label">{{ msg.tools.join(', ') }}</span>
+                <span
+                  v-if="msg.pending"
+                  class="typing-indicator"
+                  aria-label="Tool call in progress"
+                >
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                  <span class="typing-dot"></span>
+                </span>
+                <span v-else class="tool-use-done" aria-label="Tool call complete">✓</span>
+              </span>
+            </template>
 
-          <div v-else-if="msg.piWidgets" class="pi-widget-stream">
-            <PiWidgets :logs="msg.piWidgets.logs" />
-            <details
-              class="pi-widget-history"
-              :open="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))"
-              @toggle="toggleWidgetHistory(workerMessageKey(msg as ChatMessage), $event)"
-            >
-              <summary>Raw widget history ({{ msg.piWidgets.history.length }})</summary>
-              <pre v-if="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))">{{
-                JSON.stringify(msg.piWidgets.history, null, 2)
-              }}</pre>
-            </details>
+            <GithubCheckGroup v-else-if="isGithubCheckGroup(msg)" :checks="msg.checks" />
+
+            <div v-else-if="msg.piWidgets" class="pi-widget-stream">
+              <PiWidgets :logs="msg.piWidgets.logs" />
+              <details
+                class="pi-widget-history"
+                :open="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))"
+                @toggle="toggleWidgetHistory(workerMessageKey(msg as ChatMessage), $event)"
+              >
+                <summary>Raw widget history ({{ msg.piWidgets.history.length }})</summary>
+                <pre v-if="expandedWidgetHistory.has(workerMessageKey(msg as ChatMessage))">{{
+                  JSON.stringify(msg.piWidgets.history, null, 2)
+                }}</pre>
+              </details>
+            </div>
+
+            <PiToolCard
+              v-else-if="msg.piToolGroup"
+              :group="msg.piToolGroup"
+              :expanded="expandedWorkerMessage === workerMessageKey(msg as ChatMessage)"
+              @toggle="toggleWorkerMessage(msg as ChatMessage)"
+            />
+
+            <LogLine
+              v-else-if="(msg as ChatMessage).source === 'worker'"
+              :log="workerLog(msg as ChatMessage)"
+              :expanded="expandedWorkerMessage === _msgKey(msg as ChatMessage)"
+              @toggle="toggleWorkerMessage(msg as ChatMessage)"
+            />
+
+            <template v-else>
+              <span
+                v-if="
+                  msgSender(msg as ChatMessage) !== 'user' &&
+                  msgSender(msg as ChatMessage) !== 'system'
+                "
+                class="msg-content msg-content--markdown markdown-prose"
+                v-artifacts
+                v-html="renderMarkdown((msg as ChatMessage).content)"
+              ></span>
+              <span v-else class="msg-content">{{ (msg as ChatMessage).content }}</span>
+            </template>
           </div>
-
-          <PiToolCard
-            v-else-if="msg.piToolGroup"
-            :group="msg.piToolGroup"
-            :expanded="expandedWorkerMessage === workerMessageKey(msg as ChatMessage)"
-            @toggle="toggleWorkerMessage(msg as ChatMessage)"
-          />
-
-          <LogLine
-            v-else-if="(msg as ChatMessage).source === 'worker'"
-            :log="workerLog(msg as ChatMessage)"
-            :expanded="expandedWorkerMessage === _msgKey(msg as ChatMessage)"
-            @toggle="toggleWorkerMessage(msg as ChatMessage)"
-          />
-
-          <template v-else>
-            <span
-              v-if="
-                msgSender(msg as ChatMessage) !== 'user' &&
-                msgSender(msg as ChatMessage) !== 'system'
-              "
-              class="msg-content msg-content--markdown markdown-prose"
-              v-artifacts
-              v-html="renderMarkdown((msg as ChatMessage).content)"
-            ></span>
-            <span v-else class="msg-content">{{ (msg as ChatMessage).content }}</span>
-          </template>
-        </div>
+        </component>
       </div>
 
       <div v-if="conversation.status !== 'closed'" class="reply-row">
@@ -257,6 +281,7 @@ import {
 } from '../utils/conversationHistory'
 import { useChatGrouping, isToolUseGroup, msgSender } from '../composables/useChatGrouping'
 import type { GroupedMessage } from '../composables/useChatGrouping'
+import TaskLogInset from './TaskLogInset.vue'
 import LogLine from './log-pane/LogLine.vue'
 import PiToolCard from './log-pane/PiToolCard.vue'
 import PiWidgets from './log-pane/PiWidgets.vue'
@@ -354,13 +379,22 @@ async function loadOlder() {
   const conversationId = props.id
   loadingOlder.value = true
   const el = messagesEl.value
-  const height = el?.scrollHeight || 0
   try {
     const page = await conversationsStore.fetchConversationMessages(guildId, conversationId, {
       ...previousMessagePage(history.value),
       limit: 100,
     })
     if (props.id !== conversationId || guildStore.currentGuild?.id !== guildId) return
+    const height = el?.scrollHeight || 0
+    const viewport = el?.getBoundingClientRect()
+    // An existing capped inset can move above a reply without growing the timeline.
+    const anchor = Array.from(
+      el?.querySelectorAll<HTMLElement>('[data-conversation-entry]') || [],
+    ).find((entry) => {
+      const rect = entry.getBoundingClientRect()
+      return viewport && rect.bottom > viewport.top && rect.top < viewport.bottom
+    })
+    const offset = anchor && viewport ? anchor.getBoundingClientRect().top - viewport.top : 0
     history.value = mergeConversationMessages(page.messages, history.value)
     if (!resumeSince.value) {
       const latest = history.value.at(-1)
@@ -369,7 +403,12 @@ async function loadOlder() {
     hasOlder.value = page.has_previous
     messagesError.value = null
     await nextTick()
-    if (el) el.scrollTop += el.scrollHeight - height
+    if (el) {
+      el.scrollTop +=
+        anchor && el.contains(anchor)
+          ? anchor.getBoundingClientRect().top - el.getBoundingClientRect().top - offset
+          : el.scrollHeight - height
+    }
   } catch {
     messagesError.value = 'Could not load earlier activity. Try again.'
   } finally {
@@ -430,6 +469,40 @@ const groupedMessages = computed(() => {
       : [{ ...msg, piToolGroup: groups.get(index), piWidgets: widgets.get(index) }],
   )
 })
+// Keep one inset at the task's first loaded log; later output stays inside it.
+const timelineEntries = computed(() => {
+  type Entry = {
+    key: string
+    taskId?: string
+    messages: typeof groupedMessages.value
+    previous?: GroupedMessage
+  }
+  const entries: Entry[] = []
+  const tasks = new Map<string, Entry>()
+  groupedMessages.value.forEach((msg, index) => {
+    const taskId = !isToolUseGroup(msg) && msg.source === 'worker' ? msg.taskId : null
+    if (taskId) {
+      let entry = tasks.get(taskId)
+      if (!entry) {
+        entry = {
+          key: JSON.stringify([guildStore.currentGuild?.id, props.id, 'task', taskId]),
+          taskId,
+          messages: [],
+        }
+        tasks.set(taskId, entry)
+        entries.push(entry)
+      }
+      entry.messages.push(msg)
+    } else {
+      entries.push({
+        key: isToolUseGroup(msg) ? `tool-${index}` : workerMessageKey(msg),
+        messages: [msg],
+        previous: groupedMessages.value[index - 1],
+      })
+    }
+  })
+  return entries
+})
 const expandedWorkerMessage = ref<string | null>(null)
 const expandedWidgetHistory = ref(new Set<string>())
 
@@ -458,8 +531,7 @@ function toggleWorkerMessage(msg: ChatMessage & { piToolGroup?: PiToolGroup }) {
   expandedWorkerMessage.value = expandedWorkerMessage.value === key ? null : key
 }
 
-function isWorkerContinuation(msg: GroupedMessage, index: number): boolean {
-  const previous = groupedMessages.value[index - 1]
+function isWorkerContinuation(msg: GroupedMessage, previous?: GroupedMessage): boolean {
   if (isToolUseGroup(msg) || !previous || isToolUseGroup(previous)) return false
   return (
     msg.source === 'worker' &&
@@ -835,6 +907,10 @@ watch(
   min-height: 0;
 }
 
+.timeline-message {
+  display: contents;
+}
+
 .chat-empty {
   color: var(--color-text-dim);
   font-size: var(--text-body);
@@ -954,6 +1030,7 @@ watch(
 }
 
 .chat-message.from-worker {
+  flex-shrink: 0;
   align-self: stretch;
   max-width: 100%;
   border: none;

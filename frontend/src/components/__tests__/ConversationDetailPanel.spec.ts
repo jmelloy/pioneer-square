@@ -707,7 +707,7 @@ describe('ConversationDetailPanel worker activity', () => {
     resetApiMock()
   })
 
-  it('interleaves task output, PR checks and replies without crossing conversations', async () => {
+  it('insets task output alongside PR checks and replies without crossing conversations', async () => {
     const { wrapper, guildStore } = mountPanel()
     await flushPromises()
     const ui = useUiStore()
@@ -743,6 +743,79 @@ describe('ConversationDetailPanel worker activity', () => {
     expect(wrapper.text()).not.toContain('Unrelated work')
     await wrapper.findAll('.msg-task-badge')[1].trigger('click')
     expect(openTask).toHaveBeenCalledWith('t2')
+  })
+
+  it('keeps one inset per task across interleaved replies and preserves conversation scrolling', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    const send = (content: string, taskId?: string) =>
+      guildStore.handleWebSocketMessage({
+        type: 'chat',
+        from: taskId ? 'a-1' : 'user',
+        source: taskId ? 'worker' : 'web',
+        taskId,
+        conversationId: 42,
+        createdAt: '2026-01-02T00:00:00Z',
+        content,
+      })
+    send('Task one starts', 't1')
+    send('Human reply')
+    send('Task two starts', 't2')
+    await flushPromises()
+    const firstInset = wrapper.get('[aria-label="Task t1 log"]')
+    const firstElement = firstInset.element
+    const outer = wrapper.get('.chat-messages').element as HTMLElement
+    Object.defineProperties(outer, {
+      scrollHeight: { configurable: true, value: 1000 },
+      clientHeight: { configurable: true, value: 200 },
+    })
+    outer.scrollTop = 100
+    send('Task one continues', 't1')
+    send('Task two continues', 't2')
+    await flushPromises()
+    expect(wrapper.findAll('.task-log-inset')).toHaveLength(2)
+    expect(wrapper.get('[aria-label="Task t1 log"]').element).toBe(firstElement)
+    expect(firstInset.text()).toContain('Task one starts')
+    expect(firstInset.text()).toContain('Task one continues')
+    expect(firstInset.text()).not.toContain('Human reply')
+    expect(firstInset.text()).not.toContain('Task two')
+    expect(wrapper.findAll('.chat-messages > .chat-message')).toHaveLength(0)
+    expect(wrapper.get('.timeline-message .msg-content').text()).toBe('Human reply')
+    expect(outer.scrollTop).toBe(100)
+    outer.scrollTop = 800
+    send('Another human reply')
+    await flushPromises()
+    expect(outer.scrollTop).toBe(1000)
+    await firstInset.get('.msg-task-badge').trigger('click')
+    expect(useUiStore().selectedTaskId).toBe('t1')
+    wrapper.unmount()
+  })
+
+  it('keeps continuation headers and spacing for adjacent taskless worker output', async () => {
+    const { wrapper, guildStore } = mountPanel()
+    await flushPromises()
+    for (const [from, source, content] of [
+      ['a-1', 'worker', 'First legacy line'],
+      ['a-1', 'worker', 'Second legacy line'],
+      ['user', 'web', 'Human interruption'],
+      ['a-1', 'worker', 'Worker resumes'],
+      ['a-2', 'worker', 'Different worker'],
+    ]) {
+      guildStore.handleWebSocketMessage({
+        type: 'chat',
+        from,
+        source,
+        content,
+        conversationId: 42,
+        createdAt: '2026-01-02T00:00:00Z',
+      })
+    }
+    await flushPromises()
+    expect(wrapper.findAll('.task-log-inset')).toHaveLength(0)
+    expect(wrapper.findAll('.from-worker .msg-header')).toHaveLength(3)
+    expect(wrapper.findAll('.worker-continuation')).toHaveLength(1)
+    expect(wrapper.get('.worker-continuation .log-text').text()).toBe('Second legacy line')
+    wrapper.unmount()
   })
 
   it('renders worker tool details and links like the task pane without repeated headers', async () => {
@@ -1034,8 +1107,8 @@ describe('ConversationDetailPanel worker activity', () => {
     expect(wrapper.findAll('.pi-tool-card')).toHaveLength(3)
     expect(wrapper.findAll('.pi-tool-card .event-summary').map((card) => card.text())).toEqual([
       expect.stringContaining('first'),
-      expect.stringContaining('second'),
       expect.stringContaining('restarted'),
+      expect.stringContaining('second'),
     ])
     expect(wrapper.text()).toContain('Legacy output')
     expect(wrapper.text()).toContain('[pi] Starting: new run')
@@ -1223,6 +1296,93 @@ describe('ConversationDetailPanel worker activity', () => {
       wrapper.findAll('.chat-message').map((cell) => cell.get('.log-text, .msg-content').text()),
     ).toEqual(['Reply 1', 'Output 1', 'Output 3', 'Reply 2', 'Reply 3', 'Reply 4', 'Reply 5'])
     expect(wrapper.find('.body > button').exists()).toBe(false)
+  })
+
+  it('anchors a visible reply when older logs move an existing capped inset above it', async () => {
+    const guild = useGuildStore()
+    guild.currentGuild = { id: 'g1', name: 'Guild 1' }
+    useConversationsStore().conversations = [{ ...CONVERSATION }]
+    const reply = {
+      id: '00000000000000000000000001',
+      from_agent: 'user',
+      content: 'Reply being read',
+      created_at: '2026-01-02T00:00:00Z',
+    }
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        reply,
+        ...Array.from({ length: 30 }, (_, index) => ({
+          id: `log:${String(index + 2).padStart(26, '0')}`,
+          from_agent: 'a-1',
+          source: 'worker',
+          taskId: 't1',
+          content: `Task output ${index}`,
+          created_at: '2026-01-03T00:00:00Z',
+        })),
+      ],
+      has_previous: true,
+    })
+    const wrapper = mount(ConversationDetailPanel, { props: { id: 42 } })
+    await flushPromises()
+    const outer = wrapper.get('.chat-messages').element as HTMLElement
+    const replyEl = wrapper.get('.timeline-message .chat-message').element as HTMLElement
+    const inset = wrapper.get('.task-log-inset').element
+    const hasEarlier = () => wrapper.text().includes('Earlier task log')
+    const rect = (top: number, height: number) => ({
+      top,
+      bottom: top + height,
+      height,
+      left: 0,
+      right: 500,
+      width: 500,
+      x: 0,
+      y: top,
+      toJSON() {},
+    })
+    Object.defineProperties(outer, {
+      scrollHeight: { configurable: true, get: () => (hasEarlier() ? 1040 : 1000) },
+      clientHeight: { configurable: true, value: 500 },
+    })
+    vi.spyOn(outer, 'getBoundingClientRect').mockImplementation(() => rect(0, 500))
+    // The inset remains capped at 320px: moving it above the reply changes the
+    // reply's position by 320px plus 40px of new content, not just total growth.
+    vi.spyOn(replyEl, 'getBoundingClientRect').mockImplementation(() =>
+      rect((hasEarlier() ? 560 : 200) - outer.scrollTop, 40),
+    )
+    outer.scrollTop = 180
+    const offset = replyEl.getBoundingClientRect().top
+    apiMock.mockResolvedValueOnce({
+      messages: [
+        {
+          ...reply,
+          id: '00000000000000000000000000',
+          content: 'Earlier reply',
+          created_at: '2026-01-01T00:00:00Z',
+        },
+        {
+          id: 'log:00000000000000000000000000',
+          from_agent: 'a-1',
+          source: 'worker',
+          taskId: 't1',
+          content: 'Earlier task log',
+          created_at: '2026-01-01T01:00:00Z',
+        },
+      ],
+      has_previous: true,
+    })
+    await wrapper.get('.body > button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.task-log-inset').element).toBe(inset)
+    expect(
+      wrapper
+        .findAll('.timeline-message, .task-log-inset')
+        .map((entry) =>
+          entry.classes().includes('task-log-inset') ? 'task' : entry.get('.msg-content').text(),
+        ),
+    ).toEqual(['Earlier reply', 'task', 'Reply being read'])
+    expect(replyEl.getBoundingClientRect().top).toBe(offset)
+    expect(outer.scrollTop).toBe(540)
+    wrapper.unmount()
   })
 
   it('loads earlier activity without using synthetic log IDs as message cursors', async () => {
