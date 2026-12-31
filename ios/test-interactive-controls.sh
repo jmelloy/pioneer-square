@@ -10,7 +10,7 @@ cp -R PioneerSquare PioneerSquare.xcodeproj App.xcconfig Info.plist "$scratch/"
 cp Tests/InteractiveControls/FixtureApp.swift "$scratch/PioneerSquare/PioneerSquareApp.swift"
 cp Tests/InteractiveTaskChecks.swift Tests/AlertChecks.swift "$scratch/PioneerSquare/"
 mkdir "$scratch/PioneerSquareUITests"
-cp Tests/InteractiveControls/InteractiveControlsTests.swift "$scratch/PioneerSquareUITests/"
+cp Tests/InteractiveControls/*Tests.swift "$scratch/PioneerSquareUITests/"
 
 destination=$(xcrun simctl list devices available -j | python3 -c '
 import json, sys

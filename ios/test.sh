@@ -1,5 +1,6 @@
 #!/bin/bash
 set -euo pipefail
+bash "$(dirname "$0")/check-openapi.sh" --check
 cd "$(dirname "$0")/PioneerSquare"
 
 scratch=$(mktemp -d)

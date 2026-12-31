@@ -62,6 +62,7 @@ from foreman.provider_audit import (
 from foreman.proxy import call_foreman_api_proxy, has_foreman_proxy
 from foreman.recovery import conversation_run_guard, turn_write_session
 from foreman.run import ForemanRun, RealToolExecutor, RunConfig
+from github_credentials import GithubOperation
 from github_labels import READY_LABELS, ensure_ps_labels
 from models import (
     Agent,
@@ -806,15 +807,11 @@ async def _fetch_pr_status_lines(
 
     from foreman.tools import _PR_URL_RE, _guild_github_token, fetch_pr_status
 
-    creds = await _guild_github_token(guild_id)
-    if not creds:
-        return []
-    token, _username = creds
-
     lines: list[str] = []
     db = await get_db()
     try:
         guild_pk = await get_guild_pk(db, guild_id)
+        await db.commit()
         for t in pr_tasks:
             pr_repo, pr_number = t.get("pr_repo"), t.get("pr_number")
             if not pr_repo or not pr_number:
@@ -824,7 +821,12 @@ async def _fetch_pr_status_lines(
                 pr_repo, pr_number = m.group(1), int(m.group(2))
 
             try:
-                status = await fetch_pr_status(pr_repo, pr_number, token, db=db)
+                creds = await _guild_github_token(
+                    guild_id, repo=pr_repo, operation=GithubOperation.READ
+                )
+                if not creds:
+                    continue
+                status = await fetch_pr_status(pr_repo, pr_number, creds[0], db=db)
                 if guild_pk is not None and (status.get("merged") or status["state"] == "closed"):
                     await finalize_task(
                         db,
@@ -881,11 +883,6 @@ async def _fetch_devready_issues(guild_id: str, linked_issues: set[tuple[str, in
     """
     from foreman.tools import _gh_api, _gh_api_post, _guild_github_token, _to_thread
 
-    creds = await _guild_github_token(guild_id)
-    if not creds:
-        return []
-    token, _username = creds
-
     db = await get_db()
     try:
         row = await db.exec(select(col(Guild.primary_repo)).where(col(Guild.slug) == guild_id))
@@ -894,6 +891,12 @@ async def _fetch_devready_issues(guild_id: str, linked_issues: set[tuple[str, in
         await db.close()
     if not primary_repo:
         return []
+    creds = await _guild_github_token(
+        guild_id, repo=primary_repo, operation=GithubOperation.AUTOMATION_WRITE
+    )
+    if not creds:
+        return []
+    token, _username = creds
 
     try:
         await _to_thread(ensure_ps_labels, primary_repo, token, _gh_api_post)
@@ -952,17 +955,18 @@ async def _sweep_closed_issues(guild_id: str, linked_issues: set[tuple[str, int]
     from foreman.tools import _guild_github_token, fetch_issue_state
     from task_lifecycle import finalize_closed_issue  # noqa: PLC0415
 
-    creds = await _guild_github_token(guild_id)
-    if not creds:
-        return
-    token, _username = creds
-
     db = await get_db()
     try:
         guild_pk_val = await get_guild_pk(db, guild_id)
+        await db.commit()
         for repo, number in sorted(linked_issues):
             try:
-                state = await fetch_issue_state(repo, number, token, db=db)
+                creds = await _guild_github_token(
+                    guild_id, repo=repo, operation=GithubOperation.READ
+                )
+                if not creds:
+                    continue
+                state = await fetch_issue_state(repo, number, creds[0], db=db)
             except Exception:
                 logger.warning(
                     "guild=%s failed to fetch issue status for %s#%s",
@@ -1026,11 +1030,6 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
     """
     from foreman.tools import _PR_URL_RE, _guild_github_token, fetch_issue_state, fetch_pr_status
 
-    creds = await _guild_github_token(guild_id)
-    if not creds:
-        return
-    token, _username = creds
-
     db = await get_db()
     try:
         guild_pk_val = await get_guild_pk(db, guild_id)
@@ -1061,6 +1060,7 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
         stale_prs = await _stale_cache_keys(db, GithubPullRequest, pr_keys)
         if not stale_issues and not stale_prs:
             return
+        await db.commit()
 
         logger.debug(
             "guild=%s _refresh_stale_github_links: refreshing %d issue(s), %d PR(s)",
@@ -1071,7 +1071,12 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
 
         for repo, number in stale_issues:
             try:
-                await fetch_issue_state(repo, number, token, db=db)
+                creds = await _guild_github_token(
+                    guild_id, repo=repo, operation=GithubOperation.READ
+                )
+                if not creds:
+                    continue
+                await fetch_issue_state(repo, number, creds[0], db=db)
             except Exception:
                 logger.warning(
                     "guild=%s failed to refresh cached issue status for %s#%s",
@@ -1083,7 +1088,12 @@ async def _refresh_stale_github_links(guild_id: str) -> None:
 
         for repo, number in stale_prs:
             try:
-                await fetch_pr_status(repo, number, token, db=db)
+                creds = await _guild_github_token(
+                    guild_id, repo=repo, operation=GithubOperation.READ
+                )
+                if not creds:
+                    continue
+                await fetch_pr_status(repo, number, creds[0], db=db)
             except Exception:
                 logger.warning(
                     "guild=%s failed to refresh cached PR status for %s#%s",

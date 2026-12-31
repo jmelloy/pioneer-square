@@ -27,7 +27,13 @@ class DiscordConnectRequest(BaseModel):
     token: str = Field(min_length=1)
 
 
-@router.post("/api/discord/connect")
+class DiscordConnectOut(BaseModel):
+    status: str
+    discord_user_id: str
+    discord_username: str
+
+
+@router.post("/api/discord/connect", response_model=DiscordConnectOut)
 async def connect_discord_account(
     data: DiscordConnectRequest,
     github_user_id: str = Depends(require_user),

@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock
 import auth_deps
 import pytest
 from foreman import tools
+from github_credentials import GithubOperation
 
 
 @pytest.mark.parametrize("tool_name", ["get_task_status", "list_github_issues", "call_agent"])
@@ -78,7 +79,7 @@ async def test_dispatch_tool_releases_setup_transaction(monkeypatch, tool_name, 
 
     result = await tools._dispatch_tool(
         "guild1",
-        SimpleNamespace(name=tool_name, id="toolu_setup", input={}),
+        SimpleNamespace(name=tool_name, id="toolu_setup", input={"repo": "owner/repo"}),
         conversation_id=conversation_id,
         guild_pk_lookup=guild_pk_lookup,
     )
@@ -86,7 +87,9 @@ async def test_dispatch_tool_releases_setup_transaction(monkeypatch, tool_name, 
     assert result == {"type": "tool_result", "tool_use_id": "toolu_setup", "content": "ok"}
     tool_handler.assert_awaited_once()
     if tool_name == "list_github_issues":
-        credential_lookup.assert_awaited_once_with("guild1", None, prefer_app=True, guild_pk=7)
+        credential_lookup.assert_awaited_once_with(
+            "guild1", None, repo="owner/repo", operation=GithubOperation.READ, guild_pk=7
+        )
     else:
         credential_lookup.assert_not_awaited()
     assert guild_lookup.await_count == (setup_reads != "conversation")

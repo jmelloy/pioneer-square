@@ -1,0 +1,200 @@
+"""Shipped worker boundaries request credentials for the target and operation (#1881)."""
+
+import asyncio
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
+
+import httpx
+import pytest
+from pioneer_worker import git_ops, github_pr, publish, repo_setup
+from pioneer_worker.config import Config
+from pioneer_worker.runner_types import RunResult, StopReason
+from pioneer_worker.task_worktree import AcquireResult, WorktreeEntry
+from pioneer_worker.worker import Worker
+
+
+@pytest.fixture
+def credential_worker(tmp_path, monkeypatch):
+    worker = Worker(
+        Config(
+            backend_url="ws://backend.test",
+            guild_id="guild",
+            worker_id="w-test",
+            auth_token="worker-token",
+            max_agents=1,
+            repos=["first/private", "second/private"],
+            repos_dir=str(tmp_path / "repos"),
+            work_dir=str(tmp_path / "work"),
+        )
+    )
+    worker._send = AsyncMock()
+    requests = []
+
+    def credential_request(request):
+        assert request.url.path == "/auth/github/token"
+        assert request.headers["Authorization"] == "Bearer worker-token"
+        params = dict(request.url.params)
+        requests.append(params)
+        repo, operation = params.get("repo"), params.get("operation")
+        if repo in worker.cfg.repos and operation in ("read", "review"):
+            return httpx.Response(200, json={"access_token": f"app-{repo}", "username": "app[bot]"})
+        return httpx.Response(200, json={"access_token": "human-token", "username": "pr-author"})
+
+    def client(**kwargs):
+        return httpx.AsyncClient(
+            base_url=worker.cfg.http_url,
+            headers={"Authorization": "Bearer worker-token"},
+            transport=httpx.MockTransport(credential_request),
+        )
+
+    monkeypatch.setattr(worker, "_http", AsyncMock(side_effect=client))
+    return worker, requests
+
+
+@pytest.mark.parametrize("phase", ["review", "execute", "plan", "followup"])
+async def test_task_runner_and_git_use_operation_specific_credentials(
+    credential_worker, tmp_path, monkeypatch, phase
+):
+    worker, requests = credential_worker
+    monkeypatch.setattr(worker, "_task_commit_identity", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(publish, "check_access", AsyncMock())
+    monkeypatch.setattr(repo_setup, "install_mise", AsyncMock(return_value=True))
+    monkeypatch.setattr(
+        repo_setup,
+        "toolchain_env",
+        AsyncMock(return_value={"GH_TOKEN": "human-token", "GITHUB_TOKEN": "human-token"}),
+    )
+    monkeypatch.setattr(
+        repo_setup, "fetch_setup_config", AsyncMock(return_value=repo_setup.SetupConfig())
+    )
+    ensure = AsyncMock(side_effect=lambda _, repo, token: str(tmp_path / repo))
+    monkeypatch.setattr(git_ops, "ensure_repo", ensure)
+    branch = AsyncMock(return_value="feature/pr")
+    monkeypatch.setattr(git_ops, "get_pr_head_branch", branch)
+    entries = [
+        WorktreeEntry(repo, str(tmp_path / repo), str(tmp_path / "work" / repo))
+        for repo in worker.cfg.repos
+    ]
+    for entry in entries:
+        (tmp_path / "work" / entry.repo_full).mkdir(parents=True)
+    # The review's primary checkout is the PR repository, not a supporting repository.
+    primary = entries[1].wt_path if phase == "review" else entries[0].wt_path
+    acquire = AsyncMock(return_value=AcquireResult(entries, primary, []))
+    monkeypatch.setattr(worker.worktrees, "acquire", acquire)
+    push = AsyncMock(return_value="pushed")
+    monkeypatch.setattr(github_pr, "push_branch", push)
+    monkeypatch.setattr(
+        github_pr,
+        "find_existing_pr",
+        AsyncMock(return_value="https://github.com/second/private/pull/7"),
+    )
+    monkeypatch.setattr(git_ops, "run_git", AsyncMock(return_value=(0, "", "")))
+
+    async def run(request):
+        token = request.env["GH_TOKEN"]
+        assert request.env["GITHUB_TOKEN"] == token
+        # GitHub rejects APPROVE/REQUEST_CHANGES by the PR's own author.
+        if phase == "review":
+            assert token == "app-second/private", (
+                "Cannot approve your own pull request as pr-author"
+            )
+        else:
+            assert token == "human-token", "Writes must remain attributed to the acting human"
+        return RunResult(True, StopReason.SUCCESS)
+
+    runner = AsyncMock(side_effect=run)
+    worker._runners["claude"] = SimpleNamespace(run=runner)
+    await worker._execute_task(
+        {
+            "id": "t-test",
+            "phase": phase,
+            "description": "Act on the PR",
+            "tool": "claude",
+            "pr_repo": "second/private",
+            "pr_number": 7,
+            "issue_repo": "first/private",
+            "issue_number": 1,
+            "followup_branch": "feature/pr" if phase == "followup" else "",
+        },
+        worker.agents[0],
+    )
+
+    runner.assert_awaited_once()
+    assert {call.args[1]: call.args[2] for call in ensure.await_args_list} == {
+        repo: f"app-{repo}" for repo in worker.cfg.repos
+    }
+    assert acquire.call_args.kwargs["repo_tokens"] == {
+        repo: f"app-{repo}" for repo in worker.cfg.repos
+    }
+    if branch.await_count:
+        assert branch.call_args.args[2] == "app-second/private"
+    if phase == "review":
+        push.assert_not_awaited()
+        assert any(
+            p.get("operation") == "review" and p.get("repo") == "second/private" for p in requests
+        )
+        assert not any(p.get("operation") == "write" for p in requests)
+    else:
+        assert all(call.kwargs["token"] == "human-token" for call in push.await_args_list)
+        assert any(p.get("operation") == "write" for p in requests)
+    assert all(
+        p.get("operation") in ("read", "review", "write") and p.get("repo") for p in requests
+    )
+    assert all(p.get("task_id") == "t-test" for p in requests)
+
+
+async def test_startup_clone_requests_each_repository_read_credential(
+    credential_worker, monkeypatch
+):
+    worker, requests = credential_worker
+    for name in (
+        "_register",
+        "_fetch_github_token_if_needed",
+        "_fetch_guild_env_vars",
+        "_refresh_github_repos",
+        "_check_gh_auth",
+        "_ensure_tools_installed",
+        "_check_codex_doctor",
+        "_detect_available_tools",
+        "_listen",
+    ):
+        monkeypatch.setattr(worker, name, AsyncMock())
+    for name in ("_install_signal_handlers", "_start_control_api", "_apply_local_env_overrides"):
+        monkeypatch.setattr(worker, name, Mock())
+    monkeypatch.setattr(worker.ws, "connect", AsyncMock())
+    ensure = AsyncMock()
+    monkeypatch.setattr(git_ops, "ensure_repo", ensure)
+
+    class StartupCloned(Exception):
+        pass
+
+    monkeypatch.setattr(worker, "_initial_worktree_sweep", AsyncMock(side_effect=StartupCloned))
+    with pytest.raises(StartupCloned):
+        await worker.run()
+    assert {call.args[1]: call.args[2] for call in ensure.await_args_list} == {
+        repo: f"app-{repo}" for repo in worker.cfg.repos
+    }
+    assert requests == [
+        {"guild_id": "guild", "repo": repo, "operation": "read"} for repo in worker.cfg.repos
+    ]
+
+
+async def test_idle_pull_requests_each_repository_read_credential(credential_worker, monkeypatch):
+    worker, requests = credential_worker
+    worker._last_repo_refresh = asyncio.get_running_loop().time()
+    pulls = AsyncMock()
+    monkeypatch.setattr(git_ops, "pull_repos", pulls)
+
+    async def tick(coro, *, timeout):
+        coro.close()
+        worker._shutdown_event.set()
+        raise TimeoutError
+
+    monkeypatch.setattr(asyncio, "wait_for", tick)
+    await worker._idle_puller()
+    assert [(call.args[1], call.args[2]) for call in pulls.await_args_list] == [
+        ([repo], f"app-{repo}") for repo in worker.cfg.repos
+    ]
+    assert requests == [
+        {"guild_id": "guild", "repo": repo, "operation": "read"} for repo in worker.cfg.repos
+    ]

@@ -349,7 +349,14 @@ async def get_conversation_foreman_history(
     )
 
 
-@router.post("/api/guilds/{guild_id}/conversations/{conversation_id}/clear-history")
+class ConversationClearOut(BaseModel):
+    removed: int
+
+
+@router.post(
+    "/api/guilds/{guild_id}/conversations/{conversation_id}/clear-history",
+    response_model=ConversationClearOut,
+)
 async def clear_conversation_foreman_history(
     guild_id: str,
     conversation_id: int,
@@ -655,7 +662,11 @@ async def _send_conversation_message(
     )
 
 
-@router.get("/api/guilds/{guild_id}/conversations", response_model=list[ConversationOut])
+@router.get(
+    "/api/guilds/{guild_id}/conversations",
+    operation_id="listConversations",
+    response_model=list[ConversationOut],
+)
 async def list_conversations(
     guild_id: str,
     status: str | None = None,

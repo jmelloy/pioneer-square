@@ -2,10 +2,10 @@ name: iOS TestFlight
 
 on:
   pull_request:
-    paths: ['ios/**', '.github/workflows/testflight.yml']
+    paths: ['ios/**', 'scripts/export_openapi.py', 'scripts/openapi-constraints.txt', '.github/workflows/testflight.yml']
   push:
     branches: [main]
-    paths: ['ios/**', '.github/workflows/testflight.yml']
+    paths: ['ios/**', 'scripts/export_openapi.py', 'scripts/openapi-constraints.txt', '.github/workflows/testflight.yml']
   workflow_dispatch:
 
 permissions:

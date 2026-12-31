@@ -28,19 +28,22 @@ async def sync_task_links(task: Task, guild_id: str, *, remove: bool = False) ->
     """Best effort: GitHub outages must not prevent task creation or finalization."""
     # Reuse the same App/owner credential selection as the Foreman tools.
     from foreman.tools import _gh_api, _gh_api_post, _guild_github_token
+    from github_credentials import GithubOperation
 
     targets = task_targets(task)
     if not targets:
         return
     marker = f"<!-- FOREMAN_TASK_ID: {task.id} -->"
     try:
-        credentials = await _guild_github_token(guild_id)
-        if not credentials:
-            logger.warning("No GitHub credentials for task backlinks: %s", task.id)
-            return
-        token, _ = credentials
         for repo, number in sorted(targets):
             try:
+                credentials = await _guild_github_token(
+                    guild_id, repo=repo, operation=GithubOperation.AUTOMATION_WRITE
+                )
+                if not credentials:
+                    logger.warning("No GitHub credentials for task backlinks: %s", task.id)
+                    continue
+                token, _ = credentials
                 # GitHub exposes PR bodies through the issues endpoint too.
                 path = f"/repos/{repo}/issues/{number}"
                 node = await asyncio.to_thread(_gh_api, path, token)

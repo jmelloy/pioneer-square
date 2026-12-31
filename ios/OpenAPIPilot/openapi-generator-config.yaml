@@ -1,0 +1,7 @@
+generate:
+  - types
+accessModifier: package
+filter:
+  operations:
+    - getAccount
+    - listConversations

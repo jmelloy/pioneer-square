@@ -13,6 +13,7 @@ from github_errors import github_http_error
 from github_installations import list_installation_repositories
 from github_log import EVENT_HOOKS
 from models import Guild, GuildMember
+from pydantic import BaseModel
 from routes.issues import _get_github_token, _gh_headers
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -105,7 +106,15 @@ async def list_repositories(
     )
 
 
-@router.get("/api/guilds/{guild_id}/github-projects")
+class GithubProjectOut(BaseModel):
+    id: str
+    name: str
+    url: str
+    owner: str
+    kind: str
+
+
+@router.get("/api/guilds/{guild_id}/github-projects", response_model=list[GithubProjectOut])
 async def list_projects(
     guild_id: str,
     user_id: str = Depends(require_member()),
