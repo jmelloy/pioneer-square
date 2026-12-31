@@ -142,6 +142,7 @@ async def test_already_cloned_repo_skips_clone(tmp_path):
         )
     )
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     slot = worker.agents[0]
@@ -205,6 +206,7 @@ async def test_repos_only_worker_no_org(tmp_path):
         )
     )
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     slot = worker.agents[0]

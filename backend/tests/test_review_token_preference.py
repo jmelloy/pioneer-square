@@ -3,7 +3,7 @@
 import logging
 from datetime import UTC, datetime
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import AsyncMock, Mock
 
 import github_credentials as credentials
 import httpx
@@ -94,10 +94,8 @@ def test_human_operations_do_not_select_app_even_for_review_tasks(review_task, o
     app.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", [None, RuntimeError("secret must not leak")])
-def test_review_falls_back_to_triggering_human(review_task, failure):
+def test_review_falls_back_to_triggering_human_only_when_app_unconfigured(review_task):
     review_task[3].return_value = None
-    review_task[3].side_effect = failure
     response = token_request(review_task, operation="review")
     assert response.status_code == 200, response.text
     assert response.json() == {"access_token": "gh_tok_fake", "username": "triggerer"}
@@ -112,8 +110,12 @@ def test_missing_grants_never_use_an_unrelated_or_default_installation(review_ta
         set_bindings(db, guild, bindings)
         db.commit()
     response = token_request(review_task, repo="unknown/repo", operation="read")
-    assert response.status_code == 200, response.text
-    assert response.json()["username"] == "triggerer"
+    if bindings:
+        assert response.status_code == 403, response.text
+        assert response.json()["detail"]["code"] == "repository_grant_denied"
+    else:
+        assert response.status_code == 200, response.text
+        assert response.json()["username"] == "triggerer"
     app.assert_not_called()
 
 
@@ -157,17 +159,18 @@ def test_no_repository_uses_human_not_first_binding_or_environment(review_task, 
     app.assert_not_called()
 
 
-def test_guild_credentials_keep_owner_fallback_for_member_requests(review_task):
+@pytest.mark.parametrize("operation", ["read", "write"])
+def test_guild_credentials_use_acting_member_without_task(review_task, operation):
     http, db_url, _, app = review_task
     token = make_auth_token(db_url, user_id="credential-member", username="member")
     insert_member(db_url, "g-review-token", "credential-member")
     response = http.get(
         "/auth/github/token",
-        params={"guild_id": "g-review-token", "repo": "ungranted/repo", "operation": "read"},
+        params={"guild_id": "g-review-token", "operation": operation},
         headers={"Authorization": f"Bearer {token}"},
     )
     assert response.status_code == 200, response.text
-    assert response.json()["username"] == "owner"
+    assert response.json()["username"] == "member"
     app.assert_not_called()
 
 
@@ -291,3 +294,99 @@ def test_task_must_belong_to_guild(review_task):
     response = token_request(review_task, task_id="missing-task", operation="review")
     assert response.status_code == 404
     review_task[3].assert_not_called()
+
+
+@pytest.mark.parametrize("operation", ["read", "review", "automation_write", "dismiss_review"])
+@pytest.mark.parametrize("source", ["grant", "mint"])
+@pytest.mark.parametrize("status", [401, 403, 404, 500])
+def test_credential_http_failure_preserves_status_without_identity_fallback(
+    review_task, monkeypatch, operation, source, status
+):
+    response = httpx.Response(
+        status,
+        request=httpx.Request("GET", "https://api.github.com/installation/repositories"),
+        headers={"X-GitHub-SSO": "required; url=https://github.com/orgs/team/sso"},
+        text="credential denied",
+    )
+    failure = httpx.HTTPStatusError("denied", request=response.request, response=response)
+    if source == "grant":
+        monkeypatch.setattr(
+            credentials, "resolve_repo_installation", AsyncMock(side_effect=failure)
+        )
+    else:
+        review_task[3].side_effect = failure
+    result = token_request(review_task, operation=operation)
+    assert result.status_code == status
+    assert "access_token" not in result.json()
+    if status == 401:
+        assert result.json()["detail"]["code"] == "github_reconnect_required"
+    elif status == 403:
+        assert result.json()["detail"]["code"] == "github_sso_required"
+    else:
+        assert "credential denied" in result.json()["detail"]
+
+
+@pytest.mark.parametrize("source", ["grant", "mint"])
+def test_credential_network_failure_returns_503_without_identity_fallback(
+    review_task, monkeypatch, source
+):
+    failure = httpx.ConnectError("offline")
+    if source == "grant":
+        monkeypatch.setattr(
+            credentials, "resolve_repo_installation", AsyncMock(side_effect=failure)
+        )
+    else:
+        review_task[3].side_effect = failure
+    result = token_request(review_task, operation="read")
+    assert result.status_code == 503
+    assert "access_token" not in result.json()
+
+
+@pytest.mark.parametrize("operation", ["read", "write", "claim", "review", "automation_write"])
+def test_missing_acting_task_user_token_never_uses_owner(review_task, operation):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        db.execute(delete(UserSession).where(UserSession.github_user_id == "review-triggerer"))
+        db.execute(delete(GithubToken).where(GithubToken.github_user_id == "review-triggerer"))
+        db.commit()
+    app.return_value = None
+    result = token_request(review_task, operation=operation)
+    assert result.status_code == 401
+    assert result.json()["detail"]["code"] == "acting_user_token_missing"
+    assert "access_token" not in result.json()
+
+
+def test_missing_acting_member_oauth_token_never_uses_owner(review_task):
+    http, db_url, _, app = review_task
+    token = make_auth_token(db_url, user_id="member-no-oauth", username="member")
+    insert_member(db_url, "g-review-token", "member-no-oauth")
+    with _sync_session(db_url) as db:
+        db.scalar(
+            select(GithubToken).where(GithubToken.github_user_id == "member-no-oauth")
+        ).access_token = ""
+        db.commit()
+    result = http.get(
+        "/auth/github/token",
+        params={"guild_id": "g-review-token"},
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert result.status_code == 401
+    assert result.json()["detail"]["code"] == "acting_user_token_missing"
+    app.assert_not_called()
+
+
+@pytest.mark.parametrize("configuration", ["no_bindings", "no_repo", "no_token"])
+def test_dismiss_review_never_uses_human_when_app_absent(review_task, configuration):
+    _, db_url, _, app = review_task
+    with _sync_session(db_url) as db:
+        if configuration == "no_bindings":
+            guild = db.scalar(select(Guild).where(Guild.slug == "g-review-token"))
+            set_bindings(db, guild, [])
+        elif configuration == "no_repo":
+            task = db.get(Task, "t-review-token")
+            task.pr_repo = task.issue_repo = None
+        db.commit()
+    app.return_value = None
+    result = token_request(review_task, operation="dismiss_review")
+    assert result.status_code == 404
+    assert "access_token" not in result.json()

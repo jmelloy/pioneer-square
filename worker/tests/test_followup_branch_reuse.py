@@ -60,6 +60,7 @@ async def test_followup_ws_path_uses_existing_branch():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     existing_branch = "claude/fix-something-t-abc123"
@@ -107,6 +108,7 @@ async def test_inactive_redirect_executes_on_original_branch_not_instruction_slu
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     original_branch = "4031/add-delete-org-endpoint-t-pge7qu"
     message = {
         **_redirect_msg(
@@ -162,6 +164,7 @@ async def test_followup_rest_path_uses_existing_branch():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     existing_branch = "claude/fix-something-t-abc123"
@@ -228,6 +231,7 @@ async def test_new_task_still_generates_fresh_branch():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     task = {
@@ -283,6 +287,7 @@ async def test_new_task_branch_contains_full_task_id_not_truncated():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     task_id = "t-b6u2we"
@@ -340,6 +345,7 @@ async def test_new_task_branch_uses_linked_issue_number_as_prefix():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     task_id = "t-iss123"
@@ -397,6 +403,7 @@ async def test_new_task_without_linked_issue_falls_back_to_ps_prefix():
     worker = Worker(_make_cfg())
     worker._joined = True
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     slot = worker.agents[0]
 
     task_id = "t-noiss1"

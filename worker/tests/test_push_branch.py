@@ -204,6 +204,7 @@ async def test_success_with_dirty_tree_marks_error(tmp_path):
     worker = Worker(cfg)
     worker._available_tools = ["pi"]
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
     task = {"id": "t1", "description": "do it", "name": "do it", "tool": "pi"}
     agent = worker.agents[0]

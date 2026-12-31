@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
-from github_app_auth import get_app_installation_token
+from github_app_auth import GithubAppNotConfigured, get_app_installation_token
 from github_log import EVENT_HOOKS
 from models import GithubAppInstallation, GithubInstallationRepository
 from sqlalchemy import delete, func
@@ -56,7 +56,7 @@ async def list_installation_repositories(
 
     token = await asyncio.to_thread(get_app_installation_token, installation_id)
     if not token:
-        raise ValueError("GitHub App is not configured")
+        raise GithubAppNotConfigured("GitHub App is not configured")
     repositories: dict[str, dict] = {}
     page = 1
     async with httpx.AsyncClient(

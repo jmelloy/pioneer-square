@@ -32,6 +32,7 @@ async def test_cancelled_task_retains_worktrees(tmp_path):
     """Cancellation must not discard uncommitted work."""
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task_id = "t-cancel-wt1"
@@ -68,6 +69,7 @@ async def test_cancel_sentinel_retains_worktrees(tmp_path):
     """A cancel sentinel must leave the task's worktrees registered."""
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task_id = "t-cancel-wt2"
@@ -110,6 +112,7 @@ async def test_cancellation_is_cleared_once_honoured(tmp_path):
     """
     worker = Worker(_make_cfg(work_dir=str(tmp_path), repos=["org/myrepo"]))
     worker._send = AsyncMock()
+    worker._task_github_token = AsyncMock(return_value="task-token")
     worker._task_update = AsyncMock()
 
     task_id = "t-cancel-clear"
