@@ -60,6 +60,9 @@ private final class ConversationCheckInServer: URLProtocol, @unchecked Sendable 
             object = ["agents": []]
         case ("GET", "/guilds/check-in/tasks/inbox"):
             object = []
+        case ("GET", "/guilds/check-in/usage/summary"):
+            status = 404
+            object = [:] as [String: String]
         default:
             fatalError("Check-in management must not send chat: \(request.httpMethod!) \(path)")
         }

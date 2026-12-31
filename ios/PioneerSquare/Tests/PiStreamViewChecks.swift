@@ -160,6 +160,12 @@ func checkPiStreamView() async throws {
         model.messages.count == 4 && model.messages.allSatisfy { $0.taskId == "t-fixture" })
     let rows = model.rows
     precondition(rows.count == 2, "REST updates must project into one widget and one tool card")
+    precondition(ConversationBubbleKind(row: rows[0]) == .widget)
+    precondition(ConversationBubbleKind(row: rows[1]) == .tool)
+    var failedRow = rows[1]
+    failedRow.tool?.priority = 3
+    precondition(ConversationBubbleKind(row: failedRow) == .error,
+        "Grouped failures must override the original tool-call bubble style")
     let root = rows[0].widget!.snapshot!.runs[0]
     precondition(root.label == "Fixture reviewer" && root.children[0].label == "Fixture decision")
     precondition(root.children[0].activityState == "needs_attention")
