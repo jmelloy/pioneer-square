@@ -311,16 +311,16 @@ worker restart with a new agent ID, worker-only spawn failures, and an empty gui
 
 `.github/workflows/testflight.yml` runs the tests on the `xcode-27` runner for
 PRs and pushes to `main` that change `ios/**` or the workflow, and for manual runs.
-CI starts an iPhone 17 simulator and runs `ios/test.sh --checks-only` while the
-phone boots. PRs compare two jobs: one restores the simulator build cache and one
-skips restoration. Other events run only the restored-cache job. The cache covers
-Xcode build products, intermediates and module caches, not simulator state or the
-standalone `swiftc` checks. Check logs report compile and execution times separately
-for release and debug; build and UI test logs also report elapsed, user and system
-time. Compare cache restoration plus build time, not build time alone.
-CI waits for the phone before building and running UI tests. Only successful test
-jobs on `main` save cache entries. PRs can reuse the latest `main` build for the
-same Xcode build and CPU architecture. Keep the Xcode and simulator versions aligned when updating the image.
+CI runs `ios/test.sh --checks-only`, then builds and runs UI tests on an iPhone 17
+simulator. PRs compare simulator boot before versus after the standalone checks;
+other events boot after checks. Runner logs record memory and swap usage before
+and after the checks. Check logs report compile and execution times separately
+for release and debug, including compiler resource usage; build and UI test logs
+also report elapsed, user and system time. Both jobs build without restoring a
+cache: the initial comparison in PR #1891 found restore plus build took 237s versus
+82s for a cold build. The old cache covered Xcode simulator products, intermediates
+and modules, not the standalone `swiftc` checks or simulator state.
+Keep the Xcode and simulator versions aligned when updating the image.
 Only `main` runs the distribution job. After the tests pass, it archives the
 Release app for iPhone and iPad and uploads an internal-only build.
 The archive starts with the workflow run number and attempt; Xcode can increase the

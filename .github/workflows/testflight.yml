@@ -17,19 +17,15 @@ concurrency:
 
 jobs:
   test:
-    name: iOS tests (${{ matrix.cache }} build cache)
+    name: iOS tests (boot ${{ matrix.boot }})
     strategy:
       fail-fast: false
       matrix:
-        cache: ${{ github.event_name == 'pull_request' && fromJSON('["restored", "cold"]') || fromJSON('["restored"]') }}
+        boot: ${{ github.event_name == 'pull_request' && fromJSON('["before-checks", "after-checks"]') || fromJSON('["after-checks"]') }}
     runs-on: xcode-27
     timeout-minutes: 30
     env:
       DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
-      CACHE_PATHS: |
-        ios/PioneerSquare/build/Build
-        ios/PioneerSquare/build/ModuleCache.noindex
-        ios/PioneerSquare/build/CompilationCache.noindex
     defaults:
       run:
         working-directory: ios/PioneerSquare
@@ -40,30 +36,33 @@ jobs:
       - name: Record runner resources
         run: |
           sw_vers
-          sysctl hw.ncpu hw.memsize
+          sysctl hw.ncpu hw.memsize vm.swapusage
+          vm_stat
           df -h .
-      - name: Start iPhone 17 on iOS 27.2
+      - name: Select iPhone 17 on iOS 27.2
         timeout-minutes: 4
         run: |
           xcode_version=$(xcodebuild -version)
           echo "$xcode_version"
           udid=$(xcrun simctl list devices 'iOS 27.2' available | awk -F '[()]' '/iPhone 17 \(/ {print $2}')
           : "${udid:?No iPhone 17 simulator installed for iOS 27.2}"
-          xcrun simctl boot "$udid"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
-          echo "CACHE_PREFIX=ios-sim-${RUNNER_ARCH}-${xcode_version##* }-" >> "$GITHUB_ENV"
-      - name: Restore simulator build cache
-        if: matrix.cache == 'restored'
-        id: derived-data
-        uses: actions/cache/restore@v6
-        with:
-          path: ${{ env.CACHE_PATHS }}
-          # Avoid recursive file hashing, which can time out before tests start.
-          key: ${{ env.CACHE_PREFIX }}${{ github.sha }}
-          restore-keys: ${{ env.CACHE_PREFIX }}
+      - name: Boot simulator before checks
+        if: matrix.boot == 'before-checks'
+        timeout-minutes: 4
+        run: xcrun simctl boot "$SIMULATOR_ID"
       - name: Swift unit and fixture checks
         run: bash ../test.sh --checks-only
+      - name: Record memory after checks
+        if: always()
+        run: |
+          sysctl vm.swapusage
+          vm_stat
+      - name: Boot simulator after checks
+        if: matrix.boot == 'after-checks'
+        timeout-minutes: 4
+        run: xcrun simctl boot "$SIMULATOR_ID"
       - name: Wait for simulator readiness
         timeout-minutes: 4
         run: xcrun simctl bootstatus "$SIMULATOR_ID"
@@ -75,27 +74,6 @@ jobs:
         run: |
           /usr/bin/time -p xcodebuild test-without-building -scheme PioneerSquare -destination "$DESTINATION" \
             -derivedDataPath build -parallel-testing-enabled NO
-      - name: Summarize build cache
-        if: always()
-        env:
-          CACHE_MODE: ${{ matrix.cache }}
-          CACHE_MATCHED_KEY: ${{ steps.derived-data.outputs.cache-matched-key }}
-        run: |
-          {
-            echo '## iOS build cache'
-            echo "Mode: $CACHE_MODE"
-            echo "Matched key: ${CACHE_MATCHED_KEY:-none}"
-            echo
-            echo 'Cached paths cover the Xcode simulator build, not the standalone swiftc checks.'
-            echo 'Compare restore + build time between jobs; compile and execution timings are in the check logs.'
-          } >> "$GITHUB_STEP_SUMMARY"
-          du -sh build/Build build/ModuleCache.noindex build/CompilationCache.noindex 2>/dev/null || true
-      - name: Save simulator build cache
-        if: github.ref == 'refs/heads/main' && matrix.cache == 'restored' && steps.derived-data.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: ${{ env.CACHE_PATHS }}
-          key: ${{ steps.derived-data.outputs.cache-primary-key }}
 
   upload:
     needs: test
