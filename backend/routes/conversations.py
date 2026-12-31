@@ -662,7 +662,11 @@ async def _send_conversation_message(
     )
 
 
-@router.get("/api/guilds/{guild_id}/conversations", response_model=list[ConversationOut])
+@router.get(
+    "/api/guilds/{guild_id}/conversations",
+    operation_id="listConversations",
+    response_model=list[ConversationOut],
+)
 async def list_conversations(
     guild_id: str,
     status: str | None = None,

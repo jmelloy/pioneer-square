@@ -152,11 +152,43 @@ responses have no success JSON body/schema and are not counted as empty JSON.
 - Existing Starlette/httpx/AnyIO and SQLModel deprecation warnings remain.
 
 Task artifacts contain baseline/final route inventories, the generated OpenAPI
-JSON, this audit, and the passing combined test log. There is still no checked-in
-OpenAPI exporter or drift command in this checkout; none was invented or claimed
-as passing. Direct generation/comparison covers the available export surface.
+JSON, this audit, and the passing combined test log. The initial audit baseline
+had no checked-in OpenAPI exporter or drift command; direct generation/comparison
+covered that export surface. The CI follow-up below records the exporter added
+on main after this baseline.
 
 Not run: full backend suite, frontend/Swift builds, live OAuth/GitHub/Discord/S3
 calls, or deployed/historical-data validation. No formal specification artifact
 root is designated in the repository; this is an implementation audit and test
 record, not a new authoritative behavioral specification.
+
+## PR #1896 CI follow-up: exported contract drift
+
+The [failed backend job](https://github.com/jmelloy/pioneer-square/actions/runs/52917411871/job/163829173330)
+stopped **before pytest**: `python ../scripts/export_openapi.py --check` reported
+`OpenAPI artifact is stale; run python scripts/export_openapi.py`.
+PR #1893 had added that exporter, its pinned schema dependencies, and
+`ios/openapi.json` to main after this branch's original baseline.
+
+Merged main at `c4110fea` into this branch, preserving merge ancestry. Reproduced
+both the failing drift command and
+`tests/test_openapi_pilot.py::test_offline_export_is_deterministic_and_checks_drift`.
+Regenerated only the existing OpenAPI JSON with
+`python scripts/export_openapi.py`; no response handler, model, Swift generated
+type, client, or networking behavior was changed for this fix. The existing drift
+test covers this regression; no duplicate test was added.
+
+Validation after regeneration:
+
+- `python scripts/export_openapi.py --check` passes with all four installed
+  schema-producing dependency versions matching `scripts/openapi-constraints.txt`.
+- **643 passed** in the combined serial backend regression run (the original
+  639-test set plus the four tests introduced by #1893).
+- The focused OpenAPI/response-model run independently passed **162 tests**.
+- `ruff check . --fix`, `ruff format .`, and `git diff --check` pass.
+- Comparing the checked-in export to current main confirms exactly the expected
+  32 changed response operations, unchanged paths/methods/documented status keys,
+  and unchanged non-response operation metadata.
+
+This updates contract documentation, not Swift/client generation. The broader
+unrun surfaces and deferred endpoint contracts above remain unchanged.

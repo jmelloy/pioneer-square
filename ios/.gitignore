@@ -10,7 +10,6 @@ xcuserdata/
 .build/
 .swiftpm/
 Packages/
-Package.resolved
 
 # CocoaPods (in case anyone adds them)
 Pods/
