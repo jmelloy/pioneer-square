@@ -143,6 +143,11 @@ final class OpenAPIPilotTests: XCTestCase {
         try check(Components.Schemas.LogoutOut.StatusPayload.self, unknown: .unknown("future-server-value"))
         try check(Components.Schemas.UsageContribution.SourcePayload.self, unknown: .unknown("future-server-value"))
         try check(Components.Schemas.UsageSummary.CurrencyPayload.self, unknown: .unknown("future-server-value"))
+        try check(Components.Schemas.PullRequestFileOut.DiffStatePayload.self, unknown: .unknown("future-server-value"))
+        try check(Components.Schemas.TaskActionCreate.ActionPayload.self, unknown: .unknown("future-server-value"))
+        try check(Components.Schemas.TaskActionResponse.StatusPayload.self, unknown: .unknown("future-server-value"))
+        try check(Components.Schemas.TaskActionsResponse.ActionsPayloadPayload.self, unknown: .unknown("future-server-value"))
+        try check(Components.Schemas.TaskNotificationReadResponse.StatusPayload.self, unknown: .unknown("future-server-value"))
         XCTAssertEqual(try JSONDecoder().decode(
             Components.Schemas.UsageContribution.SourcePayload.self, from: Data("\"worker\"".utf8)), .worker)
     }

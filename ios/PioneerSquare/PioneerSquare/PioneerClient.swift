@@ -29,16 +29,6 @@ typealias Guild = Components.Schemas.GuildListItemOut
 
 extension GeneratedAPI.Components.Schemas.GuildListItemOut: Swift.Identifiable {}
 
-// A redirected POST must not forward the verifier or credentials to another origin.
-private final class NoRedirects: NSObject, URLSessionTaskDelegate {
-    func urlSession(
-        _ session: URLSession, task: URLSessionTask,
-        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
-    ) async -> URLRequest? { nil }
-}
-
-private struct Failure: Decodable { let detail: PioneerClient.Rejected }
-
 struct PioneerClient: Sendable {
     let origin: URL
     var session: URLSession = URLSession(configuration: .ephemeral)
@@ -54,63 +44,31 @@ struct PioneerClient: Sendable {
     }
 
     func request<T: Decodable>(
-        _ url: URL, method: String = "GET", token: String? = nil, body: (any Encodable)? = nil
+        _ url: URL, token: String? = nil
     ) async throws -> T {
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
-        request.httpMethod = method
-        if let token {
-            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
-        if let body {
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.httpBody = try JSONEncoder().encode(body)
-        }
-        let diagnostics = await NetworkDiagnostics.shared
-        let call = await diagnostics.begin(url, method: method)
-        var status: Int?
-        do {
-            let (data, response) = try await send(request)
-            status = response.statusCode
-            try validate(data, response: response)
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        return try await perform(token: token) { transport in
+            let (data, _) = try await transport.send(request)
             let decoder = JSONDecoder()
             decoder.keyDecodingStrategy = .convertFromSnakeCase
-            let result = try decoder.decode(T.self, from: data)
-            await diagnostics.finish(call, status: status)
-            return result
-        } catch {
-            await diagnostics.finish(call, status: status, error: error)
-            throw error
+            return try decoder.decode(T.self, from: data)
         }
-    }
-
-    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
-        let (data, response) = try await session.data(for: request, delegate: NoRedirects())
-        guard let response = response as? HTTPURLResponse else {
-            throw URLError(.badServerResponse)
-        }
-        return (data, response)
-    }
-
-    func validate(_ data: Data, response: HTTPURLResponse) throws {
-        if response.statusCode == 401 { throw Unauthorized() }
-        if response.statusCode == 403 || response.statusCode == 404 { throw Unavailable() }
-        guard (200...299).contains(response.statusCode) else {
-            if let failure = try? JSONDecoder().decode(Failure.self, from: data),
-                failure.detail.code.hasPrefix("pull_")
-            {
-                throw failure.detail
-            }
-            throw URLError(.badServerResponse)
-        }
-        if response.mimeType == "text/html" { throw HTMLResponse() }
     }
 
     func generated<T>(
         token: String? = nil, _ operation: (GeneratedAPI.Client) async throws -> T
     ) async throws -> T {
+        try await perform(token: token) {
+            try await operation(GeneratedAPI.Client(serverURL: origin, transport: $0))
+        }
+    }
+
+    private func perform<T>(
+        token: String?, _ operation: (PioneerTransport) async throws -> T
+    ) async throws -> T {
         let transport = PioneerTransport(client: self, token: token)
         do {
-            let result = try await operation(GeneratedAPI.Client(serverURL: origin, transport: transport))
+            let result = try await operation(transport)
             await transport.finish()
             return result
         } catch {

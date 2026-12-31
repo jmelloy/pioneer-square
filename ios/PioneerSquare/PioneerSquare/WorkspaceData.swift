@@ -280,20 +280,24 @@ struct WorkspaceAPI {
     }
 
     func markRead(taskID: String, notificationID: Int) async throws {
-        let url = base.appending(path: "tasks").appending(component: taskID)
-            .appending(path: "notifications/\(notificationID)/read")
-        let result: [String: String] = try await client.request(url, method: "POST", token: token)
-        guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+        let result = try await client.generated(token: token) {
+            try await $0.readNotification(path: .init(
+                guildId: guild, taskId: taskID, notificationId: notificationID
+            )).ok.body.json
+        }
+        guard result.status == .ok else { throw URLError(.badServerResponse) }
     }
 
     func markRead(notificationIDs: [Int]) async throws {
-        let url = base.appending(path: "tasks/notifications/read")
         // The server accepts at most 500 IDs per request.
         for start in stride(from: 0, to: notificationIDs.count, by: 500) {
             let batch = Array(notificationIDs.dropFirst(start).prefix(500))
-            let result: [String: String] = try await client.request(
-                url, method: "POST", token: token, body: ["notification_ids": batch])
-            guard result["status"] == "ok" else { throw URLError(.badServerResponse) }
+            let result = try await client.generated(token: token) {
+                try await $0.readNotifications(
+                    path: .init(guildId: guild), body: .json(.init(notificationIds: batch))
+                ).ok.body.json
+            }
+            guard result.status == .ok else { throw URLError(.badServerResponse) }
         }
     }
 

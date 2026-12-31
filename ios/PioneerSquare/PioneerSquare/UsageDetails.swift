@@ -23,8 +23,6 @@ extension GeneratedAPI.Components.Schemas.UsageContribution: Swift.Identifiable 
 }
 
 extension UsageSummary {
-    typealias Contribution = UsageContribution
-
     var currencyLabel: String { currency?.rawValue ?? "USD" }
 
     var costLabel: String {

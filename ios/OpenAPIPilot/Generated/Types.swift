@@ -138,6 +138,45 @@ public protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /guilds/{guild_id}/agents/{agent_id}/run`.
     /// - Remark: Generated from `#/paths//guilds/{guild_id}/agents/{agent_id}/run/post(start_agent_run_guilds__guild_id__agents__agent_id__run_post)`.
     func startAgent(_ input: Operations.startAgent.Input) async throws -> Operations.startAgent.Output
+    /// Read Task Notifications
+    ///
+    /// Mark exactly the listed results read, so later arrivals stay unread.
+    ///
+    /// IDs that are already read, replaced by a newer result or not the caller's
+    /// in this guild are skipped rather than failing the whole batch.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/notifications/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/notifications/read/post(read_task_notifications_guilds__guild_id__tasks_notifications_read_post)`.
+    func readNotifications(_ input: Operations.readNotifications.Input) async throws -> Operations.readNotifications.Output
+    /// Get Task Actions
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/get(get_task_actions_guilds__guild_id__tasks__task_id__actions_get)`.
+    func getTaskActions(_ input: Operations.getTaskActions.Input) async throws -> Operations.getTaskActions.Output
+    /// Post Task Action
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/post(post_task_action_guilds__guild_id__tasks__task_id__actions_post)`.
+    func submitTaskAction(_ input: Operations.submitTaskAction.Input) async throws -> Operations.submitTaskAction.Output
+    /// Read Task Notification
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read/post(read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post)`.
+    func readNotification(_ input: Operations.readNotification.Input) async throws -> Operations.readNotification.Output
+    /// Get Pull Request
+    ///
+    /// State, branches, files and checks of the task's PR at its current head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/get(get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get)`.
+    func getPullRequest(_ input: Operations.getPullRequest.Input) async throws -> Operations.getPullRequest.Output
+    /// Get Pull Request File
+    ///
+    /// One file's diff and review comments, only while ``head_sha`` is still the head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request/file`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/file/get(get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get)`.
+    func getPullRequestFile(_ input: Operations.getPullRequestFile.Input) async throws -> Operations.getPullRequestFile.Output
     /// Usage Summary
     ///
     /// Return a full stored snapshot, selecting exactly one task or conversation.
@@ -401,6 +440,99 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Read Task Notifications
+    ///
+    /// Mark exactly the listed results read, so later arrivals stay unread.
+    ///
+    /// IDs that are already read, replaced by a newer result or not the caller's
+    /// in this guild are skipped rather than failing the whole batch.
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/notifications/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/notifications/read/post(read_task_notifications_guilds__guild_id__tasks_notifications_read_post)`.
+    public func readNotifications(
+        path: Operations.readNotifications.Input.Path,
+        headers: Operations.readNotifications.Input.Headers = .init(),
+        body: Operations.readNotifications.Input.Body
+    ) async throws -> Operations.readNotifications.Output {
+        try await readNotifications(Operations.readNotifications.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Get Task Actions
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/get(get_task_actions_guilds__guild_id__tasks__task_id__actions_get)`.
+    public func getTaskActions(
+        path: Operations.getTaskActions.Input.Path,
+        headers: Operations.getTaskActions.Input.Headers = .init()
+    ) async throws -> Operations.getTaskActions.Output {
+        try await getTaskActions(Operations.getTaskActions.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Post Task Action
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/actions`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/actions/post(post_task_action_guilds__guild_id__tasks__task_id__actions_post)`.
+    public func submitTaskAction(
+        path: Operations.submitTaskAction.Input.Path,
+        headers: Operations.submitTaskAction.Input.Headers = .init(),
+        body: Operations.submitTaskAction.Input.Body
+    ) async throws -> Operations.submitTaskAction.Output {
+        try await submitTaskAction(Operations.submitTaskAction.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Read Task Notification
+    ///
+    /// - Remark: HTTP `POST /guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read/post(read_task_notification_guilds__guild_id__tasks__task_id__notifications__notification_id__read_post)`.
+    public func readNotification(
+        path: Operations.readNotification.Input.Path,
+        headers: Operations.readNotification.Input.Headers = .init()
+    ) async throws -> Operations.readNotification.Output {
+        try await readNotification(Operations.readNotification.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Pull Request
+    ///
+    /// State, branches, files and checks of the task's PR at its current head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/get(get_pull_request_guilds__guild_id__tasks__task_id__pull_request_get)`.
+    public func getPullRequest(
+        path: Operations.getPullRequest.Input.Path,
+        headers: Operations.getPullRequest.Input.Headers = .init()
+    ) async throws -> Operations.getPullRequest.Output {
+        try await getPullRequest(Operations.getPullRequest.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Get Pull Request File
+    ///
+    /// One file's diff and review comments, only while ``head_sha`` is still the head.
+    ///
+    /// - Remark: HTTP `GET /guilds/{guild_id}/tasks/{task_id}/pull-request/file`.
+    /// - Remark: Generated from `#/paths//guilds/{guild_id}/tasks/{task_id}/pull-request/file/get(get_pull_request_file_guilds__guild_id__tasks__task_id__pull_request_file_get)`.
+    public func getPullRequestFile(
+        path: Operations.getPullRequestFile.Input.Path,
+        query: Operations.getPullRequestFile.Input.Query,
+        headers: Operations.getPullRequestFile.Input.Headers = .init()
+    ) async throws -> Operations.getPullRequestFile.Output {
+        try await getPullRequestFile(Operations.getPullRequestFile.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// Usage Summary

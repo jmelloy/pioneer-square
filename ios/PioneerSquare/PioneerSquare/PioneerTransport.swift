@@ -2,7 +2,17 @@ import Foundation
 import HTTPTypes
 import OpenAPIRuntime
 
-// One transport per operation keeps diagnostics open through generated response decoding.
+// A redirected POST must not forward the verifier or credentials to another origin.
+private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest
+    ) async -> URLRequest? { nil }
+}
+
+private struct Failure: Decodable { let detail: PioneerClient.Rejected }
+
+// One transport per operation keeps diagnostics open through response decoding.
 actor PioneerTransport: ClientTransport {
     let client: PioneerClient
     let token: String?
@@ -12,6 +22,30 @@ actor PioneerTransport: ClientTransport {
     init(client: PioneerClient, token: String?) {
         self.client = client
         self.token = token
+    }
+
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        guard let url = request.url else { throw URLError(.badURL) }
+        var request = request
+        if let token { request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
+        call = await NetworkDiagnostics.shared.begin(url, method: request.httpMethod ?? "GET")
+        let (data, response) = try await client.session.data(for: request, delegate: NoRedirects())
+        guard let response = response as? HTTPURLResponse else {
+            throw URLError(.badServerResponse)
+        }
+        status = response.statusCode
+        if status == 401 { throw PioneerClient.Unauthorized() }
+        if status == 403 || status == 404 { throw PioneerClient.Unavailable() }
+        guard (200...299).contains(response.statusCode) else {
+            if let failure = try? JSONDecoder().decode(Failure.self, from: data),
+                failure.detail.code.hasPrefix("pull_")
+            {
+                throw failure.detail
+            }
+            throw URLError(.badServerResponse)
+        }
+        if response.mimeType == "text/html" { throw PioneerClient.HTMLResponse() }
+        return (data, response)
     }
 
     func send(
@@ -26,14 +60,8 @@ actor PioneerTransport: ClientTransport {
         for field in request.headerFields {
             outgoing.addValue(field.value, forHTTPHeaderField: field.name.rawName)
         }
-        if let token {
-            outgoing.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        }
         if let body { outgoing.httpBody = try await Data(collecting: body, upTo: .max) }
-        call = await NetworkDiagnostics.shared.begin(url, method: request.method.rawValue)
-        let (data, response) = try await client.send(outgoing)
-        status = response.statusCode
-        try client.validate(data, response: response)
+        let (data, response) = try await send(outgoing)
         var incoming = HTTPResponse(status: .init(code: response.statusCode))
         for (name, value) in response.allHeaderFields {
             if let name = HTTPField.Name(String(describing: name)) {

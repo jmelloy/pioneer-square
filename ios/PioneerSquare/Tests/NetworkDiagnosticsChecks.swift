@@ -56,9 +56,14 @@ func checkNetworkDiagnostics() async throws {
         origin: URL(string: "https://diagnostics.invalid")!, session: URLSession(configuration: config))
 
     let success = Task {
-        let result: [String: String] = try await client.request(
-            URL(string: "https://user:password@test.invalid:8443/test?code=secret#private")!,
-            method: "POST", token: "secret", body: ["code_verifier": "private"])
+        var request = URLRequest(url:
+            URL(string: "https://user:password@test.invalid:8443/test?code=secret#private")!)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONEncoder().encode(["code_verifier": "private"])
+        let transport = PioneerTransport(client: client, token: "secret")
+        let (data, _) = try await transport.send(request)
+        let result = try JSONDecoder().decode([String: String].self, from: data)
+        await transport.finish()
         return result
     }
     try await until { DiagnosticsServer.paths == ["/test"] }

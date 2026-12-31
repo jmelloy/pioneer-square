@@ -71,7 +71,7 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
             if body["action"] == "cancel" { Self.state.withLock { $0 = "cancelled" } }
             if body["action"] == "finalize" { Self.state.withLock { $0 = "done" } }
             if body["action"] == "redirect" { Self.state.withLock { $0 = "working" } }
-            json = #"{"taskId":"t-ui","status":"accepted"}"#
+            json = #"{"taskId":"t-ui","status":"sent"}"#
         case ("GET", "/guilds/fixture/tasks/t-ui/logs"):
             json =
                 #"{"logs":[{"line":"Fixture worker output","timestamp":null}],"next_cursor":null}"#

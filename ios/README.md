@@ -211,22 +211,27 @@ Keep the iOS icon opaque and square; the Mac sizes include the rounded corners a
 
 [`openapi.json`](openapi.json) is the full server-owned FastAPI contract, not a
 hand-maintained mobile spec. `OpenAPIPilot/openapi-generator-config.yaml` selects
-16 schema-backed operations with `generate: [types, client]`: account, guild list,
+22 schema-backed operations with `generate: [types, client]`: account, guild list,
 native login/exchange/logout, push registration/removal, usage summary, interactive
-start, and conversation list/get/start/post/rename/status/check-in.
+start, conversation list/get/start/post/rename/status/check-in, PR summary/file,
+task-action options/submission, and single/bulk notification acknowledgement.
 
 The app imports the local `GeneratedAPI` Swift package product. Generated DTOs
 replace account, guild, native login, conversation, push registration, usage summary
-and contribution, interactive request/receipt, and conversation receipts/bodies.
+and contribution, interactive request/receipt, conversation receipts/bodies, PRs and
+nested files/checks/comments, task-action options/requests/receipts, and notifications.
 Typealiases and extensions keep existing app names and UI behavior without copying
 their wire fields. `PioneerClient` and `WorkspaceAPI` stay the app-facing entry points;
 selected methods delegate path/query/body serialization and decoding to the generated
 client. All JSON string-value enums include `.unknown(String)` and round-trip the
-unrecognized value; a server adding a status, source or currency does not break decoding. `PioneerTransport` bridges to the same injected URLSession and retains bearer
+unrecognized value; a server adding a status, source or currency does not break decoding.
+`PioneerTransport` is the shared execution path for generated calls and remaining
+handwritten GETs. It bridges to the same injected URLSession and retains bearer
 authentication, redirect refusal, HTTP/HTML error mapping and diagnostics through
-response decoding. Writes are never automatically retried. WebSockets and endpoints
-without concrete schemas remain handwritten, including roster, Inbox, logs, history,
-task actions and PR review. Alamofire and another transport dependency are not needed.
+response decoding. Writes are generated and never automatically retried. The remaining
+handwritten path is GET-only: roster, Inbox/task lists, logs/history, alert lookup and
+the small discovery-card projection. WebSockets and UI/domain behavior stay handwritten.
+Alamofire and another transport dependency are not needed.
 
 `ios/Package.swift` pins Apple's generator **1.14.4** and runtime **1.13.4**; the lockfile
 also pins transitive dependencies. `GeneratedAPI` is a dynamic library embedded by the

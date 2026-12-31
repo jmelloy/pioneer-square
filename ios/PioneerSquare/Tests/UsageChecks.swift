@@ -68,7 +68,7 @@ func checkUsage() async throws {
     precondition(taskRequest.url?.query == "task_id=t1")
     precondition(taskRequest.value(forHTTPHeaderField: "Authorization") == "Bearer account-one")
     var unknown = try JSONDecoder().decode(
-        UsageSummary.Contribution.self,
+        UsageContribution.self,
         from: Data(#"{"id":"foreman:2","source":"foreman","models":[],"input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"pricing_complete":false,"usage_complete":false}"#.utf8))
     precondition(unknown.modelLabel == "Unknown model")
     for models in ["", #","models":null"#] {

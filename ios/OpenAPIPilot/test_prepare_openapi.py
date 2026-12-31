@@ -118,7 +118,7 @@ class PrepareOpenAPITests(unittest.TestCase):
                     and operation.get("operationId") not in selected_operations()
                 ):
                     self.assertEqual(operation, original["paths"][path][method])
-        self.assertEqual(len(selected_operations()), 16)
+        self.assertEqual(len(selected_operations()), 22)
 
 
 if __name__ == "__main__":
