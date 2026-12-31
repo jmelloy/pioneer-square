@@ -308,7 +308,7 @@ final class GuildWorkspace: Identifiable {
 
     private func loadSnapshot() async {
         let current = refreshID
-        let previews = livePreviews
+        let history = historyRevision
         do {
             async let tasks = api.runs()
             async let threads = api.conversations(activeOnly: true)
@@ -350,7 +350,7 @@ final class GuildWorkspace: Identifiable {
             // Keep replies received during this fetch; the snapshot replaces older previews.
             let listed = Set(newThreads.map(\.id))
             livePreviews = livePreviews.filter {
-                !listed.contains($0.key) || previews[$0.key] != $0.value
+                !listed.contains($0.key) || history[$0.key] != historyRevision[$0.key]
             }
             conversations = newThreads
             usageRevision += 1
@@ -394,10 +394,8 @@ final class GuildWorkspace: Identifiable {
                     livePreviews[id] = String(content.unicodeScalars.prefix(200))
                 }
             }
-            // Only an owner's task-scoped reply can dismiss an Inbox question.
-            guard event.from == "user", event.userId == userID, let id = event.taskId,
-                runs.contains(where: { $0.id == id && $0.question != nil })
-            else { return }
+            // An owner's task reply can dismiss a question before its snapshot arrives.
+            guard event.from == "user", event.userId == userID, event.taskId != nil else { return }
         }
         if event.type == "agent-state" || event.type == "agent-joined"
             || event.type == "worker-disconnect" || event.type == "worker-state"

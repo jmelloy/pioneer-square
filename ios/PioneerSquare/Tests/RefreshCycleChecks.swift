@@ -15,13 +15,13 @@ private final class RefreshCycleServer: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let path = request.url!.path
+        let json: String
+        switch path {
+        case "/guilds/cycles": json = #"{"agents":[]}"#
+        case "/guilds/cycles/tasks/inbox": json = Self.inbox.withLock { $0 }
+        default: json = Self.conversations.withLock { $0 }
+        }
         let reply: @Sendable () -> Void = {
-            let json: String
-            switch path {
-            case "/guilds/cycles": json = #"{"agents":[]}"#
-            case "/guilds/cycles/tasks/inbox": json = Self.inbox.withLock { $0 }
-            default: json = Self.conversations.withLock { $0 }
-            }
             self.client?.urlProtocol(
                 self,
                 didReceive: HTTPURLResponse(
@@ -117,7 +117,6 @@ func checkRefreshCycles() async throws {
     RefreshCycleServer.requests.withLock { $0 = [] }
     for json in [
         #"{"type":"chat","from":"user","userId":"other","taskId":"question"}"#,
-        #"{"type":"chat","from":"user","userId":"user","taskId":"result"}"#,
         #"{"type":"chat","from":"user","userId":"user","conversationId":7}"#,
     ] {
         workspace.receive(try JSONDecoder().decode(GuildEvent.self, from: Data(json.utf8)))
@@ -133,6 +132,27 @@ func checkRefreshCycles() async throws {
     precondition(
         RefreshCycleServer.requests.withLock { $0.count } == 2,
         "The owner's task reply must refresh the Inbox to dismiss its question")
+
+    // An answer can arrive before the snapshot containing its question has been applied.
+    RefreshCycleServer.requests.withLock { $0 = [] }
+    RefreshCycleServer.inbox.withLock {
+        $0 =
+            #"[{"id":"question","description":"Task","state":"working","question":"Which branch?","inbox_kind":"needs-input"}]"#
+    }
+    RefreshCycleServer.hold.withLock { $0 = true }
+    let staleQuestion = Task { await workspace.refresh(includeRoster: false) }
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 2 } }
+    RefreshCycleServer.inbox.withLock { $0 = "[]" }
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self,
+            from: Data(#"{"type":"chat","from":"user","userId":"user","taskId":"question"}"#.utf8)))
+    RefreshCycleServer.finish()
+    try await until { RefreshCycleServer.requests.withLock { $0.count == 4 } }
+    RefreshCycleServer.hold.withLock { $0 = false }
+    RefreshCycleServer.finish()
+    await staleQuestion.value
+    try await until { workspace.runs.isEmpty }
 
     for type in ["conversation-created", "conversation-updated", "needs-input", "task-update"] {
         RefreshCycleServer.requests.withLock { $0 = [] }
@@ -158,15 +178,16 @@ func checkRefreshCycles() async throws {
     RefreshCycleServer.hold.withLock { $0 = true }
     let update = try JSONDecoder().decode(
         GuildEvent.self, from: Data(#"{"type":"task-update","taskId":"t1"}"#.utf8))
+    let reply = String(repeating: "é", count: 201)
+    let repeatedReply = try JSONDecoder().decode(
+        GuildEvent.self,
+        from: Data(
+            "{\"type\":\"chat\",\"from\":\"foreman\",\"conversationId\":7,\"content\":\"\(reply)\"}"
+                .utf8))
+    workspace.receive(repeatedReply)
     workspace.receive(update)
     try await until { RefreshCycleServer.requests.withLock { $0.count == 2 } }
-    let reply = String(repeating: "é", count: 201)
-    workspace.receive(
-        try JSONDecoder().decode(
-            GuildEvent.self,
-            from: Data(
-                "{\"type\":\"chat\",\"from\":\"foreman\",\"conversationId\":7,\"content\":\"\(reply)\"}"
-                    .utf8)))
+    workspace.receive(repeatedReply)
     for _ in 0..<20 { workspace.receive(update) }
     try await Task.sleep(for: .milliseconds(650))
     precondition(
@@ -177,7 +198,7 @@ func checkRefreshCycles() async throws {
     try await until { RefreshCycleServer.requests.withLock { $0.count == 4 } }
     precondition(
         workspace.livePreviews[7] == String(reply.prefix(200)),
-        "A slow snapshot must not overwrite a reply that arrived during its request")
+        "A slow snapshot must preserve newer replies even when their preview text repeats")
     RefreshCycleServer.hold.withLock { $0 = false }
     RefreshCycleServer.finish()
     try await Task.sleep(for: .milliseconds(650))
