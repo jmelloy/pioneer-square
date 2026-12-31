@@ -51,6 +51,10 @@ count or response size**; busy windows and log-only histories can return more th
 ## Client workflow
 
 Vue and iOS initially load 50 Messages and their log window, without date bounds.
+The iOS last-hour initial filter was removed in `e89ef67f` (#1861); investigation
+of #1900 confirmed that initial requests omit both `since` and `limit`, using the
+server default. `ConversationPaginationChecks.swift` covers inactive conversations
+and a full initial page without requiring **Show more**.
 Their main timelines show **Load earlier** when `has_previous` is true and request
 100 Messages per older page. Context Files maintains a separate initial 50-Message
 window with a manual **Load earlier files** action requesting 100 per page; it does

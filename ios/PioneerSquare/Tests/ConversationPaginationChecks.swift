@@ -86,6 +86,33 @@ func checkConversationPagination() async throws {
         precondition(ConversationPaginationServer.pages.withLock { $0.isEmpty })
         ConversationPaginationServer.pages.withLock { $0 = pages }
     }
+    // #1900: inactive conversations must load immediately, not only after Show more.
+    let inactive = ThreadModel(workspace: workspace, conversationID: 1, task: nil)
+    let oldStamp = "2000-01-01T00:00:00.123456Z"
+    queue([
+        .init(query: [:], messages: (1...2).map { message($0, at: oldStamp) }),
+    ])
+    await inactive.load()
+    precondition(
+        inactive.messages.map(\.id) == (1...2).map(id)
+            && inactive.rows.map(\.id) == (1...2).map(id)
+            && !inactive.hasEarlier && inactive.loadError == nil,
+        "Initial load must show messages older than an hour without Show more")
+    precondition(ConversationPaginationServer.pages.withLock { $0.isEmpty })
+
+    let fullPage = ThreadModel(workspace: workspace, conversationID: 1, task: nil)
+    queue([
+        .init(
+            query: [:], messages: (1...50).map { message($0, at: oldStamp) },
+            hasPrevious: true),
+    ])
+    await fullPage.load()
+    precondition(
+        fullPage.messages.count == 50 && fullPage.rows.count == 50
+            && fullPage.hasEarlier && fullPage.loadError == nil,
+        "Initial load must display the default history page without draining older pages")
+    precondition(ConversationPaginationServer.pages.withLock { $0.isEmpty })
+
     let thread = ThreadModel(workspace: workspace, conversationID: 1, task: nil)
     queue([
         .init(
