@@ -10,9 +10,12 @@ esac
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
-python3 -m unittest discover -s OpenAPIPilot -p 'test_*.py'
-python3 OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
-swift run --force-resolved-versions swift-openapi-generator generate "$scratch/openapi.json" \
+echo '=== OpenAPI preparation tests ==='
+/usr/bin/time -p python3 -m unittest discover -s OpenAPIPilot -p 'test_*.py'
+echo '=== OpenAPI schema preparation ==='
+/usr/bin/time -p python3 OpenAPIPilot/prepare_openapi.py openapi.json "$scratch/openapi.json"
+echo '=== OpenAPI generator: build and execute ==='
+/usr/bin/time -p swift run --force-resolved-versions swift-openapi-generator generate "$scratch/openapi.json" \
     --config OpenAPIPilot/openapi-generator-config.yaml --output-directory "$scratch/generated"
 
 if [[ ${1:-} == --check ]]; then
@@ -22,4 +25,5 @@ else
     cp "$scratch/generated/"*.swift OpenAPIPilot/Generated/
 fi
 
-swift test --force-resolved-versions
+echo '=== OpenAPI pilot: build and test ==='
+/usr/bin/time -p swift test --force-resolved-versions

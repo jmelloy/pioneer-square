@@ -17,11 +17,7 @@ concurrency:
 
 jobs:
   test:
-    name: iOS tests (boot ${{ matrix.boot }})
-    strategy:
-      fail-fast: false
-      matrix:
-        boot: ${{ github.event_name == 'pull_request' && fromJSON('["before-checks", "after-checks"]') || fromJSON('["after-checks"]') }}
+    name: iOS unit, fixture and UI tests
     runs-on: xcode-27
     timeout-minutes: 30
     env:
@@ -36,33 +32,20 @@ jobs:
       - name: Record runner resources
         run: |
           sw_vers
-          sysctl hw.ncpu hw.memsize vm.swapusage
-          vm_stat
+          sysctl hw.ncpu hw.memsize
           df -h .
-      - name: Select iPhone 17 on iOS 27.2
+      - name: Start iPhone 17 on iOS 27.2
         timeout-minutes: 4
         run: |
           xcode_version=$(xcodebuild -version)
           echo "$xcode_version"
           udid=$(xcrun simctl list devices 'iOS 27.2' available | awk -F '[()]' '/iPhone 17 \(/ {print $2}')
           : "${udid:?No iPhone 17 simulator installed for iOS 27.2}"
+          xcrun simctl boot "$udid"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
-      - name: Boot simulator before checks
-        if: matrix.boot == 'before-checks'
-        timeout-minutes: 4
-        run: xcrun simctl boot "$SIMULATOR_ID"
       - name: Swift unit and fixture checks
         run: bash ../test.sh --checks-only
-      - name: Record memory after checks
-        if: always()
-        run: |
-          sysctl vm.swapusage
-          vm_stat
-      - name: Boot simulator after checks
-        if: matrix.boot == 'after-checks'
-        timeout-minutes: 4
-        run: xcrun simctl boot "$SIMULATOR_ID"
       - name: Wait for simulator readiness
         timeout-minutes: 4
         run: xcrun simctl bootstatus "$SIMULATOR_ID"
