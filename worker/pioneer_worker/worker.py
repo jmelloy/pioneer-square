@@ -37,7 +37,6 @@ from .control_api import ControlServer
 from .github_log import describe_token, redact_secrets
 from .instance_lock import lock_worker_directories
 from .pre_agents import apply_pre_agents
-from .registration_state import load_registration, save_registration
 from .runner_registry import build as build_runner_registry  # pyright: ignore[reportMissingImports]
 from .runner_types import (  # pyright: ignore[reportMissingImports]
     ProcessHandle,
@@ -247,6 +246,7 @@ class Worker:
         # only when spawning that specific tool. See _env_for_tool.
         self._tool_env: dict[str, dict[str, str]] = {k: dict(v) for k, v in cfg.tool_env.items()}
         self._enrollment_env_keys = set(_ENROLLMENT_ENV_KEYS)
+        self._verified_registration: tuple | None = None
 
     # ------------------------------------------------------------------ HTTP
     def _hostname(self) -> str:
@@ -268,7 +268,7 @@ class Worker:
         return httpx.AsyncClient(base_url=self.cfg.http_url, timeout=30.0, headers=headers)
 
     async def _register(self) -> None:
-        # Bootstrap credentials must not reach task subprocesses, including on cached startup.
+        # Bootstrap credentials must not reach task subprocesses, including on repeated startup.
         api_key = (
             self.cfg.dnsid_api_key
             if self.cfg.dnsid_api_key is not None
@@ -292,34 +292,22 @@ class Worker:
                 environment.pop(key, None)
         if self.cfg.dnsid_domain:
             self.cfg.dnsid_domain = self.cfg.dnsid_domain.strip().rstrip(".").lower()
-        saved_name = None
-        explicit_pair = bool(self.cfg.worker_id and self.cfg.auth_token)
-        needs_dnsid_proof = bool(self.cfg.dnsid_domain)
-        if not explicit_pair or needs_dnsid_proof:
-            saved = load_registration(self.cfg)
-            if (
-                saved
-                and (
-                    not self.cfg.dnsid_domain or saved.get("dnsid_domain") == self.cfg.dnsid_domain
-                )
-                and (not explicit_pair or saved["auth_token"] == self.cfg.auth_token)
-            ):
-                if self.cfg.auth_token and not explicit_pair:
-                    raise ValueError(
-                        "Worker state already exists; unset the bootstrap auth_token to reuse it, "
-                        "or configure both worker_id and its worker token explicitly"
-                    )
-                if not explicit_pair:
-                    self.cfg.worker_id = saved["worker_id"]
-                    self.cfg.auth_token = saved["auth_token"]
-                self.cfg.dnsid_domain = self.cfg.dnsid_domain or saved.get("dnsid_domain")
-                saved_name = saved.get("name")
-                needs_dnsid_proof = False
-            elif saved:
-                # Missing mapping or changed credentials require a fresh domain proof.
-                self.cfg.worker_id = self.cfg.worker_id or saved["worker_id"]
+        registration = (
+            self.cfg.http_url,
+            self.cfg.guild_id,
+            self.cfg.worker_id,
+            self.cfg.auth_token,
+            self.cfg.dnsid_domain,
+        )
+        needs_dnsid_proof = bool(
+            self.cfg.dnsid_domain and registration != self._verified_registration
+        )
         if self.cfg.worker_id and self.cfg.auth_token and not needs_dnsid_proof:
-            self._worker_name = self.cfg.worker_name or saved_name or self.cfg.worker_id
+            self._worker_name = (
+                self.cfg.worker_name
+                or (self._worker_name if registration == self._verified_registration else None)
+                or self.cfg.worker_id
+            )
             logger.info(
                 "Using worker_id=%s name=%s (skipping self-registration)",
                 self.cfg.worker_id,
@@ -338,7 +326,7 @@ class Worker:
         if self.cfg.worker_id:
             if not has_dnsid and not needs_dnsid_proof:
                 raise ValueError(
-                    "Configured worker_id requires its worker token, saved worker state, "
+                    "Configured worker_id requires its worker token "
                     "or the DNSid identity that originally enrolled it"
                 )
             data["worker_id"] = self.cfg.worker_id
@@ -358,7 +346,13 @@ class Worker:
         self.cfg.auth_token = token
         self._worker_name = payload.get("name") or wid
         self.cfg.worker_id = wid
-        save_registration(self.cfg, self._worker_name)
+        self._verified_registration = (
+            self.cfg.http_url,
+            self.cfg.guild_id,
+            wid,
+            token,
+            self.cfg.dnsid_domain,
+        )
         logger.info(
             "Registered as worker %s (name=%s, %d agents) user=%s",
             wid,

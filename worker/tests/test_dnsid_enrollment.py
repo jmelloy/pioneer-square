@@ -254,7 +254,7 @@ async def test_worker_waits_for_approval_before_using_worker_token(
         Path(tmp_path) / ".dnsid", server or "https://app.dnsid.ai", registry_key
     )
     assert cfg.dnsid_api_key is None
-    assert registry_key not in (tmp_path / "pioneer-worker.state.json").read_text()
+    assert not (tmp_path / "pioneer-worker.state.json").exists()
     mint.assert_called_once()
 
 
@@ -334,7 +334,7 @@ async def test_configured_worker_is_reclaimed_with_saved_dnsid_keys_without_api_
     await worker._register()
     assert cfg.worker_id == "w-approved"
     assert cfg.auth_token == "worker-secret"
-    assert (tmp_path / "pioneer-worker.state.json").exists()
+    assert not (tmp_path / "pioneer-worker.state.json").exists()
     provision.assert_not_called()
     mint.assert_called_once()
 

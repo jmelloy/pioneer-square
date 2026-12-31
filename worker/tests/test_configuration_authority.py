@@ -7,23 +7,18 @@ from unittest.mock import AsyncMock
 import pytest
 from pioneer_worker.config import Config, load
 from pioneer_worker.instance_lock import lock_worker_directories
-from pioneer_worker.registration_state import save_registration
 from pioneer_worker.worker import Worker
 
 
-async def test_toml_edits_apply_when_reusing_registration(tmp_path, monkeypatch):
+async def test_toml_edits_apply_with_explicit_credentials(tmp_path, monkeypatch):
     for key in ("DNSID_API_KEY", "PIONEER_AUTH_TOKEN", "PIONEER_WORKER_ID", "PIONEER_DNSID_DOMAIN"):
         monkeypatch.delenv(key, raising=False)
     path = tmp_path / "pioneer-worker.toml"
     path.write_text('backend_url = "https://backend.example"\nguild_id = "guild"\n')
-    original = load(str(path))
-    original.worker_id = "w-saved"
-    original.auth_token = "saved-token"
-    save_registration(original, "Saved name")
-    state_path = path.with_name("pioneer-worker.state.json")
-    saved_state = state_path.read_text()
     path.write_text("""backend_url = "https://backend.example"
 guild_id = "guild"
+worker_id = "w-explicit"
+auth_token = "env:WORKER_TOKEN"
 max_agents = 2
 tools = ["pi"]
 provider = "openrouter"
@@ -39,6 +34,7 @@ model = "new-model"
 [pi.env]
 LOCAL_SETTING = "from-toml"
 """)
+    monkeypatch.setenv("WORKER_TOKEN", "worker-secret")
     monkeypatch.chdir(tmp_path.parent)
     monkeypatch.setenv("PIONEER_MAX_AGENTS", "9")
     monkeypatch.setenv("PIONEER_REPOS", "stale/repo")
@@ -47,7 +43,7 @@ LOCAL_SETTING = "from-toml"
     worker = Worker(cfg)
     monkeypatch.setattr(worker, "_http", AsyncMock(side_effect=AssertionError("No re-enrollment")))
     await worker._register()
-    assert cfg.worker_id == "w-saved"
+    assert cfg.worker_id == "w-explicit"
     assert len(worker.agents) == 2
     assert cfg.tools == ["pi"]
     assert cfg.provider == "openrouter"
@@ -64,7 +60,7 @@ LOCAL_SETTING = "from-toml"
     assert message["org"] == "new-org"
     assert message["tools"] == ["pi"]
     assert message["provider"] == "openrouter"
-    assert state_path.read_text() == saved_state
+    assert not path.with_name("pioneer-worker.state.json").exists()
 
 
 def test_empty_toml_repository_settings_clear_environment_defaults(tmp_path, monkeypatch):
