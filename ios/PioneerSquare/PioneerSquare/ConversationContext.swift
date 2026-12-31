@@ -42,7 +42,6 @@ struct ConversationContext: View {
                     }
                 }
             }
-            .textSelection(.enabled)
             .navigationTitle("Conversation context")
             #if os(iOS)
                 .navigationBarTitleDisplayMode(.inline)

@@ -15,6 +15,8 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
     static let state = Mutex(
         scenario == "paused" || scenario == "disconnected" ? "awaiting-review" : "working")
     static let refreshes = Mutex(0)
+    static let usageReads = Mutex(0)
+    static let conversationReads = Mutex(0)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -27,6 +29,13 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
             json = #"{"agents":[]}"#
         case ("GET", "/api/guilds/fixture/conversations"):
             json = "[]"
+        case ("GET", "/api/guilds/fixture/conversations/42"):
+            let count = Self.conversationReads.withLock { $0 += 1; return $0 }
+            if Self.scenario == "context-failure" && count == 1 { status = 503 }
+            let owner = Self.scenario == "context-viewer" ? "another-user" : "fixture"
+            json = #"{"id":42,"name":"Context fixture","status":"active","user_id":"\#(owner)"}"#
+        case ("GET", "/api/guilds/fixture/conversations/42/messages"):
+            json = #"{"messages":[],"has_previous":false}"#
         case ("GET", "/guilds/fixture/tasks/inbox"):
             json =
                 state == "cancelled"
@@ -67,17 +76,30 @@ private final class ControlsFixture: URLProtocol, @unchecked Sendable {
             json =
                 #"{"logs":[{"line":"Fixture worker output","timestamp":null}],"next_cursor":null}"#
         case ("GET", "/guilds/fixture/usage/summary"):
+            let count = Self.usageReads.withLock { $0 += 1; return $0 }
+            if Self.scenario == "context-failure" && count == 1 { status = 503 }
+            if Self.scenario.hasPrefix("context") {
+                precondition(request.url?.query == "conversation_id=42")
+            }
             json =
-                #"{"currency":"USD","input_tokens":0,"output_tokens":0,"cache_read_tokens":0,"cache_write_tokens":0,"estimated_cost":null,"known_cost":null,"pricing_complete":false,"usage_complete":false,"contributions":[]}"#
+                #"{"currency":"USD","input_tokens":1234,"output_tokens":56,"cache_read_tokens":78,"cache_write_tokens":90,"estimated_cost":null,"known_cost":null,"pricing_complete":false,"usage_complete":false,"contributions":[]}"#
         default: fatalError("Unexpected fixture request: \(request.httpMethod!) \(request.url!)")
         }
-        client?.urlProtocol(
-            self,
-            didReceive: HTTPURLResponse(
-                url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!,
-            cacheStoragePolicy: .notAllowed)
-        client?.urlProtocol(self, didLoad: Data(json.utf8))
-        client?.urlProtocolDidFinishLoading(self)
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        let data = Data(json.utf8)
+        let reply: @Sendable () -> Void = {
+            self.client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            self.client?.urlProtocol(self, didLoad: data)
+            self.client?.urlProtocolDidFinishLoading(self)
+        }
+        if Self.scenario == "context-loading",
+            request.url!.path.hasSuffix("/42") || request.url!.path.hasSuffix("/usage/summary")
+        {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 5, execute: reply)
+        } else {
+            reply()
+        }
     }
 }
 
@@ -92,7 +114,14 @@ private struct ControlsFixtureRoot: View {
         Group {
             if let workspace {
                 NavigationStack {
-                    RunsView(workspace: workspace, inbox: false).navigationTitle("Work")
+                    if ControlsFixture.scenario.hasPrefix("context") {
+                        ThreadView(
+                            workspace: workspace,
+                            conversationID: ControlsFixture.scenario == "context-new" ? nil : 42,
+                            task: nil)
+                    } else {
+                        RunsView(workspace: workspace, inbox: false).navigationTitle("Work")
+                    }
                 }
             } else {
                 ProgressView("Running iOS model checks")
