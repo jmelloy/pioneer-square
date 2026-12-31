@@ -10,6 +10,7 @@ from __future__ import annotations
 import random
 import string
 from datetime import UTC, datetime
+from typing import Literal
 
 from agent_runner import RunAgentRequest
 from auth_deps import get_guild_pk, require_member
@@ -31,6 +32,23 @@ from ws_types import PiUiResponseMsg, TaskAssignedMsg, TaskCancelMsg, TaskUpdate
 router = APIRouter()
 
 
+class PiUiQueuedResponse(BaseModel):
+    status: Literal["queued"]
+
+
+class AgentRunStartedResponse(BaseModel):
+    status: Literal["started"]
+    agentId: str
+    taskId: str
+    tool: str
+
+
+class AgentRunStoppedResponse(BaseModel):
+    status: Literal["stopped"]
+    agentId: str
+    taskId: str
+
+
 class PiUiResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -48,7 +66,7 @@ class PiUiResponse(BaseModel):
         return self
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/pi-ui-response")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/pi-ui-response", response_model=PiUiQueuedResponse)
 async def reply_pi_ui(
     guild_id: str,
     task_id: str,
@@ -91,7 +109,7 @@ async def reply_pi_ui(
     return {"status": "queued"}
 
 
-@router.post("/guilds/{guild_id}/agents/{agent_id}/run")
+@router.post("/guilds/{guild_id}/agents/{agent_id}/run", response_model=AgentRunStartedResponse)
 async def start_agent_run(
     guild_id: str,
     agent_id: str,
@@ -192,7 +210,7 @@ async def start_agent_run(
     return {"status": "started", "agentId": agent_id, "taskId": task_id, "tool": tool}
 
 
-@router.delete("/guilds/{guild_id}/agents/{agent_id}/run")
+@router.delete("/guilds/{guild_id}/agents/{agent_id}/run", response_model=AgentRunStoppedResponse)
 async def stop_agent_run(
     guild_id: str,
     agent_id: str,

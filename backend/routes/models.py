@@ -4,13 +4,25 @@ from __future__ import annotations
 
 from database import get_db_dep
 from fastapi import APIRouter, Depends
+from pydantic import BaseModel
 from sqlmodel.ext.asyncio.session import AsyncSession
 from util.models_dev import fetch_providers, get_providers_from_db
 
 router = APIRouter()
 
 
-@router.get("/api/models")
+class CatalogModel(BaseModel):
+    id: str
+    name: str
+
+
+class CatalogProvider(BaseModel):
+    id: str
+    name: str
+    models: list[CatalogModel]
+
+
+@router.get("/api/models", response_model=list[CatalogProvider])
 async def list_models(db: AsyncSession = Depends(get_db_dep)):
     """Return providers and their models.
 

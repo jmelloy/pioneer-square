@@ -17,7 +17,7 @@ from database import get_db_dep
 from events import broadcast_msg
 from fastapi import APIRouter, Depends, HTTPException
 from models import ApiRequestLog, Conversation, ConversationTask, LlmUsage, Task
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ValidationError, field_serializer
 from sqlmodel import col, or_, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from utils import row_to_dict
@@ -76,7 +76,28 @@ def _summarize(records: list[UsageRecord]) -> dict:
     }
 
 
-@router.post("/guilds/{guild_id}/usage")
+class UsageStoredResponse(BaseModel):
+    stored: int
+
+
+class UsageRow(UsageRecord):
+    id: int
+    guild_id: int
+    task_id: str | None
+    worker_id: str | None
+    session_id: str | None
+    tool: str
+    repo: str | None
+    reporter: str | None
+    created_at: datetime
+
+    @field_serializer("created_at")
+    def serialize_created_at(self, value: datetime) -> str:
+        # Preserve jsonable_encoder's UTC offset rather than changing it to Z.
+        return value.isoformat()
+
+
+@router.post("/guilds/{guild_id}/usage", response_model=UsageStoredResponse)
 async def report_usage(
     guild_id: str,
     data: UsageReport,
@@ -134,7 +155,7 @@ async def report_usage(
     return {"stored": len(data.records)}
 
 
-@router.get("/guilds/{guild_id}/usage")
+@router.get("/guilds/{guild_id}/usage", response_model=list[UsageRow])
 async def list_usage(
     guild_id: str,
     task_id: str | None = None,

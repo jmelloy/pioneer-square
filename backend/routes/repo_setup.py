@@ -6,6 +6,7 @@ Members with the owner or member role may edit; workers and any guild member may
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import Literal
 
 from auth_deps import get_guild_pk, require_member, require_worker_or_member_path
 from database import get_db_dep
@@ -47,6 +48,17 @@ class RepoSetupUpdate(BaseModel):
         return v
 
 
+class RepoSetupOut(BaseModel):
+    repo: str
+    setupCommands: list[str]
+    timeoutSeconds: int
+    updatedAt: str | None
+
+
+class RepoSetupDeleteOut(BaseModel):
+    status: Literal["deleted"]
+
+
 def _norm(repo: str) -> str:
     return repo.strip().lower()
 
@@ -73,7 +85,7 @@ async def _get_row(db: AsyncSession, guild_id: str, repo: str):
     return guild_pk, res.one_or_none()
 
 
-@router.get("/guilds/{guild_id}/repos/{repo:path}/setup")
+@router.get("/guilds/{guild_id}/repos/{repo:path}/setup", response_model=RepoSetupOut)
 async def get_repo_setup(
     guild_id: str,
     repo: str,
@@ -84,7 +96,7 @@ async def get_repo_setup(
     return _payload(repo, row)
 
 
-@router.put("/guilds/{guild_id}/repos/{repo:path}/setup")
+@router.put("/guilds/{guild_id}/repos/{repo:path}/setup", response_model=RepoSetupOut)
 async def put_repo_setup(
     guild_id: str,
     repo: str,
@@ -104,7 +116,7 @@ async def put_repo_setup(
     return _payload(repo, row)
 
 
-@router.delete("/guilds/{guild_id}/repos/{repo:path}/setup")
+@router.delete("/guilds/{guild_id}/repos/{repo:path}/setup", response_model=RepoSetupDeleteOut)
 async def delete_repo_setup(
     guild_id: str,
     repo: str,

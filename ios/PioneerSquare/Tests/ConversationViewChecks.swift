@@ -26,7 +26,8 @@ private final class ConversationViewServer: URLProtocol, @unchecked Sendable {
         if url.path.hasSuffix("/conversations"), url.query != "status=active" {
             Self.held.withLock { callbacks in
                 callbacks.append {
-                    let json = Self.freshResults.withLock { $0 }
+                    let json =
+                        Self.freshResults.withLock { $0 }
                         ? #"[{"id":2,"name":"Updated match","status":"archived"},{"id":3,"name":"New match","status":"active"}]"#
                         : #"[{"id":2,"name":"Archived match","status":"archived"}]"#
                     self.respond(json, status: Self.failRefresh.withLock { $0 } ? 503 : 200)
@@ -146,11 +147,25 @@ func checkConversationView() async throws {
         "The archived-only server result must appear in the actual list while Active is selected")
     precondition(!workspace.showAllConversations, "Search must preserve the chosen browsing filter")
 
-    for type in ["conversation-updated", "chat"] {
+    let snapshots = ConversationViewServer.snapshots.withLock { $0 }
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self,
+            from: Data(
+                #"{"type":"chat","from":"foreman","conversationId":2,"content":"Live reply"}"#.utf8)
+        ))
+    try await Task.sleep(for: .milliseconds(650))
+    precondition(
+        ConversationViewServer.requests.withLock { $0.count } == 2
+            && ConversationViewServer.snapshots.withLock { $0 } == snapshots,
+        "Chat must not reload archive/search results or the workspace snapshot")
+    precondition(workspace.livePreviews[2] == "Live reply")
+
+    for _ in 0..<2 {
         workspace.receive(
             try JSONDecoder().decode(
-                GuildEvent.self, from: Data("{\"type\":\"\(type)\"}".utf8)))
-        let expected = type == "chat" ? 4 : 3
+                GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+        let expected = ConversationViewServer.requests.withLock { $0.count } + 1
         try await until { ConversationViewServer.requests.withLock { $0.count } == expected }
         try await Task.sleep(for: .milliseconds(100))
         precondition(
@@ -164,18 +179,21 @@ func checkConversationView() async throws {
         )
     }
     ConversationViewServer.failRefresh.withLock { $0 = true }
-    workspace.receive(try JSONDecoder().decode(
-        GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
     try await until { ConversationViewServer.requests.withLock { $0.count } == 5 }
     ConversationViewServer.finish()
     try await Task.sleep(for: .milliseconds(100))
-    precondition(lists(host.view).first?.numberOfRows == 1,
+    precondition(
+        lists(host.view).first?.numberOfRows == 1,
         "A transient refresh failure must retain loaded search results")
 
     ConversationViewServer.failRefresh.withLock { $0 = false }
     ConversationViewServer.freshResults.withLock { $0 = true }
-    workspace.receive(try JSONDecoder().decode(
-        GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
     try await until { ConversationViewServer.requests.withLock { $0.count } == 6 }
     precondition(lists(host.view).first?.numberOfRows == 1)
     ConversationViewServer.finish()
@@ -196,7 +214,8 @@ func checkConversationView() async throws {
     host.rootView = NavigationStack { ConversationsView(workspace: workspace) }.id(UUID())
     try await until { ConversationViewServer.requests.withLock { $0.count } == 8 }
     try await Task.sleep(for: .milliseconds(100))
-    precondition(lists(host.view).first?.numberOfRows == 2,
+    precondition(
+        lists(host.view).first?.numberOfRows == 2,
         "Returning to All must show the guild's cached rows even after the view is recreated")
     ConversationViewServer.finish()
 }

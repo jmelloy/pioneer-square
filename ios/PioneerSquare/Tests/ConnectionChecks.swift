@@ -31,7 +31,7 @@ func until(_ condition: () -> Bool) async throws {
 
 @MainActor
 func checkReconnect(
-    _ client: PioneerClient, afterSleep: () -> Void,
+    _ client: PioneerClient, requestPaths: () -> [String], afterSleep: () -> Void,
     whileRefreshing: (GuildWorkspace) async throws -> Void
 ) async throws {
     try await checkWorkerDashboard()
@@ -45,9 +45,17 @@ func checkReconnect(
             return channel
         }, expired: { fatalError("Unexpected session expiry") }
     )
+    let listPaths = ["/guilds/a/tasks/inbox", "/api/guilds/a/conversations"]
+    let beforeStart = requestPaths()
     workspace.setConnectivity(.online(.wifi))
     workspace.setConnectivity(.online(.wifi))
     try await until { workspace.syncRevision == 1 }
+    for path in listPaths {
+        precondition(
+            requestPaths().filter { $0 == path }.count - beforeStart.filter { $0 == path }.count
+                == 1,
+            "Initial connection must fetch each workspace list once")
+    }
     let thread = ThreadModel(workspace: workspace, conversationID: 7, task: workspace.runs[0])
     await thread.load()
     thread.draft = "Do not send"
@@ -66,25 +74,61 @@ func checkReconnect(
     precondition(live[0].usesMarkdown, "Assistant metadata takes precedence over log level")
 
     let usageRevision = workspace.usageRevision
+    let beforeSleep = requestPaths()
+    // Suspend with a batched invalidation pending; it must not fire behind the app.
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self, from: Data(#"{"type":"task-update","taskId":"t1"}"#.utf8)))
+    workspace.setConnectivity(.background)
     workspace.setConnectivity(.background)
     precondition(channels[0].closed.withLock { $0 })
+    try await Task.sleep(for: .milliseconds(650))
+    precondition(
+        requestPaths() == beforeSleep && channels.count == 1,
+        "Backgrounding must cancel pending list refreshes and socket retries")
     afterSleep()
     workspace.setConnectivity(.online(.wifi))
+    workspace.setConnectivity(.online(.wifi))
     try await whileRefreshing(workspace)
-    try await until { workspace.syncRevision == 2 }
-    precondition(workspace.usageRevision > usageRevision, "Reconnect must refresh stored usage totals")
+    for role in ["tool_use", "tool_result", "null"] {
+        let roleValue = role == "null" ? "null" : "\"\(role)\""
+        channels[1].events.continuation.yield(
+            .string(
+                "{\"type\":\"chat\",\"from\":\"foreman\",\"conversationId\":7,\"role\":\(roleValue),\"content\":\"Awake\"}"
+            ))
+    }
+    try await until { workspace.syncRevision == 2 && workspace.historyRevision[7] == 4 }
+    workspace.setConnectivity(.online(.wifi))
+    try await Task.sleep(for: .milliseconds(650))
+    precondition(
+        channels.count == 2 && workspace.syncRevision == 2,
+        "Repeated foreground/path notifications must not replace a healthy socket")
+    for path in listPaths {
+        precondition(
+            requestPaths().filter { $0 == path }.count - beforeSleep.filter { $0 == path }.count
+                == 1,
+            "Wake must fetch each list once; live chat must not repeat foreground resynchronization"
+        )
+    }
+    precondition(
+        workspace.usageRevision > usageRevision, "Reconnect must refresh stored usage totals")
     precondition(workspace.runs.first?.state == "done" && workspace.runs.first?.question == nil)
     precondition(workspace.liveOutput.isEmpty && workspace.runs.first?.latestOutput == "Passed")
     await thread.load()
     await thread.load()
     precondition(
-        thread.id == 7 && thread.messages.map(\.id) == ["00000000000000000000000008", "00000000000000000000000009"] && thread.draft == "Do not send")
+        thread.id == 7
+            && thread.messages.map(\.id) == [
+                "00000000000000000000000008", "00000000000000000000000009",
+            ] && thread.draft == "Do not send")
 
     let conversationRevision = workspace.conversationsRevision
     workspace.setConnectivity(.online(.cellular))
     try await until { workspace.syncRevision == 3 }
-    precondition(workspace.conversationsRevision > conversationRevision,
-        "Reconnect must invalidate archived lists and search even with an identical active snapshot")
+    precondition(
+        workspace.conversationsRevision > conversationRevision,
+        "Reconnect must invalidate archived lists and search even with an identical active snapshot"
+    )
     channels[2].events.continuation.finish(throwing: URLError(.networkConnectionLost))
     try await until { workspace.syncRevision == 4 }
     workspace.setConnectivity(.offline)

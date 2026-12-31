@@ -14,6 +14,7 @@ from auth_deps import get_guild_pk, require_member
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException
 from models import LlmUsage, Task
+from pydantic import BaseModel
 from sqlalchemy import func
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -21,7 +22,14 @@ from sqlmodel.ext.asyncio.session import AsyncSession
 router = APIRouter()
 
 
-@router.get("/guilds/{guild_id}/cost-summary")
+class CostSummaryRow(BaseModel):
+    model_tier: str | None
+    model: str | None
+    task_count: int
+    estimated_cost_usd: float | None
+
+
+@router.get("/guilds/{guild_id}/cost-summary", response_model=list[CostSummaryRow])
 async def get_cost_summary(
     guild_id: str,
     days: int = 30,

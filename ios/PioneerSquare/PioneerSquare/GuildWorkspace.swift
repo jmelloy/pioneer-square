@@ -75,6 +75,7 @@ final class GuildWorkspace: Identifiable {
     }
 
     private(set) var historyRevision: [Int: Int] = [:]
+    private(set) var livePreviews: [Int: String] = [:]
     private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
     private(set) var piStreams: [String: PiStreamState] = [:]
 
@@ -236,6 +237,7 @@ final class GuildWorkspace: Identifiable {
         runs = []
         conversations = []
         allConversations = nil
+        livePreviews = [:]
         conversationsRevision += 1
         roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
@@ -306,6 +308,7 @@ final class GuildWorkspace: Identifiable {
 
     private func loadSnapshot() async {
         let current = refreshID
+        let history = historyRevision
         do {
             async let tasks = api.runs()
             async let threads = api.conversations(activeOnly: true)
@@ -335,6 +338,7 @@ final class GuildWorkspace: Identifiable {
             }
             if resyncPending {
                 resyncPending = false
+                livePreviews = [:]
                 liveOutput = [:]
                 piStreams = [:]
                 syncRevision += 1
@@ -342,6 +346,11 @@ final class GuildWorkspace: Identifiable {
                 let active = Set(runs.filter(\.isActive).map(\.id))
                 liveOutput = liveOutput.filter { active.contains($0.key) }
                 piStreams = piStreams.filter { active.contains($0.key) }
+            }
+            // Keep replies received during this fetch; the snapshot replaces older previews.
+            let listed = Set(newThreads.map(\.id))
+            livePreviews = livePreviews.filter {
+                !listed.contains($0.key) || history[$0.key] != historyRevision[$0.key]
             }
             conversations = newThreads
             usageRevision += 1
@@ -378,6 +387,16 @@ final class GuildWorkspace: Identifiable {
             liveOutput[id] = Array(tail.suffix(50))
             return
         }
+        if event.type == "chat" {
+            if let id = event.conversationId {
+                historyRevision[id, default: 0] += 1
+                if event.from == "foreman", event.role == nil, let content = event.content {
+                    livePreviews[id] = String(content.unicodeScalars.prefix(200))
+                }
+            }
+            // An owner's task reply can dismiss a question before its snapshot arrives.
+            guard event.from == "user", event.userId == userID, event.taskId != nil else { return }
+        }
         if event.type == "agent-state" || event.type == "agent-joined"
             || event.type == "worker-disconnect" || event.type == "worker-state"
         {
@@ -395,11 +414,8 @@ final class GuildWorkspace: Identifiable {
             return
         }
         // Archive-only changes are absent from the active snapshot.
-        if event.type == "chat" || event.type.hasPrefix("conversation-") {
+        if event.type.hasPrefix("conversation-") {
             conversationsRevision += 1
-        }
-        if event.type == "chat", let id = event.conversationId {
-            historyRevision[id, default: 0] += 1
         }
         // Slow snapshots coalesce invalidations into one trailing fetch, not overlapping requests.
         if refreshTask != nil {
