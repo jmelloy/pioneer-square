@@ -30,7 +30,8 @@ from github_app_auth import (
     get_app_bot_identity,
     get_app_publish_credentials,
 )
-from github_credentials import GithubOperation, resolve_github_credential
+from github_credentials import GithubCredentialError, GithubOperation, resolve_github_credential
+from github_errors import github_http_error
 from github_installations import resolve_repo_installation
 from models import (
     GithubToken,
@@ -229,7 +230,7 @@ async def get_github_token(
     ).one_or_none()
     if guild is None:
         raise HTTPException(status_code=404, detail="No GitHub account linked to this guild")
-    user_id = None
+    user_id = _principal.removeprefix("user:") if _principal.startswith("user:") else None
     if task_id:
         task = (
             await db.exec(select(Task).where(Task.id == task_id, Task.guild_id == guild.id))
@@ -242,6 +243,14 @@ async def get_github_token(
     operation = operation or (GithubOperation.WRITE if task_id else GithubOperation.READ)
     try:
         credential = await resolve_github_credential(db, guild.id, repo, operation, user_id)
+    except GithubCredentialError as exc:
+        raise HTTPException(
+            status_code=exc.status_code, detail={"code": exc.reason, "message": str(exc)}
+        ) from exc
+    except httpx.HTTPStatusError as exc:
+        raise github_http_error(exc.response) from exc
+    except httpx.RequestError as exc:
+        raise HTTPException(status_code=503, detail="GitHub is unavailable") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if credential is None:

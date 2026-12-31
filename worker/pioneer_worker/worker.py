@@ -509,49 +509,32 @@ class Worker:
         *,
         operation: Literal["read", "review", "write"],
         repo: str | None = None,
-    ) -> str | None:
-        """Fetch operation credentials without caching a repo's App token globally.
-
-        Reads/reviews prefer the repository's granted App installation; writes
-        retain the task's human identity. Without a task, reads use the explicit
-        repository. Configured/guild human credentials remain the outage fallback.
-        """
+    ) -> str:
+        """Fetch authoritative backend-selected credentials; never use ambient fallback."""
         params = {"guild_id": self.cfg.guild_id, "operation": operation}
         if task_id is not None:
             params["task_id"] = task_id
         if repo is not None:
             params["repo"] = repo
-        try:
-            async with await self._http(authed=True) as client:
-                resp = await client.get(
-                    "/auth/github/token",
-                    params=params,
-                )
-            if resp.status_code == 200:
-                data = resp.json()
-                token = data.get("access_token")
-                logger.info(
-                    "Task %s GitHub credentials received operation=%s repo=%s username=%s token_present=%s",
-                    task_id,
-                    operation,
-                    repo,
-                    data.get("username"),
-                    bool(token),
-                )
-                return token
-            logger.warning(
-                "Task %s: no GitHub token from backend (status %d)", task_id, resp.status_code
+        async with await self._http(authed=True) as client:
+            resp = await client.get(
+                "/auth/github/token",
+                params=params,
             )
-        except Exception as exc:
-            logger.warning(
-                "Task %s: could not fetch GitHub token (%s)", task_id, type(exc).__name__
-            )
-        logger.warning(
-            "Task %s: using worker GitHub credential fallback token_present=%s",
+        resp.raise_for_status()
+        data = resp.json()
+        token = data.get("access_token")
+        if not isinstance(token, str) or not token.strip():
+            raise ValueError("Backend did not return a GitHub access token")
+        logger.info(
+            "Task %s GitHub credentials received operation=%s repo=%s username=%s token_present=%s",
             task_id,
-            bool(self.cfg.github_token),
+            operation,
+            repo,
+            data.get("username"),
+            bool(token),
         )
-        return self.cfg.github_token
+        return token
 
     async def _task_commit_identity(
         self, task_id: str

@@ -144,6 +144,10 @@ def _app_key_credentials() -> tuple[str, str] | None:
     return None
 
 
+class GithubAppNotConfigured(ValueError):
+    """Absent App configuration, not an authorization or transport failure."""
+
+
 def is_app_configured() -> bool:
     return _app_key_credentials() is not None
 

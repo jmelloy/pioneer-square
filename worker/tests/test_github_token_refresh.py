@@ -12,8 +12,9 @@ from __future__ import annotations
 
 import logging
 import os
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 from pioneer_worker.config import Config
 from pioneer_worker.worker import GITHUB_TOKEN_REFRESH_INTERVAL_SECONDS, Worker
@@ -51,10 +52,11 @@ class _FakeCtx:
         pass
 
     async def get(self, *args, **kwargs):
-        resp = MagicMock()
-        resp.status_code = self._status_code
-        resp.json.return_value = self._body
-        return resp
+        return httpx.Response(
+            self._status_code,
+            json=self._body,
+            request=httpx.Request("GET", "http://localhost:8000/auth/github/token"),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -144,16 +146,18 @@ async def test_task_token_trace_does_not_log_secrets(outcome, caplog):
     if outcome == "network":
         http.side_effect = RuntimeError("secret-error-details")
     with patch.object(worker, "_http", http):
-        token = await worker._task_github_token("t-review", repo="owner/repo", operation="review")
-    assert token == ("app-secret" if outcome == "success" else "worker-secret")
-    if outcome == "success":
-        assert "Task t-review GitHub credentials received" in caplog.text
-        assert "username=pioneer-square[bot] token_present=True" in caplog.text
-    else:
-        assert (
-            "Task t-review: using worker GitHub credential fallback token_present=True"
-            in caplog.text
-        )
+        if outcome == "success":
+            token = await worker._task_github_token(
+                "t-review", repo="owner/repo", operation="review"
+            )
+            assert token == "app-secret"
+            assert "Task t-review GitHub credentials received" in caplog.text
+            assert "username=pioneer-square[bot] token_present=True" in caplog.text
+        else:
+            error = RuntimeError if outcome == "network" else httpx.HTTPStatusError
+            with pytest.raises(error):
+                await worker._task_github_token("t-review", repo="owner/repo", operation="review")
+    assert "using worker GitHub credential fallback" not in caplog.text
     for secret in ("app-secret", "worker-secret", "secret-error-details"):
         assert secret not in caplog.text
 

@@ -51,12 +51,17 @@ def credential_worker(tmp_path, monkeypatch):
     return worker, requests
 
 
-@pytest.mark.parametrize("phase", ["review", "execute", "plan", "followup"])
+@pytest.mark.parametrize(
+    ("phase", "deny_final_write"),
+    [(phase, False) for phase in ("review", "execute", "plan", "followup")]
+    + [(phase, True) for phase in ("execute", "followup")],
+)
 async def test_task_runner_and_git_use_operation_specific_credentials(
-    credential_worker, tmp_path, monkeypatch, phase
+    credential_worker, tmp_path, monkeypatch, phase, deny_final_write
 ):
     worker, requests = credential_worker
     monkeypatch.setattr(worker, "_task_commit_identity", AsyncMock(return_value=(None, None)))
+    monkeypatch.setattr(worker, "_report_usage", AsyncMock())
     monkeypatch.setattr(publish, "check_access", AsyncMock())
     monkeypatch.setattr(repo_setup, "install_mise", AsyncMock(return_value=True))
     monkeypatch.setattr(
@@ -104,20 +109,50 @@ async def test_task_runner_and_git_use_operation_specific_credentials(
 
     runner = AsyncMock(side_effect=run)
     worker._runners["claude"] = SimpleNamespace(run=runner)
-    await worker._execute_task(
-        {
-            "id": "t-test",
-            "phase": phase,
-            "description": "Act on the PR",
-            "tool": "claude",
-            "pr_repo": "second/private",
-            "pr_number": 7,
-            "issue_repo": "first/private",
-            "issue_number": 1,
-            "followup_branch": "feature/pr" if phase == "followup" else "",
-        },
-        worker.agents[0],
-    )
+    denial = httpx.Response(403, json={"detail": "write denied"})
+    if deny_final_write:
+        worker.cfg.github_token = "process-secret"
+        monkeypatch.setenv("GH_TOKEN", "ambient-secret")
+        monkeypatch.setenv("GITHUB_TOKEN", "ambient-secret")
+        original_http = worker._http
+
+        def deny(request):
+            requests.append(dict(request.url.params))
+            return denial
+
+        async def client(**kwargs):
+            if runner.await_count:
+                return httpx.AsyncClient(
+                    base_url=worker.cfg.http_url, transport=httpx.MockTransport(deny)
+                )
+            return await original_http(**kwargs)
+
+        monkeypatch.setattr(worker, "_http", client)
+
+    task = {
+        "id": "t-test",
+        "phase": phase,
+        "description": "Act on the PR",
+        "tool": "claude",
+        "pr_repo": "second/private",
+        "pr_number": 7,
+        "issue_repo": "first/private",
+        "issue_number": 1,
+        "followup_branch": "feature/pr" if phase == "followup" else "",
+    }
+    if deny_final_write:
+        open_pr = AsyncMock()
+        monkeypatch.setattr(github_pr, "open_pr", open_pr)
+        with pytest.raises(httpx.HTTPStatusError) as caught:
+            await worker._execute_task(task, worker.agents[0])
+        assert caught.value.response is denial
+        runner.assert_awaited_once()
+        push.assert_not_awaited()
+        github_pr.find_existing_pr.assert_not_awaited()
+        open_pr.assert_not_awaited()
+        assert sum(p["operation"] == "write" for p in requests) == 2  # Initial + denied refresh.
+        return
+    await worker._execute_task(task, worker.agents[0])
 
     runner.assert_awaited_once()
     assert {call.args[1]: call.args[2] for call in ensure.await_args_list} == {

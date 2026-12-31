@@ -6,20 +6,23 @@ from unittest.mock import ANY, AsyncMock, Mock
 import httpx
 import pytest
 from fastapi import HTTPException
-from helpers import _sync_session, make_auth_token
+from helpers import _sync_session, insert_member, make_auth_token
 from installation_helpers import set_bindings
-from models import Guild
+from models import GithubToken, Guild
 from sqlalchemy import select
 from test_github_catalog import mock_github, setup
 
 
 @pytest.fixture
 def issue_access(client, monkeypatch):
-    http, headers = setup(client, "issue-app", ["42", "99"])
+    http, _ = setup(client, "issue-app", ["42", "99"])
+    token = make_auth_token(client[1], user_id="issue-app-user", username="issue-member")
+    insert_member(client[1], "issue-app", "issue-app-user")
+    headers = {"Authorization": f"Bearer {token}"}
     resolver = AsyncMock(return_value="99")
     mint = Mock(return_value="app-token")
-    monkeypatch.setattr("routes.issues.resolve_repo_installation", resolver)
-    monkeypatch.setattr("routes.issues.get_app_installation_token", mint)
+    monkeypatch.setattr("github_credentials.resolve_repo_installation", resolver)
+    monkeypatch.setattr("github_credentials.get_app_installation_token", mint)
 
     def github(request):
         return httpx.Response(
@@ -48,13 +51,9 @@ def test_issue_read_prefers_bound_app_without_user_oauth(issue_access, monkeypat
     assert credentials(handler) == ["Bearer app-token", "Bearer app-token"]
 
 
-@pytest.mark.parametrize(
-    "failure", [None, ValueError("not installed"), httpx.ConnectError("offline")]
-)
-def test_issue_read_falls_back_when_app_token_unavailable(issue_access, failure):
+def test_issue_read_falls_back_when_app_token_unconfigured(issue_access):
     http, headers, _, mint, handler = issue_access
     mint.return_value = None
-    mint.side_effect = failure
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
     assert response.status_code == 200
     assert credentials(handler) == ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
@@ -62,7 +61,7 @@ def test_issue_read_falls_back_when_app_token_unavailable(issue_access, failure)
 
 @pytest.mark.parametrize("status", [401, 403, 404])
 @pytest.mark.parametrize("failed_path", ["/issues/1", "/issues/1/comments"])
-def test_issue_read_retries_user_after_app_access_denied(issue_access, status, failed_path):
+def test_issue_read_never_retries_user_after_app_access_denied(issue_access, status, failed_path):
     http, headers, _, _, handler = issue_access
 
     def github(request):
@@ -76,10 +75,10 @@ def test_issue_read_retries_user_after_app_access_denied(issue_access, status, f
 
     handler.side_effect = github
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
-    assert response.status_code == 200
+    assert response.status_code == status
     assert credentials(handler) == ["Bearer app-token"] * (
         2 if failed_path.endswith("/comments") else 1
-    ) + ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -130,16 +129,17 @@ def test_issue_read_without_bound_installation_uses_user(client, issue_access):
     assert credentials(handler) == ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
 
 
-def test_issue_read_falls_back_when_repo_installation_lookup_fails(issue_access):
+def test_issue_read_rejects_denied_repo_grant_without_user_fallback(issue_access):
     http, headers, resolver, mint, handler = issue_access
     resolver.side_effect = ValueError("Repository installation is not bound to this guild")
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
-    assert response.status_code == 200
+    assert response.status_code == 403
+    assert response.json()["detail"]["code"] == "repository_grant_denied"
     mint.assert_not_called()
-    assert credentials(handler) == ["Bearer gh_tok_fake", "Bearer gh_tok_fake"]
+    handler.assert_not_called()
 
 
-def test_issue_read_preserves_user_sso_failure_after_app_denial(issue_access):
+def test_issue_read_preserves_sso_failure_without_identity_retry(issue_access):
     http, headers, _, _, handler = issue_access
     handler.side_effect = lambda request: httpx.Response(
         403,
@@ -148,7 +148,7 @@ def test_issue_read_preserves_user_sso_failure_after_app_denial(issue_access):
     response = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
     assert response.status_code == 403
     assert response.json()["detail"]["code"] == "github_sso_required"
-    assert credentials(handler) == ["Bearer app-token", "Bearer gh_tok_fake"]
+    assert credentials(handler) == ["Bearer app-token"]
 
 
 def test_issue_read_requires_guild_membership_before_using_app(client, issue_access):
@@ -188,3 +188,66 @@ def test_issue_writes_keep_user_identity(issue_access, method, suffix, payload):
     resolver.assert_not_awaited()
     mint.assert_not_called()
     assert credentials(handler) == ["Bearer gh_tok_fake"]
+
+
+@pytest.mark.parametrize("source", ["grant", "mint"])
+@pytest.mark.parametrize("status", [401, 403, 404, 500])
+def test_issue_credential_http_failure_preserves_status_without_fallback(
+    issue_access, source, status
+):
+    http, headers, resolver, mint, handler = issue_access
+    response = httpx.Response(
+        status,
+        request=httpx.Request("GET", "https://api.github.com/installation/repositories"),
+        headers={"X-GitHub-SSO": "required; url=https://github.com/orgs/team/sso"},
+        text="credential denied",
+    )
+    (resolver if source == "grant" else mint).side_effect = httpx.HTTPStatusError(
+        "credential denied", request=response.request, response=response
+    )
+    result = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
+    assert result.status_code == status
+    if status == 401:
+        assert result.json()["detail"]["code"] == "github_reconnect_required"
+    elif status == 403:
+        assert result.json()["detail"]["code"] == "github_sso_required"
+    else:
+        assert "credential denied" in result.json()["detail"]
+    handler.assert_not_called()
+
+
+@pytest.mark.parametrize("source", ["grant", "mint", "issue", "comments"])
+def test_issue_network_failure_returns_503_without_fallback(issue_access, source):
+    http, headers, resolver, mint, handler = issue_access
+    failure = httpx.ConnectError("offline")
+    if source in {"grant", "mint"}:
+        (resolver if source == "grant" else mint).side_effect = failure
+    else:
+        handler.side_effect = (
+            [failure] if source == "issue" else [httpx.Response(200, json={"number": 1}), failure]
+        )
+    result = http.get("/api/issues/team/primary/1?guild_id=issue-app", headers=headers)
+    assert result.status_code == 503
+    assert credentials(handler) == ["Bearer app-token"] * (
+        0 if source in {"grant", "mint"} else 1 if source == "issue" else 2
+    )
+
+
+def test_issue_read_missing_acting_user_token_never_uses_owner(client, issue_access):
+    http, _, resolver, mint, handler = issue_access
+    token = make_auth_token(client[1], user_id="issue-member-no-oauth", username="member")
+    insert_member(client[1], "issue-app", "issue-member-no-oauth")
+    with _sync_session(client[1]) as db:
+        db.scalar(
+            select(GithubToken).where(GithubToken.github_user_id == "issue-member-no-oauth")
+        ).access_token = ""
+        db.commit()
+    mint.return_value = None
+    result = http.get(
+        "/api/issues/team/primary/1?guild_id=issue-app",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert result.status_code == 401
+    assert result.json()["detail"]["code"] == "acting_user_token_missing"
+    resolver.assert_awaited_once()
+    handler.assert_not_called()

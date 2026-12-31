@@ -81,15 +81,14 @@ async def test_user_id_with_own_token_prefers_it_over_owner(db_session):
 
 
 @pytest.mark.asyncio
-async def test_user_id_without_token_falls_back_to_owner(db_session):
+async def test_user_id_without_token_never_falls_back_to_owner(db_session):
     db_url = db_session
     make_auth_token(db_url, user_id="owner-1", username="owner-login")
     insert_guild(db_url, "g1", owner_user_id="owner-1")
     insert_member(db_url, "g1", "member-no-token")
 
-    creds = await _guild_github_token("g1", user_id="member-no-token")
-
-    assert creds == ("gh_tok_fake", "owner-login")
+    with pytest.raises(credentials.GithubCredentialError, match="acting user has no GitHub token"):
+        await _guild_github_token("g1", user_id="member-no-token")
 
 
 @pytest.fixture
@@ -125,7 +124,7 @@ async def test_app_token_refresh_releases_connection_and_runs_off_event_loop(
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("app_result", ["app-token", None, RuntimeError("secret must not leak")])
+@pytest.mark.parametrize("app_result", ["app-token", None])
 async def test_review_prefers_app_then_triggering_member(
     db_session, granted_guild, monkeypatch, caplog, app_result
 ):
@@ -135,7 +134,6 @@ async def test_review_prefers_app_then_triggering_member(
     insert_guild(db_session, "g1", owner_user_id="owner-1")
     make_auth_token(db_session, user_id="member-1", username="member-login")
     insert_member(db_session, "g1", "member-1")
-    monkeypatch.setattr(credentials.logger, "disabled", False)
     app = Mock(return_value=app_result)
     if isinstance(app_result, Exception):
         app.side_effect = app_result
@@ -153,8 +151,6 @@ async def test_review_prefers_app_then_triggering_member(
     )
     assert creds == expected
     app.assert_called_once()
-    if isinstance(app_result, Exception):
-        assert "App credential lookup failed" in caplog.text
     assert "secret must not leak" not in caplog.text
 
 
@@ -425,18 +421,19 @@ async def test_human_identity_requires_member_and_never_uses_app(
     monkeypatch.setattr(credentials, "get_app_installation_token", app)
     for user_id, expected in (
         ("member-1", "member-login"),
-        ("stranger", "owner-login"),
         (None, "owner-login"),
     ):
         assert await _guild_github_token("g1", user_id, repo="owner/repo", operation=operation) == (
             "gh_tok_fake",
             expected,
         )
+    with pytest.raises(credentials.GithubCredentialError, match="not a member"):
+        await _guild_github_token("g1", "stranger", repo="owner/repo", operation=operation)
     app.assert_not_called()
 
 
 @pytest.mark.parametrize("operation", [GithubOperation.READ, GithubOperation.REVIEW])
-async def test_missing_grants_fall_back_to_member_not_unrelated_installation(
+async def test_missing_grants_deny_without_switching_to_member(
     db_session, granted_guild, monkeypatch, operation
 ):
     from unittest.mock import Mock
@@ -445,9 +442,10 @@ async def test_missing_grants_fall_back_to_member_not_unrelated_installation(
     insert_member(db_session, "g1", "member-1")
     app = Mock()
     monkeypatch.setattr(credentials, "get_app_installation_token", app)
-    assert await _guild_github_token(
-        "g1", "member-1", repo="ungranted/repo", operation=operation
-    ) == ("gh_tok_fake", "member-login")
+    with pytest.raises(
+        credentials.GithubCredentialError, match="Repository installation is not bound"
+    ):
+        await _guild_github_token("g1", "member-1", repo="ungranted/repo", operation=operation)
     app.assert_not_called()
 
 
@@ -498,6 +496,14 @@ async def test_auto_dismiss_uses_only_app_identity_even_when_app_lookup_fails(
     monkeypatch.setattr(tools, "_gh_api", Mock(return_value=reviews))
     post = Mock()
     monkeypatch.setattr(tools, "_gh_api_post", post)
+    if isinstance(app_result, Exception):
+        with pytest.raises(type(app_result), match="App unavailable"):
+            await tools.maybe_dismiss_stale_changes_requested_review(
+                "g1", "owner/repo", 7, "2026-08-10T12:00:00Z", "sha"
+            )
+        app.assert_called_once_with("456")
+        post.assert_not_called()
+        return
     result = await tools.maybe_dismiss_stale_changes_requested_review(
         "g1", "owner/repo", 7, "2026-08-10T12:00:00Z", "sha"
     )
@@ -514,7 +520,7 @@ async def test_auto_dismiss_uses_only_app_identity_even_when_app_lookup_fails(
     )
 
 
-@pytest.mark.parametrize("repo", [None, "ungranted/repo"])
+@pytest.mark.parametrize("repo", [None])
 async def test_review_dismissal_never_uses_humans_without_app_grant(
     db_session, granted_guild, monkeypatch, repo
 ):
@@ -563,3 +569,65 @@ async def test_unknown_guild_returns_none(db_session):
     creds = await _guild_github_token("no-such-guild", user_id="whoever")
 
     assert creds is None
+
+
+@pytest.mark.parametrize("status", [401, 403, 404, 429])
+async def test_denied_foreman_write_never_retries_as_owner_or_app(db_session, monkeypatch, status):
+    import urllib.error
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="owner-1", username="owner-login")
+    insert_guild(db_session, "g1", owner_user_id="owner-1")
+    make_auth_token(db_session, user_id="member-1", username="member-login")
+    insert_member(db_session, "g1", "member-1")
+    app = Mock()
+    monkeypatch.setattr(credentials, "get_app_installation_token", app)
+    post = Mock(
+        side_effect=urllib.error.HTTPError("https://api.github.com", status, "denied", {}, None)
+    )
+    monkeypatch.setattr(tools, "_gh_api_post", post)
+    result = await tools._exec_one_tool(
+        "g1",
+        SimpleNamespace(
+            name="create_github_issue",
+            id="write",
+            input={
+                "repo": "owner/repo",
+                "title": "Test issue",
+            },
+        ),
+        user_id="member-1",
+    )
+    assert result["is_error"]
+    assert str(status) in result["content"]
+    post.assert_called_once_with(
+        "/repos/owner/repo/issues", "gh_tok_fake", {"title": "Test issue", "body": ""}
+    )
+    app.assert_not_called()
+
+
+async def test_missing_foreman_acting_token_never_attempts_write(db_session, monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    make_auth_token(db_session, user_id="owner-1", username="owner-login")
+    insert_guild(db_session, "g1", owner_user_id="owner-1")
+    insert_member(db_session, "g1", "member-no-token")
+    post = Mock()
+    monkeypatch.setattr(tools, "_gh_api_post", post)
+    result = await tools._exec_one_tool(
+        "g1",
+        SimpleNamespace(
+            name="create_github_issue",
+            id="write",
+            input={
+                "repo": "owner/repo",
+                "title": "Test issue",
+            },
+        ),
+        user_id="member-no-token",
+    )
+    assert result["is_error"]
+    assert "acting user has no GitHub token" in result["content"]
+    post.assert_not_called()
