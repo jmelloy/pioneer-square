@@ -46,12 +46,19 @@ jobs:
           xcrun simctl boot "$udid"
           echo "SIMULATOR_ID=$udid" >> "$GITHUB_ENV"
           echo "DESTINATION=platform=iOS Simulator,id=$udid" >> "$GITHUB_ENV"
+      - name: Fingerprint generator dependencies
+        shell: bash
+        working-directory: ios
+        run: |
+          # hashFiles walks the workspace and can time out before tests start.
+          package_hash=$(shasum -a 256 Package.swift Package.resolved | shasum -a 256)
+          echo "GENERATOR_PACKAGE_HASH=${package_hash%% *}" >> "$GITHUB_ENV"
       - name: Restore OpenAPI generator executable
         id: generator-cache
         uses: actions/cache/restore@v6
         with:
           path: ios/build/swift-openapi-generator
-          key: ios-openapi-generator-v1-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ hashFiles('ios/Package.resolved', 'ios/Package.swift') }}
+          key: ios-openapi-generator-v1-${{ runner.arch }}-${{ env.XCODE_BUILD }}-${{ env.GENERATOR_PACKAGE_HASH }}
       - name: Build OpenAPI generator executable
         if: steps.generator-cache.outputs.cache-hit != 'true'
         working-directory: ios
