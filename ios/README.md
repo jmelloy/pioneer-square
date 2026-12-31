@@ -99,8 +99,15 @@ clears local credentials but cannot revoke the server session.
   returning up to 200 results. Use the row menu to pin a thread locally for this account
   and guild. Pins respect the current filter. Owners can rename, archive or reopen their
   threads, and members can manage shared threads. These actions send no chat messages.
-- Open a thread to see its next **Foreman check-in** in local time with a countdown, or
-  **None scheduled**. Owners and members of shared active conversations can choose **Manage**
+- Open a thread and choose **Conversation context** in the toolbar for its name, ID,
+  status, owner, reported token usage and estimated cost. Usage opens expanded and keeps
+  the existing input/output/cache counts, model contributions and incomplete-data warnings.
+  It is conversation-scoped reported usage, not context-window size or remaining capacity.
+  Loading and unavailable data are labelled; retry or pull to refresh the pane. **Done**
+  returns to the thread without losing the message draft. New, unsent conversations have
+  no context pane until a conversation exists.
+- In **Conversation context**, see the next **Foreman check-in** in local time with a countdown,
+  or **None scheduled**. Owners and members of shared active conversations can choose **Manage Foreman check-in**
   to schedule any future date, replace it or cancel it without sending chat. The server runs
   check-ins even when the app is closed. Replacing or cancelling before the server claims
   the timer prevents the old delivery; once claimed, that check-in may still run, separately
@@ -301,7 +308,9 @@ temporary directory and replaces only that copy’s entry point with a stub-back
 fixture app. No fixture login path ships in the app. It runs the interactive model
 checks on iOS, then tests list identification, shared drafts, messaging, paused-display
 controls, resume/state changes, cancellation confirmation, disconnected workers,
-read-only availability and failed-lookup recovery through the real views.
+read-only availability and failed-lookup recovery through the real views. It also checks
+conversation context presentation and dismissal, retained drafts, token counts, loading,
+unavailable-data retries, read-only check-in controls and unsent conversations.
 Pass `-resultBundlePath /tmp/interactive-controls.xcresult` to retain test results
 and screenshot attachments. The fixture app uses the normal simulator bundle ID;
 reinstall the normal app afterwards if needed.
