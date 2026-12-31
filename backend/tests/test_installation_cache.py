@@ -299,7 +299,10 @@ async def test_missing_app_token_rejects_without_http(db, install_http):
     assert row.repositories_synced_at is None
 
 
-async def test_resolution_checks_single_and_multiple_grants_case_insensitively(db, install_http):
+@pytest.mark.parametrize("reverse", [False, True])
+async def test_resolution_checks_single_and_multiple_grants_case_insensitively(
+    db, install_http, reverse
+):
     first = await installation(
         db, repositories=[{"full_name": "org/first"}], age=timedelta(seconds=1)
     )
@@ -311,11 +314,11 @@ async def test_resolution_checks_single_and_multiple_grants_case_insensitively(d
         await cache.resolve_repo_installation(db, "ORG/FIRST", [first.installation_id])
         == first.installation_id
     )
+    bindings = [first.installation_id, second.installation_id]
+    if reverse:
+        bindings.reverse()
     assert (
-        await cache.resolve_repo_installation(
-            db, "org/SECOND", [first.installation_id, second.installation_id]
-        )
-        == second.installation_id
+        await cache.resolve_repo_installation(db, "org/SECOND", bindings) == second.installation_id
     )
     with pytest.raises(ValueError, match="not bound"):
         await cache.resolve_repo_installation(db, "org/second", [first.installation_id])
@@ -347,6 +350,24 @@ async def test_resolution_refreshes_each_permitted_installation_only_once(db, in
     assert unauthorized.installation_id not in [call.args[0] for call in token.call_args_list]
 
 
+async def test_multiple_matching_grants_resolve_deterministically(db, install_http):
+    first = await installation(
+        db, repositories=[{"full_name": "org/repo"}], age=timedelta(seconds=1)
+    )
+    second = await installation(
+        db, repositories=[{"full_name": "org/repo"}], age=timedelta(seconds=1)
+    )
+    requests, token = install_http(lambda _: pytest.fail("Fresh cache must not make HTTP calls"))
+    expected = min(first.installation_id, second.installation_id)
+    for ids in (
+        [first.installation_id, second.installation_id],
+        [second.installation_id, first.installation_id],
+    ):
+        assert await cache.resolve_repo_installation(db, "org/repo", ids) == expected
+    assert requests == []
+    token.assert_not_called()
+
+
 async def test_resolution_no_bindings_invalid_names_and_suspension_reject(db, install_http):
     row = await installation(
         db, active=False, repositories=[{"full_name": "org/repo"}], age=timedelta(seconds=1)
@@ -354,7 +375,18 @@ async def test_resolution_no_bindings_invalid_names_and_suspension_reject(db, in
     requests, token = install_http(lambda _: pytest.fail("HTTP must not be called"))
     with pytest.raises(ValueError, match="No GitHub App installation"):
         await cache.resolve_repo_installation(db, "org/repo", [])
-    for repo in ("", "repo", "org/", "/repo", "org/repo/path"):
+    for repo in (
+        "",
+        "repo",
+        "org/",
+        "/repo",
+        "org/repo/path",
+        "org/..",
+        "org/.",
+        "org/repo?x",
+        "org/repo#x",
+        "org/re po",
+    ):
         with pytest.raises(ValueError, match="owner/repo"):
             await cache.resolve_repo_installation(db, repo, [row.installation_id])
     with pytest.raises(ValueError, match="not bound"):

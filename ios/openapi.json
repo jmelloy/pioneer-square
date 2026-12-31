@@ -14,6 +14,193 @@
         "title": "AccountError",
         "type": "object"
       },
+      "AgentCapabilities": {
+        "properties": {
+          "extensions": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Extensions",
+            "type": "array"
+          },
+          "pushNotifications": {
+            "default": false,
+            "title": "Pushnotifications",
+            "type": "boolean"
+          },
+          "stateTransitionHistory": {
+            "default": false,
+            "title": "Statetransitionhistory",
+            "type": "boolean"
+          },
+          "streaming": {
+            "default": false,
+            "title": "Streaming",
+            "type": "boolean"
+          }
+        },
+        "title": "AgentCapabilities",
+        "type": "object"
+      },
+      "AgentCard": {
+        "properties": {
+          "capabilities": {
+            "$ref": "#/components/schemas/AgentCapabilities"
+          },
+          "defaultInputModes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Defaultinputmodes",
+            "type": "array"
+          },
+          "defaultOutputModes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Defaultoutputmodes",
+            "type": "array"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "documentationUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Documentationurl"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentProvider"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "security": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Security"
+          },
+          "securityRequirements": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Securityrequirements"
+          },
+          "securitySchemes": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Securityschemes"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/AgentSkill"
+            },
+            "title": "Skills",
+            "type": "array"
+          },
+          "supportedInterfaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "additionalProperties": true,
+                  "type": "object"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supportedinterfaces"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "description",
+          "url",
+          "version",
+          "capabilities",
+          "defaultInputModes",
+          "defaultOutputModes",
+          "skills"
+        ],
+        "title": "AgentCard",
+        "type": "object"
+      },
+      "AgentProvider": {
+        "properties": {
+          "organization": {
+            "title": "Organization",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "organization"
+        ],
+        "title": "AgentProvider",
+        "type": "object"
+      },
       "AgentRunStartedResponse": {
         "properties": {
           "agentId": {
@@ -65,6 +252,61 @@
           "taskId"
         ],
         "title": "AgentRunStoppedResponse",
+        "type": "object"
+      },
+      "AgentSkill": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "examples": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Examples",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "inputModes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Inputmodes",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "outputModes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Outputmodes",
+            "type": "array"
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tags",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "tags"
+        ],
+        "title": "AgentSkill",
         "type": "object"
       },
       "ApiMeOut": {
@@ -610,6 +852,19 @@
         "title": "ConversationCheckInUpdate",
         "type": "object"
       },
+      "ConversationClearOut": {
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "title": "ConversationClearOut",
+        "type": "object"
+      },
       "ConversationContextOut": {
         "properties": {
           "budget": {
@@ -941,6 +1196,252 @@
         "title": "CostSummaryRow",
         "type": "object"
       },
+      "DiscordAccountOut": {
+        "properties": {
+          "avatar_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Avatar Url"
+          },
+          "discord_user_id": {
+            "title": "Discord User Id",
+            "type": "string"
+          },
+          "discord_username": {
+            "title": "Discord Username",
+            "type": "string"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "github_login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Github Login"
+          },
+          "linked_at": {
+            "format": "date-time",
+            "title": "Linked At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "github_login",
+          "display_name",
+          "avatar_url",
+          "discord_user_id",
+          "discord_username",
+          "linked_at"
+        ],
+        "title": "DiscordAccountOut",
+        "type": "object"
+      },
+      "DiscordAccountUnlinkedOut": {
+        "properties": {
+          "discord_user_id": {
+            "title": "Discord User Id",
+            "type": "string"
+          },
+          "status": {
+            "const": "unlinked",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "discord_user_id"
+        ],
+        "title": "DiscordAccountUnlinkedOut",
+        "type": "object"
+      },
+      "DiscordBotOut": {
+        "properties": {
+          "bot_metadata": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bot Metadata"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "discord_channel_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discord Channel Id"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
+          },
+          "parent_user_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent User Id"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "display_name",
+          "discord_channel_id",
+          "bot_metadata",
+          "parent_user_id",
+          "created_at",
+          "role"
+        ],
+        "title": "DiscordBotOut",
+        "type": "object"
+      },
+      "DiscordChannelOut": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "deleted_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted At"
+          },
+          "discord_channel_id": {
+            "title": "Discord Channel Id",
+            "type": "string"
+          },
+          "discord_guild_id": {
+            "title": "Discord Guild Id",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "ps_guild_id": {
+            "title": "Ps Guild Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "deleted_at",
+          "id",
+          "discord_guild_id",
+          "discord_channel_id",
+          "ps_guild_id",
+          "created_at"
+        ],
+        "title": "DiscordChannelOut",
+        "type": "object"
+      },
+      "DiscordChannelRemovedOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "const": "removed",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "id"
+        ],
+        "title": "DiscordChannelRemovedOut",
+        "type": "object"
+      },
+      "DiscordConnectOut": {
+        "properties": {
+          "discord_user_id": {
+            "title": "Discord User Id",
+            "type": "string"
+          },
+          "discord_username": {
+            "title": "Discord Username",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "discord_user_id",
+          "discord_username"
+        ],
+        "title": "DiscordConnectOut",
+        "type": "object"
+      },
       "DiscordConnectRequest": {
         "properties": {
           "token": {
@@ -953,6 +1454,96 @@
           "token"
         ],
         "title": "DiscordConnectRequest",
+        "type": "object"
+      },
+      "DiscordGatewayStatusOut": {
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "running": {
+            "title": "Running",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "running"
+        ],
+        "title": "DiscordGatewayStatusOut",
+        "type": "object"
+      },
+      "DiscordStatusOut": {
+        "properties": {
+          "allowed_role_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Allowed Role Ids",
+            "type": "array"
+          },
+          "application_id_set": {
+            "title": "Application Id Set",
+            "type": "boolean"
+          },
+          "bot_configured": {
+            "title": "Bot Configured",
+            "type": "boolean"
+          },
+          "bot_token_set": {
+            "title": "Bot Token Set",
+            "type": "boolean"
+          },
+          "channel_id_set": {
+            "title": "Channel Id Set",
+            "type": "boolean"
+          },
+          "gateway": {
+            "$ref": "#/components/schemas/DiscordGatewayStatusOut"
+          },
+          "operator_role_name": {
+            "title": "Operator Role Name",
+            "type": "string"
+          },
+          "pioneer_guild_slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pioneer Guild Slug"
+          },
+          "public_key_set": {
+            "title": "Public Key Set",
+            "type": "boolean"
+          },
+          "slash_commands_configured": {
+            "title": "Slash Commands Configured",
+            "type": "boolean"
+          },
+          "stream_tasks_enabled": {
+            "title": "Stream Tasks Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "bot_configured",
+          "bot_token_set",
+          "channel_id_set",
+          "slash_commands_configured",
+          "application_id_set",
+          "public_key_set",
+          "stream_tasks_enabled",
+          "pioneer_guild_slug",
+          "allowed_role_ids",
+          "operator_role_name",
+          "gateway"
+        ],
+        "title": "DiscordStatusOut",
         "type": "object"
       },
       "EnrollmentDecision": {
@@ -1032,6 +1623,24 @@
           "instructions"
         ],
         "title": "FollowupCreate",
+        "type": "object"
+      },
+      "ForemanClearOut": {
+        "properties": {
+          "removed": {
+            "title": "Removed",
+            "type": "integer"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "removed"
+        ],
+        "title": "ForemanClearOut",
         "type": "object"
       },
       "ForemanConfigUpdate": {
@@ -1177,6 +1786,33 @@
         "title": "ForemanConfigUpdate",
         "type": "object"
       },
+      "ForemanEnvOut": {
+        "properties": {
+          "env_vars": {
+            "items": {
+              "$ref": "#/components/schemas/EnvVarPair"
+            },
+            "title": "Env Vars",
+            "type": "array"
+          },
+          "tool_env_vars": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/EnvVarPair"
+              },
+              "type": "array"
+            },
+            "title": "Tool Env Vars",
+            "type": "object"
+          }
+        },
+        "required": [
+          "env_vars",
+          "tool_env_vars"
+        ],
+        "title": "ForemanEnvOut",
+        "type": "object"
+      },
       "GitIdentityOut": {
         "properties": {
           "email": {
@@ -1275,6 +1911,121 @@
           "url"
         ],
         "title": "GithubLoginOut",
+        "type": "object"
+      },
+      "GithubOperation": {
+        "enum": [
+          "read",
+          "write",
+          "claim",
+          "review",
+          "automation_write",
+          "dismiss_review"
+        ],
+        "title": "GithubOperation",
+        "type": "string"
+      },
+      "GithubProjectOut": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner": {
+            "title": "Owner",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "url",
+          "owner",
+          "kind"
+        ],
+        "title": "GithubProjectOut",
+        "type": "object"
+      },
+      "GithubPublishTokenOut": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "expires_at": {
+            "title": "Expires At",
+            "type": "string"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "username",
+          "expires_at"
+        ],
+        "title": "GithubPublishTokenOut",
+        "type": "object"
+      },
+      "GithubTokenOut": {
+        "properties": {
+          "access_token": {
+            "title": "Access Token",
+            "type": "string"
+          },
+          "git_author_email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Author Email"
+          },
+          "git_author_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Git Author Name"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Username"
+          }
+        },
+        "required": [
+          "access_token",
+          "username"
+        ],
+        "title": "GithubTokenOut",
         "type": "object"
       },
       "GuestLoginOut": {
@@ -1965,6 +2716,245 @@
         "title": "IssueConversationsRequest",
         "type": "object"
       },
+      "IssueCountsOut": {
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "issues": {
+            "$ref": "#/components/schemas/StateCountsOut"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          },
+          "pulls": {
+            "$ref": "#/components/schemas/StateCountsOut"
+          }
+        },
+        "required": [
+          "open",
+          "closed",
+          "all",
+          "issues",
+          "pulls"
+        ],
+        "title": "IssueCountsOut",
+        "type": "object"
+      },
+      "IssuePageOut": {
+        "properties": {
+          "has_more": {
+            "title": "Has More",
+            "type": "boolean"
+          },
+          "issues": {
+            "items": {
+              "$ref": "#/components/schemas/IssueSummary"
+            },
+            "title": "Issues",
+            "type": "array"
+          },
+          "limit": {
+            "title": "Limit",
+            "type": "integer"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "issues",
+          "has_more",
+          "limit",
+          "offset"
+        ],
+        "title": "IssuePageOut",
+        "type": "object"
+      },
+      "IssueSummary": {
+        "properties": {
+          "assignees": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Assignees",
+            "type": "array"
+          },
+          "body": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Body"
+          },
+          "comments": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comments"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "depends_on": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Depends On",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "draft": {
+            "default": false,
+            "title": "Draft",
+            "type": "boolean"
+          },
+          "html_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Html Url"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "labels": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "parent_issue_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Issue Url"
+          },
+          "priority": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Priority"
+          },
+          "pull_request": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pull Request"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "sub_issues_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sub Issues Summary"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "title",
+          "state",
+          "created_at"
+        ],
+        "title": "IssueSummary",
+        "type": "object"
+      },
       "IssueUpdate": {
         "properties": {
           "body": {
@@ -2017,6 +3007,45 @@
           "public_jwks"
         ],
         "title": "JWKSConfig",
+        "type": "object"
+      },
+      "JWKSConfigOut": {
+        "properties": {
+          "custom_jwks": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Jwks"
+          },
+          "has_private_key": {
+            "title": "Has Private Key",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "custom_jwks",
+          "has_private_key"
+        ],
+        "title": "JWKSConfigOut",
+        "type": "object"
+      },
+      "JWKSUpdateOut": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "JWKSUpdateOut",
         "type": "object"
       },
       "LinkedIssueOut": {
@@ -2295,6 +3324,352 @@
           "id"
         ],
         "title": "PiUiResponse",
+        "type": "object"
+      },
+      "PullRequestCheckOut": {
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "state",
+          "url"
+        ],
+        "title": "PullRequestCheckOut",
+        "type": "object"
+      },
+      "PullRequestChecksOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequestCheckOut"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "unavailable": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Unavailable",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items",
+          "unavailable",
+          "truncated"
+        ],
+        "title": "PullRequestChecksOut",
+        "type": "object"
+      },
+      "PullRequestCommentOut": {
+        "properties": {
+          "author": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Author"
+          },
+          "body": {
+            "title": "Body",
+            "type": "string"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "file_level": {
+            "title": "File Level",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "in_reply_to_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Reply To Id"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "original_line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Line"
+          },
+          "side": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Side"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "body",
+          "line",
+          "original_line",
+          "side",
+          "file_level",
+          "in_reply_to_id",
+          "created_at"
+        ],
+        "title": "PullRequestCommentOut",
+        "type": "object"
+      },
+      "PullRequestFileOut": {
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "comments": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequestCommentOut"
+            },
+            "title": "Comments",
+            "type": "array"
+          },
+          "comments_truncated": {
+            "title": "Comments Truncated",
+            "type": "boolean"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "diff_state": {
+            "enum": [
+              "text",
+              "truncated",
+              "too_large",
+              "unchanged",
+              "binary"
+            ],
+            "title": "Diff State",
+            "type": "string"
+          },
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Patch"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "previous_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Path"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "previous_path",
+          "status",
+          "additions",
+          "deletions",
+          "head_sha",
+          "diff_state",
+          "patch",
+          "comments",
+          "comments_truncated"
+        ],
+        "title": "PullRequestFileOut",
+        "type": "object"
+      },
+      "PullRequestFileSummaryOut": {
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "previous_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous Path"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "previous_path",
+          "status",
+          "additions",
+          "deletions"
+        ],
+        "title": "PullRequestFileSummaryOut",
+        "type": "object"
+      },
+      "PullRequestOut": {
+        "properties": {
+          "base": {
+            "title": "Base",
+            "type": "string"
+          },
+          "changed_files": {
+            "title": "Changed Files",
+            "type": "integer"
+          },
+          "checks": {
+            "$ref": "#/components/schemas/PullRequestChecksOut"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/PullRequestFileSummaryOut"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "files_truncated": {
+            "title": "Files Truncated",
+            "type": "boolean"
+          },
+          "head": {
+            "title": "Head",
+            "type": "string"
+          },
+          "head_sha": {
+            "title": "Head Sha",
+            "type": "string"
+          },
+          "number": {
+            "title": "Number",
+            "type": "integer"
+          },
+          "repo": {
+            "title": "Repo",
+            "type": "string"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repo",
+          "number",
+          "title",
+          "state",
+          "url",
+          "base",
+          "head",
+          "head_sha",
+          "files",
+          "changed_files",
+          "files_truncated",
+          "checks"
+        ],
+        "title": "PullRequestOut",
         "type": "object"
       },
       "PushStatusResponse": {
@@ -2907,6 +4282,29 @@
         "title": "SpawnWorkerResponse",
         "type": "object"
       },
+      "StateCountsOut": {
+        "properties": {
+          "all": {
+            "title": "All",
+            "type": "integer"
+          },
+          "closed": {
+            "title": "Closed",
+            "type": "integer"
+          },
+          "open": {
+            "title": "Open",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "open",
+          "closed",
+          "all"
+        ],
+        "title": "StateCountsOut",
+        "type": "object"
+      },
       "TaskActionCreate": {
         "additionalProperties": false,
         "properties": {
@@ -2943,6 +4341,60 @@
           "request_id"
         ],
         "title": "TaskActionCreate",
+        "type": "object"
+      },
+      "TaskActionResponse": {
+        "properties": {
+          "status": {
+            "enum": [
+              "queued_for_foreman",
+              "redirected",
+              "sent",
+              "cancelled",
+              "finalized"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "taskId": {
+            "title": "Taskid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "taskId"
+        ],
+        "title": "TaskActionResponse",
+        "type": "object"
+      },
+      "TaskActionsResponse": {
+        "properties": {
+          "actions": {
+            "items": {
+              "enum": [
+                "retry",
+                "redirect",
+                "followup",
+                "cancel",
+                "message",
+                "finalize"
+              ],
+              "type": "string"
+            },
+            "title": "Actions",
+            "type": "array"
+          },
+          "state": {
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "actions"
+        ],
+        "title": "TaskActionsResponse",
         "type": "object"
       },
       "TaskCreate": {
@@ -3076,6 +4528,30 @@
         "title": "TaskCreate",
         "type": "object"
       },
+      "TaskFinalizeResponse": {
+        "properties": {
+          "finishedAt": {
+            "title": "Finishedat",
+            "type": "string"
+          },
+          "status": {
+            "const": "finalized",
+            "title": "Status",
+            "type": "string"
+          },
+          "taskId": {
+            "title": "Taskid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "taskId",
+          "finishedAt"
+        ],
+        "title": "TaskFinalizeResponse",
+        "type": "object"
+      },
       "TaskIdentityOut": {
         "properties": {
           "author": {
@@ -3117,6 +4593,20 @@
           "message"
         ],
         "title": "TaskMessageCreate",
+        "type": "object"
+      },
+      "TaskNotificationReadResponse": {
+        "properties": {
+          "status": {
+            "const": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "TaskNotificationReadResponse",
         "type": "object"
       },
       "UnregisterRequest": {
@@ -4515,7 +6005,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCard"
+                }
               }
             },
             "description": "Successful Response"
@@ -4531,7 +6023,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCard"
+                }
               }
             },
             "description": "Successful Response"
@@ -4628,7 +6122,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordConnectOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -5206,7 +6702,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationClearOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -5650,7 +7148,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscordAccountOut"
+                  },
+                  "title": "Response List Discord Accounts Api Guilds  Guild Id  Discord Accounts Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -5702,7 +7206,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordAccountUnlinkedOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -5745,7 +7251,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscordBotOut"
+                  },
+                  "title": "Response List Discord Bots Api Guilds  Guild Id  Discord Bots Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -5788,7 +7300,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/DiscordChannelOut"
+                  },
+                  "title": "Response List Discord Channels Api Guilds  Guild Id  Discord Channels Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -5839,7 +7357,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordChannelOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -5891,7 +7411,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordChannelRemovedOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -5934,7 +7456,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/DiscordStatusOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -6070,7 +7594,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/GithubProjectOut"
+                  },
+                  "title": "Response List Projects Api Guilds  Guild Id  Github Projects Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -6870,7 +8400,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssuePageOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -6931,7 +8463,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/IssueCountsOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -7664,7 +9198,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/GithubPublishTokenOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -7744,7 +9280,7 @@
     },
     "/auth/github/token": {
       "get": {
-        "description": "Return a GitHub token for the guild, for workers to use.\n\nReview tasks prefer the repository's guild-bound App installation token, falling back to the\ntriggering human's OAuth token (then the guild owner's) if the App is\nunavailable. Other task-scoped requests (push / PR creation) prefer the\ntriggering human so branches and PRs remain attributed to them.\nWithout ``task_id`` (guild-level reads: clone / fetch / webhook),\nprefers the GitHub App installation token so automation is attributed to the\nApp identity; otherwise falls back to the guild owner's OAuth token.\n\nRequires a worker auth_token (from registration) or a member login_token.\nWithout auth, anyone knowing a guild_id could exfiltrate the GitHub token.",
+        "description": "Return repository credentials to an authenticated worker or guild member.\n\n``read``, ``review``, and ``automation_write`` prefer a guild-bound repository\ngrant; ``write`` and ``claim`` retain human attribution. The task supplies the acting\nhuman and a default repository, never the operation identity. Legacy requests\ndefault to writes with a task, reads otherwise. Without a repository, only\nhuman credentials can be selected; catalog discovery is a separate API.",
         "operationId": "get_github_token_auth_github_token_get",
         "parameters": [
           {
@@ -7771,13 +9307,47 @@
               ],
               "title": "Task Id"
             }
+          },
+          {
+            "in": "query",
+            "name": "repo",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Repo"
+            }
+          },
+          {
+            "in": "query",
+            "name": "operation",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/GithubOperation"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Operation"
+            }
           }
         ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/GithubTokenOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -8103,7 +9673,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/AgentCard"
+                }
               }
             },
             "description": "Successful Response"
@@ -8476,7 +10048,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ForemanClearOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -8562,7 +10136,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/ForemanEnvOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -8714,7 +10290,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JWKSConfigOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -8764,7 +10342,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/JWKSUpdateOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -9532,7 +11112,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskNotificationReadResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9626,7 +11208,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionsResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9685,7 +11269,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9788,7 +11374,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9891,7 +11479,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskFinalizeResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -9952,7 +11542,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -10104,7 +11696,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -10166,7 +11760,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskNotificationReadResponse"
+                }
               }
             },
             "description": "Successful Response"
@@ -10281,7 +11877,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -10355,7 +11953,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestFileOut"
+                }
               }
             },
             "description": "Successful Response"
@@ -10416,7 +12016,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/TaskActionResponse"
+                }
               }
             },
             "description": "Successful Response"

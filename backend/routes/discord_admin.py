@@ -24,12 +24,13 @@ from __future__ import annotations
 
 import os
 from datetime import UTC, datetime
+from typing import Annotated, Any, Literal
 
 from auth_deps import get_guild_pk, require_member
 from database import get_db_dep
 from fastapi import APIRouter, Depends, HTTPException
 from models import DiscordAccountLink, DiscordChannelGuild, GuildMember, User
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PlainSerializer
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from utils import row_to_dict
@@ -37,11 +38,73 @@ from utils import row_to_dict
 router = APIRouter()
 
 
+# Match the existing dict responses' UTC offset (+00:00 rather than Z).
+DiscordResponseTimestamp = Annotated[datetime, PlainSerializer(lambda value: value.isoformat())]
+
+
+class DiscordGatewayStatusOut(BaseModel):
+    enabled: bool
+    running: bool
+
+
+class DiscordStatusOut(BaseModel):
+    bot_configured: bool
+    bot_token_set: bool
+    channel_id_set: bool
+    slash_commands_configured: bool
+    application_id_set: bool
+    public_key_set: bool
+    stream_tasks_enabled: bool
+    pioneer_guild_slug: str | None
+    allowed_role_ids: list[str]
+    operator_role_name: str
+    gateway: DiscordGatewayStatusOut
+
+
+class DiscordAccountOut(BaseModel):
+    user_id: str
+    github_login: str | None
+    display_name: str | None
+    avatar_url: str | None
+    discord_user_id: str
+    discord_username: str
+    linked_at: DiscordResponseTimestamp
+
+
+class DiscordAccountUnlinkedOut(BaseModel):
+    status: Literal["unlinked"]
+    discord_user_id: str
+
+
+class DiscordChannelOut(BaseModel):
+    deleted_at: DiscordResponseTimestamp | None
+    id: int
+    discord_guild_id: str
+    discord_channel_id: str
+    ps_guild_id: str
+    created_at: DiscordResponseTimestamp
+
+
+class DiscordChannelRemovedOut(BaseModel):
+    status: Literal["removed"]
+    id: int
+
+
+class DiscordBotOut(BaseModel):
+    user_id: str
+    display_name: str | None
+    discord_channel_id: str | None
+    bot_metadata: dict[str, Any] | None
+    parent_user_id: str | None
+    created_at: DiscordResponseTimestamp
+    role: str
+
+
 def _split_env_list(value: str | None) -> list[str]:
     return [v.strip() for v in (value or "").split(",") if v.strip()]
 
 
-@router.get("/api/guilds/{guild_id}/discord/status")
+@router.get("/api/guilds/{guild_id}/discord/status", response_model=DiscordStatusOut)
 async def get_discord_status(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -80,7 +143,7 @@ async def get_discord_status(
     }
 
 
-@router.get("/api/guilds/{guild_id}/discord/accounts")
+@router.get("/api/guilds/{guild_id}/discord/accounts", response_model=list[DiscordAccountOut])
 async def list_discord_accounts(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -110,7 +173,10 @@ async def list_discord_accounts(
     return [dict(r._mapping) for r in result.all()]
 
 
-@router.delete("/api/guilds/{guild_id}/discord/accounts/{discord_user_id}")
+@router.delete(
+    "/api/guilds/{guild_id}/discord/accounts/{discord_user_id}",
+    response_model=DiscordAccountUnlinkedOut,
+)
 async def unlink_discord_account(
     guild_id: str,
     discord_user_id: str,
@@ -148,7 +214,7 @@ class ChannelBindingCreate(BaseModel):
     discord_channel_id: str = Field(min_length=1)
 
 
-@router.get("/api/guilds/{guild_id}/discord/channels")
+@router.get("/api/guilds/{guild_id}/discord/channels", response_model=list[DiscordChannelOut])
 async def list_discord_channels(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -167,7 +233,7 @@ async def list_discord_channels(
     return [row_to_dict(b) for b in result.all()]
 
 
-@router.post("/api/guilds/{guild_id}/discord/channels")
+@router.post("/api/guilds/{guild_id}/discord/channels", response_model=DiscordChannelOut)
 async def add_discord_channel(
     guild_id: str,
     data: ChannelBindingCreate,
@@ -210,7 +276,9 @@ async def add_discord_channel(
     return row_to_dict(binding)
 
 
-@router.delete("/api/guilds/{guild_id}/discord/channels/{binding_id}")
+@router.delete(
+    "/api/guilds/{guild_id}/discord/channels/{binding_id}", response_model=DiscordChannelRemovedOut
+)
 async def remove_discord_channel(
     guild_id: str,
     binding_id: int,
@@ -237,7 +305,7 @@ async def remove_discord_channel(
     return {"status": "removed", "id": binding_id}
 
 
-@router.get("/api/guilds/{guild_id}/discord/bots")
+@router.get("/api/guilds/{guild_id}/discord/bots", response_model=list[DiscordBotOut])
 async def list_discord_bots(
     guild_id: str,
     github_user_id: str = Depends(require_member()),

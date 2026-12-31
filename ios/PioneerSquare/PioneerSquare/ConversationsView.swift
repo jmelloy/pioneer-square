@@ -331,7 +331,7 @@ final class ThreadModel {
 
 struct ThreadView: View {
     @State private var model: ThreadModel
-    @State private var editingCheckIn = false
+    @State private var showingContext = false
 
     init(workspace: GuildWorkspace, conversationID: Int?, task: Run?) {
         _model = State(
@@ -344,10 +344,6 @@ struct ThreadView: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
-                    if let id = model.id {
-                        UsageDetails(workspace: model.workspace, scope: .conversation(id))
-                            .id("\(model.workspace.id):\(id)")
-                    }
                     if model.hasEarlier {
                         Button("Show more") { Task { await model.load(earlier: true) } }
                             .disabled(model.loadingEarlier)
@@ -383,28 +379,20 @@ struct ThreadView: View {
         .navigationTitle(
             model.conversation?.title ?? (model.id == nil ? "New conversation" : "Conversation")
         )
-        .safeAreaInset(edge: .top) {
-            if let conversation = model.conversation {
-                HStack {
-                    ConversationCheckInStatus(conversation: conversation)
-                    Spacer()
-                    if conversation.status == "active",
-                        conversation.canEdit(user: model.workspace.userID)
-                    {
-                        Button("Manage", systemImage: "calendar.badge.clock") {
-                            editingCheckIn = true
-                        }
-                        .accessibilityLabel("Manage Foreman check-in")
-                    }
+        .toolbar {
+            if model.id != nil {
+                Button {
+                    showingContext = true
+                } label: {
+                    Label("Conversation context", systemImage: "info.circle")
+                        .frame(minWidth: 44, minHeight: 44)
                 }
-                .padding().background(.bar)
+                .accessibilityHint("Shows token usage, conversation details, and Foreman check-in")
             }
         }
         .safeAreaInset(edge: .bottom) { composer }
-        .sheet(isPresented: $editingCheckIn) {
-            if let conversation = model.conversation {
-                ConversationCheckInEditor(workspace: model.workspace, conversation: conversation)
-            }
+        .sheet(isPresented: $showingContext) {
+            ConversationContext(model: model)
         }
         .task(id: [
             model.workspace.syncRevision,

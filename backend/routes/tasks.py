@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from collections import defaultdict
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from auth_deps import ensure_membership, get_guild_pk, require_member, require_user
@@ -34,7 +34,7 @@ from models import (
     task_conversation_id,
     task_in_conversation,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_serializer
 from sqlalchemy import JSON, and_, cast, func, true, tuple_, update
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -52,6 +52,30 @@ router = APIRouter()
 
 LogCursor = Annotated[str | None, Query(pattern=r"^[0-7][0-9A-HJKMNP-TV-Z]{25}$")]
 LogLimit = Annotated[int, Query(ge=1, le=1000)]
+
+
+class TaskNotificationReadResponse(BaseModel):
+    status: Literal["ok"]
+
+
+class TaskActionsResponse(BaseModel):
+    state: str
+    actions: list[TaskAction]
+
+
+class TaskActionResponse(BaseModel):
+    status: Literal["queued_for_foreman", "redirected", "sent", "cancelled", "finalized"]
+    taskId: str
+
+
+class TaskFinalizeResponse(TaskActionResponse):
+    status: Literal["finalized"]
+    finishedAt: datetime
+
+    @field_serializer("finishedAt")
+    def serialize_finished_at(self, value: datetime) -> str:
+        # Keep the legacy dict response's UTC offset rather than changing it to Z.
+        return value.isoformat()
 
 
 class TaskActionCreate(BaseModel):
@@ -271,7 +295,10 @@ async def get_alert_task(
     raise HTTPException(status_code=404, detail="Task not found")
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read")
+@router.post(
+    "/guilds/{guild_id}/tasks/{task_id}/notifications/{notification_id}/read",
+    response_model=TaskNotificationReadResponse,
+)
 async def read_task_notification(
     guild_id: str,
     task_id: str,
@@ -302,7 +329,9 @@ async def read_task_notification(
     return {"status": "ok"}
 
 
-@router.post("/guilds/{guild_id}/tasks/notifications/read")
+@router.post(
+    "/guilds/{guild_id}/tasks/notifications/read", response_model=TaskNotificationReadResponse
+)
 async def read_task_notifications(
     guild_id: str,
     body: NotificationsRead,
@@ -557,7 +586,7 @@ async def _action_task(db: AsyncSession, guild_id: str, task_id: str, *, lock: b
     return task
 
 
-@router.get("/guilds/{guild_id}/tasks/{task_id}/actions")
+@router.get("/guilds/{guild_id}/tasks/{task_id}/actions", response_model=TaskActionsResponse)
 async def get_task_actions(
     guild_id: str,
     task_id: str,
@@ -570,7 +599,7 @@ async def get_task_actions(
     return {"state": task.state, "actions": actions}
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/actions")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/actions", response_model=TaskActionResponse)
 async def post_task_action(
     guild_id: str,
     task_id: str,
@@ -684,7 +713,7 @@ async def _cancel_task(db: AsyncSession, guild_id: str, task: Task) -> None:
     )
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/followup")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/followup", response_model=TaskActionResponse)
 async def create_task_followup(
     guild_id: str,
     task_id: str,
@@ -695,7 +724,7 @@ async def create_task_followup(
     return await _run_action(db, guild_id, task_id, github_user_id, "followup", data.instructions)
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/finalize")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/finalize", response_model=TaskFinalizeResponse)
 async def finalize_task_endpoint(
     guild_id: str,
     task_id: str,
@@ -705,7 +734,7 @@ async def finalize_task_endpoint(
     return await _run_action(db, guild_id, task_id, github_user_id, "finalize")
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/message")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/message", response_model=TaskActionResponse)
 async def message_task_endpoint(
     guild_id: str,
     task_id: str,
@@ -716,7 +745,7 @@ async def message_task_endpoint(
     return await _run_action(db, guild_id, task_id, github_user_id, "message", data.message)
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/cancel")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/cancel", response_model=TaskActionResponse)
 async def cancel_task_endpoint(
     guild_id: str,
     task_id: str,
@@ -726,7 +755,7 @@ async def cancel_task_endpoint(
     return await _run_action(db, guild_id, task_id, github_user_id, "cancel")
 
 
-@router.post("/guilds/{guild_id}/tasks/{task_id}/redirect")
+@router.post("/guilds/{guild_id}/tasks/{task_id}/redirect", response_model=TaskActionResponse)
 async def redirect_task_endpoint(
     guild_id: str,
     task_id: str,

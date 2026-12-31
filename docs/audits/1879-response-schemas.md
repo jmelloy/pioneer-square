@@ -1,5 +1,9 @@
 # FastAPI response schema audit — issue #1879
 
+Follow-up: [issue #1894 audit](1894-response-schemas.md) records the fresh post-#1889
+inventory, additional coverage, and current deferrals. Counts below describe the
+original #1879 change.
+
 ## Result
 
 Added explicit successful-response models to **57 HTTP operations in 10 route modules**. Models follow existing handler dictionaries, ORM fields, helpers, and tests. No handler logic, Swift/client code, networking behavior, dependencies, or request models changed.

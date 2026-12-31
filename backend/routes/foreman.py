@@ -28,6 +28,8 @@ from models import (
     Guild,
     Worker,
 )
+from pydantic import BaseModel
+from routes.workers import EnvVarPair
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 from util.tasks import spawn
@@ -63,7 +65,12 @@ async def get_foreman_context(
     }
 
 
-@router.post("/guilds/{guild_id}/foreman/clear-context")
+class ForemanClearOut(BaseModel):
+    status: str
+    removed: int
+
+
+@router.post("/guilds/{guild_id}/foreman/clear-context", response_model=ForemanClearOut)
 async def clear_foreman_context(
     guild_id: str,
     github_user_id: str = Depends(require_member()),
@@ -96,7 +103,12 @@ async def clear_foreman_context(
 # ---------------------------------------------------------------------------
 
 
-@router.get("/guilds/{guild_id}/foreman/env-vars")
+class ForemanEnvOut(BaseModel):
+    env_vars: list[EnvVarPair]
+    tool_env_vars: dict[str, list[EnvVarPair]]
+
+
+@router.get("/guilds/{guild_id}/foreman/env-vars", response_model=ForemanEnvOut)
 async def get_foreman_env_vars(
     guild_id: str,
     _caller: str = Depends(require_worker_or_member_path),

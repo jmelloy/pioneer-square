@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -110,14 +111,22 @@ async def list_installation_repositories(
     return [repositories[name] for name in sorted(repositories)]
 
 
+def validate_repository(repo: str) -> None:
+    if (
+        not isinstance(repo, str)
+        or re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+", repo) is None
+        or repo.split("/")[1] in (".", "..")
+    ):
+        raise ValueError("Repository must be owner/repo")
+
+
 async def resolve_repo_installation(
     db: AsyncSession, repo: str, installation_ids: list[str]
 ) -> str:
     """Require a repository grant even when the guild has only one binding."""
     if not installation_ids:
         raise ValueError("No GitHub App installation is bound to this guild")
-    if len(repo.split("/")) != 2 or not all(repo.split("/")):
-        raise ValueError("Repository must be owner/repo")
+    validate_repository(repo)
     permitted = set(
         (
             await db.exec(

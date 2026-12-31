@@ -72,10 +72,13 @@ async def finalize_issue_phase(
     ):
         return
     from foreman.tools import _gh_api, _gh_api_post, _guild_github_token
+    from github_credentials import GithubOperation
 
     active, completed = transition
     try:
-        creds = await _guild_github_token(guild_id)
+        creds = await _guild_github_token(
+            guild_id, repo=repo, operation=GithubOperation.AUTOMATION_WRITE
+        )
         if not creds:
             logger.warning("No GitHub credentials for phase completion: %s#%s", repo, issue_number)
             return
