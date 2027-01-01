@@ -309,6 +309,31 @@ def test_webhook_stamps_conversation_id_on_issue_cache(client):
     assert issue_row.conversation_id == conversation_id
 
 
+def test_deleted_issue_webhook_removes_cached_issue_from_tree(client):
+    test_client, db_url = client
+    insert_guild(db_url, "g-deleted")
+    _set_webhook_secret(db_url, "g-deleted", "deleted-secret")
+
+    for number, action in [(1906, "opened"), (1907, "opened"), (1906, "deleted")]:
+        body = json.dumps(
+            _issues_payload(action=action, repo="deleted/issues", number=number)
+        ).encode()
+        response = test_client.post(
+            "/webhooks/github/g-deleted",
+            content=body,
+            headers=_signed_headers(
+                "deleted-secret", body, event="issues", delivery=f"deleted-{number}-{action}"
+            ),
+        )
+        assert response.status_code == 202
+
+    with _sync_session(db_url) as session:
+        numbers = session.execute(
+            select(GithubIssue.number).where(GithubIssue.repo == "deleted/issues")
+        ).scalars().all()
+    assert numbers == [1907]
+
+
 def test_webhook_does_not_overwrite_existing_pr_cache_conversation_id(client):
     """A later webhook delivery for the same PR with no resolvable task/
     conversation must not clobber a conversation_id set by an earlier one."""
