@@ -75,6 +75,7 @@ final class GuildWorkspace: Identifiable {
     }
 
     private(set) var historyRevision: [Int: Int] = [:]
+    private(set) var conversationDetailsRevision = 0
     private(set) var livePreviews: [Int: String] = [:]
     private(set) var liveOutput: [String: [LogPage.Entry]] = [:]
     private(set) var piStreams: [String: PiStreamState] = [:]
@@ -191,7 +192,6 @@ final class GuildWorkspace: Identifiable {
                     resyncPending = true
                     await refresh()
                     try Task.checkCancellation()
-                    guard refreshError == nil else { throw URLError(.badServerResponse) }
                     reconnecting = false
                     while !Task.isCancelled {
                         let data: Data
@@ -416,6 +416,11 @@ final class GuildWorkspace: Identifiable {
         // Archive-only changes are absent from the active snapshot.
         if event.type.hasPrefix("conversation-") {
             conversationsRevision += 1
+            if let id = event.conversationId {
+                historyRevision[id, default: 0] += 1
+            } else {
+                conversationDetailsRevision += 1
+            }
         }
         // Slow snapshots coalesce invalidations into one trailing fetch, not overlapping requests.
         if refreshTask != nil {

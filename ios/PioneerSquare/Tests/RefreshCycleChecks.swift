@@ -336,5 +336,28 @@ func checkRefreshCycles() async throws {
     precondition(
         workspace.error == nil && RefreshCycleServer.requests.withLock { $0.count } == 4,
         "An explicit retry after failure must still work")
+    let thread = ThreadModel(workspace: workspace, conversationID: 7, task: nil)
+    let threadRevision = thread.loadRevision
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self,
+            from: Data(#"{"type":"conversation-updated","conversationId":8}"#.utf8)))
+    precondition(
+        thread.loadRevision == threadRevision,
+        "Another conversation's metadata must not restart the open thread's history load")
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self,
+            from: Data(#"{"type":"conversation-updated","conversationId":7}"#.utf8)))
+    precondition(
+        thread.loadRevision != threadRevision,
+        "The open conversation's metadata must still reload its details")
+    let scopedRevision = thread.loadRevision
+    workspace.receive(
+        try JSONDecoder().decode(
+            GuildEvent.self, from: Data(#"{"type":"conversation-updated"}"#.utf8)))
+    precondition(
+        thread.loadRevision != scopedRevision,
+        "Unscoped lifecycle events must retain compatibility by reloading open threads")
     workspace.stop()
 }
