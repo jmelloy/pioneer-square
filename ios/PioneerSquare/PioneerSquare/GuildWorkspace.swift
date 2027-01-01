@@ -239,6 +239,7 @@ final class GuildWorkspace: Identifiable {
         allConversations = nil
         livePreviews = [:]
         conversationsRevision += 1
+        conversationDetailsRevision += 1
         roster = GuildRoster(agents: [], canStartInteractive: false)
         liveOutput = [:]
         piStreams = [:]
@@ -351,6 +352,15 @@ final class GuildWorkspace: Identifiable {
             let listed = Set(newThreads.map(\.id))
             livePreviews = livePreviews.filter {
                 !listed.contains($0.key) || history[$0.key] != historyRevision[$0.key]
+            }
+            if !loading {
+                let previous = Dictionary(uniqueKeysWithValues: conversations.map { ($0.id, $0) })
+                for thread in newThreads where previous[thread.id] != thread {
+                    historyRevision[thread.id, default: 0] += 1
+                }
+                for thread in conversations where !listed.contains(thread.id) {
+                    historyRevision[thread.id, default: 0] += 1
+                }
             }
             conversations = newThreads
             usageRevision += 1

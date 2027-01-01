@@ -6,6 +6,7 @@ private final class RefreshCycleServer: URLProtocol, @unchecked Sendable {
     static let held = Mutex<[@Sendable () -> Void]>([])
     static let hold = Mutex(false)
     static let fail = Mutex(false)
+    static let unavailable = Mutex(false)
     static let inbox = Mutex("[]")
     static let conversations = Mutex("[]")
 
@@ -25,7 +26,9 @@ private final class RefreshCycleServer: URLProtocol, @unchecked Sendable {
             self.client?.urlProtocol(
                 self,
                 didReceive: HTTPURLResponse(
-                    url: self.request.url!, statusCode: Self.fail.withLock { $0 } ? 503 : 200,
+                    url: self.request.url!,
+                    statusCode: Self.unavailable.withLock { $0 }
+                        ? 403 : (Self.fail.withLock { $0 } ? 503 : 200),
                     httpVersion: nil,
                     headerFields: ["Content-Type": "application/json"])!,
                 cacheStoragePolicy: .notAllowed)
@@ -337,6 +340,22 @@ func checkRefreshCycles() async throws {
         workspace.error == nil && RefreshCycleServer.requests.withLock { $0.count } == 4,
         "An explicit retry after failure must still work")
     let thread = ThreadModel(workspace: workspace, conversationID: 7, task: nil)
+    let other = ThreadModel(workspace: workspace, conversationID: 8, task: nil)
+    let otherRevision = other.loadRevision
+    let beforeSnapshot = thread.loadRevision
+    RefreshCycleServer.conversations.withLock {
+        $0 = #"[{"guild_id":1,"created_at":"2026-01-01T00:00:00.123456Z","updated_at":"2026-01-01T00:00:00.123456Z","id":7,"name":"Renamed","status":"active","preview":"Snapshot reply"}]"#
+    }
+    await workspace.refresh(includeRoster: false)
+    precondition(
+        thread.loadRevision != beforeSnapshot && other.loadRevision == otherRevision,
+        "Changed snapshot metadata must reload only its matching open thread")
+    let beforeRemoval = thread.loadRevision
+    RefreshCycleServer.conversations.withLock { $0 = "[]" }
+    await workspace.refresh(includeRoster: false)
+    precondition(
+        thread.loadRevision != beforeRemoval && other.loadRevision == otherRevision,
+        "A thread removed from the active snapshot must reload its status without an event")
     let threadRevision = thread.loadRevision
     workspace.receive(
         try JSONDecoder().decode(
@@ -359,5 +378,15 @@ func checkRefreshCycles() async throws {
     precondition(
         thread.loadRevision != scopedRevision,
         "Unscoped lifecycle events must retain compatibility by reloading open threads")
+    workspace.stop()
+
+    precondition(workspace.syncRevision == 0, "This workspace has only loaded over HTTP")
+    let beforeRevocation = thread.loadRevision
+    RefreshCycleServer.unavailable.withLock { $0 = true }
+    await workspace.refresh(includeRoster: false)
+    precondition(
+        thread.loadRevision != beforeRevocation && workspace.conversations.isEmpty,
+        "Guild revocation must invalidate cached threads even before a socket has synchronized")
+    RefreshCycleServer.unavailable.withLock { $0 = false }
     workspace.stop()
 }
