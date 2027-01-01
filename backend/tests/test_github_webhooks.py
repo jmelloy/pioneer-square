@@ -328,9 +328,11 @@ def test_deleted_issue_webhook_removes_cached_issue_from_tree(client):
         assert response.status_code == 202
 
     with _sync_session(db_url) as session:
-        numbers = session.execute(
-            select(GithubIssue.number).where(GithubIssue.repo == "deleted/issues")
-        ).scalars().all()
+        numbers = (
+            session.execute(select(GithubIssue.number).where(GithubIssue.repo == "deleted/issues"))
+            .scalars()
+            .all()
+        )
     assert numbers == [1907]
 
 

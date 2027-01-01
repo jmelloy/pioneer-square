@@ -50,7 +50,7 @@ from models import (
 )
 from models import task_conversation_id as primary_conversation_id
 from pydantic import BaseModel
-from sqlalchemy import func, or_, union, update
+from sqlalchemy import delete, func, or_, union, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -1016,7 +1016,15 @@ async def process_github_delivery(
     # GithubEvent row above.
     if event_type == "issues" and repo:
         issue_payload = payload.get("issue")
-        if isinstance(issue_payload, dict):
+        if isinstance(issue_payload, dict) and action == "deleted":
+            await db.exec(
+                delete(GithubIssue).where(
+                    col(GithubIssue.repo) == repo,
+                    col(GithubIssue.number) == issue_payload["number"],
+                )
+            )
+            await db.commit()
+        elif isinstance(issue_payload, dict):
             issue_conversation_id = await _find_task_conversation_by_issue(
                 db, guild_pk, repo, issue_payload.get("number")
             )

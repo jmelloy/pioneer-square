@@ -61,6 +61,71 @@ async def test_reconcile_repairs_counts_and_discovers_unlinked_items(client, mon
         assert all(params["state"] == "all" for _, params in calls)
 
 
+@pytest.mark.parametrize("fail_page", [None, 2])
+async def test_sync_prunes_deleted_issues_only_after_complete_scan(client, monkeypatch, fail_page):
+    from github_projects import list_project_issues
+    from models import GithubIssue, GithubProjectItem
+    from routes.issues import _issue_count, list_issues
+
+    repo = f"sync/deleted-{fail_page}"
+    since = datetime(2026, 3, 1, tzinfo=UTC)
+    async with database.AsyncSessionLocal() as db:
+        for number in (1, 2, 3):
+            await github_cache.upsert_issue(
+                db, repo, payload(number, "closed" if number == 3 else "open")
+            )
+            db.add(GithubProjectItem(project_id=repo, repo=repo, number=number))
+        await db.commit()
+        await github_cache.upsert_issue(db, "sync/other", payload(1))
+        calls = []
+
+        async def get(self, url, params):
+            calls.append((url.rsplit("/", 1)[-1], params["page"]))
+            if url.endswith("/pulls"):
+                items, headers = [], {}
+            elif params["page"] == 1:
+                # A concurrent webhook must not be pruned by this older snapshot.
+                await github_cache.upsert_issue(db, repo, payload(4))
+                items = [payload(2, updated_at=since.isoformat())]
+                headers = {"Link": f'<{url}?page=2>; rel="next"'}
+            elif fail_page:
+                return httpx.Response(503, request=httpx.Request("GET", url))
+            else:
+                # Older active issues must survive even outside the update window.
+                items, headers = [payload(3, "closed")], {}
+            return httpx.Response(
+                200, json=items, headers=headers, request=httpx.Request("GET", url)
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+        async with httpx.AsyncClient() as http:
+            if fail_page:
+                with pytest.raises(httpx.HTTPStatusError):
+                    await github_sync.sync_repo(db, http, repo, since=since)
+            else:
+                await github_sync.sync_repo(db, http, repo, since=since)
+        expected = {1, 2, 3, 4} if fail_page else {2, 3, 4}
+        assert {i.number for i in await github_cache.list_issues(db, repo)} == expected
+        assert {i["number"] for i in await list_project_issues(db, repo)} == expected - {4}
+        assert await _issue_count(db, repo, GithubIssue) == (len(expected), len(expected) - 1, 1)
+        monkeypatch.setattr("routes.issues._require_repo", AsyncMock())
+        page = await list_issues(
+            "sync",
+            f"deleted-{fail_page}",
+            "guild",
+            state="all",
+            kind="issues",
+            github_user_id="user",
+            db=db,
+            limit=100,
+            offset=0,
+            include="",
+        )
+        assert {i["number"] for i in page["issues"]} == expected
+        assert await github_cache.get_issue(db, "sync/other", 1) is not None
+        assert ("issues", 2) in calls
+
+
 async def test_incremental_sync_stops_after_overlap(monkeypatch):
     since = datetime(2026, 2, 2, tzinfo=UTC)
     upsert_issue = AsyncMock()
@@ -71,11 +136,15 @@ async def test_incremental_sync_stops_after_overlap(monkeypatch):
 
     async def get(self, url, params):
         calls.append(params)
-        items = [
-            payload(1, updated_at=(since + timedelta(seconds=1)).isoformat()),
-            payload(2, updated_at=(since - timedelta(seconds=30)).isoformat()),
-            payload(3),
-        ]
+        items = (
+            []
+            if params["page"] == 2
+            else [
+                payload(1, updated_at=(since + timedelta(seconds=1)).isoformat()),
+                payload(2, updated_at=(since - timedelta(seconds=30)).isoformat()),
+                payload(3),
+            ]
+        )
         return httpx.Response(
             200,
             json=items,
@@ -85,8 +154,8 @@ async def test_incremental_sync_stops_after_overlap(monkeypatch):
 
     monkeypatch.setattr(httpx.AsyncClient, "get", get)
     async with httpx.AsyncClient() as http:
-        await github_sync.sync_repo(None, http, "sync/incremental", since=since)
-    assert len(calls) == 2
+        await github_sync.sync_repo(AsyncMock(), http, "sync/incremental", since=since)
+    assert len(calls) == 3
     assert upsert_issue.await_count == upsert_pr.await_count == 2
 
 
