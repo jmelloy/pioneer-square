@@ -51,11 +51,17 @@ plutil -replace aps-environment -string production "$tmp/store.entitlements"
 if [[ ${EXPORT_COMPLIANCE:-} == exempt ]]; then
     plutil -replace ITSAppUsesNonExemptEncryption -bool NO Info.plist
 fi
+# Command-line build settings also reach Swift packages, which cannot use app profiles.
+printf '\n%s\n' \
+    "PRODUCT_BUNDLE_IDENTIFIER = $bundle" \
+    "CURRENT_PROJECT_VERSION = $GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
+    'CODE_SIGN_STYLE = Manual' \
+    'CODE_SIGN_IDENTITY = Apple Distribution' \
+    "DEVELOPMENT_TEAM = $team" \
+    "PROVISIONING_PROFILE_SPECIFIER = $uuid" \
+    "CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = $tmp/store.entitlements" >> App.xcconfig
 xcodebuild archive -project PioneerSquare.xcodeproj -scheme PioneerSquare \
-    -configuration Release -destination 'generic/platform=iOS' -archivePath "$tmp/app.xcarchive" \
-    PRODUCT_BUNDLE_IDENTIFIER="$bundle" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT" \
-    CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY='Apple Distribution' DEVELOPMENT_TEAM="$team" \
-    PROVISIONING_PROFILE_SPECIFIER="$uuid" CODE_SIGN_ENTITLEMENTS="$tmp/store.entitlements"
+    -configuration Release -destination 'generic/platform=iOS' -archivePath "$tmp/app.xcarchive"
 
 app="$tmp/app.xcarchive/Products/Applications/PioneerSquare.app"
 [[ $(plutil -extract CFBundleIdentifier raw "$app/Info.plist") == "$bundle" ]]

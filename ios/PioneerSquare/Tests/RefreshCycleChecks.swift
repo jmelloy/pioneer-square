@@ -35,12 +35,10 @@ private final class RefreshCycleServer: URLProtocol, @unchecked Sendable {
             self.client?.urlProtocol(self, didLoad: Data(json.utf8))
             self.client?.urlProtocolDidFinishLoading(self)
         }
-        if Self.hold.withLock({ $0 }) {
-            Self.held.withLock { $0.append(reply) }
-        } else {
-            reply()
-        }
+        let holding = Self.hold.withLock { $0 }
+        if holding { Self.held.withLock { $0.append(reply) } }
         Self.requests.withLock { $0.append(path) }
+        if !holding { reply() }
     }
 
     static func finish() {
@@ -330,14 +328,18 @@ func checkRefreshCycles() async throws {
     RefreshCycleServer.fail.withLock { $0 = true }
     await workspace.refresh(includeRoster: false)
     precondition(workspace.error != nil)
+    // A failed child can cancel its sibling before the second request starts.
+    let failedRequests = RefreshCycleServer.requests.withLock { $0.count }
+    precondition((1...2).contains(failedRequests))
     try await Task.sleep(for: .milliseconds(650))
     precondition(
-        RefreshCycleServer.requests.withLock { $0.count } == 2,
+        RefreshCycleServer.requests.withLock { $0.count } == failedRequests,
         "A failed HTTP snapshot must not retry itself indefinitely")
     RefreshCycleServer.fail.withLock { $0 = false }
     await workspace.refresh(includeRoster: false)
     precondition(
-        workspace.error == nil && RefreshCycleServer.requests.withLock { $0.count } == 4,
+        workspace.error == nil
+            && RefreshCycleServer.requests.withLock { $0.count } == failedRequests + 2,
         "An explicit retry after failure must still work")
     let thread = ThreadModel(workspace: workspace, conversationID: 7, task: nil)
     let other = ThreadModel(workspace: workspace, conversationID: 8, task: nil)
