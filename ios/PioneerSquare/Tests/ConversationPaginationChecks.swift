@@ -248,4 +248,47 @@ func checkConversationPagination() async throws {
     precondition(overlapping.loadError == nil && !overlapping.hasEarlier)
     precondition(overlapping.messages.map(\.id) == (0...201).map(id))
     precondition(ConversationPaginationServer.pages.withLock { $0.isEmpty })
+
+    // SwiftUI restarts its task for each chat event, including while history is slow.
+    let burst = ThreadModel(workspace: workspace, conversationID: 1, task: nil)
+    queue([
+        .init(query: [:], messages: [message(1)], held: true),
+        .init(query: ["since": stamp], messages: [message(2, at: newer)], held: true),
+        .init(query: ["since": newer], messages: [message(3, at: newer)]),
+    ])
+    let opening = Task { await burst.load() }
+    try await until { ConversationPaginationServer.heldResponse.withLock { $0 != nil } }
+    var entered = 0
+    let updates = (0..<20).map { _ in
+        Task {
+            entered += 1
+            await burst.load()
+        }
+    }
+    try await until { entered == 20 }
+    opening.cancel()
+    let finishBurst = ConversationPaginationServer.heldResponse.withLock { response in
+        defer { response = nil }
+        return response!
+    }
+    finishBurst()
+    try await until { ConversationPaginationServer.heldResponse.withLock { $0 != nil } }
+    var trailingEntered = false
+    let trailing = Task {
+        trailingEntered = true
+        await burst.load()
+    }
+    try await until { trailingEntered }
+    let finishCatchUp = ConversationPaginationServer.heldResponse.withLock { response in
+        defer { response = nil }
+        return response!
+    }
+    finishCatchUp()
+    await opening.value
+    for update in updates { await update.value }
+    await trailing.value
+    precondition(
+        burst.messages.map(\.id) == [id(1), id(2), id(3)] && burst.loadError == nil,
+        "Live invalidations must preserve the in-flight history and coalesce into one catch-up")
+    precondition(ConversationPaginationServer.pages.withLock { $0.isEmpty })
 }

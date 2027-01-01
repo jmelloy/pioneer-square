@@ -177,7 +177,14 @@ last fetched `since` timestamp, paging through a larger gap before advancing tha
 open logs and archive/search results also refresh after reconnect. There is no guild-wide
 WebSocket replay cursor or incremental Inbox API, so wake recovery needs that list snapshot.
 Ordinary live chat updates its own history and plain Foreman preview, not both workspace lists.
+History loads finish even when SwiftUI replaces the requesting task. Updates arriving during a
+load share one queued catch-up; updates during that catch-up can queue the next one. Conversation
+metadata events and changed or removed snapshot rows reload only their matching open thread;
+legacy events without an ID reload all open threads. Unrelated list changes do not restart
+history. Guild access loss invalidates open threads even before the first socket resync.
 Task/lifecycle events and the owner's task-scoped answers can still invalidate the snapshot.
+A failed REST snapshot shows a refresh error without closing a healthy WebSocket. A later event
+or manual refresh can recover the snapshot on the same channel.
 On socket errors, the app retries with backoff (up to 30 seconds). **Retry** starts another
 attempt immediately when online. Drafts stay in memory during reconnects; the app never
 resends a directive for you.

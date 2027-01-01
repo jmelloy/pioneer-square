@@ -153,6 +153,7 @@ func checkReconnect(
 
 private final class RosterServer: URLProtocol, @unchecked Sendable {
     static let phase = Mutex(0)
+    static let failSnapshot = Mutex(false)
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func stopLoading() {}
@@ -201,7 +202,10 @@ private final class RosterServer: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(
             self,
             didReceive: HTTPURLResponse(
-                url: request.url!, statusCode: 200, httpVersion: nil,
+                url: request.url!,
+                statusCode: Self.failSnapshot.withLock { $0 }
+                    && request.url!.path.hasSuffix("/tasks/inbox") ? 503 : 200,
+                httpVersion: nil,
                 headerFields: ["Content-Type": "application/json"])!,
             cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(json.utf8))
@@ -293,4 +297,28 @@ private func checkWorkerDashboard() async throws {
     try await until { changedDuringConnect.syncRevision == 2 }
     precondition(changedDuringConnect.roster.dashboard.map(\.id) == ["w2"])
     changedDuringConnect.stop()
+
+    // REST availability and socket availability are independent.
+    RosterServer.failSnapshot.withLock { $0 = true }
+    var recoveringChannels: [TestChannel] = []
+    let recovering = GuildWorkspace(
+        api: WorkspaceAPI(client: client, guild: "roster", token: "session"), userID: "user",
+        makeChannel: {
+            let channel = TestChannel()
+            recoveringChannels.append(channel)
+            return channel
+        }, expired: { fatalError("Unexpected expiry") })
+    recovering.setConnectivity(.online(.wifi))
+    try await until { !recovering.loading }
+    try await Task.sleep(for: .milliseconds(1200))
+    precondition(
+        recoveringChannels.count == 1 && !recoveringChannels[0].closed.withLock { $0 },
+        "A failed REST snapshot must not close and reopen a healthy live channel")
+    precondition(recovering.error == "Couldn’t refresh this guild.")
+    RosterServer.failSnapshot.withLock { $0 = false }
+    recoveringChannels[0].events.continuation.yield(
+        .string(#"{"type":"task-update","taskId":"t1"}"#))
+    try await until { recovering.syncRevision == 1 && recovering.error == nil }
+    precondition(recoveringChannels.count == 1)
+    recovering.stop()
 }

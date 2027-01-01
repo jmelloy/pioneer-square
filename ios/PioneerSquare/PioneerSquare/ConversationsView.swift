@@ -215,6 +215,8 @@ final class ThreadModel {
     private(set) var hasEarlier = true
     private var resumeSince: String?
     private var historyLoad: Task<Void, Never>?
+    private var queuedLoad: Task<Void, Never>?
+    private var historyLoadID = 0
     private(set) var sending = false
     private(set) var loadingEarlier = false
     private(set) var loadError: String?
@@ -229,6 +231,13 @@ final class ThreadModel {
         context = task
     }
 
+    var loadRevision: [Int] {
+        [
+            id ?? 0, workspace.syncRevision, workspace.conversationDetailsRevision,
+            id.flatMap { workspace.historyRevision[$0] } ?? 0,
+        ]
+    }
+
     var canWrite: Bool {
         guard id != nil else { return true }
         guard let conversation else { return false }
@@ -241,7 +250,11 @@ final class ThreadModel {
     }
 
     func load(earlier: Bool = false) async {
-        guard id != nil else { return }
+        guard id != nil, !Task.isCancelled else { return }
+        if !earlier, let queuedLoad {
+            await queuedLoad.value
+            return
+        }
         if earlier {
             guard !loadingEarlier else { return }
             loadingEarlier = true
@@ -249,16 +262,19 @@ final class ThreadModel {
         defer { if earlier { loadingEarlier = false } }
         // Derive each cursor after the previous load, never from overlapping snapshots.
         let previous = historyLoad
+        historyLoadID += 1
+        let current = historyLoadID
+        let queued = previous != nil && !earlier
         let next = Task {
+            defer { if current == historyLoadID { historyLoad = nil } }
             await previous?.value
+            if queued { queuedLoad = nil }
             if !Task.isCancelled { await loadPage(earlier: earlier) }
         }
         historyLoad = next
-        await withTaskCancellationHandler {
-            await next.value
-        } onCancel: {
-            next.cancel()
-        }
+        if queued { queuedLoad = next }
+        // A new SwiftUI task must not cancel shared history work or restart its cursor.
+        await next.value
     }
 
     private func loadPage(earlier: Bool) async {
@@ -394,11 +410,7 @@ struct ThreadView: View {
         .sheet(isPresented: $showingContext) {
             ConversationContext(model: model)
         }
-        .task(id: [
-            model.workspace.syncRevision,
-            model.workspace.conversationsRevision,
-            model.id.flatMap { model.workspace.historyRevision[$0] } ?? 0,
-        ]) {
+        .task(id: model.loadRevision) {
             await model.load()
         }
     }
