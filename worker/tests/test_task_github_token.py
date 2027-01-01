@@ -1,4 +1,4 @@
-"""Task credential selection is authoritative, even when ambient credentials exist (#1884)."""
+"""Dynamic task credentials never fall back; explicitly configured static tokens are supported."""
 
 from unittest.mock import AsyncMock
 
@@ -18,7 +18,6 @@ def token_worker(monkeypatch):
             guild_id="guild",
             worker_id="w-test",
             auth_token="worker-token",
-            github_token="configured-secret",
             max_agents=1,
         )
     )
@@ -57,7 +56,22 @@ async def test_task_github_token_uses_backend_selection(
         **({"task_id": task_id} if task_id else {}),
     }
     token_worker._http.assert_awaited_once_with(authed=True)
-    assert token_worker.cfg.github_token == "configured-secret"
+    assert token_worker.cfg.github_token is None
+
+
+@pytest.mark.parametrize("operation", ["read", "review", "write"])
+@pytest.mark.parametrize("task_id", ["t-test", None])
+async def test_task_github_token_uses_explicit_static_configuration(
+    token_worker, monkeypatch, operation, task_id
+):
+    token_worker.cfg.github_token = "configured-secret"
+    monkeypatch.setattr(token_worker, "_http", AsyncMock())
+
+    assert (
+        await token_worker._task_github_token(task_id, repo="owner/repo", operation=operation)
+        == "configured-secret"
+    )
+    token_worker._http.assert_not_awaited()
 
 
 @pytest.mark.parametrize("operation", ["read", "review", "write"])

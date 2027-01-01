@@ -196,7 +196,7 @@ async def publish_checkpoint(
     context: PublishContext,
     message: str,
     *,
-    fallback_token: str | None = None,
+    fallback_token: str | None | git_ops.TokenProvider = None,
 ) -> str:
     """Stage all files; publish one snapshot, preserving later edits and reflog history.
 
@@ -227,7 +227,7 @@ async def publish_checkpoint(
 
 
 async def _publish_unsigned(
-    cwd: Path, context: PublishContext, message: str, token: str | None
+    cwd: Path, context: PublishContext, message: str, token: str | None | git_ops.TokenProvider
 ) -> str:
     """Use existing Git transport credentials when optional App signing is unavailable."""
     branch = (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()
@@ -290,7 +290,7 @@ async def _publish_unsigned(
     await _git(
         ["push", f"https://github.com/{repo}.git", f"HEAD:refs/heads/{context.branch}"],
         cwd=cwd,
-        token=token,
+        token=await git_ops.resolve_token(token),
     )
     await _git(["update-ref", f"refs/remotes/origin/{context.branch}", "HEAD"], cwd=cwd)
     return "pushed"
@@ -309,34 +309,48 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
     merge_state = merge_head.read_bytes() if merge_head.exists() else b""
     repo = await _repository(cwd)
     async with httpx.AsyncClient(timeout=60, event_hooks=EVENT_HOOKS) as client:
-        credentials = await _credentials(client, context, repo)
-        token = credentials["access_token"]
-        logger.info(
-            "Publishing %s@%s as %s (token %s): author=%s committer=%s (expires %s)",
-            repo,
-            context.branch,
-            credentials["username"],
-            describe_token(token),
-            context.author,
-            context.committer,
-            credentials.get("expires_at"),
-        )
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
+        app_username = None
+
+        async def app_token():
+            nonlocal app_username
+            credentials = await _credentials(client, context, repo)
+            if app_username is not None and credentials["username"] != app_username:
+                raise PublishError("Publication credentials changed GitHub App identity")
+            app_username = credentials["username"]
+            token = credentials["access_token"]
+            logger.info(
+                "Publishing %s@%s as %s (token %s): author=%s committer=%s (expires %s)",
+                repo,
+                context.branch,
+                app_username,
+                describe_token(token),
+                context.author,
+                context.committer,
+                credentials.get("expires_at"),
+            )
+            return token
+
+        async def api_headers():
+            return {
+                "Authorization": f"Bearer {await app_token()}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            }
 
         async def api(method, path, **kwargs):
             return await _json(
-                client, method, "https://api.github.com" + path, headers=headers, **kwargs
+                client,
+                method,
+                "https://api.github.com" + path,
+                headers=await api_headers(),
+                **kwargs,
             )
 
         metadata = await api("GET", f"/repos/{repo}")
         if context.branch == metadata.get("default_branch"):
             raise PublishError("pioneer publish cannot target the repository's default branch")
         ref_path = f"/repos/{repo}/git/ref/heads/{quote(context.branch, safe='/')}"
-        ref = await client.get("https://api.github.com" + ref_path, headers=headers)
+        ref = await client.get("https://api.github.com" + ref_path, headers=await api_headers())
         if ref.status_code not in (200, 404):
             raise PublishError(f"Cannot read branch {context.branch} (HTTP {ref.status_code})")
         remote = ref.json()["object"]["sha"] if ref.status_code == 200 else None
@@ -344,7 +358,7 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             await _git(
                 ["fetch", "--no-tags", f"https://github.com/{repo}.git", remote],
                 cwd=cwd,
-                token=token,
+                token=await app_token(),
             )
             parent = remote
         else:
@@ -393,9 +407,9 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             author = (commit.get("author") or {}).get("login")
             committer = (commit.get("committer") or {}).get("login")
             # Signing may degrade to unsigned Git, but identity/content must still match.
-            if committer not in (credentials["username"], WEB_FLOW):
+            if committer not in (app_username, WEB_FLOW):
                 raise PublishError("Commit committer does not match the configured GitHub App")
-            if author != credentials["username"]:
+            if author != app_username:
                 raise PublishError("Commit author does not match the configured GitHub App")
             if commit["commit"]["tree"]["sha"] != tree:
                 raise PublishError("App commit does not contain the expected snapshot")
@@ -408,14 +422,16 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                     author,
                     committer,
                     context.author,
-                    credentials["username"],
+                    app_username,
                 )
                 raise SigningUnavailable("GitHub did not verify the App commit")
             return commit
 
         async def sync_head(sha):
             await _git(
-                ["fetch", "--no-tags", f"https://github.com/{repo}.git", sha], cwd=cwd, token=token
+                ["fetch", "--no-tags", f"https://github.com/{repo}.git", sha],
+                cwd=cwd,
+                token=await app_token(),
             )
             current_branch = (
                 (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()

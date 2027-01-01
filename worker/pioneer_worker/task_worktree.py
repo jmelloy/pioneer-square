@@ -24,6 +24,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 
 from . import git_ops
 
@@ -188,6 +189,7 @@ class TaskWorktree:
         branch: str,
         token: str | None = None,
         repo_tokens: dict[str, str | None] | None = None,
+        credential_provider: Callable[[str], Awaitable[str]] | None = None,
         pr_repo: str | None = None,
         pr_number: int | str | None = None,
         emit: EmitFn | None = None,
@@ -199,6 +201,7 @@ class TaskWorktree:
         partial result is fatal (e.g. "no worktrees at all" vs "one repo of
         three failed"). ``repo_tokens``, when supplied, must cover every repo so
         one installation's credential cannot leak into another repository's fetch.
+        ``credential_provider`` takes precedence and is called for each network operation.
         """
         if mode not in ACQUIRE_MODES:
             raise ValueError(f"unknown TaskWorktree mode: {mode!r}")
@@ -210,7 +213,11 @@ class TaskWorktree:
         failed: list[str] = []
 
         for repo_full, repo_path in repos:
-            repo_token = repo_tokens[repo_full] if repo_tokens is not None else token
+            repo_token: str | None | git_ops.TokenProvider
+            if credential_provider is not None:
+                repo_token = partial(credential_provider, repo_full)
+            else:
+                repo_token = repo_tokens[repo_full] if repo_tokens is not None else token
             try:
                 retained = await self._discover(task_id, repo_full, repo_path)
                 wt = retained or self.wt_path(task_id, repo_full)
@@ -407,7 +414,14 @@ class TaskWorktree:
         ts = self._clock()
         self._registry[task_id] = [(rp, wt, ts) for rp, wt, _old in existing]
 
-    async def finalize(self, task_id: str, *, branch: str, token: str | None = None) -> bool:
+    async def finalize(
+        self,
+        task_id: str,
+        *,
+        branch: str,
+        token: str | None = None,
+        credential_provider: Callable[[str], Awaitable[str]] | None = None,
+    ) -> bool:
         """Remove only clean, published worktrees; keep recovery state on errors."""
         entries = self._registry.get(task_id)
         if not entries or not branch:
@@ -421,12 +435,27 @@ class TaskWorktree:
                 if status.strip():
                     logger.info("Task %s: retaining dirty worktree %s", task_id, wt_path)
                     return False
+                repo_token: str | None | git_ops.TokenProvider = token
+                if credential_provider is not None:
+                    rc, origin, err = await git_ops.run_git(
+                        ["remote", "get-url", "origin"], cwd=wt_path
+                    )
+                    match = re.fullmatch(
+                        r"(?:https://github\.com/|ssh://git@github\.com/|git@github\.com:)"
+                        r"([^/]+)/([^/]+)",
+                        origin.strip(),
+                        re.IGNORECASE,
+                    )
+                    if rc != 0 or match is None:
+                        raise ValueError("cannot identify GitHub repository for cleanup")
+                    owner, name = _repo_parts(f"{match[1]}/{match[2].removesuffix('.git')}")
+                    repo_token = partial(credential_provider, f"{owner}/{name}")
                 # Publishing uses HEAD:<branch>, including detached checkouts, without
                 # setting @{u}. Ask origin directly rather than trusting cached refs.
                 rc, remote, err = await git_ops.run_git(
                     ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
                     cwd=wt_path,
-                    token=token,
+                    token=repo_token,
                 )
                 if rc != 0 or not remote.strip():
                     raise RuntimeError(err or "remote branch unavailable")

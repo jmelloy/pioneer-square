@@ -77,7 +77,13 @@ async def test_open_pr_422_finds_existing_pr():
             )
 
     assert result == existing_url
-    mock_find.assert_awaited_once_with(branch=_BRANCH, worktree_path=_WORKTREE, token=_TOKEN)
+    mock_find.assert_awaited_once_with(
+        branch=_BRANCH,
+        worktree_path=_WORKTREE,
+        token=_TOKEN,
+        credential_provider=None,
+        repo="owner/repo",
+    )
     # Confirm the emit message mentions the branch
     emitted = " ".join(str(c) for c in [call.args[0] for call in emit.call_args_list])
     assert "422" in emitted
@@ -104,7 +110,13 @@ async def test_open_pr_422_no_existing_pr_returns_none():
             )
 
     assert result is None
-    mock_find.assert_awaited_once_with(branch=_BRANCH, worktree_path=_WORKTREE, token=_TOKEN)
+    mock_find.assert_awaited_once_with(
+        branch=_BRANCH,
+        worktree_path=_WORKTREE,
+        token=_TOKEN,
+        credential_provider=None,
+        repo="owner/repo",
+    )
 
 
 @pytest.mark.asyncio

@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 # emit(line, detail=None, level=...) — accepts an optional ``level`` kwarg that
 # types the line for the frontend. Lines emitted here are worker-owned status.
 EmitFn = Callable[..., Awaitable[None]]
+TokenProvider = Callable[[], Awaitable[str]]
 _LEVEL = "worker"
 
 # Matches a remote URL carrying inline credentials (https://<userinfo>@host/…).
@@ -55,12 +56,23 @@ def _auth_env(token: str | None) -> dict[str, str] | None:
     }
 
 
+async def resolve_token(token: str | None | TokenProvider) -> str | None:
+    """Resolve a deferred credential per operation; provider failures never fall back."""
+    if callable(token):
+        resolved = await token()
+        if not isinstance(resolved, str) or not resolved:
+            raise ValueError("credential provider returned an empty or invalid token")
+        return resolved
+    return token
+
+
 async def run_git(
-    args: list[str], cwd: str | None = None, token: str | None = None
+    args: list[str], cwd: str | None = None, token: str | None | TokenProvider = None
 ) -> tuple[int, str, str]:
     """Run a git command. *token*, when given, authenticates this call only."""
     logger.debug("git %s (cwd=%s)", " ".join(args), cwd or os.getcwd())
     started = time.monotonic()
+    token = await resolve_token(token)
     auth = _auth_env(token)
     proc = await asyncio.create_subprocess_exec(
         "git",
@@ -127,7 +139,9 @@ def repo_cache_path(repos_dir: str, repo_full: str) -> str:
     return os.path.join(repos_dir, owner, name)
 
 
-async def ensure_repo(repos_dir: str, repo_full: str, token: str | None = None) -> str | None:
+async def ensure_repo(
+    repos_dir: str, repo_full: str, token: str | None | TokenProvider = None
+) -> str | None:
     """Clone repo if absent, otherwise fast-forward to origin/HEAD. Returns local path.
 
     *token* authenticates this call only. It is deliberately NOT baked into the
@@ -163,7 +177,7 @@ async def ensure_repo(repos_dir: str, repo_full: str, token: str | None = None) 
 
 
 async def create_worktree(
-    repo_path: str, wt_path: str, branch: str, token: str | None = None
+    repo_path: str, wt_path: str, branch: str, token: str | None | TokenProvider = None
 ) -> bool:
     logger.info("Creating worktree at %s on branch %s (from %s)", wt_path, branch, repo_path)
     if not _mkdir_parent(wt_path):
@@ -186,7 +200,7 @@ async def create_worktree(
 
 
 async def attach_worktree(
-    repo_path: str, wt_path: str, branch: str, token: str | None = None
+    repo_path: str, wt_path: str, branch: str, token: str | None | TokenProvider = None
 ) -> bool:
     """Create a worktree that checks out an *existing* branch.
 
@@ -252,9 +266,10 @@ def gh_token_env(token: str | None) -> dict[str, str]:
 
 
 async def run_gh(
-    args: list[str], cwd: str | None = None, token: str | None = None
+    args: list[str], cwd: str | None = None, token: str | None | TokenProvider = None
 ) -> tuple[int, str, str]:
     """Run a gh command. *token*, when given, authenticates this call only."""
+    token = await resolve_token(token)
     auth = gh_token_env(token)
     proc = await asyncio.create_subprocess_exec(
         "gh",
@@ -272,7 +287,7 @@ async def run_gh(
 
 
 async def get_pr_head_branch(
-    repo_full: str, pr_number: int | str, token: str | None = None
+    repo_full: str, pr_number: int | str, token: str | None | TokenProvider = None
 ) -> str | None:
     """Look up a PR's head branch name via the ``gh`` CLI. Returns None on failure."""
     rc, out, _ = await run_gh(
@@ -296,7 +311,11 @@ async def get_pr_head_branch(
 
 
 async def checkout_pr_worktree(
-    repo_path: str, wt_path: str, pr_number: int | str, repo_full: str, token: str | None = None
+    repo_path: str,
+    wt_path: str,
+    pr_number: int | str,
+    repo_full: str,
+    token: str | None | TokenProvider = None,
 ) -> bool:
     """Create a worktree checked out to an existing PR's branch via ``gh pr checkout``.
 
@@ -341,7 +360,7 @@ async def prune_worktrees(repo_path: str) -> None:
 async def pull_repos(
     repos_dir: str,
     repos: list[str],
-    token: str | None,
+    token: str | None | TokenProvider,
     emit: EmitFn,
 ) -> None:
     """Refresh repos that are already cloned locally; skip repos not yet on disk.
