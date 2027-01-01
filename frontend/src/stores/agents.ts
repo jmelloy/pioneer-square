@@ -58,6 +58,7 @@ export const useAgentsStore = defineStore('agents', () => {
   const uiStore = useUiStore()
   const agents = ref<Agent[]>([])
   const workerLogs = ref<Record<string, LogEntry[]>>({})
+  const workerStateVersions = ref<Record<string, number>>({})
   let guildGeneration = 0
 
   // Unique workers derived from agent slots
@@ -277,6 +278,7 @@ export const useAgentsStore = defineStore('agents', () => {
     guildGeneration++
     agents.value = []
     workerLogs.value = {}
+    workerStateVersions.value = {}
     uiStore.resetWorkerAgentSelection()
   }
 
@@ -329,6 +331,7 @@ export const useAgentsStore = defineStore('agents', () => {
     } else if (data.type === 'worker-state') {
       // Worker connectivity (e.g. online) is not an agent execution state.
       updateWorkerIdentity(data.workerId, data.name, data.avatarId)
+      workerStateVersions.value[data.workerId] = (workerStateVersions.value[data.workerId] ?? 0) + 1
     } else if (data.type === 'agent-state') {
       updateAgentState(
         data.agentId,
@@ -365,6 +368,7 @@ export const useAgentsStore = defineStore('agents', () => {
     agents,
     workers,
     workerLogs,
+    workerStateVersions,
     registerAgent,
     updateAgentState,
     addLog,

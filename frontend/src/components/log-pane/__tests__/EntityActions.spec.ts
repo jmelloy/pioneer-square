@@ -18,7 +18,12 @@ const uuid = expect.stringMatching(/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i
 
 beforeEach(() => {
   setActivePinia(createPinia())
-  vi.stubGlobal('fetch', request.mockReset())
+  vi.stubGlobal(
+    'fetch',
+    request
+      .mockReset()
+      .mockResolvedValue(Response.json({ tool: 'claude', tools: ['claude'], models: {} })),
+  )
   useGuildStore().currentGuild = { id: 'guild-1' }
   useAuthStore().loginToken = 'test-token'
 })
@@ -27,7 +32,7 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-function workerPanel() {
+async function workerPanel() {
   const agents = useAgentsStore()
   agents.registerAgent({ agentId: 'a-busy', workerId: 'w-1', state: 'working' })
   agents.registerAgent({ agentId: 'a-other', workerId: 'w-2', state: 'idle' })
@@ -37,6 +42,7 @@ function workerPanel() {
   const wrapper = mount(EntityActions, {
     props: { kind: 'worker', id: 'w-1', entityState: 'working' },
   })
+  await flushPromises()
   return { wrapper, agents, run, open }
 }
 
@@ -348,6 +354,156 @@ describe('task actions', () => {
 })
 
 describe('worker actions', () => {
+  it('quick-starts with the worker default tool and no advanced configuration', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: 'pi', tools: ['pi'], models: {} }))
+    const { wrapper, run, open } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.find('.tool-select').exists()).toBe(false)
+    expect(wrapper.find('.model-input').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('WORKER ACTIONS')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-free', {
+      requestId: uuid,
+      tool: 'pi',
+      prompt: 'Start an interactive session and wait for my instructions.',
+      model: '',
+      provider: '',
+    })
+    expect(open).toHaveBeenCalledWith('t-new')
+    expect(useUiStore().selectedTaskId).toBe('t-new')
+  })
+
+  it('uses worker Pi models and submits the selected provider/model pair', async () => {
+    request.mockResolvedValueOnce(
+      Response.json({
+        tool: 'pi',
+        tools: ['pi', 'claude'],
+        models: {
+          pi: [
+            { provider: 'amazon-bedrock', id: 'shared-model', name: 'Bedrock model' },
+            { provider: 'openai', id: 'shared-model', name: 'OpenAI model' },
+          ],
+        },
+      }),
+    )
+    const { wrapper, run } = await workerPanel()
+    const options = wrapper.get('select.model-input').findAll('option')
+    expect(options.map((option) => option.text())).toEqual([
+      'model (optional)',
+      'amazon-bedrock / Bedrock model',
+      'openai / OpenAI model',
+    ])
+    await wrapper.get('select.model-input').setValue('openai/shared-model')
+    expect(wrapper.get<HTMLInputElement>('.provider-input').element.value).toBe('openai')
+    await wrapper.get('input.prompt-input').setValue('Help me')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith(
+      'a-free',
+      expect.objectContaining({ model: 'shared-model', provider: 'openai' }),
+    )
+    await wrapper.get('.tool-select').setValue('claude')
+    await wrapper.get('.tool-select').setValue('pi')
+    expect(wrapper.get<HTMLSelectElement>('select.model-input').element.value).toBe('')
+    expect(wrapper.get<HTMLInputElement>('.provider-input').element.value).toBe('')
+  })
+
+  it('refreshes capabilities when a newly connected worker finishes registration', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: null, tools: [], models: {} }))
+    const { wrapper, agents, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+    request.mockResolvedValueOnce(
+      Response.json({
+        tool: 'pi',
+        tools: ['pi'],
+        models: { pi: [{ provider: 'openai', id: 'new-model', name: 'New model' }] },
+      }),
+    )
+    agents.handleWebSocketMessage({ type: 'worker-state', workerId: 'w-1', state: 'online' })
+    await flushPromises()
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeUndefined()
+    await wrapper.get('.expand-toggle').trigger('click')
+    expect(wrapper.get('select.model-input').text()).toContain('openai / New model')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-free', expect.objectContaining({ tool: 'pi' }))
+  })
+
+  it('uses an available tool instead of an unavailable configured primary', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: 'claude', tools: ['pi'], models: {} }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-free', expect.objectContaining({ tool: 'pi' }))
+  })
+
+  it('uses the first supported tool when the worker has no primary tool', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: null, tools: ['codex'], models: {} }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith(
+      'a-free',
+      expect.objectContaining({ tool: 'codex', model: '', provider: '' }),
+    )
+  })
+
+  it('does not apply late capabilities from a previously selected worker', async () => {
+    let finish!: (response: Response) => void
+    request.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+    request.mockResolvedValueOnce(Response.json({ tool: 'pi', tools: ['pi'], models: {} }))
+    await wrapper.setProps({ id: 'w-2' })
+    await flushPromises()
+    finish(Response.json({ tool: 'codex', tools: ['codex'], models: {} }))
+    await flushPromises()
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith('a-other', expect.objectContaining({ tool: 'pi' }))
+  })
+
+  it('keeps manual Pi model entry when a legacy worker has no catalog', async () => {
+    request.mockResolvedValueOnce(Response.json({ tool: 'pi', tools: ['pi'], models: {} }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.get('.tool-select').setValue('pi')
+    expect(wrapper.find('input.model-input').exists()).toBe(true)
+    expect(wrapper.find('.provider-input').exists()).toBe(true)
+    await wrapper.get('input.model-input').setValue('manual-model')
+    await wrapper.get('.provider-input').setValue('custom-provider')
+    await wrapper.get('.provider-input').trigger('input')
+    await wrapper.get('input.prompt-input').setValue('Help me')
+    await wrapper.get('.run-btn').trigger('click')
+    await flushPromises()
+    expect(run).toHaveBeenCalledWith(
+      'a-free',
+      expect.objectContaining({ model: 'manual-model', provider: 'custom-provider' }),
+    )
+  })
+
+  it('blocks quick start until defaults load and allows retry after a load error', async () => {
+    request.mockResolvedValueOnce(Response.json({ detail: 'Unavailable' }, { status: 503 }))
+    const { wrapper, run } = await workerPanel()
+    await wrapper.setProps({ quickStart: true })
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[role="alert"]').text()).toContain('Unavailable')
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.run-btn').attributes('disabled')).toBeUndefined()
+    expect(run).not.toHaveBeenCalled()
+    await wrapper.get('.expand-toggle').trigger('click')
+    expect(wrapper.find('.tool-select').exists()).toBe(true)
+  })
+
   it.each(['agent', 'worker'] as const)('hides the %s launcher for viewers', async (kind) => {
     const guild = useGuildStore().currentGuild
     guild.can_start_interactive = false
@@ -359,7 +515,7 @@ describe('worker actions', () => {
   })
 
   it('starts an interactive session on a free slot and opens its task', async () => {
-    const { wrapper, run, open } = workerPanel()
+    const { wrapper, run, open } = await workerPanel()
     await wrapper.find('input.prompt-input').setValue('  Help me explore this repo  ')
     await wrapper.find('input.prompt-input').trigger('keydown', { key: 'Enter' })
     await flushPromises()
@@ -375,7 +531,7 @@ describe('worker actions', () => {
   })
 
   it('disables starting when all slots are occupied and reacts when one becomes free', async () => {
-    const { wrapper, agents, run } = workerPanel()
+    const { wrapper, agents, run } = await workerPanel()
     agents.updateAgentState('a-free', 'working')
     await flushPromises()
     expect(wrapper.text()).toContain('No free agent slots')
@@ -387,7 +543,7 @@ describe('worker actions', () => {
   })
 
   it('keeps the prompt and reports a failed session start', async () => {
-    const { wrapper, run, open } = workerPanel()
+    const { wrapper, run, open } = await workerPanel()
     run.mockRejectedValue(new Error('Agent is already running'))
     await wrapper.find('input.prompt-input').setValue('Help me')
     await wrapper.find('.run-btn').trigger('click')
@@ -402,7 +558,7 @@ describe('worker actions', () => {
   })
 
   it('blocks duplicate starts while the first request is pending', async () => {
-    const { wrapper, run } = workerPanel()
+    const { wrapper, run } = await workerPanel()
     let finish!: (value: unknown) => void
     run.mockReturnValue(
       new Promise((resolve) => {
@@ -419,7 +575,7 @@ describe('worker actions', () => {
   })
 
   it('does not start sessions on offline workers', async () => {
-    const { wrapper, run } = workerPanel()
+    const { wrapper, run } = await workerPanel()
     await wrapper.setProps({ entityState: 'offline' })
     expect(wrapper.find('.run-btn').attributes('disabled')).toBeDefined()
     await wrapper.find('input.prompt-input').trigger('keydown', { key: 'Enter' })
@@ -450,7 +606,7 @@ describe('worker actions', () => {
   })
 
   it('asks for confirmation on worker cancellation without fetching per-row controls', async () => {
-    const { wrapper } = workerPanel()
+    const { wrapper } = await workerPanel()
     const tasks = useTasksStore()
     tasks.tasks = [{ id: 't-1', name: 'Review', state: 'working', worker_id: 'w-1' }]
     const confirm = vi.fn().mockReturnValue(false)
@@ -459,11 +615,12 @@ describe('worker actions', () => {
     await wrapper.findAll('.task-select').at(-1).setValue('t-1')
     await wrapper.get('.cancel-btn').trigger('click')
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('Review (t-1)'))
-    expect(request).not.toHaveBeenCalled()
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(request.mock.calls[0]![0]).toBe('/guilds/guild-1/workers/w-1/capabilities')
   })
 
   it('only shows task actions when relevant tasks exist', async () => {
-    const { wrapper } = workerPanel()
+    const { wrapper } = await workerPanel()
     await wrapper.find('button.expand-toggle').trigger('click')
     expect(wrapper.text()).toContain('ASSIGN TASK')
     expect(wrapper.text()).not.toContain('SEND FOLLOWUP')

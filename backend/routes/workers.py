@@ -117,6 +117,18 @@ class SpawnCredentialsResponse(BaseModel):
     guild_tool_env_vars: dict[str, list[MaskedSpawnEnvVar]]
 
 
+class WorkerCapabilityModel(BaseModel):
+    provider: str
+    id: str
+    name: str
+
+
+class WorkerCapabilitiesResponse(BaseModel):
+    tool: str | None
+    tools: list[str]
+    models: dict[str, list[WorkerCapabilityModel]]
+
+
 class AssignedWorkerTaskResponse(BaseModel):
     id: str
     worker_id: str
@@ -634,6 +646,34 @@ async def get_spawn_credentials(
         if kv
     }
     return {"guild_env_vars": guild_env_vars, "guild_tool_env_vars": guild_tool_env_vars}
+
+
+@router.get(
+    "/guilds/{guild_id}/workers/{worker_id}/capabilities", response_model=WorkerCapabilitiesResponse
+)
+async def get_worker_capabilities(
+    guild_id: str,
+    worker_id: str,
+    _user: str = Depends(require_member()),
+    db: AsyncSession = Depends(get_db_dep),
+):
+    guild_pk = await get_guild_pk(db, guild_id)
+    if guild_pk is None:
+        raise HTTPException(status_code=404, detail="Guild not found")
+    result = await db.exec(
+        select(Worker).where(col(Worker.id) == worker_id, col(Worker.guild_id) == guild_pk)
+    )
+    worker = result.one_or_none()
+    if worker is None:
+        raise HTTPException(status_code=404, detail="Worker not found")
+    return {
+        "tool": worker.tool,
+        "tools": json.loads(worker.tools),
+        "models": {
+            tool: [{**model, "name": model.get("name") or model["id"]} for model in models]
+            for tool, models in (worker.available_models or {}).items()
+        },
+    }
 
 
 @router.post(

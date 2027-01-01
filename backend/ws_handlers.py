@@ -77,6 +77,7 @@ from ws_types import (
     WorkerDisconnectMsg,
     WorkerPongMsg,
     WorkerRegisterMsg,
+    WorkerStateMsg,
     parse_inbound_message,
 )
 
@@ -745,12 +746,18 @@ async def handle_worker_register(ctx: WSContext, msg: WorkerRegisterMsg) -> None
         resolved = await _resolve_user_identifier(ctx.db, user_ident)
         if resolved:
             update_vals["user_id"] = resolved
-    await ctx.db.exec(
+    result = await ctx.db.exec(
         update(Worker)
         .where(col(Worker.id) == worker_id, col(Worker.guild_id) == ctx.guild_pk)
         .values(**update_vals)
+        .returning(col(Worker.name), col(Worker.avatar_id))
     )
+    name, avatar_id = result.one()
     await ctx.db.commit()
+    await broadcast_msg(
+        ctx.guild_id,
+        WorkerStateMsg(workerId=worker_id, state="online", name=name, avatarId=avatar_id),
+    )
     # Query the DB for agents belonging to this specific worker so the count
     # is accurate even when multiple workers share the same WS connection or
     # agents from previous sessions are still tracked in joined_agents.

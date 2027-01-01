@@ -29,8 +29,10 @@ import database as database_module  # noqa: E402
 import discord_notifier  # noqa: E402
 import main as main_module  # noqa: E402
 from _test_config import TEST_DATABASE_URL  # noqa: E402
+from events import broadcast_msg  # noqa: E402
 from foreman import triggers  # noqa: E402
-from helpers import insert_guild, insert_task, insert_worker, raw_conn  # noqa: E402
+from helpers import _sync_session, insert_guild, insert_task, insert_worker, raw_conn  # noqa: E402
+from models import Worker  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -114,6 +116,7 @@ def test_worker_online_notifies_foreman(client, suffix, org_fields, expected_org
                     **org_fields,
                 }
             )
+            assert ws.receive_json()["type"] == "worker-state"
             # Sync: ping/pong ensures the server has fully processed
             # worker-register (including db.commit()) before we close the
             # WebSocket.  Without this, the close frame can arrive while
@@ -121,7 +124,8 @@ def test_worker_online_notifies_foreman(client, suffix, org_fields, expected_org
             # which delivers a CancelledError that corrupts the asyncpg
             # connection and causes InterfaceError in the finally block.
             ws.send_json({"type": "ping"})
-            ws.receive_json()  # pong
+            while ws.receive_json()["type"] != "pong":
+                pass
 
     online = [(e, m) for e, m in triggered if e == "worker-online"]
     assert online, f"Expected worker-online trigger, got: {triggered}"
@@ -142,6 +146,63 @@ def test_worker_online_notifies_foreman(client, suffix, org_fields, expected_org
         row = cur.fetchone()
         assert row["org"] == expected_org
         assert row["state"] == "offline"
+
+
+def test_worker_register_broadcasts_committed_capabilities_and_preserves_identity(client):
+    test_client, db_url = client
+    guild_id = "nfy-capabilities"
+    worker_id = "w-nfy-capabilities"
+    insert_guild(db_url, guild_id, owner_user_id=None)
+    insert_worker(db_url, guild_id, worker_id)
+    with _sync_session(db_url) as db:
+        worker = db.get(Worker, worker_id)
+        worker.name = "Steamwright"
+        worker.avatar_id = "existing-avatar"
+        db.commit()
+    models = {"pi": [{"provider": "openai-codex", "id": "gpt-5.5"}]}
+
+    async def broadcast_after_commit(guild, message, *args, **kwargs):
+        if message.type == "worker-state":
+            # A separate connection must see the catalog before the event is sent.
+            with _sync_session(db_url) as db:
+                worker = db.get(Worker, worker_id)
+                assert worker.available_models == models
+                assert worker.tool == "pi"
+                assert worker.tools == '["pi"]'
+        await broadcast_msg(guild, message, *args, **kwargs)
+
+    with (
+        patch("ws_handlers.broadcast_msg", side_effect=broadcast_after_commit),
+        patch.object(triggers, "trigger_foreman", new=AsyncMock()),
+    ):
+        with test_client.websocket_connect(f"/ws/{guild_id}") as ws:
+            ws.send_json(
+                {
+                    "type": "join",
+                    "agentId": "a-nfy-capabilities",
+                    "agentType": "worker",
+                    "workerId": worker_id,
+                }
+            )
+            assert ws.receive_json()["type"] == "agent-joined"
+            ws.send_json(
+                {
+                    "type": "worker-register",
+                    "workerId": worker_id,
+                    "tool": "pi",
+                    "tools": ["pi"],
+                    "models": models,
+                }
+            )
+            assert ws.receive_json() == {
+                "type": "worker-state",
+                "workerId": worker_id,
+                "state": "online",
+                "name": "Steamwright",
+                "avatarId": "existing-avatar",
+            }
+            ws.send_json({"type": "ping"})
+            assert ws.receive_json()["type"] == "pong"
 
 
 def test_worker_graceful_offline_notifies_foreman(client):
@@ -248,12 +309,11 @@ def test_worker_online_does_not_notify_discord(client):
                     "tools": ["claude"],
                 }
             )
-            # handle_worker_register no longer spawns any background tasks (the
-            # discord_notifier spawn call was removed), so once the ping is
-            # processed we know notify() would already have been called if it
-            # were going to be.
+            assert ws.receive_json()["type"] == "worker-state"
+            # The pong proves the registration handler finished before checking notify().
             ws.send_json({"type": "ping"})
-            ws.receive_json()  # pong
+            while ws.receive_json()["type"] != "pong":
+                pass
 
         mock_notify.assert_not_called()
 
@@ -978,8 +1038,10 @@ def test_worker_online_fires_for_correct_guild(client):
                     "tools": ["claude"],
                 }
             )
+            assert ws.receive_json()["type"] == "worker-state"
             ws.send_json({"type": "ping"})
-            ws.receive_json()  # pong
+            while ws.receive_json()["type"] != "pong":
+                pass
 
     online = [(e, m) for e, m in triggered if e == "worker-online"]
     assert online, f"Expected worker-online for own guild, got: {triggered}"

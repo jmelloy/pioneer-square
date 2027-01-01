@@ -5288,6 +5288,68 @@
         "title": "ValidationError",
         "type": "object"
       },
+      "WorkerCapabilitiesResponse": {
+        "properties": {
+          "models": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/components/schemas/WorkerCapabilityModel"
+              },
+              "type": "array"
+            },
+            "title": "Models",
+            "type": "object"
+          },
+          "tool": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool"
+          },
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Tools",
+            "type": "array"
+          }
+        },
+        "required": [
+          "tool",
+          "tools",
+          "models"
+        ],
+        "title": "WorkerCapabilitiesResponse",
+        "type": "object"
+      },
+      "WorkerCapabilityModel": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "provider": {
+            "title": "Provider",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "id",
+          "name"
+        ],
+        "title": "WorkerCapabilityModel",
+        "type": "object"
+      },
       "WorkerCreate": {
         "properties": {
           "github_token": {
@@ -12593,6 +12655,59 @@
           }
         },
         "summary": "Create Worker"
+      }
+    },
+    "/guilds/{guild_id}/workers/{worker_id}/capabilities": {
+      "get": {
+        "operationId": "get_worker_capabilities_guilds__guild_id__workers__worker_id__capabilities_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "guild_id",
+            "required": true,
+            "schema": {
+              "title": "Guild Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "worker_id",
+            "required": true,
+            "schema": {
+              "title": "Worker Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkerCapabilitiesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Worker Capabilities"
       }
     },
     "/guilds/{guild_id}/workers/{worker_id}/message": {

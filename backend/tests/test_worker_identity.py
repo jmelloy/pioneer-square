@@ -370,6 +370,13 @@ def test_websocket_join_and_initialization_publish_stored_avatar(
     with http.websocket_connect(f"/ws/{guild_slug}") as ws:
         assert join(ws).get("workerAvatarId") is None
         ws.send_json({"type": "worker-register", "workerId": worker_id, "hostname": "factory"})
+        assert ws.receive_json() == {
+            "type": "worker-state",
+            "workerId": worker_id,
+            "state": "online",
+            "name": "Legacy name" if outcome == "legacy" else fallback,
+            "avatarId": None,
+        }
         while (message := ws.receive_json())["type"] != "worker-state":
             pass
         worker = read_worker(db_url, worker_id)
