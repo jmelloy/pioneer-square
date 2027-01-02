@@ -217,13 +217,13 @@ Keep the iOS icon opaque and square; the Mac sizes include the rounded corners a
 ## Generated REST client (#1871)
 
 [`openapi.json`](openapi.json) is the full server-owned FastAPI contract, not a
-hand-maintained mobile spec. `OpenAPIPilot/openapi-generator-config.yaml` selects
+hand-maintained mobile spec. `PioneerAPI/openapi-generator-config.yaml` selects
 22 schema-backed operations with `generate: [types, client]`: account, guild list,
 native login/exchange/logout, push registration/removal, usage summary, interactive
 start, conversation list/get/start/post/rename/status/check-in, PR summary/file,
 task-action options/submission, and single/bulk notification acknowledgement.
 
-The app imports the local `GeneratedAPI` Swift package product. Generated DTOs
+The app imports the local `PioneerAPI` package’s `GeneratedAPI` library product. Generated DTOs
 replace account, guild, native login, conversation, push registration, usage summary
 and contribution, interactive request/receipt, conversation receipts/bodies, PRs and
 nested files/checks/comments, task-action options/requests/receipts, and notifications.
@@ -438,7 +438,7 @@ A miss builds the pinned tool; a hit executes it directly without `swift run`.
 `OPENAPI_GENERATOR` selects that executable; without it, `check-openapi.sh` builds
 the tool locally before execution. Regenerate committed Swift types with the
 schema export command above when the backend schema or generation inputs change.
-CI still verifies generated-code drift and runs all pilot tests.
+CI still verifies generated-code drift and runs all API integration tests.
 The full SwiftPM `.build` and Xcode simulator caches remain disabled: their restore
 cost exceeded their measured savings in PR #1891. Neither covers the standalone
 raw-`swiftc` builds or simulator state.

@@ -47,7 +47,7 @@ private final class FixtureServer: URLProtocol, @unchecked Sendable {
 }
 
 @MainActor
-final class OpenAPIPilotTests: XCTestCase {
+final class PioneerAPITests: XCTestCase {
     private func fixture(_ name: String) throws -> Data {
         try Data(contentsOf: XCTUnwrap(
             Bundle.module.url(forResource: name, withExtension: "json", subdirectory: "Fixtures")))

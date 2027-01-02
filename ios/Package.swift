@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "OpenAPIPilot",
+    name: "PioneerAPI",
     platforms: [.iOS(.v18), .macOS(.v15)],
     products: [
         .library(name: "GeneratedAPI", type: .dynamic, targets: ["GeneratedAPI"]),
@@ -15,7 +15,7 @@ let package = Package(
         .target(
             name: "GeneratedAPI",
             dependencies: [.product(name: "OpenAPIRuntime", package: "swift-openapi-runtime")],
-            path: "OpenAPIPilot",
+            path: "PioneerAPI",
             exclude: [
                 "Tests", "openapi-generator-config.yaml", "prepare_openapi.py", "test_prepare_openapi.py",
                 "extend_enums.py", "test_extend_enums.py",
@@ -29,9 +29,9 @@ let package = Package(
             exclude: ["Assets.xcassets", "PioneerSquareApp.swift"]
         ),
         .testTarget(
-            name: "OpenAPIPilotTests",
+            name: "PioneerAPITests",
             dependencies: ["GeneratedAPI", "HandwrittenApp"],
-            path: "OpenAPIPilot/Tests",
+            path: "PioneerAPI/Tests",
             resources: [.copy("Fixtures")]
         ),
     ]

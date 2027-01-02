@@ -1,4 +1,4 @@
-"""Prepare temporary pilot input; never modify the canonical server export."""
+"""Prepare temporary generator input; never modify the canonical server export."""
 
 import copy
 import json
