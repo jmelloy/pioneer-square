@@ -6,7 +6,7 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 
 # Preserve the app's ../ local package reference without changing the shipping sources.
-cp -R ../Package.swift ../Package.resolved ../OpenAPIPilot "$scratch/"
+cp -R ../Package.swift ../Package.resolved ../PioneerAPI "$scratch/"
 fixture="$scratch/PioneerSquare"
 mkdir "$fixture"
 # Build the real views in a disposable fixture app, never an auth bypass in the shipping app.
