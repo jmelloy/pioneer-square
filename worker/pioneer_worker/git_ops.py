@@ -66,13 +66,44 @@ async def resolve_token(token: str | None | TokenProvider) -> str | None:
     return token
 
 
+async def _validate_destination(
+    cwd: str | None, expected_repo: str, target: str = "origin"
+) -> None:
+    """Check effective URLs locally before requesting or using a repository credential."""
+    if not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", expected_repo
+    ) or not expected_repo.split("/")[-1].strip("."):
+        raise ValueError("invalid expected GitHub repository")
+    command = (
+        ["remote", "get-url", "--all", "origin"]
+        if target == "origin"
+        else ["ls-remote", "--get-url", target]
+    )
+    rc, out, _ = await run_git(command, cwd=cwd)
+    urls = out.splitlines()
+    canonical = f"https://github.com/{expected_repo}".lower()
+    if rc != 0 or len(urls) != 1 or urls[0].lower() not in (canonical, f"{canonical}.git"):
+        raise ValueError(f"Git destination does not match expected repository {expected_repo}")
+
+
 async def run_git(
-    args: list[str], cwd: str | None = None, token: str | None | TokenProvider = None
+    args: list[str],
+    cwd: str | None = None,
+    token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> tuple[int, str, str]:
-    """Run a git command. *token*, when given, authenticates this call only."""
+    """Run git; optionally bind origin (or the clone URL) to *expected_repo*."""
     logger.debug("git %s (cwd=%s)", " ".join(args), cwd or os.getcwd())
     started = time.monotonic()
+    destination = args[1] if args[0] == "clone" else "origin"
+    if expected_repo is not None:
+        await _validate_destination(cwd, expected_repo, destination)
+    deferred = callable(token)
     token = await resolve_token(token)
+    # Refresh may await while another task changes the shared remote configuration.
+    if expected_repo is not None and deferred:
+        await _validate_destination(cwd, expected_repo, destination)
     auth = _auth_env(token)
     proc = await asyncio.create_subprocess_exec(
         "git",
@@ -140,7 +171,11 @@ def repo_cache_path(repos_dir: str, repo_full: str) -> str:
 
 
 async def ensure_repo(
-    repos_dir: str, repo_full: str, token: str | None | TokenProvider = None
+    repos_dir: str,
+    repo_full: str,
+    token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> str | None:
     """Clone repo if absent, otherwise fast-forward to origin/HEAD. Returns local path.
 
@@ -150,6 +185,7 @@ async def ensure_repo(
     token would silently serve everyone else's tasks — and outlive its own
     validity.
     """
+    destination = {"expected_repo": expected_repo} if expected_repo is not None else {}
     parts = repo_full.split("/", 1)
     if len(parts) != 2:
         logger.error("ensure_repo: malformed repo name %r", repo_full)
@@ -162,7 +198,7 @@ async def ensure_repo(
         logger.info("Cloning %s into %s", repo_full, local_path)
         if not _mkdir_parent(local_path):
             return None
-        rc, _, _ = await run_git(["clone", remote_url, local_path], token=token)
+        rc, _, _ = await run_git(["clone", remote_url, local_path], token=token, **destination)
         if rc != 0:
             logger.error("Clone failed for %s (rc=%d)", repo_full, rc)
             return None
@@ -170,19 +206,25 @@ async def ensure_repo(
     else:
         await scrub_remote_credentials(local_path)
         logger.debug("Fetching latest for %s at %s", repo_full, local_path)
-        await run_git(["fetch", "origin"], cwd=local_path, token=token)
+        await run_git(["fetch", "origin"], cwd=local_path, token=token, **destination)
         await run_git(["merge", "--ff-only", "origin/HEAD"], cwd=local_path)
 
     return local_path
 
 
 async def create_worktree(
-    repo_path: str, wt_path: str, branch: str, token: str | None | TokenProvider = None
+    repo_path: str,
+    wt_path: str,
+    branch: str,
+    token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> bool:
+    destination = {"expected_repo": expected_repo} if expected_repo is not None else {}
     logger.info("Creating worktree at %s on branch %s (from %s)", wt_path, branch, repo_path)
     if not _mkdir_parent(wt_path):
         return False
-    await run_git(["fetch", "origin"], cwd=repo_path, token=token)
+    await run_git(["fetch", "origin"], cwd=repo_path, token=token, **destination)
     rc, _, _ = await run_git(
         ["worktree", "add", "-b", branch, wt_path, "origin/HEAD"],
         cwd=repo_path,
@@ -200,7 +242,12 @@ async def create_worktree(
 
 
 async def attach_worktree(
-    repo_path: str, wt_path: str, branch: str, token: str | None | TokenProvider = None
+    repo_path: str,
+    wt_path: str,
+    branch: str,
+    token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> bool:
     """Create a worktree that checks out an *existing* branch.
 
@@ -209,6 +256,7 @@ async def attach_worktree(
     sweep) attaches a fresh worktree to ``origin/<branch>`` so it can keep
     iterating on the same PR.
     """
+    destination = {"expected_repo": expected_repo} if expected_repo is not None else {}
     logger.info(
         "Attaching worktree at %s to existing branch %s (from %s)", wt_path, branch, repo_path
     )
@@ -216,7 +264,10 @@ async def attach_worktree(
         return False
     remote_ref = f"refs/remotes/origin/{branch}"
     fetched, _, _ = await run_git(
-        ["fetch", "origin", f"+refs/heads/{branch}:{remote_ref}"], cwd=repo_path, token=token
+        ["fetch", "origin", f"+refs/heads/{branch}:{remote_ref}"],
+        cwd=repo_path,
+        token=token,
+        **destination,
     )
     local_rc, local_head, _ = await run_git(
         ["rev-parse", "--verify", f"refs/heads/{branch}"], cwd=repo_path
@@ -266,10 +317,19 @@ def gh_token_env(token: str | None) -> dict[str, str]:
 
 
 async def run_gh(
-    args: list[str], cwd: str | None = None, token: str | None | TokenProvider = None
+    args: list[str],
+    cwd: str | None = None,
+    token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> tuple[int, str, str]:
-    """Run a gh command. *token*, when given, authenticates this call only."""
+    """Run gh; optionally bind the checkout's origin to *expected_repo*."""
+    if expected_repo is not None:
+        await _validate_destination(cwd, expected_repo)
+    deferred = callable(token)
     token = await resolve_token(token)
+    if expected_repo is not None and deferred:
+        await _validate_destination(cwd, expected_repo)
     auth = gh_token_env(token)
     proc = await asyncio.create_subprocess_exec(
         "gh",
@@ -316,6 +376,8 @@ async def checkout_pr_worktree(
     pr_number: int | str,
     repo_full: str,
     token: str | None | TokenProvider = None,
+    *,
+    expected_repo: str | None = None,
 ) -> bool:
     """Create a worktree checked out to an existing PR's branch via ``gh pr checkout``.
 
@@ -325,10 +387,13 @@ async def checkout_pr_worktree(
     ``gh pr checkout --detach`` resolves the head (including cross-fork PRs)
     without claiming a branch already checked out by an implementation task.
     """
+    destination = {"expected_repo": expected_repo} if expected_repo is not None else {}
+    if expected_repo is not None and repo_full.lower() != expected_repo.lower():
+        raise ValueError("PR repository does not match expected repository")
     logger.info("Checking out PR #%s (%s) into worktree %s", pr_number, repo_full, wt_path)
     if not _mkdir_parent(wt_path):
         return False
-    await run_git(["fetch", "origin"], cwd=repo_path, token=token)
+    await run_git(["fetch", "origin"], cwd=repo_path, token=token, **destination)
     rc, _, _ = await run_git(["worktree", "add", "--detach", wt_path, "origin/HEAD"], cwd=repo_path)
     if rc != 0:
         logger.error("Detached worktree add failed at %s (rc=%d)", wt_path, rc)
@@ -337,6 +402,7 @@ async def checkout_pr_worktree(
         ["pr", "checkout", str(pr_number), "--repo", repo_full, "--detach"],
         cwd=wt_path,
         token=token,
+        **destination,
     )
     if rc != 0:
         logger.error("gh pr checkout failed for PR #%s (%s) in %s", pr_number, repo_full, wt_path)
@@ -362,12 +428,15 @@ async def pull_repos(
     repos: list[str],
     token: str | None | TokenProvider,
     emit: EmitFn,
+    *,
+    expected_repo: str | None = None,
 ) -> None:
     """Refresh repos that are already cloned locally; skip repos not yet on disk.
 
     Repos are cloned lazily the first time a task needs them, so this function
     only fast-forwards existing clones rather than triggering upfront clones.
     """
+    destination = {"expected_repo": expected_repo} if expected_repo is not None else {}
     logger.debug("pull_repos: refreshing %d repo(s)", len(repos))
     for repo_full in repos:
         parts = repo_full.split("/", 1)
@@ -381,7 +450,7 @@ async def pull_repos(
             logger.debug("pull_repos: %s not cloned yet — will clone on demand", repo_full)
             continue
         await scrub_remote_credentials(local_path)
-        rc, _, err = await run_git(["fetch", "origin"], cwd=local_path, token=token)
+        rc, _, err = await run_git(["fetch", "origin"], cwd=local_path, token=token, **destination)
         await run_git(["merge", "--ff-only", "origin/HEAD"], cwd=local_path)
         if rc == 0:
             logger.debug("pull_repos: pulled %s", repo_full)

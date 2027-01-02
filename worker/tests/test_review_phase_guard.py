@@ -299,7 +299,12 @@ async def test_review_phase_checks_out_pr_branch_via_gh(caplog: pytest.LogCaptur
     )
     checkout_credentials = mock_checkout.await_args.args[4]
     mock_checkout.assert_awaited_once_with(
-        "/tmp/fake-repo", expected_wt_path, 42, "owner/repo", checkout_credentials
+        "/tmp/fake-repo",
+        expected_wt_path,
+        42,
+        "owner/repo",
+        checkout_credentials,
+        expected_repo="owner/repo",
     )
     assert await checkout_credentials() == "task-token"
     mock_create_worktree.assert_not_called()
@@ -411,7 +416,12 @@ async def test_review_prefers_pr_number_over_issue_number():
     worker._task_github_token.assert_awaited_with("t-revpr", repo="owner/repo", operation="read")
     checkout_credentials = mock_co.await_args.args[4]
     mock_co.assert_awaited_once_with(
-        "/tmp/fake-repo", expected_wt_path, 99, "owner/repo", checkout_credentials
+        "/tmp/fake-repo",
+        expected_wt_path,
+        99,
+        "owner/repo",
+        checkout_credentials,
+        expected_repo="owner/repo",
     )
     assert await checkout_credentials() == "task-token"
     mock_create_worktree.assert_not_called()

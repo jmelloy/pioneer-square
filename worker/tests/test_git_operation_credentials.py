@@ -1,6 +1,7 @@
 """Deferred credentials are resolved at each git/gh network boundary (#1883)."""
 
 import base64
+import os
 from pathlib import Path
 from unittest.mock import AsyncMock
 
@@ -99,7 +100,9 @@ async def test_pr_checkout_refreshes_between_git_fetch_and_gh_checkout(tmp_path,
 
 
 @pytest.fixture
-def repos(tmp_path):
+def repos(tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     result = []
     for owner in ("first", "second"):
         origin = tmp_path / "origins" / owner
@@ -110,8 +113,35 @@ def repos(tmp_path):
     return result
 
 
+@pytest.fixture
+async def github_transport(repos, monkeypatch):
+    """Keep validation real, but route only network subprocesses to local origins."""
+    rewrites = []
+    for repo, path in repos:
+        rc, origin, _ = await git_ops.run_git(["remote", "get-url", "origin"], cwd=path)
+        assert rc == 0
+        canonical = f"https://github.com/{repo}.git"
+        rewrites.append((origin.strip(), canonical))
+        _git(["remote", "set-url", "origin", canonical], cwd=path)
+    execute = git_ops.asyncio.create_subprocess_exec
+
+    async def local_network(*args, **kwargs):
+        if args[:2] in (("git", "fetch"), ("git", "ls-remote")) and "--get-url" not in args:
+            env = dict(kwargs["env"] or os.environ)
+            count = int(env.get("GIT_CONFIG_COUNT", "0"))
+            for local, canonical in rewrites:
+                env[f"GIT_CONFIG_KEY_{count}"] = f"url.{local}.insteadOf"
+                env[f"GIT_CONFIG_VALUE_{count}"] = canonical
+                count += 1
+            env["GIT_CONFIG_COUNT"] = str(count)
+            kwargs["env"] = env
+        return await execute(*args, **kwargs)
+
+    monkeypatch.setattr(git_ops.asyncio, "create_subprocess_exec", local_network)
+
+
 async def test_acquire_refreshes_each_repo_through_attach_probe_and_create(
-    tmp_path, repos, monkeypatch
+    tmp_path, repos, monkeypatch, github_transport
 ):
     requested = []
     network_tokens = []
@@ -146,7 +176,9 @@ async def test_acquire_refreshes_each_repo_through_attach_probe_and_create(
     assert network_tokens == [f"{repo}-{i}" for i, repo in enumerate(requested, start=1)]
 
 
-async def test_acquire_provider_denial_keeps_retained_worktree(tmp_path, repos, monkeypatch):
+async def test_acquire_provider_denial_keeps_retained_worktree(
+    tmp_path, repos, monkeypatch, github_transport
+):
     tw = _tw(tmp_path)
     first = await tw.acquire("t-denied", repos, mode="fresh", branch="feature/task")
     provider = AsyncMock(side_effect=RuntimeError("denied"))

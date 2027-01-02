@@ -46,7 +46,9 @@ async def test_network_operations_refresh_same_repository_credentials(monkeypatc
 
     def respond(request):
         requests.append(dict(request.url.params))
-        return httpx.Response(200, json={"access_token": f"fresh-{len(requests)}"})
+        return httpx.Response(
+            200, json={"access_token": f"fresh-{len(requests)}", "username": "app[bot]"}
+        )
 
     _mock_backend(worker, monkeypatch, respond)
     process = AsyncMock(returncode=0)
@@ -95,7 +97,9 @@ async def test_concurrent_tasks_keep_repository_and_operation_credentials_scoped
         counts[key] += 1
         token = f"{'-'.join(key)}-{counts[key]}"
         await asyncio.sleep(0)
-        return httpx.Response(200, json={"access_token": token})
+        return httpx.Response(
+            200, json={"access_token": token, "username": "-".join(key).replace("/", "-")}
+        )
 
     _mock_backend(worker, monkeypatch, respond)
     for generation in (1, 2):
@@ -122,7 +126,7 @@ async def test_failed_refresh_does_not_reuse_previous_or_ambient_credentials(mon
         nonlocal count
         count += 1
         return (
-            httpx.Response(200, json={"access_token": "previous-secret"})
+            httpx.Response(200, json={"access_token": "previous-secret", "username": "app[bot]"})
             if count == 1
             else httpx.Response(403)
         )
@@ -134,6 +138,49 @@ async def test_failed_refresh_does_not_reuse_previous_or_ambient_credentials(mon
         await credentials()
     assert count == 2
     assert worker.cfg.github_token is None
+
+
+@pytest.mark.parametrize("operation", ["read", "review", "write"])
+@pytest.mark.parametrize("runner", [git_ops.run_git, git_ops.run_gh])
+@pytest.mark.parametrize(
+    ("selected", "replacement"),
+    [("app[bot]", "human"), ("human", "another-human"), ("human", "app[bot]")],
+)
+async def test_principal_change_does_not_launch_second_network_operation(
+    monkeypatch, operation, runner, selected, replacement
+):
+    monkeypatch.setenv("GH_TOKEN", "ambient-secret")
+    worker = _make_worker()
+    requests = []
+
+    def respond(request):
+        requests.append(dict(request.url.params))
+        return httpx.Response(
+            200,
+            json={
+                "access_token": f"token-{len(requests)}",
+                "username": selected if len(requests) == 1 else replacement,
+            },
+        )
+
+    _mock_backend(worker, monkeypatch, respond)
+    process = AsyncMock(returncode=0)
+    process.communicate.return_value = (b"", b"")
+    spawn = AsyncMock(return_value=process)
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", spawn)
+    credentials = partial(
+        worker._task_github_token, "t-test", repo="owner/repo", operation=operation
+    )
+    args = ["fetch", "origin"] if runner is git_ops.run_git else ["api", "repos/owner/repo"]
+
+    await runner(args, token=credentials)
+    with pytest.raises(ValueError, match="identity changed"):
+        await runner(args, token=credentials)
+
+    assert len(requests) == 2
+    assert requests[0] == requests[1]
+    spawn.assert_awaited_once()
+    assert worker._github_principals[("t-test", "owner/repo", operation)] == selected.casefold()
 
 
 @pytest.mark.parametrize("outcome", ["success", "unavailable", "network"])

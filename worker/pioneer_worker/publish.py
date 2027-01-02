@@ -326,7 +326,14 @@ async def _publish(
 
         async def app_token():
             nonlocal app_username
-            credentials = await _credentials(client, context, repo)
+            try:
+                credentials = await _credentials(client, context, repo)
+            except SigningUnavailable as exc:
+                if app_username is None:
+                    raise
+                raise PublishError(
+                    "App credential refresh interrupted; rerun pioneer publish to recover. Local work is preserved."
+                ) from exc
             if app_username is not None and credentials["username"] != app_username:
                 raise PublishError("Publication credentials changed GitHub App identity")
             app_username = credentials["username"]

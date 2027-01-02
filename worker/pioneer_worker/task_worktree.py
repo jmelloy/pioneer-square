@@ -228,6 +228,7 @@ class TaskWorktree:
                 failed.append(repo_full)
                 continue
             repo_name = _repo_name(repo_full)
+            destination = {"expected_repo": repo_full} if credential_provider is not None else {}
 
             is_pr_repo = mode == "review_pr" and pr_repo and repo_full.lower() == pr_repo.lower()
             if retained:
@@ -295,6 +296,7 @@ class TaskWorktree:
                             ["fetch", "origin", f"+{remote_branch}:{local_ref}"],
                             cwd=wt,
                             token=repo_token,
+                            **destination,
                         )
                         if fetched != 0:
                             # Local-only branches and offline recovery must retain their work.
@@ -337,12 +339,13 @@ class TaskWorktree:
             if mode == "followup":
                 logger.info("Task %s: attaching worktree %s to branch %s", task_id, wt, branch)
                 # Start at the fetched head unless there are unpublished local commits.
-                ok = await git_ops.attach_worktree(repo_path, wt, branch, repo_token)
+                ok = await git_ops.attach_worktree(repo_path, wt, branch, repo_token, **destination)
                 if not ok:
                     missing, _, _ = await git_ops.run_git(
                         ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
                         cwd=repo_path,
                         token=repo_token,
+                        **destination,
                     )
                     # Only a confirmed missing branch permits starting from the default head.
                     if missing == 2:
@@ -356,7 +359,9 @@ class TaskWorktree:
                                 f"Branch not found on origin; creating fresh branch {branch[:50]}",
                                 level=_LEVEL_WORKER,
                             )
-                        ok = await git_ops.create_worktree(repo_path, wt, branch, repo_token)
+                        ok = await git_ops.create_worktree(
+                            repo_path, wt, branch, repo_token, **destination
+                        )
             elif is_pr_repo:
                 # Check out the PR's own branch via `gh pr checkout` instead of
                 # `git checkout -b` — review tasks read an existing PR, they
@@ -369,7 +374,7 @@ class TaskWorktree:
                     wt,
                 )
                 ok = await git_ops.checkout_pr_worktree(
-                    repo_path, wt, pr_number, repo_full, repo_token
+                    repo_path, wt, pr_number, repo_full, repo_token, **destination
                 )
             else:
                 if mode == "review_pr":
@@ -379,7 +384,9 @@ class TaskWorktree:
                     ok = rc == 0
                 else:
                     logger.info("Task %s: creating worktree %s on branch %s", task_id, wt, branch)
-                    ok = await git_ops.create_worktree(repo_path, wt, branch, repo_token)
+                    ok = await git_ops.create_worktree(
+                        repo_path, wt, branch, repo_token, **destination
+                    )
 
             if ok:
                 logger.info("Task %s: worktree ready at %s", task_id, wt)

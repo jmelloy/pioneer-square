@@ -79,7 +79,8 @@ async def test_org_repo_cloned_on_first_task(tmp_path, existing_pr):
 
     cloned: list[str] = []
 
-    async def fake_ensure_repo(repos_dir, repo_full, token):
+    async def fake_ensure_repo(repos_dir, repo_full, token, *, expected_repo):
+        assert expected_repo == repo_full
         cloned.append(repo_full)
         repo_path = os.path.join(repos_dir, *repo_full.split("/", 1))
         os.makedirs(os.path.join(repo_path, ".git"), exist_ok=True)
@@ -159,7 +160,8 @@ async def test_already_cloned_repo_skips_clone(tmp_path):
 
     ensure_repo_calls: list[str] = []
 
-    async def fake_ensure_repo(repos_dir_, repo_full, token):
+    async def fake_ensure_repo(repos_dir_, repo_full, token, *, expected_repo):
+        assert expected_repo == repo_full
         ensure_repo_calls.append(repo_full)
         parts = repo_full.split("/", 1)
         return str(repos_dir / parts[0] / parts[1])
@@ -214,7 +216,8 @@ async def test_repos_only_worker_no_org(tmp_path):
 
     cloned: list[str] = []
 
-    async def fake_ensure_repo(repos_dir, repo_full, token):
+    async def fake_ensure_repo(repos_dir, repo_full, token, *, expected_repo):
+        assert expected_repo == repo_full
         cloned.append(repo_full)
         repo_path = os.path.join(repos_dir, *repo_full.split("/", 1))
         os.makedirs(os.path.join(repo_path, ".git"), exist_ok=True)

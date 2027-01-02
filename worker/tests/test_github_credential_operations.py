@@ -80,7 +80,8 @@ async def test_task_runner_and_git_use_operation_specific_credentials(
     )
     ensured = {}
 
-    async def ensure_repo(_, repo, token):
+    async def ensure_repo(_, repo, token, *, expected_repo):
+        assert expected_repo == repo
         ensured[repo] = await token()
         return str(tmp_path / repo)
 
@@ -229,7 +230,8 @@ async def test_startup_clone_requests_each_repository_read_credential(
     monkeypatch.setattr(worker.ws, "connect", AsyncMock())
     ensured = {}
 
-    async def ensure_repo(_, repo, token):
+    async def ensure_repo(_, repo, token, *, expected_repo):
+        assert expected_repo == repo
         await asyncio.sleep(0)
         ensured[repo] = await token()
 
@@ -254,7 +256,8 @@ async def test_idle_pull_requests_each_repository_read_credential(credential_wor
     worker._last_repo_refresh = asyncio.get_running_loop().time()
     pulled_tokens = []
 
-    async def pull_repos(_, repos, token, emit):
+    async def pull_repos(_, repos, token, emit, *, expected_repo):
+        assert repos == [expected_repo]
         pulled_tokens.append((repos, await token()))
 
     pulls = AsyncMock(side_effect=pull_repos)

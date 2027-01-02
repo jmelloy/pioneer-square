@@ -213,6 +213,8 @@ class Worker:
         # Monotonic timestamp of the last successful GitHub repo-list refresh.
         # 0 means never refreshed; _idle_puller compares against this.
         self._last_repo_refresh: float = 0.0
+        # Keep principals, not expiring tokens, across a task's follow-up operations.
+        self._github_principals: dict[tuple[str | None, str | None, str], str] = {}
         # Merged repo list for worker-register broadcasts (static config repos
         # plus API-discovered repos). Never used for task execution — only for
         # telling the backend/UI how many repos this worker can see.
@@ -456,6 +458,16 @@ class Worker:
         token = data.get("access_token")
         if not isinstance(token, str) or not token.strip():
             raise ValueError("Backend did not return a GitHub access token")
+        username = data.get("username")
+        if not isinstance(username, str) or not username.strip():
+            raise ValueError("Backend did not return a GitHub credential identity")
+        key = (task_id, repo.casefold() if repo is not None else None, operation)
+        principal = username.casefold()
+        selected = self._github_principals.setdefault(key, principal)
+        if selected != principal:
+            raise ValueError(
+                "GitHub credential identity changed; refusing to change acting principal"
+            )
         logger.info(
             "Task %s GitHub credentials received operation=%s repo=%s username=%s token_present=%s",
             task_id,
@@ -1256,6 +1268,7 @@ class Worker:
                         self.cfg.repos_dir,
                         repo,
                         partial(self._task_github_token, repo=repo, operation="read"),
+                        expected_repo=repo,
                     )
                     for repo in self.cfg.repos
                 )
@@ -1822,6 +1835,7 @@ class Worker:
                                 [repo],
                                 partial(self._task_github_token, repo=repo, operation="read"),
                                 self._emit,
+                                expected_repo=repo,
                             )
                     except Exception as exc:
                         logger.warning("Idle repo pull failed: %s", exc)
@@ -2128,7 +2142,10 @@ class Worker:
                     f"Cloning {repo_full} (first run, may take a moment)…", level=LEVEL_WORKER
                 )
             repo_path = await git_ops.ensure_repo(
-                self.cfg.repos_dir, repo_full, partial(read_credentials, repo_full)
+                self.cfg.repos_dir,
+                repo_full,
+                partial(read_credentials, repo_full),
+                expected_repo=repo_full,
             )
             if not repo_path:
                 logger.error("Task %s: clone/fetch failed for %s", task_id, repo_full)

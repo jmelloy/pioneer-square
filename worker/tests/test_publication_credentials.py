@@ -191,6 +191,68 @@ async def test_signed_publication_refreshes_same_app_before_every_network_operat
     fallback.assert_not_awaited()
 
 
+@pytest.mark.parametrize("outage", ["503", "transport"])
+async def test_post_publication_credential_outage_preserves_recovery_state(
+    publisher, monkeypatch, outage
+):
+    root, server, context = publisher
+    original_request = server.request
+    original_git = publish._git
+    git_commands = []
+    fallback_token = AsyncMock(return_value="unsigned-token")
+    unsigned = AsyncMock(wraps=publish._publish_unsigned)
+    unavailable = True
+    outages = []
+    (root / "original.txt").write_text("staged checkpoint")
+    git(root, "add", "original.txt")
+    original_head = git(root, "rev-parse", "HEAD")
+    original_index = git(root, "write-tree")
+    original_status = git(root, "status", "--porcelain")
+
+    def request(req):
+        if unavailable and server.remote and req.url.path == "/auth/github/publish-token":
+            outages.append(req.url.path)
+            if outage == "transport":
+                raise httpx.ConnectError("credential service unavailable", request=req)
+            return httpx.Response(503, json={"detail": "credential service unavailable"})
+        return original_request(req)
+
+    async def record_git(args, **kwargs):
+        git_commands.append(args)
+        if args[0] == "push":
+            return b""
+        return await original_git(args, **kwargs)
+
+    monkeypatch.setattr(server, "request", request)
+    monkeypatch.setattr(publish, "_git", record_git)
+    monkeypatch.setattr(publish, "_publish_unsigned", unsigned)
+    with pytest.raises(publish.PublishError, match="interrupted") as error:
+        await publish.publish_checkpoint(root, context, "checkpoint", fallback_token=fallback_token)
+    assert not isinstance(error.value, publish.SigningUnavailable)
+    assert len(outages) == 1
+    assert server.remote is not None
+    assert server.calls[-1][1] == "/graphql"
+    assert len(server.commits) == 1
+    unsigned.assert_not_awaited()
+    fallback_token.assert_not_awaited()
+    assert not any(args[0] == "push" or "commit" in args for args in git_commands)
+    assert git(root, "rev-parse", "HEAD") == original_head
+    assert git(root, "write-tree") == original_index
+    assert git(root, "status", "--porcelain") == original_status
+    assert (root / "original.txt").read_text() == "staged checkpoint"
+
+    unavailable = False
+    assert (
+        await publish.publish_checkpoint(root, context, "retry", fallback_token=fallback_token)
+        == "pushed"
+    )
+    assert git(root, "rev-parse", "HEAD") == server.remote
+    assert git(root, "status", "--porcelain") == ""
+    assert len(server.commits) == 1
+    unsigned.assert_not_awaited()
+    fallback_token.assert_not_awaited()
+
+
 @pytest.mark.parametrize("failure", ["denial", "identity-change"])
 async def test_signed_refresh_denial_or_identity_change_never_falls_back(
     publisher, monkeypatch, failure

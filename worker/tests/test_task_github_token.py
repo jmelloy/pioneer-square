@@ -41,7 +41,9 @@ async def test_task_github_token_uses_backend_selection(
 
     def respond(request):
         requests.append(request)
-        return httpx.Response(200, json={"access_token": "selected-secret"})
+        return httpx.Response(
+            200, json={"access_token": "selected-secret", "username": "selected-user"}
+        )
 
     _mock_backend(token_worker, monkeypatch, respond)
     token = await token_worker._task_github_token(task_id, repo="owner/repo", operation=operation)
@@ -133,6 +135,20 @@ async def test_task_github_token_rejects_missing_or_invalid_token(token_worker, 
     with pytest.raises(ValueError, match="Backend did not return a GitHub access token"):
         await token_worker._task_github_token("t-test", repo="owner/repo", operation="write")
     token_worker._http.assert_awaited_once_with(authed=True)
+
+
+@pytest.mark.parametrize("username", [None, "", "  ", 123])
+async def test_task_github_token_rejects_missing_identity(token_worker, monkeypatch, username):
+    _mock_backend(
+        token_worker,
+        monkeypatch,
+        lambda request: httpx.Response(
+            200, json={"access_token": "valid-secret", "username": username}
+        ),
+    )
+    with pytest.raises(ValueError, match="credential identity"):
+        await token_worker._task_github_token("t-test", repo="owner/repo", operation="read")
+    assert token_worker._github_principals == {}
 
 
 async def test_task_github_token_rejects_invalid_json(token_worker, monkeypatch):
