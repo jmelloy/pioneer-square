@@ -94,7 +94,11 @@ async def test_pr_checkout_refreshes_between_git_fetch_and_gh_checkout(tmp_path,
         ("gh", "pr"),
     ]
     assert _git_token(commands[0][1]) == "fetch-token"
-    assert commands[1][1] is None
+    local_credentials_unchanged = all(
+        commands[1][1].get(key) == os.environ.get(key)
+        for key in ("GIT_CONFIG_COUNT", "GH_TOKEN", "GITHUB_TOKEN")
+    )
+    assert local_credentials_unchanged
     assert commands[2][1]["GH_TOKEN"] == "checkout-token"
     assert provider.await_count == 2
 

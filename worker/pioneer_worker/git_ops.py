@@ -37,7 +37,7 @@ def _mkdir_parent(path: str) -> bool:
     return True
 
 
-def _auth_env(token: str | None) -> dict[str, str] | None:
+def _auth_env(token: str | None, env: dict[str, str] | None = None) -> dict[str, str] | None:
     """Per-invocation git config carrying *token*, or None when there is none.
 
     The token travels as an ``http.extraHeader`` supplied through git's
@@ -49,11 +49,16 @@ def _auth_env(token: str | None) -> dict[str, str] | None:
     """
     if not token:
         return None
+    inherited = os.environ if env is None else env
+    count = int(inherited.get("GIT_CONFIG_COUNT", "0"))
+    if count < 0:
+        raise ValueError("GIT_CONFIG_COUNT must not be negative")
     basic = base64.b64encode(f"x-access-token:{token}".encode()).decode()
+    # Append auth without changing the inherited Git configuration or its precedence.
     return {
-        "GIT_CONFIG_COUNT": "1",
-        "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
-        "GIT_CONFIG_VALUE_0": f"Authorization: Basic {basic}",
+        "GIT_CONFIG_COUNT": str(count + 1),
+        f"GIT_CONFIG_KEY_{count}": "http.https://github.com/.extraHeader",
+        f"GIT_CONFIG_VALUE_{count}": f"Authorization: Basic {basic}",
     }
 
 
@@ -68,7 +73,12 @@ async def resolve_token(token: str | None | TokenProvider) -> str | None:
 
 
 async def _validate_destination(
-    cwd: str | None, expected_repo: str, target: str = "origin", *, push: bool = False
+    cwd: str | None,
+    expected_repo: str,
+    target: str = "origin",
+    *,
+    push: bool = False,
+    env: dict[str, str] | None = None,
 ) -> None:
     """Check effective URLs locally before requesting or using a repository credential."""
     if not re.fullmatch(
@@ -83,7 +93,7 @@ async def _validate_destination(
         command = ["-c", f"remote.{probe}.url={target}", "remote", "-v"]
     else:
         command = ["ls-remote", "--get-url", target]
-    rc, out, _ = await run_git(command, cwd=cwd)
+    rc, out, _ = await run_git(command, cwd=cwd, env=env)
     urls = out.splitlines()
     if target != "origin" and push:
         urls = [
@@ -102,26 +112,32 @@ async def run_git(
     token: str | None | TokenProvider = None,
     *,
     expected_repo: str | None = None,
+    env: dict[str, str] | None = None,
 ) -> tuple[int, str, str]:
     """Run git; optionally bind the effective transport target to *expected_repo*."""
+    environment = dict(os.environ if env is None else env)
     logger.debug("git %s (cwd=%s)", " ".join(args), cwd or os.getcwd())
     started = time.monotonic()
     if expected_repo is not None:
         destination = next(arg for arg in args[1:] if not arg.startswith("-"))
-        await _validate_destination(cwd, expected_repo, destination, push=args[0] == "push")
+        await _validate_destination(
+            cwd, expected_repo, destination, push=args[0] == "push", env=environment
+        )
     deferred = callable(token)
     token = await resolve_token(token)
     # Refresh may await while another task changes the shared remote configuration.
     if expected_repo is not None and deferred:
-        await _validate_destination(cwd, expected_repo, destination, push=args[0] == "push")
-    auth = _auth_env(token)
+        await _validate_destination(
+            cwd, expected_repo, destination, push=args[0] == "push", env=environment
+        )
+    auth = _auth_env(token, environment)
     proc = await asyncio.create_subprocess_exec(
         "git",
         *args,
         cwd=cwd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, **auth} if auth else None,
+        env={**environment, **(auth or {})},
     )
     stdout, stderr = await proc.communicate()
     rc = proc.returncode if proc.returncode is not None else -1
@@ -334,12 +350,13 @@ async def run_gh(
     expected_repo: str | None = None,
 ) -> tuple[int, str, str]:
     """Run gh; optionally bind the checkout's origin to *expected_repo*."""
+    environment = dict(os.environ)
     if expected_repo is not None:
-        await _validate_destination(cwd, expected_repo)
+        await _validate_destination(cwd, expected_repo, env=environment)
     deferred = callable(token)
     token = await resolve_token(token)
     if expected_repo is not None and deferred:
-        await _validate_destination(cwd, expected_repo)
+        await _validate_destination(cwd, expected_repo, env=environment)
     auth = gh_token_env(token)
     proc = await asyncio.create_subprocess_exec(
         "gh",
@@ -347,11 +364,11 @@ async def run_gh(
         cwd=cwd,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
-        env={**os.environ, **auth} if auth else None,
+        env={**environment, **auth},
     )
     stdout, stderr = await proc.communicate()
     rc = proc.returncode if proc.returncode is not None else -1
-    used = token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    used = token or environment.get("GH_TOKEN") or environment.get("GITHUB_TOKEN")
     log_gh(args, cwd or os.getcwd(), used, rc, stderr.decode(errors="replace"))
     return rc, stdout.decode(errors="replace"), stderr.decode(errors="replace")
 
