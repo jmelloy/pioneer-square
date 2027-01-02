@@ -183,6 +183,94 @@ async def test_sync_preserves_live_issue_skipped_by_mutable_pagination(
             assert await github_cache.get_issue(db, repo, 1) is None
 
 
+async def test_sync_filters_large_seen_set_without_expanding_sql_parameters(client, monkeypatch):
+    repo = "sync/large-seen-set"
+    seen_count = 33_000  # Above asyncpg's 32,767 SQL argument limit.
+    since = datetime(2026, 3, 1, tzinfo=UTC)
+    async with database.AsyncSessionLocal() as db:
+        await github_cache.upsert_issue(db, repo, payload(1))
+        await github_cache.upsert_issue(db, repo, payload(seen_count + 1))
+        lookups = []
+
+        async def get(self, url, params):
+            headers = {}
+            if url.endswith("/issues"):
+                start = (params["page"] - 1) * 100 + 1
+                items = [
+                    payload(number, **({"pull_request": {}} if number != 1 else {}))
+                    for number in range(start, min(start + 100, seen_count + 1))
+                ]
+                if start + 100 <= seen_count:
+                    headers["Link"] = f'<{url}?page={params["page"] + 1}>; rel="next"'
+            elif url.endswith("/pulls"):
+                items = []
+            else:
+                lookups.append(url)
+                assert url.endswith(f"/issues/{seen_count + 1}")
+                return httpx.Response(410, request=httpx.Request("GET", url))
+            return httpx.Response(
+                200, json=items, headers=headers, request=httpx.Request("GET", url)
+            )
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+        async with httpx.AsyncClient() as http:
+            await github_sync.sync_repo(db, http, repo, since=since)
+        assert [issue.number for issue in await github_cache.list_issues(db, repo)] == [1]
+        assert len(lookups) == 1
+
+
+async def test_transferred_candidate_does_not_block_deletions_prs_or_checkpoint(client, monkeypatch):
+    repo = "transfer/source"
+    previous = datetime.now(UTC) - timedelta(hours=7)
+    async with database.AsyncSessionLocal() as db:
+        db.add(Guild(slug="sync-transfer", name="Transfer", created_at=previous, primary_repo=repo))
+        db.add(GithubRepositorySync(repo=repo, last_synced_at=previous))
+        await db.commit()
+        for number in (1, 2, 3):
+            await github_cache.upsert_issue(db, repo, payload(number))
+        await github_cache.upsert_pr(db, repo, payload(4))
+
+    async def token(slug):
+        return ("token", "user") if slug == "sync-transfer" else None
+
+    monkeypatch.setattr(github_sync, "_guild_github_token", token)
+    calls = []
+    destination = "https://api.github.com/repos/transfer/destination/issues/99"
+
+    async def get(self, url, params):
+        calls.append(url)
+        assert url != destination
+        headers = {}
+        status = 200
+        if url.endswith("/issues"):
+            items = [payload(3)]
+        elif url.endswith("/issues/1"):
+            status, items, headers = 301, {}, {"Location": destination}
+        elif url.endswith("/issues/2"):
+            status, items = 410, {}
+        elif url.endswith("/pulls"):
+            items = [payload(4, "closed", merged_at="2026-02-01T00:00:00Z")]
+        else:
+            pytest.fail(f"Unexpected GitHub request: {url}")
+        return httpx.Response(
+            status, json=items, headers=headers, request=httpx.Request("GET", url)
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    await github_sync.sync_all_repos_once()
+    async with database.AsyncSessionLocal() as db:
+        assert [issue.number for issue in await github_cache.list_issues(db, repo)] == [3]
+        assert (await github_cache.get_pr(db, repo, 4)).state == "merged"
+        checkpoint = (await db.exec(
+            select(GithubRepositorySync.last_synced_at).where(GithubRepositorySync.repo == repo)
+        )).one()
+        assert checkpoint > previous
+    assert calls == [
+        f"{github_sync.GH_API}/repos/{repo}/{path}"
+        for path in ("issues", "issues/1", "issues/2", "pulls")
+    ]
+
+
 async def test_incremental_sync_stops_after_overlap(monkeypatch):
     since = datetime(2026, 2, 2, tzinfo=UTC)
     upsert_issue = AsyncMock()
