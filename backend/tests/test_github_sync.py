@@ -126,6 +126,20 @@ async def test_sync_prunes_deleted_issues_only_after_complete_scan(client, monke
         assert ("issues", 2) in calls
 
 
+async def test_sync_prunes_last_deleted_issue_from_empty_repository(client, monkeypatch):
+    repo = "sync/empty"
+    async with database.AsyncSessionLocal() as db:
+        await github_cache.upsert_issue(db, repo, payload(1))
+
+        async def get(self, url, params):
+            return httpx.Response(200, json=[], request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+        async with httpx.AsyncClient() as http:
+            await github_sync.sync_repo(db, http, repo)
+        assert await github_cache.list_issues(db, repo) == []
+
+
 async def test_incremental_sync_stops_after_overlap(monkeypatch):
     since = datetime(2026, 2, 2, tzinfo=UTC)
     upsert_issue = AsyncMock()
