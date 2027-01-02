@@ -78,16 +78,18 @@ async def sync_repo(
                 await db.exec(
                     select(col(GithubIssue.number)).where(
                         col(GithubIssue.repo) == repo,
-                        col(GithubIssue.number).not_in(seen_issues),
                         col(GithubIssue.last_refreshed_at) < started_at,
                     )
                 )
             ).all()
             await db.commit()
             for number in candidates:
+                if number in seen_issues:
+                    continue
                 # Mutable pagination can skip live issues; absence alone is not deletion.
                 response = await client.get(f"{GH_API}/repos/{repo}/issues/{number}", params={})
-                if response.status_code in {404, 410}:
+                # A transfer removes the source entry; never import its redirect destination.
+                if response.status_code in {301, 404, 410}:
                     await db.exec(
                         delete(GithubIssue).where(
                             col(GithubIssue.repo) == repo,

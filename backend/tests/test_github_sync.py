@@ -11,6 +11,7 @@ import pytest
 from db import github_cache
 from db.github_installations import replace_installation_bindings
 from models import GithubRepositorySync, Guild, Task
+from sqlalchemy import delete
 from sqlmodel import select, update
 
 
@@ -219,7 +220,9 @@ async def test_sync_filters_large_seen_set_without_expanding_sql_parameters(clie
         assert len(lookups) == 1
 
 
-async def test_transferred_candidate_does_not_block_deletions_prs_or_checkpoint(client, monkeypatch):
+async def test_transferred_candidate_does_not_block_deletions_prs_or_checkpoint(
+    client, monkeypatch
+):
     repo = "transfer/source"
     previous = datetime.now(UTC) - timedelta(hours=7)
     async with database.AsyncSessionLocal() as db:
@@ -249,7 +252,14 @@ async def test_transferred_candidate_does_not_block_deletions_prs_or_checkpoint(
         elif url.endswith("/issues/2"):
             status, items = 410, {}
         elif url.endswith("/pulls"):
-            items = [payload(4, "closed", merged_at="2026-02-01T00:00:00Z")]
+            items = [
+                payload(
+                    4,
+                    "closed",
+                    merged_at="2026-02-01T00:00:00Z",
+                    updated_at=datetime.now(UTC).isoformat(),
+                )
+            ]
         else:
             pytest.fail(f"Unexpected GitHub request: {url}")
         return httpx.Response(
@@ -261,14 +271,18 @@ async def test_transferred_candidate_does_not_block_deletions_prs_or_checkpoint(
     async with database.AsyncSessionLocal() as db:
         assert [issue.number for issue in await github_cache.list_issues(db, repo)] == [3]
         assert (await github_cache.get_pr(db, repo, 4)).state == "merged"
-        checkpoint = (await db.exec(
-            select(GithubRepositorySync.last_synced_at).where(GithubRepositorySync.repo == repo)
-        )).one()
+        checkpoint = (
+            await db.exec(
+                select(GithubRepositorySync.last_synced_at).where(GithubRepositorySync.repo == repo)
+            )
+        ).one()
         assert checkpoint > previous
-    assert calls == [
-        f"{github_sync.GH_API}/repos/{repo}/{path}"
-        for path in ("issues", "issues/1", "issues/2", "pulls")
-    ]
+        await db.exec(delete(GithubRepositorySync).where(GithubRepositorySync.repo == repo))
+        await db.commit()
+    prefix = f"{github_sync.GH_API}/repos/{repo}"
+    assert calls[0] == f"{prefix}/issues"
+    assert set(calls[1:-1]) == {f"{prefix}/issues/1", f"{prefix}/issues/2"}
+    assert calls[-1] == f"{prefix}/pulls"
 
 
 async def test_incremental_sync_stops_after_overlap(monkeypatch):
