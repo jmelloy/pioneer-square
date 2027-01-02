@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 import fcntl
+import json
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 # GitHub's committer for commits it signs on behalf of API callers.
 WEB_FLOW = "web-flow"
+_PENDING_CHECKPOINT = "pioneer-publish-pending.json"
 
 
 class PublishError(Exception):
@@ -110,9 +112,21 @@ async def _git(
     args: list[str],
     *,
     cwd: Path,
-    token: str | None = None,
+    token: str | None | git_ops.TokenProvider = None,
     extra_env: dict[str, str] | None = None,
+    expected_repo: str | None = None,
 ) -> bytes:
+    if expected_repo is not None:
+        try:
+            rc, out, _ = await git_ops.run_git(
+                args, cwd=str(cwd), token=token, expected_repo=expected_repo
+            )
+        except ValueError as exc:
+            raise PublishError(str(exc)) from exc
+        if rc:
+            raise PublishError(f"Git {args[0]} failed; inspect the worktree before retrying")
+        return out.encode()
+    token = await git_ops.resolve_token(token)
     auth = {**(git_ops._auth_env(token) or {}), **(extra_env or {})}
     proc = await asyncio.create_subprocess_exec(
         "git",
@@ -222,6 +236,10 @@ async def publish_checkpoint(
         try:
             return await _publish(cwd, context, message, expected_repo=expected_repo)
         except SigningUnavailable as exc:
+            if (git_dir / _PENDING_CHECKPOINT).exists():
+                raise PublishError(
+                    "Unresolved App checkpoint; publication interrupted. Restore App access and retry."
+                ) from exc
             logger.warning("%s; publishing an unsigned Git checkpoint", exc)
             return await _publish_unsigned(
                 cwd, context, message, fallback_token, expected_repo=expected_repo
@@ -301,7 +319,8 @@ async def _publish_unsigned(
     await _git(
         ["push", f"https://github.com/{repo}.git", f"HEAD:refs/heads/{context.branch}"],
         cwd=cwd,
-        token=await git_ops.resolve_token(token),
+        token=token,
+        expected_repo=repo,
     )
     await _git(["update-ref", f"refs/remotes/origin/{context.branch}", "HEAD"], cwd=cwd)
     return "pushed"
@@ -321,8 +340,30 @@ async def _publish(
     merge_head = git_dir / "MERGE_HEAD"
     merge_state = merge_head.read_bytes() if merge_head.exists() else b""
     repo = await _repository(cwd, expected_repo)
+    pending = git_dir / _PENDING_CHECKPOINT
+    scope = {
+        "repo": repo.casefold(),
+        "branch": context.branch,
+        "backend_url": context.backend_url.rstrip("/"),
+        "guild_id": context.guild_id,
+        "task_id": context.task_id,
+    }
+    app_username = None
+    if pending.exists():
+        try:
+            recovery = json.loads(pending.read_text())
+        except ValueError as exc:
+            raise PublishError(
+                "Invalid unresolved App checkpoint state; local work is preserved"
+            ) from exc
+        if not isinstance(recovery, dict) or any(recovery.get(k) != v for k, v in scope.items()):
+            raise PublishError("Unresolved App checkpoint belongs to another publication context")
+        app_username = recovery.get("username")
+        if not isinstance(app_username, str) or not app_username.endswith("[bot]"):
+            raise PublishError(
+                "Invalid unresolved App checkpoint identity; local work is preserved"
+            )
     async with httpx.AsyncClient(timeout=60, event_hooks=EVENT_HOOKS) as client:
-        app_username = None
 
         async def app_token():
             nonlocal app_username
@@ -378,7 +419,8 @@ async def _publish(
             await _git(
                 ["fetch", "--no-tags", f"https://github.com/{repo}.git", remote],
                 cwd=cwd,
-                token=await app_token(),
+                token=app_token,
+                expected_repo=repo,
             )
             parent = remote
         else:
@@ -451,7 +493,8 @@ async def _publish(
             await _git(
                 ["fetch", "--no-tags", f"https://github.com/{repo}.git", sha],
                 cwd=cwd,
-                token=await app_token(),
+                token=app_token,
+                expected_repo=repo,
             )
             current_branch = (
                 (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()
@@ -479,6 +522,7 @@ async def _publish(
             )
             if merge_state:
                 await _git(["merge", "--quit"], cwd=cwd)
+            pending.unlink(missing_ok=True)
 
         # A ref update may have landed even though its HTTP response was lost.
         if remote and tree == parent_tree:
@@ -495,6 +539,8 @@ async def _publish(
         if tree == parent_tree and len(parents) == 1:
             if merge_state:
                 await sync_head(parent)
+            if source == remote:
+                pending.unlink(missing_ok=True)
             return "nothing"
 
         raw = await _git(
@@ -576,6 +622,10 @@ async def _publish(
             made.get("verification"),
         )
         await verified_commit(made["sha"])
+        # Persist before the ref mutation: its response or subsequent local sync may be lost.
+        pending_tmp = pending.with_suffix(".tmp")
+        pending_tmp.write_text(json.dumps({**scope, "username": app_username}))
+        pending_tmp.replace(pending)
         # updateRefs adds exact compare-and-swap semantics missing from REST ref updates.
         update = await api(
             "POST",

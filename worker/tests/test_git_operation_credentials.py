@@ -234,7 +234,7 @@ async def test_finalize_uses_each_actual_remote_and_retains_all_on_denial(
         return f"token-{repo}"
 
     async def local_network(*args, **kwargs):
-        if args[:2] == ("git", "ls-remote"):
+        if args[:2] == ("git", "ls-remote") and "--get-url" not in args:
             network_tokens.append(_git_token(kwargs["env"]))
             expected_repo = actual_repos[len(network_tokens) - 1]
             assert args[4] == f"https://github.com/{expected_repo}.git"

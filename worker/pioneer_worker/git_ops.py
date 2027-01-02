@@ -9,6 +9,7 @@ import os
 import re
 import time
 from collections.abc import Awaitable, Callable
+from uuid import uuid4
 
 from .github_log import log_gh
 
@@ -67,20 +68,29 @@ async def resolve_token(token: str | None | TokenProvider) -> str | None:
 
 
 async def _validate_destination(
-    cwd: str | None, expected_repo: str, target: str = "origin"
+    cwd: str | None, expected_repo: str, target: str = "origin", *, push: bool = False
 ) -> None:
     """Check effective URLs locally before requesting or using a repository credential."""
     if not re.fullmatch(
         r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", expected_repo
     ) or not expected_repo.split("/")[-1].strip("."):
         raise ValueError("invalid expected GitHub repository")
-    command = (
-        ["remote", "get-url", "--all", "origin"]
-        if target == "origin"
-        else ["ls-remote", "--get-url", target]
-    )
+    if target == "origin":
+        command = ["remote", "get-url", *(["--push"] if push else []), "--all", target]
+    elif push:
+        # A fresh probe remote applies pushInsteadOf without inheriting repository pushurls.
+        probe = f"pioneer-destination-{uuid4().hex}"
+        command = ["-c", f"remote.{probe}.url={target}", "remote", "-v"]
+    else:
+        command = ["ls-remote", "--get-url", target]
     rc, out, _ = await run_git(command, cwd=cwd)
     urls = out.splitlines()
+    if target != "origin" and push:
+        urls = [
+            line.removeprefix(f"{probe}\t").removesuffix(" (push)")
+            for line in urls
+            if line.startswith(f"{probe}\t") and line.endswith(" (push)")
+        ]
     canonical = f"https://github.com/{expected_repo}".lower()
     if rc != 0 or len(urls) != 1 or urls[0].lower() not in (canonical, f"{canonical}.git"):
         raise ValueError(f"Git destination does not match expected repository {expected_repo}")
@@ -93,17 +103,17 @@ async def run_git(
     *,
     expected_repo: str | None = None,
 ) -> tuple[int, str, str]:
-    """Run git; optionally bind origin (or the clone URL) to *expected_repo*."""
+    """Run git; optionally bind the effective transport target to *expected_repo*."""
     logger.debug("git %s (cwd=%s)", " ".join(args), cwd or os.getcwd())
     started = time.monotonic()
-    destination = args[1] if args[0] == "clone" else "origin"
     if expected_repo is not None:
-        await _validate_destination(cwd, expected_repo, destination)
+        destination = next(arg for arg in args[1:] if not arg.startswith("-"))
+        await _validate_destination(cwd, expected_repo, destination, push=args[0] == "push")
     deferred = callable(token)
     token = await resolve_token(token)
     # Refresh may await while another task changes the shared remote configuration.
     if expected_repo is not None and deferred:
-        await _validate_destination(cwd, expected_repo, destination)
+        await _validate_destination(cwd, expected_repo, destination, push=args[0] == "push")
     auth = _auth_env(token)
     proc = await asyncio.create_subprocess_exec(
         "git",

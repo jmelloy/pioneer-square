@@ -182,15 +182,15 @@ def publisher(workspace, monkeypatch):
         "AsyncClient",
         lambda **kw: client(transport=httpx.MockTransport(server.request), **kw),
     )
-    real_git = publish._git
+    execute = publish.asyncio.create_subprocess_exec
 
-    async def local_git(args, **kw):
-        assert args[0] != "push"
-        if args[0] == "fetch":
-            args = ["fetch", "--no-tags", str(server.root), args[-1]]
-        return await real_git(args, **kw)
+    async def local_git(*args, **kw):
+        assert args[:2] != ("git", "push")
+        if args[:2] == ("git", "fetch"):
+            args = ("git", "fetch", "--no-tags", str(server.root), args[-1])
+        return await execute(*args, **kw)
 
-    monkeypatch.setattr(publish, "_git", local_git)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", local_git)
     context = publish.PublishContext(
         "https://backend.invalid", "guild", "t-test", "worker-secret", "task"
     )

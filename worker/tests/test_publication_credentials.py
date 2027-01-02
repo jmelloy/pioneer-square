@@ -7,11 +7,30 @@ from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
-from pioneer_worker import github_pr, publish
+from pioneer_worker import git_ops, github_pr, publish
 
 from .test_publish import git
 from .test_publish import publisher as publisher
 from .test_publish import workspace as workspace
+
+
+@pytest.fixture
+def pending_checkpoint(publisher):
+    root, _, context = publisher
+    pending = root / ".git" / "pioneer-publish-pending.json"
+    pending.write_text(
+        json.dumps(
+            {
+                "repo": "owner/repo",
+                "branch": context.branch,
+                "backend_url": context.backend_url,
+                "guild_id": context.guild_id,
+                "task_id": context.task_id,
+                "username": "app[bot]",
+            }
+        )
+    )
+    return pending
 
 
 def response(body):
@@ -150,7 +169,7 @@ async def test_signed_publication_refreshes_same_app_before_every_network_operat
 ):
     root, server, context = publisher
     original_request = server.request
-    original_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     events = []
     issued = []
     fallback = AsyncMock(side_effect=AssertionError("unsigned credential must stay lazy"))
@@ -168,14 +187,15 @@ async def test_signed_publication_refreshes_same_app_before_every_network_operat
         req.headers["Authorization"] = "Bearer installation-secret"
         return original_request(req)
 
-    async def network_git(args, **kwargs):
-        if args[0] == "fetch":
-            assert kwargs["token"] == issued[-1]
-            events.append(("fetch", kwargs["token"]))
-        return await original_git(args, **kwargs)
+    async def network_git(*args, **kwargs):
+        if args[:2] == ("git", "fetch"):
+            for key, value in git_ops._auth_env(issued[-1]).items():
+                assert kwargs["env"][key] == value
+            events.append(("fetch", issued[-1]))
+        return await subprocess_exec(*args, **kwargs)
 
     monkeypatch.setattr(server, "request", request)
-    monkeypatch.setattr(publish, "_git", network_git)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", network_git)
     for message in ("first", "second"):
         (root / "original.txt").write_text(message)
         assert (
@@ -197,7 +217,7 @@ async def test_post_publication_credential_outage_preserves_recovery_state(
 ):
     root, server, context = publisher
     original_request = server.request
-    original_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     git_commands = []
     fallback_token = AsyncMock(return_value="unsigned-token")
     unsigned = AsyncMock(wraps=publish._publish_unsigned)
@@ -217,14 +237,14 @@ async def test_post_publication_credential_outage_preserves_recovery_state(
             return httpx.Response(503, json={"detail": "credential service unavailable"})
         return original_request(req)
 
-    async def record_git(args, **kwargs):
-        git_commands.append(args)
-        if args[0] == "push":
-            return b""
-        return await original_git(args, **kwargs)
+    async def record_git(*args, **kwargs):
+        git_commands.append(args[1:])
+        if args[:2] == ("git", "push"):
+            return MagicMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        return await subprocess_exec(*args, **kwargs)
 
     monkeypatch.setattr(server, "request", request)
-    monkeypatch.setattr(publish, "_git", record_git)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", record_git)
     monkeypatch.setattr(publish, "_publish_unsigned", unsigned)
     with pytest.raises(publish.PublishError, match="interrupted") as error:
         await publish.publish_checkpoint(root, context, "checkpoint", fallback_token=fallback_token)
@@ -241,6 +261,28 @@ async def test_post_publication_credential_outage_preserves_recovery_state(
     assert git(root, "status", "--porcelain") == original_status
     assert (root / "original.txt").read_text() == "staged checkpoint"
 
+    with pytest.raises(publish.PublishError, match="interrupted"):
+        await publish.publish_checkpoint(
+            root, context, "retry while unavailable", fallback_token=fallback_token
+        )
+    assert len(outages) == 2
+    unsigned.assert_not_awaited()
+    fallback_token.assert_not_awaited()
+    assert not any(args[0] == "push" or "commit" in args for args in git_commands)
+    assert git(root, "rev-parse", "HEAD") == original_head
+    assert git(root, "write-tree") == original_index
+    assert git(root, "status", "--porcelain") == original_status
+    assert len(server.commits) == 1
+    pending = root / ".git" / "pioneer-publish-pending.json"
+    assert json.loads(pending.read_text()) == {
+        "repo": "owner/repo",
+        "branch": "task",
+        "backend_url": context.backend_url,
+        "guild_id": context.guild_id,
+        "task_id": context.task_id,
+        "username": "app[bot]",
+    }
+
     unavailable = False
     assert (
         await publish.publish_checkpoint(root, context, "retry", fallback_token=fallback_token)
@@ -249,8 +291,74 @@ async def test_post_publication_credential_outage_preserves_recovery_state(
     assert git(root, "rev-parse", "HEAD") == server.remote
     assert git(root, "status", "--porcelain") == ""
     assert len(server.commits) == 1
+    assert not pending.exists()
     unsigned.assert_not_awaited()
     fallback_token.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "field",
+    ["repo", "branch", "backend_url", "guild_id", "task_id", "username", "malformed", "non-object"],
+)
+async def test_pending_checkpoint_mismatch_or_corruption_fails_closed(
+    publisher, pending_checkpoint, monkeypatch, field
+):
+    root, server, context = publisher
+    server.credentials_status = 503
+    recovery = json.loads(pending_checkpoint.read_text())
+    if field == "malformed":
+        pending_checkpoint.write_text("{")
+    elif field == "non-object":
+        pending_checkpoint.write_text("[]")
+    else:
+        recovery[field] = "different"
+        pending_checkpoint.write_text(json.dumps(recovery))
+    unsigned = AsyncMock()
+    monkeypatch.setattr(publish, "_publish_unsigned", unsigned)
+    with pytest.raises(publish.PublishError, match="(?i)unresolved App checkpoint"):
+        await publish.publish_checkpoint(root, context, "retry")
+    unsigned.assert_not_awaited()
+    assert not server.calls
+    assert pending_checkpoint.exists()
+    assert git(root, "rev-parse", "HEAD") == server.base
+
+
+async def test_pending_checkpoint_pins_app_identity_across_invocations(
+    publisher, pending_checkpoint, monkeypatch
+):
+    root, server, context = publisher
+    original_request = server.request
+
+    def changed_identity(request):
+        original_request(request)
+        assert request.url.path == "/auth/github/publish-token"
+        return httpx.Response(200, json={"access_token": "other-token", "username": "other[bot]"})
+
+    monkeypatch.setattr(server, "request", changed_identity)
+    unsigned = AsyncMock()
+    monkeypatch.setattr(publish, "_publish_unsigned", unsigned)
+    with pytest.raises(publish.PublishError, match="changed GitHub App identity"):
+        await publish.publish_checkpoint(root, context, "retry")
+    unsigned.assert_not_awaited()
+    assert [path for _, path, _ in server.calls] == ["/auth/github/publish-token"]
+    assert pending_checkpoint.exists()
+    assert git(root, "rev-parse", "HEAD") == server.base
+
+
+async def test_pending_checkpoint_clears_after_authenticated_already_synced_retry(
+    publisher, pending_checkpoint
+):
+    root, server, context = publisher
+    recovery = pending_checkpoint.read_text()
+    pending_checkpoint.unlink()
+    (root / "original.txt").write_text("checkpoint")
+    assert await publish.publish_checkpoint(root, context, "checkpoint") == "pushed"
+    # Simulate interruption after local HEAD sync but before the marker is removed.
+    pending_checkpoint.write_text(recovery)
+    assert await publish.publish_checkpoint(root, context, "retry") == "nothing"
+    assert not pending_checkpoint.exists()
+    assert len(server.commits) == 1
+    assert git(root, "rev-parse", "HEAD") == server.remote
 
 
 @pytest.mark.parametrize("failure", ["denial", "identity-change"])
@@ -291,7 +399,7 @@ async def test_unsigned_publication_resolves_provider_only_at_push(publisher, mo
     server.credentials_status = 503
     monkeypatch.setenv("GH_TOKEN", "ambient-must-not-be-used")
     monkeypatch.setenv("GITHUB_TOKEN", "ambient-must-not-be-used")
-    original_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     events = []
 
     async def credential():
@@ -303,14 +411,15 @@ async def test_unsigned_publication_resolves_provider_only_at_push(publisher, mo
 
     provider = AsyncMock(side_effect=credential)
 
-    async def network_git(args, **kwargs):
-        if args[0] == "push":
+    async def network_git(*args, **kwargs):
+        if args[:2] == ("git", "push"):
             events.append("push")
-            assert kwargs["token"] == "fresh-fallback"
-            return b""
-        return await original_git(args, **kwargs)
+            for key, value in git_ops._auth_env("fresh-fallback").items():
+                assert kwargs["env"][key] == value
+            return MagicMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        return await subprocess_exec(*args, **kwargs)
 
-    monkeypatch.setattr(publish, "_git", network_git)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", network_git)
     (root / "original.txt").write_text("unsigned progress")
     if denied:
         with pytest.raises(PermissionError, match="backend denied"):
@@ -366,16 +475,16 @@ async def test_push_branch_rejects_changed_origin_before_credentials_or_network(
     git(root, "remote", "set-url", "origin", "https://github.com/other/repo.git")
     (root / "original.txt").write_text("preserve changed-origin work")
     provider = AsyncMock(return_value="owner-repo-write-token")
-    network_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     pushes = []
 
-    async def record_push(args, **kwargs):
-        if args[0] == "push":
-            pushes.append((args, kwargs.get("token")))
-            return b""
-        return await network_git(args, **kwargs)
+    async def record_push(*args, **kwargs):
+        if args[:2] == ("git", "push"):
+            pushes.append((args, kwargs.get("env")))
+            return MagicMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        return await subprocess_exec(*args, **kwargs)
 
-    monkeypatch.setattr(publish, "_git", record_push)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", record_push)
     emit = AsyncMock()
     assert (
         await github_pr.push_branch(
@@ -403,7 +512,7 @@ async def test_unsigned_fallback_rechecks_origin_before_resolving_bound_token(
     server.credentials_status = 503
     provider = AsyncMock(return_value="owner-repo-write-token")
     (root / "original.txt").write_text("preserve fallback work")
-    network_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     pushes = []
 
     def change_origin_on_signing_outage(request):
@@ -412,14 +521,14 @@ async def test_unsigned_fallback_rechecks_origin_before_resolving_bound_token(
         git(root, "remote", "set-url", "origin", "https://github.com/other/repo.git")
         return result
 
-    async def record_push(args, **kwargs):
-        if args[0] == "push":
-            pushes.append((args, kwargs.get("token")))
-            return b""
-        return await network_git(args, **kwargs)
+    async def record_push(*args, **kwargs):
+        if args[:2] == ("git", "push"):
+            pushes.append((args, kwargs.get("env")))
+            return MagicMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        return await subprocess_exec(*args, **kwargs)
 
     monkeypatch.setattr(server, "request", change_origin_on_signing_outage)
-    monkeypatch.setattr(publish, "_git", record_push)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", record_push)
     with pytest.raises(publish.PublishError, match="does not match the acquired repository"):
         await publish.publish_checkpoint(
             root, context, "checkpoint", fallback_token=provider, expected_repo="owner/repo"
@@ -436,17 +545,18 @@ async def test_publication_accepts_case_insensitive_expected_repo(publisher, mon
     if unsigned:
         server.credentials_status = 503
     (root / "original.txt").write_text("matching origin")
-    network_git = publish._git
+    subprocess_exec = publish.asyncio.create_subprocess_exec
     provider = AsyncMock(return_value="owner-repo-write-token")
 
-    async def record_push(args, **kwargs):
-        if args[0] == "push":
-            assert kwargs["token"] == "owner-repo-write-token"
-            assert args[1] == "https://github.com/owner/repo.git"
-            return b""
-        return await network_git(args, **kwargs)
+    async def record_push(*args, **kwargs):
+        if args[:2] == ("git", "push"):
+            for key, value in git_ops._auth_env("owner-repo-write-token").items():
+                assert kwargs["env"][key] == value
+            assert args[2] == "https://github.com/owner/repo.git"
+            return MagicMock(returncode=0, communicate=AsyncMock(return_value=(b"", b"")))
+        return await subprocess_exec(*args, **kwargs)
 
-    monkeypatch.setattr(publish, "_git", record_push)
+    monkeypatch.setattr(publish.asyncio, "create_subprocess_exec", record_push)
     assert (
         await publish.publish_checkpoint(
             root, context, "checkpoint", fallback_token=provider, expected_repo="Owner/Repo"

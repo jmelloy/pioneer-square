@@ -882,23 +882,30 @@ async def test_worker_finalize_cleans_only_idle_success(
     )
     worker._send = AsyncMock()
     worker._task_github_token = AsyncMock(return_value="task-token")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     result = await worker.worktrees.acquire(
         "t-final", [("acme/widgets", str(repo_path))], mode="fresh", branch="feature/final"
     )
     wt = _primary(result)
     _git(["push", "origin", "HEAD:refs/heads/feature/final"], cwd=wt)
     run_git = git_ops.run_git
+    execute = git_ops.asyncio.create_subprocess_exec
 
     async def local_git(args, **kwargs):
         # Keep real local git coverage while identifying the fixture's GitHub repository.
         if args == ["remote", "get-url", "origin"]:
             return 0, "https://github.com/acme/widgets.git\n", ""
-        if args[:3] == ["ls-remote", "--exit-code", "--heads"]:
-            assert args[3] == "https://github.com/acme/widgets.git"
-            args = [*args[:3], "origin", *args[4:]]
         return await run_git(args, **kwargs)
 
+    async def local_transport(*args, **kwargs):
+        if args[:2] == ("git", "ls-remote") and "--get-url" not in args:
+            assert args[4] == "https://github.com/acme/widgets.git"
+            args = (*args[:4], "origin", *args[5:])
+        return await execute(*args, **kwargs)
+
     monkeypatch.setattr(git_ops, "run_git", local_git)
+    monkeypatch.setattr(git_ops.asyncio, "create_subprocess_exec", local_transport)
     if busy:
         worker.agents[0].current_task_id = "t-final"
 
