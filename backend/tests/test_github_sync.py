@@ -2,7 +2,7 @@
 
 import asyncio
 from datetime import UTC, datetime, timedelta
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import database
 import github_sync
@@ -80,6 +80,8 @@ async def test_sync_prunes_deleted_issues_only_after_complete_scan(client, monke
         calls = []
 
         async def get(self, url, params):
+            if url.endswith("/issues/1"):
+                return httpx.Response(410, request=httpx.Request("GET", url))
             calls.append((url.rsplit("/", 1)[-1], params["page"]))
             if url.endswith("/pulls"):
                 items, headers = [], {}
@@ -132,12 +134,53 @@ async def test_sync_prunes_last_deleted_issue_from_empty_repository(client, monk
         await github_cache.upsert_issue(db, repo, payload(1))
 
         async def get(self, url, params):
+            if url.endswith("/issues/1"):
+                return httpx.Response(404, request=httpx.Request("GET", url))
             return httpx.Response(200, json=[], request=httpx.Request("GET", url))
 
         monkeypatch.setattr(httpx.AsyncClient, "get", get)
         async with httpx.AsyncClient() as http:
             await github_sync.sync_repo(db, http, repo)
         assert await github_cache.list_issues(db, repo) == []
+
+
+@pytest.mark.parametrize("lookup_status", [200, 403, 500])
+async def test_sync_preserves_live_issue_skipped_by_mutable_pagination(
+    client, monkeypatch, lookup_status
+):
+    repo = f"sync/page-shift-{lookup_status}"
+    async with database.AsyncSessionLocal() as db:
+        for number in (1, 2, 3):
+            await github_cache.upsert_issue(db, repo, payload(number))
+
+        async def get(self, url, params):
+            if url.endswith("/issues/1"):
+                return httpx.Response(410, request=httpx.Request("GET", url))
+            if url.endswith("/issues/3"):
+                return httpx.Response(
+                    lookup_status, json=payload(3), request=httpx.Request("GET", url)
+                )
+            if url.endswith("/issues") and params["page"] == 1:
+                # Issue 1 disappears after page 1; live issue 3 shifts onto that page.
+                return httpx.Response(
+                    200,
+                    json=[payload(2)],
+                    request=httpx.Request("GET", url),
+                    headers={"Link": f'<{url}?page=2>; rel="next"'},
+                )
+            return httpx.Response(200, json=[], request=httpx.Request("GET", url))
+
+        monkeypatch.setattr(httpx.AsyncClient, "get", get)
+        async with httpx.AsyncClient() as http:
+            if lookup_status == 200:
+                await github_sync.sync_repo(db, http, repo)
+            else:
+                with pytest.raises(httpx.HTTPStatusError):
+                    await github_sync.sync_repo(db, http, repo)
+        assert await github_cache.get_issue(db, repo, 3) is not None
+        assert await github_cache.get_issue(db, repo, 2) is not None
+        if lookup_status == 200:
+            assert await github_cache.get_issue(db, repo, 1) is None
 
 
 async def test_incremental_sync_stops_after_overlap(monkeypatch):
@@ -167,8 +210,10 @@ async def test_incremental_sync_stops_after_overlap(monkeypatch):
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "get", get)
+    db = AsyncMock()
+    db.exec.return_value = Mock(all=lambda: [])
     async with httpx.AsyncClient() as http:
-        await github_sync.sync_repo(AsyncMock(), http, "sync/incremental", since=since)
+        await github_sync.sync_repo(db, http, "sync/incremental", since=since)
     assert len(calls) == 3
     assert upsert_issue.await_count == upsert_pr.await_count == 2
 

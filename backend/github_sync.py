@@ -74,15 +74,31 @@ async def sync_repo(
                     continue
             break
         if resource == "issues":
-            # Only a complete scan proves absence; keep rows refreshed during this scan.
-            await db.exec(
-                delete(GithubIssue).where(
-                    col(GithubIssue.repo) == repo,
-                    col(GithubIssue.number).not_in(seen_issues),
-                    col(GithubIssue.last_refreshed_at) < started_at,
+            candidates = (
+                await db.exec(
+                    select(col(GithubIssue.number)).where(
+                        col(GithubIssue.repo) == repo,
+                        col(GithubIssue.number).not_in(seen_issues),
+                        col(GithubIssue.last_refreshed_at) < started_at,
+                    )
                 )
-            )
+            ).all()
             await db.commit()
+            for number in candidates:
+                # Mutable pagination can skip live issues; absence alone is not deletion.
+                response = await client.get(f"{GH_API}/repos/{repo}/issues/{number}", params={})
+                if response.status_code in {404, 410}:
+                    await db.exec(
+                        delete(GithubIssue).where(
+                            col(GithubIssue.repo) == repo,
+                            col(GithubIssue.number) == number,
+                            col(GithubIssue.last_refreshed_at) < started_at,
+                        )
+                    )
+                    await db.commit()
+                else:
+                    response.raise_for_status()
+                    await github_cache.upsert_issue(db, repo, response.json())
 
 
 async def sync_all_repos_once() -> None:
