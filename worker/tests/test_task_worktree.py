@@ -862,10 +862,11 @@ async def test_finalize_preserves_worktree_on_git_error(
     [("done", False, True), ("failed", False, False), (None, False, False), ("done", True, False)],
 )
 async def test_worker_finalize_cleans_only_idle_success(
-    tmp_path, repo_path, outcome, busy, removed
+    tmp_path, repo_path, outcome, busy, removed, monkeypatch
 ):
     from unittest.mock import AsyncMock
 
+    from pioneer_worker import git_ops
     from pioneer_worker.config import Config
     from pioneer_worker.worker import Worker
 
@@ -886,6 +887,18 @@ async def test_worker_finalize_cleans_only_idle_success(
     )
     wt = _primary(result)
     _git(["push", "origin", "HEAD:refs/heads/feature/final"], cwd=wt)
+    run_git = git_ops.run_git
+
+    async def local_git(args, **kwargs):
+        # Keep real local git coverage while identifying the fixture's GitHub repository.
+        if args == ["remote", "get-url", "origin"]:
+            return 0, "https://github.com/acme/widgets.git\n", ""
+        if args[:3] == ["ls-remote", "--exit-code", "--heads"]:
+            assert args[3] == "https://github.com/acme/widgets.git"
+            args = [*args[:3], "origin", *args[4:]]
+        return await run_git(args, **kwargs)
+
+    monkeypatch.setattr(git_ops, "run_git", local_git)
     if busy:
         worker.agents[0].current_task_id = "t-final"
 
@@ -903,3 +916,9 @@ async def test_worker_finalize_cleans_only_idle_success(
     await worker._listen()
     assert Path(wt).exists() is not removed
     assert ("t-final" in worker.worktrees) is not removed
+    if removed:
+        worker._task_github_token.assert_awaited_once_with(
+            "t-final", repo="acme/widgets", operation="read"
+        )
+    else:
+        worker._task_github_token.assert_not_awaited()

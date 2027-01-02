@@ -51,6 +51,7 @@ async def push_branch(
     context: publish.PublishContext,
     emit: EmitFn,
     token: str | None | git_ops.TokenProvider = None,
+    expected_repo: str | None = None,
 ) -> str:
     """Share the agent publisher, including its logged unsigned availability fallback."""
     await emit(f"Publishing checkpoint on {context.branch}...", level=_LEVEL)
@@ -60,6 +61,7 @@ async def push_branch(
             context,
             "chore: save task progress [auto-checkpoint]",
             fallback_token=token,
+            expected_repo=expected_repo,
         )
     except (publish.PublishError, OSError) as exc:
         await emit(f"✗ App publication failed: {exc}", level=_LEVEL)

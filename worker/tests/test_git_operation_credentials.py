@@ -204,7 +204,9 @@ async def test_finalize_uses_each_actual_remote_and_retains_all_on_denial(
     async def local_network(*args, **kwargs):
         if args[:2] == ("git", "ls-remote"):
             network_tokens.append(_git_token(kwargs["env"]))
-            args = tuple(local_origins[kwargs["cwd"]] if arg == "origin" else arg for arg in args)
+            expected_repo = actual_repos[len(network_tokens) - 1]
+            assert args[4] == f"https://github.com/{expected_repo}.git"
+            args = (*args[:4], local_origins[kwargs["cwd"]], *args[5:])
         return await execute(*args, **kwargs)
 
     monkeypatch.setattr(git_ops.asyncio, "create_subprocess_exec", local_network)

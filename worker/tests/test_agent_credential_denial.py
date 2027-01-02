@@ -27,7 +27,6 @@ async def test_agent_loop_fails_denied_task_without_retry(
             guild_id="guild",
             worker_id="w-test",
             auth_token="worker-token",
-            github_token="configured-secret",
             repos=["owner/repo"],
             work_dir=str(tmp_path),
             max_agents=1,
@@ -79,7 +78,7 @@ async def test_agent_loop_fails_denied_task_without_retry(
     assert reason in summary
     assert reason in caplog.text
     output = str(worker._send.await_args_list) + caplog.text + summary
-    for secret in ("ghp_secret", "body-secret", "configured-secret", "ambient-secret"):
+    for secret in ("ghp_secret", "body-secret", "ambient-secret"):
         assert secret not in output
     assert "[redacted]" in summary
     assert worker.agents[0].current_task_id is None

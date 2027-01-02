@@ -282,9 +282,113 @@ async def test_push_branch_passes_fallback_provider_without_resolving(monkeypatc
     context = publish.PublishContext("http://backend", "guild", "task", "worker", "branch")
     assert (
         await github_pr.push_branch(
-            worktree_path="/wt", context=context, emit=AsyncMock(), token=provider
+            worktree_path="/wt",
+            context=context,
+            emit=AsyncMock(),
+            token=provider,
+            expected_repo="owner/repo",
         )
         == "pushed"
     )
     assert checkpoint.await_args.kwargs["fallback_token"] is provider
+    assert checkpoint.await_args.kwargs["expected_repo"] == "owner/repo"
     provider.assert_not_awaited()
+
+
+@pytest.mark.parametrize("signing_status", [200, 503])
+async def test_push_branch_rejects_changed_origin_before_credentials_or_network(
+    publisher, monkeypatch, signing_status
+):
+    root, server, context = publisher
+    server.credentials_status = signing_status
+    git(root, "remote", "set-url", "origin", "https://github.com/other/repo.git")
+    (root / "original.txt").write_text("preserve changed-origin work")
+    provider = AsyncMock(return_value="owner-repo-write-token")
+    network_git = publish._git
+    pushes = []
+
+    async def record_push(args, **kwargs):
+        if args[0] == "push":
+            pushes.append((args, kwargs.get("token")))
+            return b""
+        return await network_git(args, **kwargs)
+
+    monkeypatch.setattr(publish, "_git", record_push)
+    emit = AsyncMock()
+    assert (
+        await github_pr.push_branch(
+            worktree_path=str(root),
+            context=context,
+            emit=emit,
+            token=provider,
+            expected_repo="owner/repo",
+        )
+        == "failed"
+    )
+    assert not server.calls
+    assert not pushes
+    provider.assert_not_awaited()
+    assert git(root, "rev-parse", "HEAD") == server.base
+    assert (root / "original.txt").read_text() == "preserve changed-origin work"
+    assert "does not match the acquired repository" in emit.await_args.args[0]
+
+
+async def test_unsigned_fallback_rechecks_origin_before_resolving_bound_token(
+    publisher, monkeypatch
+):
+    root, server, context = publisher
+    original_request = server.request
+    server.credentials_status = 503
+    provider = AsyncMock(return_value="owner-repo-write-token")
+    (root / "original.txt").write_text("preserve fallback work")
+    network_git = publish._git
+    pushes = []
+
+    def change_origin_on_signing_outage(request):
+        result = original_request(request)
+        assert request.url.path == "/auth/github/publish-token"
+        git(root, "remote", "set-url", "origin", "https://github.com/other/repo.git")
+        return result
+
+    async def record_push(args, **kwargs):
+        if args[0] == "push":
+            pushes.append((args, kwargs.get("token")))
+            return b""
+        return await network_git(args, **kwargs)
+
+    monkeypatch.setattr(server, "request", change_origin_on_signing_outage)
+    monkeypatch.setattr(publish, "_git", record_push)
+    with pytest.raises(publish.PublishError, match="does not match the acquired repository"):
+        await publish.publish_checkpoint(
+            root, context, "checkpoint", fallback_token=provider, expected_repo="owner/repo"
+        )
+    assert [path for _, path, _ in server.calls] == ["/auth/github/publish-token"]
+    assert not pushes
+    provider.assert_not_awaited()
+    assert (root / "original.txt").read_text() == "preserve fallback work"
+
+
+@pytest.mark.parametrize("unsigned", [False, True])
+async def test_publication_accepts_case_insensitive_expected_repo(publisher, monkeypatch, unsigned):
+    root, server, context = publisher
+    if unsigned:
+        server.credentials_status = 503
+    (root / "original.txt").write_text("matching origin")
+    network_git = publish._git
+    provider = AsyncMock(return_value="owner-repo-write-token")
+
+    async def record_push(args, **kwargs):
+        if args[0] == "push":
+            assert kwargs["token"] == "owner-repo-write-token"
+            assert args[1] == "https://github.com/owner/repo.git"
+            return b""
+        return await network_git(args, **kwargs)
+
+    monkeypatch.setattr(publish, "_git", record_push)
+    assert (
+        await publish.publish_checkpoint(
+            root, context, "checkpoint", fallback_token=provider, expected_repo="Owner/Repo"
+        )
+        == "pushed"
+    )
+    assert provider.await_count == int(unsigned)

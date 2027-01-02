@@ -436,6 +436,7 @@ class TaskWorktree:
                     logger.info("Task %s: retaining dirty worktree %s", task_id, wt_path)
                     return False
                 repo_token: str | None | git_ops.TokenProvider = token
+                remote_target = "origin"
                 if credential_provider is not None:
                     rc, origin, err = await git_ops.run_git(
                         ["remote", "get-url", "origin"], cwd=wt_path
@@ -450,10 +451,12 @@ class TaskWorktree:
                         raise ValueError("cannot identify GitHub repository for cleanup")
                     owner, name = _repo_parts(f"{match[1]}/{match[2].removesuffix('.git')}")
                     repo_token = partial(credential_provider, f"{owner}/{name}")
+                    # HTTP credentials cannot authenticate an SSH transport.
+                    remote_target = f"https://github.com/{owner}/{name}.git"
                 # Publishing uses HEAD:<branch>, including detached checkouts, without
                 # setting @{u}. Ask origin directly rather than trusting cached refs.
                 rc, remote, err = await git_ops.run_git(
-                    ["ls-remote", "--exit-code", "--heads", "origin", f"refs/heads/{branch}"],
+                    ["ls-remote", "--exit-code", "--heads", remote_target, f"refs/heads/{branch}"],
                     cwd=wt_path,
                     token=repo_token,
                 )

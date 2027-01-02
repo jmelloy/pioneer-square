@@ -28,7 +28,11 @@ async def test_fallback_uses_shared_publisher(result):
             == result
         )
     checkpoint.assert_awaited_once_with(
-        "/wt", context, "chore: save task progress [auto-checkpoint]", fallback_token=None
+        "/wt",
+        context,
+        "chore: save task progress [auto-checkpoint]",
+        fallback_token=None,
+        expected_repo=None,
     )
 
 

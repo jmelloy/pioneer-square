@@ -128,14 +128,17 @@ async def _git(
     return out
 
 
-async def _repository(cwd: Path) -> str:
+async def _repository(cwd: Path, expected_repo: str | None = None) -> str:
     url = (await _git(["config", "--get", "remote.origin.url"], cwd=cwd)).decode().strip()
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", url
     )
     if not match:
         raise PublishError("Publication requires a credential-free github.com origin")
-    return match[1].removesuffix(".git")
+    repo = match[1].removesuffix(".git")
+    if expected_repo is not None and repo.casefold() != expected_repo.casefold():
+        raise PublishError("Publication origin does not match the acquired repository")
+    return repo
 
 
 async def _json(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> dict:
@@ -197,6 +200,7 @@ async def publish_checkpoint(
     message: str,
     *,
     fallback_token: str | None | git_ops.TokenProvider = None,
+    expected_repo: str | None = None,
 ) -> str:
     """Stage all files; publish one snapshot, preserving later edits and reflog history.
 
@@ -216,10 +220,12 @@ async def publish_checkpoint(
         except BlockingIOError as exc:
             raise PublishError("Another publication is running in this worktree") from exc
         try:
-            return await _publish(cwd, context, message)
+            return await _publish(cwd, context, message, expected_repo=expected_repo)
         except SigningUnavailable as exc:
             logger.warning("%s; publishing an unsigned Git checkpoint", exc)
-            return await _publish_unsigned(cwd, context, message, fallback_token)
+            return await _publish_unsigned(
+                cwd, context, message, fallback_token, expected_repo=expected_repo
+            )
         except httpx.HTTPError as exc:
             raise PublishError(
                 "Publication request interrupted; rerun pioneer publish to recover. Local work is preserved."
@@ -227,7 +233,12 @@ async def publish_checkpoint(
 
 
 async def _publish_unsigned(
-    cwd: Path, context: PublishContext, message: str, token: str | None | git_ops.TokenProvider
+    cwd: Path,
+    context: PublishContext,
+    message: str,
+    token: str | None | git_ops.TokenProvider,
+    *,
+    expected_repo: str | None = None,
 ) -> str:
     """Use existing Git transport credentials when optional App signing is unavailable."""
     branch = (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()
@@ -286,7 +297,7 @@ async def _publish_unsigned(
     ahead = (await _git(["rev-list", "--count", f"{base}..HEAD"], cwd=cwd)).decode().strip()
     if ahead == "0":
         return "nothing"
-    repo = await _repository(cwd)
+    repo = await _repository(cwd, expected_repo)
     await _git(
         ["push", f"https://github.com/{repo}.git", f"HEAD:refs/heads/{context.branch}"],
         cwd=cwd,
@@ -296,7 +307,9 @@ async def _publish_unsigned(
     return "pushed"
 
 
-async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
+async def _publish(
+    cwd: Path, context: PublishContext, message: str, *, expected_repo: str | None = None
+) -> str:
     if not message.strip():
         raise PublishError("A checkpoint message is required")
     await _git(["check-ref-format", "--branch", context.branch], cwd=cwd)
@@ -307,7 +320,7 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
     git_dir = Path((await _git(["rev-parse", "--absolute-git-dir"], cwd=cwd)).decode().strip())
     merge_head = git_dir / "MERGE_HEAD"
     merge_state = merge_head.read_bytes() if merge_head.exists() else b""
-    repo = await _repository(cwd)
+    repo = await _repository(cwd, expected_repo)
     async with httpx.AsyncClient(timeout=60, event_hooks=EVENT_HOOKS) as client:
         app_username = None
 

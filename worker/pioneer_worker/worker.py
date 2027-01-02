@@ -2598,6 +2598,7 @@ class Worker:
                         context=publish_context,
                         emit=emit,
                         token=partial(credentials, entry.repo_full, "write"),
+                        expected_repo=entry.repo_full,
                     )
                     for entry in acquired.entries
                 }
