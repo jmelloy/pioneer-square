@@ -50,7 +50,8 @@ async def push_branch(
     worktree_path: str,
     context: publish.PublishContext,
     emit: EmitFn,
-    token: str | None = None,
+    token: str | None | git_ops.TokenProvider = None,
+    expected_repo: str | None = None,
 ) -> str:
     """Share the agent publisher, including its logged unsigned availability fallback."""
     await emit(f"Publishing checkpoint on {context.branch}...", level=_LEVEL)
@@ -60,6 +61,7 @@ async def push_branch(
             context,
             "chore: save task progress [auto-checkpoint]",
             fallback_token=token,
+            expected_repo=expected_repo,
         )
     except (publish.PublishError, OSError) as exc:
         await emit(f"✗ App publication failed: {exc}", level=_LEVEL)
@@ -76,17 +78,20 @@ async def find_existing_pr(
     branch: str,
     worktree_path: str,
     token: str | None,
+    credential_provider: Callable[[str, str], Awaitable[str]] | None = None,
+    repo: str | None = None,
 ) -> str | None:
     """Return the HTML URL of an open PR for *branch*, or None."""
-    if not token:
+    if not token and credential_provider is None:
         return None
 
-    repo_full = None
-    rc, url, _ = await git_ops.run_git(["remote", "get-url", "origin"], cwd=worktree_path)
-    if rc == 0:
-        m = re.search(r"github\.com[:/](.+?/[^/\s]+?)(?:\.git)?$", url.strip())
-        if m:
-            repo_full = m.group(1)
+    repo_full = repo
+    if not repo_full:
+        rc, url, _ = await git_ops.run_git(["remote", "get-url", "origin"], cwd=worktree_path)
+        if rc == 0:
+            m = re.search(r"github\.com[:/](.+?/[^/\s]+?)(?:\.git)?$", url.strip())
+            if m:
+                repo_full = m.group(1)
     if not repo_full:
         return None
 
@@ -103,6 +108,9 @@ async def find_existing_pr(
         with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
+    # Resolve outside the best-effort API catch: backend denials must propagate.
+    if credential_provider is not None:
+        token = await credential_provider(repo_full, "read")
     try:
         pulls = await asyncio.to_thread(_list_prs)
         if pulls:
@@ -119,9 +127,10 @@ async def open_pr(
     worktree_path: str,
     token: str | None,
     emit: EmitFn,
+    credential_provider: Callable[[str, str], Awaitable[str]] | None = None,
 ) -> str | None:
     """Create a GitHub PR for *branch*. Returns PR URL or None on failure."""
-    if not token:
+    if not token and credential_provider is None:
         await emit("No GitHub token — skipping PR", level=_LEVEL)
         return None
 
@@ -167,6 +176,8 @@ async def open_pr(
         with urlopen_logged(urllib.request.urlopen, req, 15) as resp:
             return _read_json(resp)
 
+    if credential_provider is not None:
+        token = await credential_provider(repo_full, "write")
     try:
         result = await asyncio.to_thread(_create_pr)
         pr_url = result.get("html_url", "")
@@ -180,7 +191,11 @@ async def open_pr(
                 f"PR creation returned 422 — checking for existing PR on {branch}", level=_LEVEL
             )
             existing = await find_existing_pr(
-                branch=branch, worktree_path=worktree_path, token=token
+                branch=branch,
+                worktree_path=worktree_path,
+                token=token,
+                credential_provider=credential_provider,
+                repo=repo_full,
             )
             if existing:
                 await emit(f"✓ Found existing PR: {existing}", level=_LEVEL)

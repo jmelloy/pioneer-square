@@ -6,6 +6,7 @@ import argparse
 import asyncio
 import base64
 import fcntl
+import json
 import logging
 import os
 import re
@@ -23,6 +24,7 @@ logger = logging.getLogger(__name__)
 
 # GitHub's committer for commits it signs on behalf of API callers.
 WEB_FLOW = "web-flow"
+_PENDING_CHECKPOINT = "pioneer-publish-pending.json"
 
 
 class PublishError(Exception):
@@ -110,9 +112,21 @@ async def _git(
     args: list[str],
     *,
     cwd: Path,
-    token: str | None = None,
+    token: str | None | git_ops.TokenProvider = None,
     extra_env: dict[str, str] | None = None,
+    expected_repo: str | None = None,
 ) -> bytes:
+    if expected_repo is not None:
+        try:
+            rc, out, _ = await git_ops.run_git(
+                args, cwd=str(cwd), token=token, expected_repo=expected_repo
+            )
+        except ValueError as exc:
+            raise PublishError(str(exc)) from exc
+        if rc:
+            raise PublishError(f"Git {args[0]} failed; inspect the worktree before retrying")
+        return out.encode()
+    token = await git_ops.resolve_token(token)
     auth = {**(git_ops._auth_env(token) or {}), **(extra_env or {})}
     proc = await asyncio.create_subprocess_exec(
         "git",
@@ -128,14 +142,17 @@ async def _git(
     return out
 
 
-async def _repository(cwd: Path) -> str:
+async def _repository(cwd: Path, expected_repo: str | None = None) -> str:
     url = (await _git(["config", "--get", "remote.origin.url"], cwd=cwd)).decode().strip()
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:)([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)", url
     )
     if not match:
         raise PublishError("Publication requires a credential-free github.com origin")
-    return match[1].removesuffix(".git")
+    repo = match[1].removesuffix(".git")
+    if expected_repo is not None and repo.casefold() != expected_repo.casefold():
+        raise PublishError("Publication origin does not match the acquired repository")
+    return repo
 
 
 async def _json(client: httpx.AsyncClient, method: str, path: str, **kwargs) -> dict:
@@ -196,7 +213,8 @@ async def publish_checkpoint(
     context: PublishContext,
     message: str,
     *,
-    fallback_token: str | None = None,
+    fallback_token: str | None | git_ops.TokenProvider = None,
+    expected_repo: str | None = None,
 ) -> str:
     """Stage all files; publish one snapshot, preserving later edits and reflog history.
 
@@ -216,10 +234,16 @@ async def publish_checkpoint(
         except BlockingIOError as exc:
             raise PublishError("Another publication is running in this worktree") from exc
         try:
-            return await _publish(cwd, context, message)
+            return await _publish(cwd, context, message, expected_repo=expected_repo)
         except SigningUnavailable as exc:
+            if (git_dir / _PENDING_CHECKPOINT).exists():
+                raise PublishError(
+                    "Unresolved App checkpoint; publication interrupted. Restore App access and retry."
+                ) from exc
             logger.warning("%s; publishing an unsigned Git checkpoint", exc)
-            return await _publish_unsigned(cwd, context, message, fallback_token)
+            return await _publish_unsigned(
+                cwd, context, message, fallback_token, expected_repo=expected_repo
+            )
         except httpx.HTTPError as exc:
             raise PublishError(
                 "Publication request interrupted; rerun pioneer publish to recover. Local work is preserved."
@@ -227,7 +251,12 @@ async def publish_checkpoint(
 
 
 async def _publish_unsigned(
-    cwd: Path, context: PublishContext, message: str, token: str | None
+    cwd: Path,
+    context: PublishContext,
+    message: str,
+    token: str | None | git_ops.TokenProvider,
+    *,
+    expected_repo: str | None = None,
 ) -> str:
     """Use existing Git transport credentials when optional App signing is unavailable."""
     branch = (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()
@@ -286,17 +315,20 @@ async def _publish_unsigned(
     ahead = (await _git(["rev-list", "--count", f"{base}..HEAD"], cwd=cwd)).decode().strip()
     if ahead == "0":
         return "nothing"
-    repo = await _repository(cwd)
+    repo = await _repository(cwd, expected_repo)
     await _git(
         ["push", f"https://github.com/{repo}.git", f"HEAD:refs/heads/{context.branch}"],
         cwd=cwd,
         token=token,
+        expected_repo=repo,
     )
     await _git(["update-ref", f"refs/remotes/origin/{context.branch}", "HEAD"], cwd=cwd)
     return "pushed"
 
 
-async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
+async def _publish(
+    cwd: Path, context: PublishContext, message: str, *, expected_repo: str | None = None
+) -> str:
     if not message.strip():
         raise PublishError("A checkpoint message is required")
     await _git(["check-ref-format", "--branch", context.branch], cwd=cwd)
@@ -307,36 +339,79 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
     git_dir = Path((await _git(["rev-parse", "--absolute-git-dir"], cwd=cwd)).decode().strip())
     merge_head = git_dir / "MERGE_HEAD"
     merge_state = merge_head.read_bytes() if merge_head.exists() else b""
-    repo = await _repository(cwd)
+    repo = await _repository(cwd, expected_repo)
+    pending = git_dir / _PENDING_CHECKPOINT
+    scope = {
+        "repo": repo.casefold(),
+        "branch": context.branch,
+        "backend_url": context.backend_url.rstrip("/"),
+        "guild_id": context.guild_id,
+        "task_id": context.task_id,
+    }
+    app_username = None
+    if pending.exists():
+        try:
+            recovery = json.loads(pending.read_text())
+        except ValueError as exc:
+            raise PublishError(
+                "Invalid unresolved App checkpoint state; local work is preserved"
+            ) from exc
+        if not isinstance(recovery, dict) or any(recovery.get(k) != v for k, v in scope.items()):
+            raise PublishError("Unresolved App checkpoint belongs to another publication context")
+        app_username = recovery.get("username")
+        if not isinstance(app_username, str) or not app_username.endswith("[bot]"):
+            raise PublishError(
+                "Invalid unresolved App checkpoint identity; local work is preserved"
+            )
     async with httpx.AsyncClient(timeout=60, event_hooks=EVENT_HOOKS) as client:
-        credentials = await _credentials(client, context, repo)
-        token = credentials["access_token"]
-        logger.info(
-            "Publishing %s@%s as %s (token %s): author=%s committer=%s (expires %s)",
-            repo,
-            context.branch,
-            credentials["username"],
-            describe_token(token),
-            context.author,
-            context.committer,
-            credentials.get("expires_at"),
-        )
-        headers = {
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }
+
+        async def app_token():
+            nonlocal app_username
+            try:
+                credentials = await _credentials(client, context, repo)
+            except SigningUnavailable as exc:
+                if app_username is None:
+                    raise
+                raise PublishError(
+                    "App credential refresh interrupted; rerun pioneer publish to recover. Local work is preserved."
+                ) from exc
+            if app_username is not None and credentials["username"] != app_username:
+                raise PublishError("Publication credentials changed GitHub App identity")
+            app_username = credentials["username"]
+            token = credentials["access_token"]
+            logger.info(
+                "Publishing %s@%s as %s (token %s): author=%s committer=%s (expires %s)",
+                repo,
+                context.branch,
+                app_username,
+                describe_token(token),
+                context.author,
+                context.committer,
+                credentials.get("expires_at"),
+            )
+            return token
+
+        async def api_headers():
+            return {
+                "Authorization": f"Bearer {await app_token()}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            }
 
         async def api(method, path, **kwargs):
             return await _json(
-                client, method, "https://api.github.com" + path, headers=headers, **kwargs
+                client,
+                method,
+                "https://api.github.com" + path,
+                headers=await api_headers(),
+                **kwargs,
             )
 
         metadata = await api("GET", f"/repos/{repo}")
         if context.branch == metadata.get("default_branch"):
             raise PublishError("pioneer publish cannot target the repository's default branch")
         ref_path = f"/repos/{repo}/git/ref/heads/{quote(context.branch, safe='/')}"
-        ref = await client.get("https://api.github.com" + ref_path, headers=headers)
+        ref = await client.get("https://api.github.com" + ref_path, headers=await api_headers())
         if ref.status_code not in (200, 404):
             raise PublishError(f"Cannot read branch {context.branch} (HTTP {ref.status_code})")
         remote = ref.json()["object"]["sha"] if ref.status_code == 200 else None
@@ -344,7 +419,8 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             await _git(
                 ["fetch", "--no-tags", f"https://github.com/{repo}.git", remote],
                 cwd=cwd,
-                token=token,
+                token=app_token,
+                expected_repo=repo,
             )
             parent = remote
         else:
@@ -393,9 +469,9 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             author = (commit.get("author") or {}).get("login")
             committer = (commit.get("committer") or {}).get("login")
             # Signing may degrade to unsigned Git, but identity/content must still match.
-            if committer not in (credentials["username"], WEB_FLOW):
+            if committer not in (app_username, WEB_FLOW):
                 raise PublishError("Commit committer does not match the configured GitHub App")
-            if author != credentials["username"]:
+            if author != app_username:
                 raise PublishError("Commit author does not match the configured GitHub App")
             if commit["commit"]["tree"]["sha"] != tree:
                 raise PublishError("App commit does not contain the expected snapshot")
@@ -408,14 +484,17 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
                     author,
                     committer,
                     context.author,
-                    credentials["username"],
+                    app_username,
                 )
                 raise SigningUnavailable("GitHub did not verify the App commit")
             return commit
 
         async def sync_head(sha):
             await _git(
-                ["fetch", "--no-tags", f"https://github.com/{repo}.git", sha], cwd=cwd, token=token
+                ["fetch", "--no-tags", f"https://github.com/{repo}.git", sha],
+                cwd=cwd,
+                token=app_token,
+                expected_repo=repo,
             )
             current_branch = (
                 (await _git(["rev-parse", "--abbrev-ref", "HEAD"], cwd=cwd)).decode().strip()
@@ -443,6 +522,7 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             )
             if merge_state:
                 await _git(["merge", "--quit"], cwd=cwd)
+            pending.unlink(missing_ok=True)
 
         # A ref update may have landed even though its HTTP response was lost.
         if remote and tree == parent_tree:
@@ -459,6 +539,8 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
         if tree == parent_tree and len(parents) == 1:
             if merge_state:
                 await sync_head(parent)
+            if source == remote:
+                pending.unlink(missing_ok=True)
             return "nothing"
 
         raw = await _git(
@@ -540,6 +622,10 @@ async def _publish(cwd: Path, context: PublishContext, message: str) -> str:
             made.get("verification"),
         )
         await verified_commit(made["sha"])
+        # Persist before the ref mutation: its response or subsequent local sync may be lost.
+        pending_tmp = pending.with_suffix(".tmp")
+        pending_tmp.write_text(json.dumps({**scope, "username": app_username}))
+        pending_tmp.replace(pending)
         # updateRefs adds exact compare-and-swap semantics missing from REST ref updates.
         update = await api(
             "POST",

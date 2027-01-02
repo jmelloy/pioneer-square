@@ -291,10 +291,22 @@ async def test_review_phase_checks_out_pr_branch_via_gh(caplog: pytest.LogCaptur
         await worker._execute_task(task, slot)
 
     expected_wt_path = os.path.join(tmp, "test-guild", "t-revcheckout", "owner@repo-t-revcheckout")
-    mock_get_branch.assert_awaited_once_with("owner/repo", 42, "task-token")
-    mock_checkout.assert_awaited_once_with(
-        "/tmp/fake-repo", expected_wt_path, 42, "owner/repo", "task-token"
+    credentials = mock_get_branch.await_args.args[2]
+    mock_get_branch.assert_awaited_once_with("owner/repo", 42, credentials)
+    assert await credentials() == "task-token"
+    worker._task_github_token.assert_awaited_with(
+        "t-revcheckout", repo="owner/repo", operation="read"
     )
+    checkout_credentials = mock_checkout.await_args.args[4]
+    mock_checkout.assert_awaited_once_with(
+        "/tmp/fake-repo",
+        expected_wt_path,
+        42,
+        "owner/repo",
+        checkout_credentials,
+        expected_repo="owner/repo",
+    )
+    assert await checkout_credentials() == "task-token"
     mock_create_worktree.assert_not_called()
     mock_push.assert_not_called()
 
@@ -398,10 +410,20 @@ async def test_review_prefers_pr_number_over_issue_number():
         await worker._execute_task(task, slot)
 
     expected_wt_path = os.path.join(tmp, "test-guild", "t-revpr", "owner@repo-t-revpr")
-    mock_get_branch.assert_awaited_once_with("owner/repo", 99, "task-token")
+    credentials = mock_get_branch.await_args.args[2]
+    mock_get_branch.assert_awaited_once_with("owner/repo", 99, credentials)
+    assert await credentials() == "task-token"
+    worker._task_github_token.assert_awaited_with("t-revpr", repo="owner/repo", operation="read")
+    checkout_credentials = mock_co.await_args.args[4]
     mock_co.assert_awaited_once_with(
-        "/tmp/fake-repo", expected_wt_path, 99, "owner/repo", "task-token"
+        "/tmp/fake-repo",
+        expected_wt_path,
+        99,
+        "owner/repo",
+        checkout_credentials,
+        expected_repo="owner/repo",
     )
+    assert await checkout_credentials() == "task-token"
     mock_create_worktree.assert_not_called()
     completion_msgs = [
         m.args[0]
@@ -513,6 +535,11 @@ async def test_review_task_1758_regression_resolves_branch_from_metadata():
         worker.cfg.repos_dir = tmp
         await worker._execute_task(task, slot)
 
-    mock_get_branch.assert_awaited_once_with("Identity-Digital/dnsid", 1758, "task-token")
+    credentials = mock_get_branch.await_args.args[2]
+    mock_get_branch.assert_awaited_once_with("Identity-Digital/dnsid", 1758, credentials)
+    assert await credentials() == "task-token"
+    worker._task_github_token.assert_awaited_with(
+        "t-g7d9ja", repo="Identity-Digital/dnsid", operation="read"
+    )
     mock_create_worktree.assert_not_called()
     mock_push.assert_not_called()

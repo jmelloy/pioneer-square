@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from pioneer_worker import git_ops  # noqa: E402
@@ -56,6 +58,14 @@ async def test_auth_env_carries_token_out_of_argv_and_config():
     assert git_ops._auth_env("") is None
 
 
+@pytest.mark.parametrize("count", ["-1", "invalid"])
+def test_auth_env_rejects_invalid_inherited_config_count(count):
+    inherited = {"GIT_CONFIG_COUNT": count}
+    with pytest.raises(ValueError):
+        git_ops._auth_env("fake_token_for_tests", inherited)
+    assert inherited == {"GIT_CONFIG_COUNT": count}
+
+
 async def test_run_git_passes_token_only_to_that_invocation(tmp_path):
     captured: dict = {}
 
@@ -78,8 +88,8 @@ async def test_run_git_passes_token_only_to_that_invocation(tmp_path):
 
     with patch("asyncio.create_subprocess_exec", side_effect=fake_exec):
         await git_ops.run_git(["status"], cwd=str(tmp_path))
-    # No token — no config injection, so the process just inherits the parent env.
-    assert captured["env"] is None
+    # No token — no config injection; the invocation still uses a fixed environment snapshot.
+    assert captured["env"].get("GIT_CONFIG_COUNT") == os.environ.get("GIT_CONFIG_COUNT")
 
 
 async def test_clone_does_not_persist_the_token_in_git_config(tmp_path):

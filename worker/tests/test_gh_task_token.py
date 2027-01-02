@@ -39,4 +39,8 @@ def test_run_gh_overrides_ambient_token(monkeypatch):
 
 
 def test_run_gh_without_token_inherits(monkeypatch):
-    assert _capture(monkeypatch, None) is None
+    monkeypatch.setenv("GITHUB_TOKEN", "ambient-github")
+    monkeypatch.setenv("GH_TOKEN", "ambient-gh")
+    env = _capture(monkeypatch, None)
+    assert env["GITHUB_TOKEN"] == "ambient-github"
+    assert env["GH_TOKEN"] == "ambient-gh"
