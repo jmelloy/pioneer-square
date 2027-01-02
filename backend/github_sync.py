@@ -14,7 +14,8 @@ from foreman.tools import _PR_URL_RE, _guild_github_token
 from github_app_auth import get_app_installation_token
 from github_installations import resolve_repo_installation
 from github_log import EVENT_HOOKS
-from models import GithubRepositorySync, Guild, Task
+from models import GithubIssue, GithubRepositorySync, Guild, Task
+from sqlalchemy import delete
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlmodel import col, select
 from sqlmodel.ext.asyncio.session import AsyncSession
@@ -34,6 +35,8 @@ async def sync_repo(
     """Backfill all states, then reconcile changes (including closes, merges and reopens)."""
     # Overlap GitHub's second-resolution timestamps and updates concurrent with the last pass.
     cutoff = since - timedelta(minutes=1) if since else None
+    started_at = datetime.now(UTC)
+    seen_issues: set[int] = set()
     for resource, upsert in (
         ("issues", github_cache.upsert_issue),
         ("pulls", github_cache.upsert_pr),
@@ -53,10 +56,14 @@ async def sync_repo(
             response.raise_for_status()
             items = response.json()
             for item in items:
+                if resource == "issues":
+                    seen_issues.add(item["number"])
                 if (
                     cutoff
                     and datetime.fromisoformat(item["updated_at"].replace("Z", "+00:00")) < cutoff
                 ):
+                    if resource == "issues":
+                        continue  # Scan all issue pages to detect deletions, even on incremental sync.
                     break
                 if resource == "issues" and "pull_request" in item:
                     continue
@@ -66,6 +73,34 @@ async def sync_repo(
                     page += 1
                     continue
             break
+        if resource == "issues":
+            candidates = (
+                await db.exec(
+                    select(col(GithubIssue.number)).where(
+                        col(GithubIssue.repo) == repo,
+                        col(GithubIssue.last_refreshed_at) < started_at,
+                    )
+                )
+            ).all()
+            await db.commit()
+            for number in candidates:
+                if number in seen_issues:
+                    continue
+                # Mutable pagination can skip live issues; absence alone is not deletion.
+                response = await client.get(f"{GH_API}/repos/{repo}/issues/{number}", params={})
+                # A transfer removes the source entry; never import its redirect destination.
+                if response.status_code in {301, 404, 410}:
+                    await db.exec(
+                        delete(GithubIssue).where(
+                            col(GithubIssue.repo) == repo,
+                            col(GithubIssue.number) == number,
+                            col(GithubIssue.last_refreshed_at) < started_at,
+                        )
+                    )
+                    await db.commit()
+                else:
+                    response.raise_for_status()
+                    await github_cache.upsert_issue(db, repo, response.json())
 
 
 async def sync_all_repos_once() -> None:
