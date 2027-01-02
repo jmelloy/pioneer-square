@@ -880,7 +880,7 @@ async def test_worker_finalize_cleans_only_idle_success(
         )
     )
     worker._send = AsyncMock()
-    worker._task_github_token = AsyncMock(return_value=None)
+    worker._task_github_token = AsyncMock(return_value="task-token")
     result = await worker.worktrees.acquire(
         "t-final", [("acme/widgets", str(repo_path))], mode="fresh", branch="feature/final"
     )

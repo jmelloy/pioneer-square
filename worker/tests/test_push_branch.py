@@ -95,7 +95,8 @@ async def test_every_runner_gets_publication_instructions_and_scoped_context(tmp
     assert request.env["PIONEER_AUTH_TOKEN"] == "worker-secret"
     assert request.env["GITHUB_TOKEN"] == "human-token"  # PR credentials stay separate.
     context = fallback.call_args.kwargs["context"]
-    assert fallback.call_args.kwargs["token"] == "human-token"
+    assert await fallback.call_args.kwargs["token"]() == "human-token"
+    worker._task_github_token.assert_awaited_with("t-context", repo="owner/repo", operation="write")
     assert request.env["PIONEER_PUBLISH_BRANCH"] == context.branch
     access.assert_awaited_once_with(str(tmp_path), context)
 

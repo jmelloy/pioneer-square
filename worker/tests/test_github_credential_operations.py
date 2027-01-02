@@ -104,7 +104,7 @@ async def test_task_runner_and_git_use_operation_specific_credentials(
     primary = entries[1].wt_path if phase == "review" else entries[0].wt_path
     acquired_tokens = {}
 
-    async def acquire_worktrees(**kwargs):
+    async def acquire_worktrees(*args, **kwargs):
         for repo in worker.cfg.repos:
             acquired_tokens[repo] = await kwargs["credential_provider"](repo)
         return AcquireResult(entries, primary, [])
